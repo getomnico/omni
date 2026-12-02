@@ -51,6 +51,11 @@ from .jina import JinaEmbeddingProvider
 from .bedrock import BedrockEmbeddingProvider
 from .openai import OpenAIEmbeddingProvider
 from .cohere import CohereEmbeddingProvider
+from .assetfeed import (
+    ASSETFEED_BASE_URL,
+    ASSETFEED_MODEL,
+    AssetFeedEmbeddingProvider,
+)
 
 
 # Factory function to create embedding providers
@@ -59,7 +64,7 @@ def create_embedding_provider(provider_type: str, **kwargs) -> EmbeddingProvider
     Factory function to create embedding provider based on type.
 
     Args:
-        provider_type: Type of provider ('jina', 'bedrock', 'openai', 'local', 'cohere')
+        provider_type: Type of provider ('jina', 'bedrock', 'openai', 'local', 'cohere', 'assetfeed')
         **kwargs: Provider-specific configuration
             For 'jina':
                 - api_key: JINA API key
@@ -83,6 +88,11 @@ def create_embedding_provider(provider_type: str, **kwargs) -> EmbeddingProvider
                 - api_url: Cohere API URL
                 - max_model_len: Maximum model context length in tokens
                 - dimensions: Optional output dimensions
+            For 'assetfeed':
+                - api_key: AssetFeed API key
+                - model: Model name (default 'assetfeed/assetfeed-embed-v1')
+                - api_url/base_url: Optional base URL (default 'https://api.assetfeed.com/api/v1/models')
+                - dimensions: 1024, 512 or 256 (default 1024)
     """
     if provider_type.lower() == "jina":
         api_key = kwargs.get("api_key")
@@ -139,6 +149,20 @@ def create_embedding_provider(provider_type: str, **kwargs) -> EmbeddingProvider
             dimensions=dimensions,
         )
 
+    elif provider_type.lower() == "assetfeed":
+        api_key = kwargs.get("api_key")
+        if not api_key:
+            raise ValueError("api_key is required for AssetFeed provider")
+        return AssetFeedEmbeddingProvider(
+            api_key=api_key,
+            model=kwargs.get("model") or ASSETFEED_MODEL,
+            base_url=kwargs.get("api_url")
+            or kwargs.get("base_url")
+            or ASSETFEED_BASE_URL,
+            dimensions=kwargs.get("dimensions") or 1024,
+            max_model_len=kwargs.get("max_model_len"),
+        )
+
     elif provider_type.lower() == "local":
         base_url = kwargs.get("base_url")
         model = kwargs.get("model")
@@ -166,5 +190,6 @@ __all__ = [
     "BedrockEmbeddingProvider",
     "OpenAIEmbeddingProvider",
     "CohereEmbeddingProvider",
+    "AssetFeedEmbeddingProvider",
     "create_embedding_provider",
 ]

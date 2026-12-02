@@ -106,6 +106,20 @@ async def _init_embedding_provider(app_state: AppState) -> None:
             dimensions=embedding_config.dimensions,
         )
 
+    elif provider == "assetfeed":
+        if not embedding_config.api_key:
+            raise ValueError(
+                "Embedding API key is required when using AssetFeed provider"
+            )
+        app_state.embedding_provider = create_embedding_provider(
+            "assetfeed",
+            api_key=embedding_config.api_key,
+            model=embedding_config.model,
+            api_url=embedding_config.api_url,
+            dimensions=embedding_config.dimensions,
+            max_model_len=max_model_len,
+        )
+
     elif provider == "local":
         app_state.embedding_provider = create_embedding_provider(
             "local",

@@ -24,6 +24,8 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     - Any OpenAI-compatible embeddings endpoint serving local models
     """
 
+    client_class: type["OpenAIEmbeddingClient"]
+
     def __init__(
         self,
         api_key: str,
@@ -38,7 +40,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self.dimensions = dimensions
         self.max_model_len = max_model_len
 
-        self.client = OpenAIEmbeddingClient(
+        self.client = self.client_class(
             api_key=self.api_key,
             model=self.model,
             base_url=self.base_url,
@@ -63,6 +65,10 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         """Get the name of the model being used."""
         return self.model
 
+    async def _embed(self, texts: list[str], task: str) -> list[list[float]]:
+        """Embed texts; subclasses override to use the task (query/passage)."""
+        return await self.client.generate_embeddings(texts)
+
     async def _generate_embeddings(
         self,
         text: str,
@@ -77,7 +83,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         try:
             if chunking_mode == "none":
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings([text])
+                embeddings = await self._embed([text], task)
                 logger.debug(
                     f"Embedding API call: 1 text in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -92,7 +98,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings(chunk_texts)
+                embeddings = await self._embed(chunk_texts, task)
                 logger.debug(
                     f"Embedding API call: {len(chunk_texts)} texts in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -110,7 +116,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings(chunk_texts)
+                embeddings = await self._embed(chunk_texts, task)
                 logger.debug(
                     f"Embedding API call: {len(chunk_texts)} texts in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -124,7 +130,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
                     f"Unsupported chunking mode: {chunking_mode}, using no chunking"
                 )
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings([text])
+                embeddings = await self._embed([text], task)
                 logger.debug(
                     f"Embedding API call: 1 text in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -145,6 +151,9 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
 
 class OpenAIEmbeddingClient:
     """Client for OpenAI-compatible Embedding API."""
+
+    max_batch_size = OPENAI_MAX_BATCH_SIZE
+    extra_headers: dict[str, str] = {}
 
     def __init__(
         self,
@@ -168,11 +177,14 @@ class OpenAIEmbeddingClient:
         """Close the HTTP client."""
         await self.client.aclose()
 
-    async def _make_request(self, texts: list[str]) -> dict:
+    async def _make_request(
+        self, texts: list[str], extra_payload: dict | None = None
+    ) -> dict:
         """Make a request to the embeddings API with retry logic."""
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
+            **self.extra_headers,
         }
 
         payload = {
@@ -182,6 +194,8 @@ class OpenAIEmbeddingClient:
 
         if self.dimensions:
             payload["dimensions"] = self.dimensions
+        if extra_payload:
+            payload.update(extra_payload)
 
         for attempt in range(OPENAI_MAX_RETRIES):
             try:
@@ -222,21 +236,23 @@ class OpenAIEmbeddingClient:
 
         raise Exception(f"Failed after {OPENAI_MAX_RETRIES} retries")
 
-    async def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
+    async def generate_embeddings(
+        self, texts: list[str], extra_payload: dict | None = None
+    ) -> list[list[float]]:
         """Generate embeddings for a list of texts."""
         if not texts:
             return []
 
         all_embeddings = []
 
-        for i in range(0, len(texts), OPENAI_MAX_BATCH_SIZE):
-            batch = texts[i : i + OPENAI_MAX_BATCH_SIZE]
+        for i in range(0, len(texts), self.max_batch_size):
+            batch = texts[i : i + self.max_batch_size]
 
             logger.debug(
-                f"Generating embeddings for batch {i // OPENAI_MAX_BATCH_SIZE + 1} ({len(batch)} texts)"
+                f"Generating embeddings for batch {i // self.max_batch_size + 1} ({len(batch)} texts)"
             )
 
-            response = await self._make_request(batch)
+            response = await self._make_request(batch, extra_payload)
 
             # Extract embeddings from response (sorted by index)
             sorted_data = sorted(response["data"], key=lambda x: x["index"])
@@ -244,3 +260,6 @@ class OpenAIEmbeddingClient:
             all_embeddings.extend(embeddings)
 
         return all_embeddings
+
+
+OpenAIEmbeddingProvider.client_class = OpenAIEmbeddingClient

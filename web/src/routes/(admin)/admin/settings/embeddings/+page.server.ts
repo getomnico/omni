@@ -107,6 +107,27 @@ async function testEmbeddingProviderConnection(
             return null
         }
 
+        if (providerType === 'assetfeed') {
+            const baseUrl = normalizeBaseUrl(
+                config.apiUrl || 'https://api.assetfeed.com/api/v1/models',
+            )
+            await postJson(
+                `${baseUrl}/embeddings`,
+                {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${config.apiKey}`,
+                    'User-Agent': 'omni-web/assetfeed-embeddings',
+                },
+                {
+                    model: config.model,
+                    input: ['connection test'],
+                    input_type: 'query',
+                    ...(config.dimensions ? { dimensions: config.dimensions } : {}),
+                },
+            )
+            return null
+        }
+
         // Bedrock uses ambient IAM credentials/region in the AI service; web
         // cannot reliably validate it here without duplicating that stack.
         return null
@@ -257,7 +278,7 @@ function validateConfig(
 ): string | null {
     if (!config.model) return 'Model is required'
     if (providerType === 'local' && !config.apiUrl) return 'API URL is required for Local provider'
-    if (['jina', 'openai', 'cohere'].includes(providerType) && !config.apiKey && !isEdit)
+    if (['jina', 'openai', 'cohere', 'assetfeed'].includes(providerType) && !config.apiKey && !isEdit)
         return 'API key is required for this provider'
     return null
 }
