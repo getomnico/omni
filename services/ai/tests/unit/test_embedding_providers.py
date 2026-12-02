@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from embeddings import create_embedding_provider
+from embeddings.assetfeed import AssetFeedEmbeddingProvider
 from embeddings.bedrock import BedrockEmbeddingProvider
 from embeddings.cohere import CohereEmbeddingProvider
 from embeddings.jina import JinaEmbeddingProvider
@@ -86,3 +87,47 @@ async def test_bedrock_allows_null_chunk_size_when_chunking_disabled():
     assert len(chunks) == 1
     assert chunks[0].span == (0, 5)
     assert chunks[0].embedding == [0.1, 0.2, 0.3]
+
+
+@pytest.mark.asyncio
+async def test_assetfeed_provider_defaults_and_input_type_mapping():
+    provider = create_embedding_provider("assetfeed", api_key="af-test")
+
+    try:
+        assert isinstance(provider, AssetFeedEmbeddingProvider)
+        assert provider.model == "assetfeed/assetfeed-embed-v1"
+        assert provider.dimensions == 1024
+        assert (
+            provider.client.embeddings_url
+            == "https://api.assetfeed.com/api/v1/models/embeddings"
+        )
+
+        provider.client._make_request = AsyncMock(
+            return_value={"data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+        )
+        await provider.generate_embeddings("hello", "query", None, "none")
+        await provider.generate_embeddings("hello", "passage", None, "none")
+
+        calls = provider.client._make_request.await_args_list
+        assert calls[0].args[1] == {"input_type": "query"}
+        assert calls[1].args[1] == {"input_type": "document"}
+    finally:
+        await provider.client.close()
+
+
+@pytest.mark.asyncio
+async def test_assetfeed_client_sends_at_most_64_inputs_per_request():
+    provider = create_embedding_provider("assetfeed", api_key="af-test")
+
+    async def fake_request(texts, extra_payload=None):
+        return {"data": [{"index": i, "embedding": [float(i)]} for i in range(len(texts))]}
+
+    try:
+        provider.client._make_request = AsyncMock(side_effect=fake_request)
+        vectors = await provider.client.generate_embeddings(["x"] * 130)
+
+        sizes = [len(c.args[0]) for c in provider.client._make_request.await_args_list]
+        assert sizes == [64, 64, 2]
+        assert len(vectors) == 130
+    finally:
+        await provider.client.close()

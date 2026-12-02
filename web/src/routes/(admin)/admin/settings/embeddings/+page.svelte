@@ -20,6 +20,7 @@
     import awsIcon from '$lib/images/icons/aws.svg'
     import jinaIcon from '$lib/images/icons/jina.svg'
     import cohereIcon from '$lib/images/icons/cohere.svg'
+    import assetfeedIcon from '$lib/images/icons/assetfeed.svg'
 
     let { data }: { data: PageData } = $props()
 
@@ -76,11 +77,18 @@
         openai: { model: 'text-embedding-3-small', apiUrl: 'https://api.openai.com/v1' },
         cohere: { model: 'embed-v4.0', apiUrl: 'https://api.cohere.com/v2/embed' },
         bedrock: { model: 'amazon.titan-embed-text-v2:0', apiUrl: '' },
+        assetfeed: {
+            model: 'assetfeed/assetfeed-embed-v1',
+            apiUrl: 'https://api.assetfeed.com/api/v1/models',
+        },
     }
 
-    const showApiKey = (p: EmbeddingProviderType) => ['jina', 'openai', 'cohere'].includes(p)
-    const showApiUrl = (p: EmbeddingProviderType) => ['local', 'jina', 'openai', 'cohere'].includes(p)
-    const showDimensions = (p: EmbeddingProviderType) => ['openai', 'cohere'].includes(p)
+    const showApiKey = (p: EmbeddingProviderType) =>
+        ['jina', 'openai', 'cohere', 'assetfeed'].includes(p)
+    const showApiUrl = (p: EmbeddingProviderType) =>
+        ['local', 'jina', 'openai', 'cohere', 'assetfeed'].includes(p)
+    const showDimensions = (p: EmbeddingProviderType) =>
+        ['openai', 'cohere', 'assetfeed'].includes(p)
 
     const providerMeta: Record<
         EmbeddingProviderType,
@@ -105,6 +113,10 @@
         bedrock: {
             description: 'Embedding models via AWS Bedrock with IAM auth',
             icon: awsIcon,
+        },
+        assetfeed: {
+            description: 'Text embeddings via the AssetFeed API (1024, 512 or 256 dimensions)',
+            icon: assetfeedIcon,
         },
     }
 

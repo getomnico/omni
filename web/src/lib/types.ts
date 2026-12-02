@@ -248,7 +248,7 @@ export const DEFAULT_SYNC_INTERVAL_SECONDS: Record<SourceType, number> = {
     [SourceType.ZENDESK]: 1800,
 }
 
-export const EMBEDDING_PROVIDER_TYPES = ['local', 'jina', 'openai', 'cohere', 'bedrock'] as const
+export const EMBEDDING_PROVIDER_TYPES = ['local', 'jina', 'openai', 'cohere', 'bedrock', 'assetfeed'] as const
 export type EmbeddingProviderType = (typeof EMBEDDING_PROVIDER_TYPES)[number]
 
 export const PROVIDER_LABELS: Record<EmbeddingProviderType, string> = {
@@ -257,6 +257,7 @@ export const PROVIDER_LABELS: Record<EmbeddingProviderType, string> = {
     openai: 'OpenAI',
     cohere: 'Cohere',
     bedrock: 'AWS Bedrock',
+    assetfeed: 'AssetFeed',
 }
 
 export const EMAIL_PROVIDER_TYPES = ['acs', 'resend', 'smtp'] as const
