@@ -12,6 +12,7 @@ from web_providers.exa import ExaFetchProvider, ExaSearchProvider
 from web_providers.firecrawl import FirecrawlFetchProvider
 from web_providers.keenable import KeenableSearchProvider
 from web_providers.serper import SerperSearchProvider
+from web_providers.specstream import SpecStreamSearchProvider
 
 pytestmark = pytest.mark.unit
 
@@ -173,3 +174,105 @@ def test_factory_creates_keenable_and_requires_key():
     assert isinstance(create_web_search_provider("keenable", api_key="key"), KeenableSearchProvider)
     with pytest.raises(ValueError):
         create_web_search_provider("keenable")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_specstream_search_success():
+    route = respx.get("https://api.specstream.ai/v1/web-search").mock(
+        return_value=Response(
+            200,
+            json={
+                "data": {
+                    "sources": [
+                        {
+                            "url": "https://example.com",
+                            "title": "Result",
+                            "snippet": "Snippet",
+                            "published": "2026-11-01",
+                            "highlights": ["Ignored"],
+                        },
+                        {"url": None, "title": "No URL", "snippet": "Skipped"},
+                        {
+                            "url": "https://example.org",
+                            "title": "Second",
+                            "snippet": None,
+                            "published": None,
+                            "highlights": ["First part.", "Second part."],
+                        },
+                    ]
+                }
+            },
+        )
+    )
+    provider = SpecStreamSearchProvider(api_key="key")
+
+    response = await provider.search(WebSearchRequest(query="query", limit=3))
+
+    request = route.calls.last.request
+    assert request.headers["Authorization"] == "Bearer key"
+    assert dict(request.url.params) == {"q": "query", "num": "3", "speed": "fast"}
+    assert [r.url for r in response.results] == ["https://example.com", "https://example.org"]
+    assert response.results[0].snippet == "Snippet"
+    assert response.results[0].published_date == "2026-11-01"
+    assert response.results[1].snippet == "First part. Second part."
+    assert response.results[1].published_date is None
+    assert response.provider == "specstream"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_specstream_search_reads_sources_inside_data():
+    respx.get("https://api.specstream.ai/v1/web-search").mock(
+        return_value=Response(
+            200,
+            json={
+                "sources": [{"url": "https://top-level.example", "title": "Wrong level"}],
+                "data": {"sources": [{"url": "https://example.com", "title": "Right level"}]},
+            },
+        )
+    )
+    provider = SpecStreamSearchProvider(api_key="key")
+
+    response = await provider.search(WebSearchRequest(query="query", limit=5))
+
+    assert [r.url for r in response.results] == ["https://example.com"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_specstream_search_caps_num():
+    route = respx.get("https://specstream.test/v1/web-search").mock(
+        return_value=Response(200, json={"data": {"sources": []}})
+    )
+    provider = SpecStreamSearchProvider(api_key="key", base_url="https://specstream.test/v1/")
+
+    await provider.search(WebSearchRequest(query="query", limit=50))
+
+    assert route.calls.last.request.url.params["num"] == "20"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_specstream_search_http_error_surfaces_message():
+    respx.get("https://api.specstream.ai/v1/web-search").mock(
+        return_value=Response(
+            402,
+            json={"error": {"code": "insufficient_credit", "message": "Out of credit", "details": {}}},
+        )
+    )
+    provider = SpecStreamSearchProvider(api_key="key")
+
+    with pytest.raises(WebProviderError) as exc:
+        await provider.search(WebSearchRequest(query="query", limit=1))
+
+    assert exc.value.status_code == 402
+    assert exc.value.message == "SpecStream search failed: HTTP 402: Out of credit"
+
+
+def test_factory_creates_specstream_and_requires_key():
+    assert isinstance(
+        create_web_search_provider("specstream", api_key="key"), SpecStreamSearchProvider
+    )
+    with pytest.raises(ValueError):
+        create_web_search_provider("specstream")
