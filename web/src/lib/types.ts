@@ -268,7 +268,13 @@ export const EMAIL_PROVIDER_LABELS: Record<EmailProviderType, string> = {
     smtp: 'SMTP',
 }
 
-export const WEB_SEARCH_PROVIDER_TYPES = ['exa', 'serper', 'brave', 'keenable'] as const
+export const WEB_SEARCH_PROVIDER_TYPES = [
+    'exa',
+    'serper',
+    'brave',
+    'keenable',
+    'specstream',
+] as const
 export type WebSearchProviderType = (typeof WEB_SEARCH_PROVIDER_TYPES)[number]
 
 export const WEB_SEARCH_PROVIDER_LABELS: Record<WebSearchProviderType, string> = {
@@ -276,6 +282,7 @@ export const WEB_SEARCH_PROVIDER_LABELS: Record<WebSearchProviderType, string> =
     serper: 'Serper',
     brave: 'Brave Search',
     keenable: 'Keenable',
+    specstream: 'SpecStream',
 }
 
 export const WEB_FETCH_PROVIDER_TYPES = ['exa', 'firecrawl'] as const

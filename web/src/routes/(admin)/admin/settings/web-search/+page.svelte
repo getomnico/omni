@@ -68,6 +68,10 @@
             description: 'Web search from the Keenable index. Queries are logged on its default data policy.',
             icon: globeIcon,
         },
+        specstream: {
+            description: 'Web search through the SpecStream API, using its fast search tier.',
+            icon: globeIcon,
+        },
     }
 
     const fetchProviderMeta: Record<WebFetchProviderType, ProviderMeta> = {
