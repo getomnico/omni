@@ -1,0 +1,11 @@
+# Web service exposed through an Ingress, with TLS.
+config:
+  appUrl: https://omni.example.com
+ingress:
+  enabled: true
+  className: nginx
+  host: omni.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+  tls:
+    secretName: omni-tls

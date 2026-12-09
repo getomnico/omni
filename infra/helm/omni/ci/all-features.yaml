@@ -1,0 +1,95 @@
+# Every optional feature switched on, to render all branches of the templates.
+imagePullSecrets:
+  - name: regcred
+config:
+  appUrl: https://omni.example.com
+  aiAnswerEnabled: true
+  agentsEnabled: true
+  memoryEnabled: true
+  storage:
+    backend: s3
+    s3Bucket: omni-files
+    s3Region: us-east-1
+  otel:
+    endpoint: http://otel-collector.example.com:4317
+    deploymentId: ci
+    serviceVersion: ci
+postgresql:
+  extraEnv:
+    - name: POSTGRES_INITDB_ARGS
+      value: --data-checksums
+  persistence:
+    storageClass: standard
+redis:
+  persistence:
+    storageClass: standard
+web:
+  replicas: 2
+  env:
+    EXTRA_SETTING: "1"
+  extraEnv:
+    - name: FROM_RAW_ENTRY
+      value: "yes"
+ai:
+  probeType: http
+  awsRegion: us-east-1
+  persistence:
+    storageClass: standard
+sandbox:
+  scratch:
+    persistence:
+      enabled: true
+      storageClass: standard
+docling:
+  image:
+    device: cuda
+  enabled: true
+  persistence:
+    storageClass: standard
+embeddings:
+  enabled: true
+  persistence:
+    storageClass: standard
+  extraArgs:
+    - --max-batch-tokens
+    - "16384"
+connectors:
+  google:
+    enabled: true
+  slack:
+    enabled: true
+    redis: true
+    encryption: true
+    env:
+      LOG_FORMAT: json
+  google-ads:
+    enabled: true
+  filesystem:
+    enabled: true
+    volumes:
+      - name: documents
+        persistentVolumeClaim:
+          claimName: omni-documents
+    volumeMounts:
+      - name: documents
+        mountPath: /data
+        readOnly: true
+  # An entry the chart doesn't ship, to check that the schema and template
+  # accept any connector name.
+  custom:
+    enabled: true
+    port: 4099
+    image: omni-custom-connector
+ingress:
+  enabled: true
+  className: nginx
+  host: omni.example.com
+  tls:
+    secretName: omni-tls
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx
+podSecurity:
+  restricted: true

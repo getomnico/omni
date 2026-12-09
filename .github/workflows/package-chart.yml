@@ -1,0 +1,66 @@
+name: Package Helm Chart
+
+# Packages the Helm chart with version and appVersion set to the release
+# version. With push: true it also publishes the package to GHCR as an OCI
+# artifact, next to the images.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version, for example 0.1.31. A leading v is removed.
+        type: string
+        required: true
+      push:
+        description: Push the package to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  CHART: infra/helm/omni
+  OCI_REPOSITORY: oci://ghcr.io/getomnico/omni/charts
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: azure/setup-helm@v4
+
+      - name: Work out the chart version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION#v}" >> "$GITHUB_ENV"
+
+      - name: Package chart
+        run: |
+          mkdir -p dist
+          helm package "$CHART" --version "$VERSION" --app-version "$VERSION" --destination dist
+          ls -l dist
+
+      - name: Check the package metadata
+        run: |
+          package="dist/omni-${VERSION}.tgz"
+          test -f "$package"
+          test "$(helm show chart "$package" | yq -r .version)" = "$VERSION"
+          test "$(helm show chart "$package" | yq -r .appVersion)" = "$VERSION"
+          helm lint "$package" --strict
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: helm-chart
+          path: dist/*.tgz
+
+      - name: Push to GHCR
+        if: inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/omni-${VERSION}.tgz" "$OCI_REPOSITORY"

@@ -4,7 +4,21 @@ This chart deploys one complete Omni install on Kubernetes. It is the equivalent
 
 ## Quick start
 
-You need Helm 3 and a cluster with a default storage class.
+You need Helm 3.8 or newer and a cluster with a default storage class.
+
+Each Omni release publishes the chart to GitHub Container Registry, with the same version as the images. Install it straight from there:
+
+```bash
+helm install omni oci://ghcr.io/getomnico/omni/charts/omni --version <release> \
+  --set config.appUrl=http://localhost:3000 \
+  --set encryption.key="$(openssl rand -base64 48)" \
+  --set encryption.salt="$(openssl rand -hex 16)" \
+  --set postgresql.auth.password="$(openssl rand -hex 16)"
+```
+
+Replace `<release>` with a version from the [releases page](https://github.com/getomnico/omni/releases), without the leading `v`. The chart's `appVersion` matches, so the images are at the same version.
+
+To install from a checkout of this repository instead:
 
 ```bash
 helm install omni ./infra/helm/omni \
@@ -60,6 +74,14 @@ helm install omni ./infra/helm/omni \
 ```
 
 For an external Redis, set `redis.enabled=false` and either `externalRedis.url` or `externalRedis.existingSecret` (with `externalRedis.urlKey`).
+
+## Validation
+
+`values.schema.json` describes every value, so a misspelled or wrongly typed value fails `helm lint`, `helm template` and `helm install`. The `connectors` map accepts any entry name, and each entry has to follow the shared shape described in `values.yaml`.
+
+The `ci/` folder holds value files that CI lints and renders against Kubernetes schemas: external Postgres and Redis with existing Secrets, Ingress, and all optional features. When you add a value, add it to `values.schema.json` and to one of these files.
+
+`ci/install-test.sh` installs the chart on a throwaway kind cluster with the published images at `appVersion`, waits for every pod to be Ready, checks `web` on `/health`, then runs `helm upgrade` and checks that the migrator ran again. It isn't part of CI; run it before changing templates. It needs docker, kind, kubectl and helm.
 
 ## How it works
 
