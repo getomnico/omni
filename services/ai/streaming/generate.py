@@ -44,6 +44,7 @@ from services.usage import UsageContext, UsagePurpose, UsageTracker
 from streaming.persist import (
     EndOfStreamReason,
     OAuthRequiredEvent,
+    IterationLimitError,
     OutputLimitError,
     approval_required_event,
     end_of_stream,
@@ -998,6 +999,7 @@ async def stream_generator(
 
         # ----- Main agent loop -------------------------------------------------
         model_iteration = 0
+        hit_iteration_limit = False
         empty_response_retries = 0
         while turn_iterations < AGENT_MAX_ITERATIONS:
             if await is_run_cancelled(redis_client, chat_id):
@@ -1617,6 +1619,8 @@ async def stream_generator(
             if queued_entries:
                 async for steering_event in inject_steering(queued_entries):
                     yield steering_event
+        else:
+            hit_iteration_limit = True
 
         # ----- Memory write (fire-and-forget) ----------------------------------
         if (
@@ -1656,6 +1660,12 @@ async def stream_generator(
                         )
             except Exception as e:
                 logger.warning(f"Memory write setup failed for chat {chat_id}: {e}")
+
+        if hit_iteration_limit:
+            error = IterationLimitError()
+            yield save_error_sse(error)
+            yield stream_error_sse(error)
+            return
 
         yield end_of_stream(EndOfStreamReason.COMPLETED, message="Stream ended")
 

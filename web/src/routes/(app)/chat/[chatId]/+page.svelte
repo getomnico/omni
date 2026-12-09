@@ -2363,6 +2363,31 @@
         }
     }
 
+    async function continueTurn(terminalMessageId: string) {
+        if (isSending || isStreaming) return
+
+        isSending = true
+        try {
+            const response = await fetch(`/api/chat/${data.chat.id}/continue`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ terminalMessageId }),
+            })
+            if (!response.ok) {
+                const body = (await response.json().catch(() => null)) as {
+                    error?: string
+                } | null
+                throw new Error(body?.error ?? 'Unable to continue this turn')
+            }
+            await invalidate(`app:chat:${data.chat.id}`)
+            streamResponse(data.chat.id)
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Unable to continue this turn')
+        } finally {
+            isSending = false
+        }
+    }
+
     async function handleSubmit(clientMessageId = ulid()) {
         if (isSending) return
 
@@ -3087,6 +3112,19 @@
                                         {/if}
                                     </Alert.Root>
                                 </div>
+                                {#if message.error.kind && i === processedMessages.length - 1 && !isStreaming}
+                                    <div class="mt-2 flex px-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            class="cursor-pointer"
+                                            disabled={isSending}
+                                            onclick={() => continueTurn(message.origMessageId)}>
+                                            Continue
+                                        </Button>
+                                    </div>
+                                {/if}
                             {/if}
                             {#if error && i === processedMessages.length - 1}
                                 <div class="flex px-2">

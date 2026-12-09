@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from enum import Enum
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, ClassVar, NotRequired, TypedDict, cast
 
 from anthropic.types import (
     ContentBlockParam,
@@ -20,21 +20,31 @@ from anthropic.types import (
     ToolUseBlockParam,
 )
 
-from db.models import ChatMessage, ChatMessageError
+from db.models import ChatErrorKind, ChatMessage, ChatMessageError
 from db.tool_approvals import ToolApproval
 from providers import LLMProviderStreamError, ProviderError
 
 logger = logging.getLogger(__name__)
 
 
-class OutputLimitError(Exception):
-    message = (
-        "The response reached the model’s output limit and was cut short. "
-        "Ask it to continue or request a shorter answer."
-    )
+class ResumableTurnError(Exception):
+    """A turn that stopped at a limit and can be resumed with Continue."""
+
+    kind: ClassVar[ChatErrorKind]
+    message: ClassVar[str]
 
     def __init__(self) -> None:
         super().__init__(self.message)
+
+
+class OutputLimitError(ResumableTurnError):
+    kind = ChatErrorKind.OUTPUT_LIMIT
+    message = "The response reached the model’s output limit and was cut short."
+
+
+class IterationLimitError(ResumableTurnError):
+    kind = ChatErrorKind.ITERATION_LIMIT
+    message = "The agent reached its iteration limit before completing the request."
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +98,7 @@ class StreamErrorEvent(TypedDict):
     provider: NotRequired[str]
     model: NotRequired[str]
     statusCode: NotRequired[int | None]
+    kind: NotRequired[ChatErrorKind]
 
 
 class MessageFinalizedEvent(TypedDict):
@@ -143,7 +154,7 @@ class ApprovalRequiredEvent(ApprovalRequiredEventItem):
 
 
 def _chat_error_message(exc: Exception) -> str:
-    if isinstance(exc, OutputLimitError):
+    if isinstance(exc, ResumableTurnError):
         return exc.message
     if isinstance(exc, ProviderError) and exc.message:
         return f"Failed to generate response: {exc.message}"
@@ -157,6 +168,8 @@ def _chat_error_message(exc: Exception) -> str:
 
 def _chat_error_payload(exc: Exception) -> StreamErrorEvent:
     payload: StreamErrorEvent = {"message": _chat_error_message(exc)}
+    if isinstance(exc, ResumableTurnError):
+        payload["kind"] = exc.kind
     if isinstance(exc, ProviderError):
         payload["provider"] = exc.provider_type
         payload["model"] = exc.model

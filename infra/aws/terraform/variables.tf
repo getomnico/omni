@@ -317,7 +317,7 @@ variable "default_max_tokens" {
 variable "agent_max_iterations" {
   description = "Maximum iterations for AI agent loops"
   type        = string
-  default     = "15"
+  default     = "50"
 }
 
 variable "approval_timeout_seconds" {

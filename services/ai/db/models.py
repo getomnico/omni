@@ -581,6 +581,13 @@ def filter_sources_for_user(
     return [source for source in sources if source.is_visible_to_user(user_id)]
 
 
+class ChatErrorKind(str, Enum):
+    """Turn endings the user can resume with Continue."""
+
+    OUTPUT_LIMIT = "output_limit"
+    ITERATION_LIMIT = "iteration_limit"
+
+
 class ChatMessageError(TypedDict):
     """Error payload persisted on the ``chat_messages.error`` column.
 
@@ -593,6 +600,7 @@ class ChatMessageError(TypedDict):
     provider: NotRequired[str]
     model: NotRequired[str]
     statusCode: NotRequired[int | None]
+    kind: NotRequired[ChatErrorKind]
 
 
 @dataclass

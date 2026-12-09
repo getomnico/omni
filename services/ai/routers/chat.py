@@ -1113,11 +1113,20 @@ class StreamChatHandler:
         # and mentions, so completed-stream reconnects do not refetch. A queued
         # steering message is also a valid reason to start a recovery run.
         last_message_role = messages[-1].get("role") if messages else None
+        # A turn that stopped at a limit leaves an assistant row that can be
+        # empty, and empty rows are dropped from ``messages`` above. Check the
+        # stored leaf so a reconnect does not rerun the turn; only Continue does.
+        leaf_error = chat_messages[-1].error if chat_messages else None
+        leaf_awaits_continue = leaf_error is not None and "kind" in leaf_error
         pending_steering = (
             redis_client is not None
             and await steering_queue_has_pending(redis_client, chat_id)
         )
-        if not pending_interventions and not pending_steering and last_message_role != "user":
+        if (
+            not pending_interventions
+            and not pending_steering
+            and (last_message_role != "user" or leaf_awaits_continue)
+        ):
             logger.info(
                 f"Last message is not from user, no processing needed. Chat ID: {chat_id}"
             )
