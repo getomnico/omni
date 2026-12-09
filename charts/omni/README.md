@@ -64,6 +64,7 @@ For an external Redis, set `redis.enabled=false` and either `externalRedis.url` 
 ## How it works
 
 - **Migrations.** The migrator runs as a Job. Each release revision creates a new Job, so `helm upgrade` runs the migrations again. It is a plain Job rather than a Helm hook so that `helm install --wait` works with the bundled database, which doesn't exist yet when a pre-install hook runs. The web, searcher, indexer, AI and connector manager pods have an init container that waits until the database has every migration from their image.
+- **Rollbacks.** `helm rollback` to an older revision runs that version's migrator against the newer schema, so the Job may fail. Rolling back across migrations needs a database restore.
 - **Sandbox.** The sandbox gets only `PORT`, `SCRATCH_DIR`, `EXECUTION_TIMEOUT` and `SANDBOX_ENABLED`. It runs with a read-only root filesystem, no privilege escalation, and writable volumes at `/tmp` and `/scratch`.
 - **Ingress.** The chart doesn't ship a reverse proxy. Enable `ingress` to expose the web service, or use your own.
 - **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
