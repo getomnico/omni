@@ -1,0 +1,46 @@
+{{- define "omni.docling.env" -}}
+- name: MAX_CONCURRENT_CONVERSIONS
+  value: {{ .Values.docling.maxConcurrentConversions | quote }}
+{{- if .Values.podSecurity.restricted }}
+- name: HOME
+  value: /cache
+{{- end }}
+{{ include "omni.env.extra" .Values.docling }}
+{{- end }}
+{{- define "omni.docling.volumes" -}}
+- name: models
+{{- if .Values.docling.persistence.enabled }}
+  persistentVolumeClaim:
+    claimName: {{ include "omni.svc" (dict "root" . "component" "docling-models") }}
+{{- else }}
+  emptyDir: {}
+{{- end }}
+{{- end }}
+{{- define "omni.docling.volumeMounts" -}}
+{{- /* The non-root user can't enter /root, so restricted pods keep models under HOME=/cache. */}}
+- name: models
+  mountPath: {{ ternary "/cache" "/root/.cache" .Values.podSecurity.restricted }}
+{{- end }}
+{{- if .Values.docling.enabled }}
+{{- $tag := default (default .Chart.AppVersion .Values.image.tag) .Values.docling.image.tag }}
+{{- if eq .Values.docling.image.device "cuda" }}{{ $tag = printf "%s-cuda" $tag }}{{ end }}
+{{- if .Values.docling.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "omni.svc" (dict "root" . "component" "docling-models") }}
+  labels:
+    {{- include "omni.labels" . | nindent 4 }}
+    app.kubernetes.io/component: docling
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.docling.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.docling.persistence.size }}
+---
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "docling" "svc" (merge (dict "replicas" 1) .Values.docling) "repository" .Values.docling.image.repository "tag" $tag "env" (include "omni.docling.env" .) "waitForMigrations" false "volumes" (include "omni.docling.volumes" .) "volumeMounts" (include "omni.docling.volumeMounts" .) "strategy" "type: Recreate" "podSecurityContext" (include "omni.modelsFsGroup" .)) }}
+{{- end }}

@@ -19,3 +19,13 @@ Set your own, or point encryption.existingSecret at a Secret, before storing rea
 WARNING: the bundled database still uses the default password. Set
 postgresql.auth.password, or point postgresql.auth.existingSecret at a Secret.
 {{- end }}
+{{- if .Values.embeddings.enabled }}
+
+Local embeddings are running. In the admin UI, add an embedding provider of type "Local (TEI)" with this API URL:
+
+  {{ include "omni.url.embeddings" . }}
+{{- end }}
+{{- if .Values.docling.enabled }}
+
+Docling is running. Switch it on in the admin UI under Document Conversion.
+{{- end }}

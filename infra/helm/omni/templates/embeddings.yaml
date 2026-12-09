@@ -1,0 +1,46 @@
+{{- define "omni.embeddings.args" -}}
+- --model-id
+- {{ .Values.embeddings.model | quote }}
+- --port
+- {{ .Values.embeddings.port | quote }}
+{{- with .Values.embeddings.extraArgs }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+{{- define "omni.embeddings.env" -}}
+{{ include "omni.env.extra" .Values.embeddings }}
+{{- end }}
+{{- define "omni.embeddings.volumes" -}}
+- name: models
+{{- if .Values.embeddings.persistence.enabled }}
+  persistentVolumeClaim:
+    claimName: {{ include "omni.svc" (dict "root" . "component" "embeddings-models") }}
+{{- else }}
+  emptyDir: {}
+{{- end }}
+{{- end }}
+{{- define "omni.embeddings.volumeMounts" -}}
+- name: models
+  mountPath: /data
+{{- end }}
+{{- if .Values.embeddings.enabled }}
+{{- if .Values.embeddings.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "omni.svc" (dict "root" . "component" "embeddings-models") }}
+  labels:
+    {{- include "omni.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embeddings
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.embeddings.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.embeddings.persistence.size }}
+---
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "embeddings" "svc" (merge (dict "replicas" 1) .Values.embeddings) "image" (printf "%s:%s" .Values.embeddings.image.repository .Values.embeddings.image.tag) "args" (include "omni.embeddings.args" .) "env" (include "omni.embeddings.env" .) "waitForMigrations" false "volumes" (include "omni.embeddings.volumes" .) "volumeMounts" (include "omni.embeddings.volumeMounts" .) "strategy" "type: Recreate" "podSecurityContext" (include "omni.modelsFsGroup" .)) }}
+{{- end }}

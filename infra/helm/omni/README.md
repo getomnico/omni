@@ -68,7 +68,56 @@ For an external Redis, set `redis.enabled=false` and either `externalRedis.url` 
 - **Sandbox.** The sandbox gets only `PORT`, `SCRATCH_DIR`, `EXECUTION_TIMEOUT` and `SANDBOX_ENABLED`. It runs with a read-only root filesystem, no privilege escalation, and writable volumes at `/tmp` and `/scratch`.
 - **Ingress.** The chart doesn't ship a reverse proxy. Enable `ingress` to expose the web service, or use your own.
 - **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
-- **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Only the web connector ships in the defaults. To add another, add an entry with its port and any environment it needs.
+- **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Every connector in `docker/docker-compose.yml` has an entry. All of them except web are off by default. See [Connectors, Docling and local embeddings](#connectors-docling-and-local-embeddings).
+- **Embedding settings.** Compose sets no AI service variables for local embeddings, and neither does the chart. You choose the embedding provider in the admin UI.
+
+## Connectors, Docling and local embeddings
+
+### Connectors
+
+Turn a connector on with `--set connectors.<name>.enabled=true`:
+
+```bash
+helm upgrade --install omni ./infra/helm/omni --reuse-values \
+  --set connectors.slack.enabled=true \
+  --set connectors.github.enabled=true
+```
+
+The chart has an entry for each of these connectors: `google`, `slack`, `atlassian`, `web`, `github`, `notion`, `hubspot`, `google-ads`, `darwinbox`, `fireflies`, `imap`, `nextcloud`, `paperless`, `linear`, `windshift`, `salesforce`, `snowflake`, `zendesk`, `microsoft`, `clickup` and `filesystem`. Ports, limits and settings match Compose.
+
+The google connector gets `OMNI_DOMAIN` from the host of `config.appUrl`. Google webhooks stay off while that host is `localhost`.
+
+The filesystem connector reads files from a volume you mount into its pod. For example, to mount the PVC `my-files` read-only at `/data`:
+
+```yaml
+connectors:
+  filesystem:
+    enabled: true
+    volumes:
+      - name: files
+        persistentVolumeClaim:
+          claimName: my-files
+    volumeMounts:
+      - name: files
+        mountPath: /data
+        readOnly: true
+```
+
+`volumes` and `volumeMounts` work on any connector.
+
+### Docling
+
+Docling converts PDFs and office files to text. Set `docling.enabled=true` to run it in the cluster. The chart then sets `DOCLING_ENABLED` and `DOCLING_URL` on the web app. Switch it on in the admin UI under Document Conversion.
+
+For a GPU, set `docling.image.device=cuda` to use the CUDA image, and add `nvidia.com/gpu: 1` to `docling.resources.limits`.
+
+To use a Docling you run yourself, leave `docling.enabled` off and set `config.doclingEnabled=true` and `config.docling.url`.
+
+### Local embeddings
+
+Set `embeddings.enabled=true` to run HuggingFace text-embeddings-inference. `embeddings.model` picks the model. The default image runs on CPU. For a GPU, set `embeddings.image.tag` to a CUDA tag such as `1.8` and add `nvidia.com/gpu: 1` to `embeddings.resources.limits`. Models are kept on a volume, so a restart doesn't download them again.
+
+Then add an embedding provider of type "Local (TEI)" in the admin UI. Use the API URL from the install notes, like `http://<release>-omni-embeddings:8001/v1`.
 
 ## Hardening
 
@@ -104,12 +153,14 @@ The rules follow the `*_URL` settings in `docker/docker-compose.yml`. Every pod 
 | `web` | `networkPolicy.ingressNamespaceSelector`, or anywhere if unset | searcher, indexer, AI, connector manager, docling, Postgres, Redis, public addresses |
 | `searcher` | web, AI | AI, Postgres, Redis |
 | `indexer` | web | AI, Postgres, Redis |
-| `ai` | web, searcher, indexer | searcher, connector manager, sandbox, Postgres, Redis, public addresses |
+| `ai` | web, searcher, indexer | searcher, connector manager, sandbox, embeddings, Postgres, Redis, public addresses |
 | `connector-manager` | web, AI, every connector | every connector, docling, Postgres, Redis, public addresses |
-| `<name>-connector` | connector manager | connector manager, Redis (if `redis: true`), public addresses |
+| `<name>-connector` | connector manager | connector manager, Postgres (if `database: true`), Redis (if `redis: true`), public addresses |
+| `docling` | web, connector manager | public addresses, to download models |
+| `embeddings` | AI | public addresses, to download models |
 | `sandbox` | AI | nothing |
 | `migrator` | nothing | Postgres |
-| `postgresql` | web, searcher, indexer, AI, connector manager, migrator | nothing |
+| `postgresql` | web, searcher, indexer, AI, connector manager, migrator, connectors with `database: true` | nothing |
 | `redis` | web, searcher, indexer, AI, connector manager, connectors with `redis: true` | nothing |
 
 Connectors added under `connectors` are covered automatically. Public addresses means every address outside the `except` list. With an external database or Redis, the rules from `networkPolicy.externalEgress` replace the in-release rule.
@@ -125,6 +176,7 @@ Some notes:
 With `podSecurity.restricted`, all pods run non-root with no added privileges. The root filesystem is read-only for the searcher, indexer, connector manager, connectors, migrator, sandbox and Redis, with an `emptyDir` at `/tmp`. These keep a writable root filesystem:
 
 - `web` and `ai`, which write cache and temporary files outside `/tmp`.
+- `docling` and `embeddings`, which write model caches. Their model volumes are owned through `fsGroup`, and Docling keeps its models under `HOME=/cache` because the non-root user can't enter `/root`.
 - `postgresql`, the bundled ParadeDB image, which writes to `/var/run/postgresql` and `/tmp`. It runs as the `postgres` user (999) with its data volume owned through `fsGroup`.
 
 Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted` to have Kubernetes check this.
@@ -145,7 +197,7 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `config.agentsEnabled` | `false` | `AGENTS_ENABLED` |
 | `config.memoryEnabled` | `false` | `MEMORY_ENABLED` |
 | `config.memoryProvider` | `mem0` | `MEMORY_PROVIDER` |
-| `config.doclingEnabled` | `false` | `DOCLING_ENABLED` |
+| `config.doclingEnabled` | `false` | `DOCLING_ENABLED`, for a Docling you run yourself. Always on when `docling.enabled` is true |
 | `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
 | `config.semanticSearchTimeoutMs` | `1000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
 | `config.database.maxConnections` | `10` | `DB_MAX_CONNECTIONS` |
@@ -205,11 +257,25 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `<service>.replicas` | `1` | Replica count for each Deployment |
 | `<service>.resources` | Compose limits | Requests and limits for each service |
 | `<service>.env` / `.extraEnv` | `{}` / `[]` | Extra environment, as a map or as raw Kubernetes entries |
-| `connectors.<name>.enabled` | `true` for `web` | Deploy the connector |
-| `connectors.<name>.port` | `4004` for `web` | Connector port |
+| `connectors.<name>.enabled` | `true` for `web` only | Deploy the connector |
+| `connectors.<name>.port` | `4001` to `4021` | Connector port, as in Compose |
 | `connectors.<name>.image` | `omni-<name>-connector` | Image repository under `image.registry` |
-| `connectors.<name>.redis` | `true` for `web` | Pass `REDIS_URL` |
-| `connectors.<name>.encryption` | `false` | Pass the encryption key and salt |
+| `connectors.<name>.redis` | as in Compose | Pass `REDIS_URL` |
+| `connectors.<name>.encryption` | `true` for `google` | Pass the encryption key and salt |
+| `connectors.<name>.database` | `true` for `filesystem` | Pass the database settings |
+| `connectors.<name>.domain` | `true` for `google` | Pass `OMNI_DOMAIN`, the host of `config.appUrl` |
+| `connectors.<name>.volumes` / `.volumeMounts` | unset | Raw Kubernetes volumes and mounts for the pod |
+| `docling.enabled` | `false` | Deploy Docling |
+| `docling.image.device` | `cpu` | `cpu`, or `cuda` for the `-cuda` image |
+| `docling.port` | `8003` | Service and container port |
+| `docling.maxConcurrentConversions` | `1` | `MAX_CONCURRENT_CONVERSIONS` |
+| `docling.persistence.enabled` / `.size` | `true` / `5Gi` | Models volume. Uses an `emptyDir` when disabled |
+| `embeddings.enabled` | `false` | Deploy text-embeddings-inference |
+| `embeddings.image.repository` / `.tag` | `ghcr.io/huggingface/text-embeddings-inference` / `cpu-1.8` | Image. Use a CUDA tag such as `1.8` for a GPU |
+| `embeddings.model` | `BAAI/bge-small-en-v1.5` | Model to serve |
+| `embeddings.port` | `8001` | Service and container port |
+| `embeddings.extraArgs` | `[]` | Extra arguments for the server |
+| `embeddings.persistence.enabled` / `.size` | `true` / `5Gi` | Models volume. Uses an `emptyDir` when disabled |
 | `ingress.enabled` | `false` | Create an Ingress for the web service |
 | `ingress.className` | `""` | Ingress class |
 | `ingress.host` | `""` | Host name |
