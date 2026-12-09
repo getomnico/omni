@@ -25,6 +25,17 @@ describe('parseFinalizedAssistantMessage', () => {
         )
     })
 
+    it('keeps the kind of a limit error so the Continue button can show', () => {
+        const parsed = parseFinalizedAssistantMessage({
+            ...finalizedAssistantMessage([]),
+            error: {
+                message: 'The agent reached its iteration limit before completing the request.',
+                kind: 'iteration_limit',
+            },
+        })
+        expect(parsed.error?.kind).toBe('iteration_limit')
+    })
+
     it('preserves signed thinking and provider-specific extras', () => {
         const message = {
             role: 'assistant',
