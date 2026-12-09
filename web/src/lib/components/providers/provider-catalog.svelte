@@ -1,76 +1,134 @@
-<script lang="ts">
-    import { enhance } from '$app/forms'
-    import type { SubmitFunction } from '@sveltejs/kit'
-    import { Button } from '$lib/components/ui/button'
-    import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import { Badge } from '$lib/components/ui/badge'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import * as AlertDialog from '$lib/components/ui/alert-dialog'
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Info, Loader2, Pencil, Search, Trash2, TriangleAlert, Zap } from '@lucide/svelte'
-    import { toast } from 'svelte-sonner'
-    import ProviderIcon from './provider-icon.svelte'
-    import type {
-        ConfiguredProvider,
-        ProviderField,
-        ProviderSpec,
-    } from '$lib/types/provider-catalog'
+<script lang="ts" module>
+    import type { ConfiguredProvider, ProviderSpec } from '$lib/types/provider-catalog'
 
-    interface ProviderActions {
+    export interface ProviderActions {
         add: string
         edit: string
         remove: string
         setCurrent: string
     }
 
-    interface ConfirmText {
+    export interface ConfirmText {
         title: string
         description: string
         actionLabel: string
     }
 
-    let {
-        specs,
-        catalogError,
-        providers,
-        actions,
-        noun,
-        setCurrentConfirm = null,
-        removeWarning = null,
-    }: {
+    /** One kind of provider shown in the catalog, such as web search or web fetch. */
+    export interface ProviderGroup {
+        id: string
+        /** Shown in tabs and in each row's meta line, e.g. "Web search". */
+        label: string
         specs: ProviderSpec[] | null
         catalogError: string | null
         providers: ConfiguredProvider[]
         actions: ProviderActions
-        /** Singular, lowercase, e.g. "search provider". */
-        noun: string
-        setCurrentConfirm?: ((provider: ConfiguredProvider) => ConfirmText) | null
-        removeWarning?: ((provider: ConfiguredProvider) => string | null) | null
-    } = $props()
+        setCurrentConfirm?: (provider: ConfiguredProvider) => ConfirmText
+        removeWarning?: (provider: ConfiguredProvider) => string | null
+    }
+</script>
+
+<script lang="ts">
+    import { enhance } from '$app/forms'
+    import type { SubmitFunction } from '@sveltejs/kit'
+    import { Button } from '$lib/components/ui/button'
+    import { Input } from '$lib/components/ui/input'
+    import { Label } from '$lib/components/ui/label'
+    import * as Alert from '$lib/components/ui/alert'
+    import * as AlertDialog from '$lib/components/ui/alert-dialog'
+    import * as Dialog from '$lib/components/ui/dialog'
+    import {
+        ArrowRight,
+        BadgeCheck,
+        Info,
+        Loader2,
+        Pencil,
+        Plus,
+        Search,
+        Trash2,
+        TriangleAlert,
+    } from '@lucide/svelte'
+    import { toast } from 'svelte-sonner'
+    import ProviderIcon from './provider-icon.svelte'
+    import type { ProviderField } from '$lib/types/provider-catalog'
+
+    let { groups }: { groups: ProviderGroup[] } = $props()
+
+    const COLLAPSED_COUNT = 6
 
     let query = $state('')
+    let activeGroupId = $state<string | null>(null)
+    let showAllMore = $state(false)
 
-    let specByType = $derived(new Map((specs ?? []).map((s) => [s.provider_type, s])))
-    let connectedTypes = $derived(new Set(providers.map((p) => p.providerType)))
-    let available = $derived((specs ?? []).filter((s) => !connectedTypes.has(s.provider_type)))
+    let visibleGroups = $derived(
+        activeGroupId ? groups.filter((g) => g.id === activeGroupId) : groups,
+    )
 
-    function matches(spec: ProviderSpec, q: string): boolean {
-        const needle = q.trim().toLowerCase()
-        if (!needle) return true
-        return [spec.label, spec.description, spec.provider_type].some((text) =>
-            text.toLowerCase().includes(needle),
-        )
+    interface CatalogEntry {
+        group: ProviderGroup
+        spec: ProviderSpec
     }
 
-    let featured = $derived(available.filter((s) => s.featured && matches(s, query)))
-    let more = $derived(available.filter((s) => !s.featured && matches(s, query)))
-    let hasMore = $derived(available.some((s) => !s.featured))
+    interface ConnectedEntry {
+        group: ProviderGroup
+        spec: ProviderSpec | null
+        provider: ConfiguredProvider
+    }
 
-    // Dialog state
+    function specMatches(entry: CatalogEntry): boolean {
+        const needle = query.trim().toLowerCase()
+        if (!needle) return true
+        return [
+            entry.spec.label,
+            entry.spec.description,
+            entry.spec.provider_type,
+            entry.group.label,
+        ].some((text) => text.toLowerCase().includes(needle))
+    }
+
+    let connected = $derived<ConnectedEntry[]>(
+        visibleGroups.flatMap((group) =>
+            group.providers.map((provider) => ({
+                group,
+                provider,
+                spec: group.specs?.find((s) => s.provider_type === provider.providerType) ?? null,
+            })),
+        ),
+    )
+
+    let available = $derived<CatalogEntry[]>(
+        visibleGroups.flatMap((group) => {
+            const taken = new Set(group.providers.map((p) => p.providerType))
+            return (group.specs ?? [])
+                .filter((spec) => !taken.has(spec.provider_type))
+                .map((spec) => ({ group, spec }))
+        }),
+    )
+
+    let featured = $derived(available.filter((e) => e.spec.featured && specMatches(e)))
+    let more = $derived(available.filter((e) => !e.spec.featured && specMatches(e)))
+    let searching = $derived(query.trim().length > 0)
+    let shownMore = $derived(searching || showAllMore ? more : more.slice(0, COLLAPSED_COUNT))
+    let errors = $derived(visibleGroups.filter((g) => g.catalogError))
+    let tabs = $derived([
+        { id: null, label: 'All' },
+        ...groups.map((g) => ({ id: g.id, label: g.label })),
+    ])
+
+    function metaLine(group: ProviderGroup, spec: ProviderSpec | null): string {
+        const parts = [group.label]
+        if (spec?.tier === 'community') {
+            parts.push('Community')
+            if (spec.maintainer) parts.push(`By ${spec.maintainer.name}`)
+        } else if (spec) {
+            parts.push('By Omni')
+        }
+        return parts.join(' · ')
+    }
+
+    // Setup / edit dialog
     let dialogOpen = $state(false)
-    let dialogSpec = $state<ProviderSpec | null>(null)
+    let dialogEntry = $state<CatalogEntry | null>(null)
     let editing = $state<ConfiguredProvider | null>(null)
     let values = $state<Record<string, string>>({})
     let isSubmitting = $state(false)
@@ -83,8 +141,12 @@
         return field.type === 'secret' || field.default === null ? '' : String(field.default)
     }
 
-    function openDialog(spec: ProviderSpec, provider: ConfiguredProvider | null) {
-        dialogSpec = spec
+    function openDialog(
+        group: ProviderGroup,
+        spec: ProviderSpec,
+        provider: ConfiguredProvider | null,
+    ) {
+        dialogEntry = { group, spec }
         editing = provider
         values = Object.fromEntries(spec.fields.map((f) => [f.key, initialValue(f, provider)]))
         dialogOpen = true
@@ -110,20 +172,7 @@
         return field.placeholder ?? ''
     }
 
-    function summary(provider: ConfiguredProvider): { label: string; value: string }[] {
-        const spec = specByType.get(provider.providerType)
-        if (!spec) return []
-        return spec.fields
-            .filter((f) => f.type !== 'secret')
-            .map((f) => ({ label: f.label, value: provider.publicConfig[f.key] }))
-            .filter(
-                (row): row is { label: string; value: string | number | boolean } =>
-                    row.value !== null && row.value !== undefined && row.value !== '',
-            )
-            .map((row) => ({ label: row.label, value: String(row.value) }))
-    }
-
-    // Confirm dialog state
+    // Confirm dialog
     let confirmOpen = $state(false)
     let confirmText = $state<ConfirmText>({ title: '', description: '', actionLabel: '' })
     let confirmDestructive = $state(true)
@@ -136,13 +185,13 @@
         confirmOpen = true
     }
 
-    function confirmRemove(event: MouseEvent, provider: ConfiguredProvider) {
-        const warning = removeWarning?.(provider)
+    function confirmRemove(event: MouseEvent, entry: ConnectedEntry) {
+        const warning = entry.group.removeWarning?.(entry.provider)
         askConfirm(
             event,
             {
-                title: `Remove ${provider.label}?`,
-                description: `This removes the saved configuration for ${provider.label}.${warning ? ` ${warning}` : ''}`,
+                title: `Remove ${entry.provider.label}?`,
+                description: `This removes the saved configuration for ${entry.provider.label}.${warning ? ` ${warning}` : ''}`,
                 actionLabel: 'Remove',
             },
             true,
@@ -176,199 +225,219 @@
     }
 </script>
 
-{#snippet communityBadge(spec: ProviderSpec)}
-    <Badge
-        variant="outline"
-        class="text-muted-foreground"
-        title={spec.maintainer ? `Maintained by ${spec.maintainer.name}` : undefined}>
-        Community
-    </Badge>
+{#snippet rowBody(
+    name: string,
+    providerType: string,
+    spec: ProviderSpec | null,
+    description: string | null,
+    meta: string,
+    current: boolean,
+)}
+    <ProviderIcon {providerType} label={name} />
+    <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5">
+            <span class="truncate text-sm font-semibold">{name}</span>
+            {#if spec?.tier === 'core'}
+                <span title="Maintained by Omni" class="text-muted-foreground shrink-0">
+                    <BadgeCheck class="h-4 w-4" />
+                </span>
+            {/if}
+        </div>
+        {#if description}
+            <p class="text-muted-foreground truncate text-sm">{description}</p>
+        {/if}
+        <p class="text-muted-foreground/80 mt-0.5 text-xs">
+            {#if current}<span class="text-foreground font-medium">Current</span> ·{/if}
+            {meta}
+        </p>
+    </div>
 {/snippet}
 
-{#snippet catalogCard(spec: ProviderSpec, compact: boolean)}
-    <button
-        type="button"
-        class="cursor-pointer text-left disabled:cursor-not-allowed"
-        disabled={!specs}
-        onclick={() => openDialog(spec, null)}>
-        <Card.Root class="hover:border-foreground/20 hover:bg-accent/50 h-full transition-colors">
-            <Card.Header class={compact ? 'py-1' : ''}>
-                <div class="flex items-start gap-3">
-                    <ProviderIcon providerType={spec.provider_type} label={spec.label} />
-                    <div class="min-w-0 space-y-1">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <Card.Title class="text-sm">{spec.label}</Card.Title>
-                            {#if spec.tier === 'community'}
-                                {@render communityBadge(spec)}
-                            {/if}
-                        </div>
-                        <Card.Description class="text-xs">{spec.description}</Card.Description>
-                    </div>
-                </div>
-            </Card.Header>
-        </Card.Root>
-    </button>
+{#snippet divider()}
+    <span
+        class="border-border/70 pointer-events-none absolute right-3 bottom-0 left-[4.25rem] border-b group-hover/row:border-transparent"
+    ></span>
 {/snippet}
 
-<div class="space-y-6">
-    {#if catalogError}
+{#snippet catalogList(entries: CatalogEntry[])}
+    <ul class="grid grid-cols-1 gap-x-8 md:grid-cols-2">
+        {#each entries as entry (`${entry.group.id}:${entry.spec.provider_type}`)}
+            <li class="relative">
+                <button
+                    type="button"
+                    class="group/row hover:bg-accent/50 relative -mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors disabled:cursor-not-allowed"
+                    disabled={!entry.group.specs}
+                    onclick={() => openDialog(entry.group, entry.spec, null)}>
+                    {@render rowBody(
+                        entry.spec.label,
+                        entry.spec.provider_type,
+                        entry.spec,
+                        entry.spec.description,
+                        metaLine(entry.group, entry.spec),
+                        false,
+                    )}
+                    <span
+                        class="bg-background flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
+                        aria-hidden="true">
+                        <Plus class="h-4 w-4" />
+                    </span>
+                    {@render divider()}
+                </button>
+            </li>
+        {/each}
+    </ul>
+{/snippet}
+
+<div class="space-y-8">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="relative flex-1">
+            <Search
+                class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+            <Input
+                type="search"
+                bind:value={query}
+                placeholder="Search providers"
+                aria-label="Search providers"
+                class="pl-9" />
+        </div>
+        {#if groups.length > 1}
+            <div class="bg-muted flex shrink-0 rounded-lg p-1" role="tablist">
+                {#each tabs as tab (tab.id ?? 'all')}
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeGroupId === tab.id}
+                        class="cursor-pointer rounded-md px-3 py-1 text-sm transition-colors {activeGroupId ===
+                        tab.id
+                            ? 'bg-background shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'}"
+                        onclick={() => (activeGroupId = tab.id)}>
+                        {tab.label}
+                    </button>
+                {/each}
+            </div>
+        {/if}
+    </div>
+
+    {#each errors as group (group.id)}
         <Alert.Root variant="destructive">
             <TriangleAlert class="h-4 w-4" />
             <Alert.Description>
-                We couldn't load the list of providers from the AI service ({catalogError}). Your
-                connected providers keep working, but you can't add or edit one until the AI service
-                is reachable.
+                We couldn't load the list of {group.label.toLowerCase()} providers from the AI service
+                ({group.catalogError}). Your connected providers keep working, but you can't add or
+                edit one until the AI service is reachable.
             </Alert.Description>
         </Alert.Root>
-    {/if}
+    {/each}
 
-    {#if providers.length > 0}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {#each providers as provider (provider.id)}
-                {@const spec = specByType.get(provider.providerType) ?? null}
-                <Card.Root class="group/card">
-                    <Card.Header class="pb-2">
-                        <div class="flex items-center gap-3">
-                            <ProviderIcon
-                                providerType={provider.providerType}
-                                label={provider.label} />
-                            <div class="min-w-0">
-                                <div class="text-base leading-tight font-semibold">
-                                    {provider.label}
-                                </div>
-                                <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                                    <Badge
-                                        variant="secondary"
-                                        class="border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-950 dark:text-green-400">
-                                        <span
-                                            class="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-green-500"
-                                        ></span>
-                                        Connected
-                                    </Badge>
-                                    {#if provider.isCurrent}
-                                        <Badge>Current</Badge>
-                                    {/if}
-                                    {#if spec?.tier === 'community'}
-                                        {@render communityBadge(spec)}
-                                    {/if}
-                                </div>
-                            </div>
-                        </div>
-                        <Card.Action>
-                            <div
-                                class="flex items-center gap-1 opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100">
-                                {#if spec}
+    {#if connected.length > 0}
+        <section class="space-y-1">
+            <h3 class="text-base font-semibold">Connected</h3>
+            <ul class="grid grid-cols-1 gap-x-8 md:grid-cols-2">
+                {#each connected as entry (entry.provider.id)}
+                    {@const confirm = entry.group.setCurrentConfirm}
+                    <li
+                        class="group/row hover:bg-accent/50 relative -mx-3 flex items-center gap-3 rounded-xl px-3 py-3 transition-colors">
+                        {@render rowBody(
+                            entry.provider.label,
+                            entry.provider.providerType,
+                            entry.spec,
+                            entry.spec
+                                ? null
+                                : `This provider type (${entry.provider.providerType}) isn't available in this version of Omni.`,
+                            metaLine(entry.group, entry.spec),
+                            entry.provider.isCurrent,
+                        )}
+                        <div
+                            class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
+                            {#if !entry.provider.isCurrent && entry.spec}
+                                <form
+                                    method="POST"
+                                    action={entry.group.actions.setCurrent}
+                                    use:enhance={withToast}>
+                                    <input type="hidden" name="id" value={entry.provider.id} />
                                     <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        class="h-8 w-8 cursor-pointer"
-                                        title="Edit"
-                                        onclick={() => openDialog(spec, provider)}>
-                                        <Pencil class="h-4 w-4" />
-                                    </Button>
-                                {/if}
-                                <form method="POST" action={actions.remove} use:enhance={withToast}>
-                                    <input type="hidden" name="id" value={provider.id} />
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        class="hover:text-destructive h-8 w-8 cursor-pointer"
-                                        title="Remove"
-                                        onclick={(e) => confirmRemove(e, provider)}>
-                                        <Trash2 class="h-4 w-4" />
+                                        type={confirm ? 'button' : 'submit'}
+                                        variant="outline"
+                                        size="sm"
+                                        class="h-8 cursor-pointer"
+                                        onclick={(e) => {
+                                            if (confirm)
+                                                askConfirm(e, confirm(entry.provider), false)
+                                        }}>
+                                        Set as current
                                     </Button>
                                 </form>
-                            </div>
-                        </Card.Action>
-                    </Card.Header>
-                    <Card.Content class="space-y-3">
-                        {#if !spec && specs}
-                            <p class="text-muted-foreground text-sm">
-                                This provider type ({provider.providerType}) is no longer available
-                                in this version of Omni. Remove it and connect another one.
-                            </p>
-                        {/if}
-                        {#each summary(provider) as row (row.label)}
-                            <div class="truncate text-sm">
-                                <span class="text-muted-foreground">{row.label}:</span>
-                                {row.value}
-                            </div>
-                        {/each}
-                        {#if !provider.isCurrent && spec}
-                            <form method="POST" action={actions.setCurrent} use:enhance={withToast}>
-                                <input type="hidden" name="id" value={provider.id} />
+                            {/if}
+                            {#if entry.spec}
+                                {@const spec = entry.spec}
                                 <Button
-                                    type={setCurrentConfirm ? 'button' : 'submit'}
-                                    variant="outline"
-                                    size="sm"
-                                    class="cursor-pointer gap-1"
-                                    onclick={(e) => {
-                                        if (setCurrentConfirm) {
-                                            askConfirm(e, setCurrentConfirm(provider), false)
-                                        }
-                                    }}>
-                                    <Zap class="h-3 w-3" />
-                                    Set as current
+                                    variant="ghost"
+                                    size="icon"
+                                    class="h-8 w-8 cursor-pointer"
+                                    title="Edit"
+                                    onclick={() => openDialog(entry.group, spec, entry.provider)}>
+                                    <Pencil class="h-4 w-4" />
+                                </Button>
+                            {/if}
+                            <form
+                                method="POST"
+                                action={entry.group.actions.remove}
+                                use:enhance={withToast}>
+                                <input type="hidden" name="id" value={entry.provider.id} />
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    class="hover:text-destructive h-8 w-8 cursor-pointer"
+                                    title="Remove"
+                                    onclick={(e) => confirmRemove(e, entry)}>
+                                    <Trash2 class="h-4 w-4" />
                                 </Button>
                             </form>
-                        {/if}
-                    </Card.Content>
-                </Card.Root>
-            {/each}
-        </div>
+                        </div>
+                        {@render divider()}
+                    </li>
+                {/each}
+            </ul>
+        </section>
     {/if}
 
-    {#if available.length > 0}
-        <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-                <h3 class="text-base font-semibold">
-                    {providers.length > 0 ? `Add another ${noun}` : `Connect a ${noun}`}
-                </h3>
-                {#if hasMore}
-                    <div class="relative w-full sm:w-64">
-                        <Search
-                            class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2" />
-                        <Input
-                            type="search"
-                            bind:value={query}
-                            placeholder="Search providers"
-                            aria-label="Search providers"
-                            class="pl-8" />
-                    </div>
+    {#if featured.length > 0}
+        <section class="space-y-1">
+            <h3 class="text-base font-semibold">Featured</h3>
+            {@render catalogList(featured)}
+        </section>
+    {/if}
+
+    {#if more.length > 0}
+        <section class="space-y-1">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-semibold">More providers</h3>
+                {#if !searching && more.length > COLLAPSED_COUNT}
+                    <button
+                        type="button"
+                        class="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 text-sm"
+                        onclick={() => (showAllMore = !showAllMore)}>
+                        {showAllMore ? 'Show fewer' : `Show all ${more.length}`}
+                        <ArrowRight class="h-4 w-4" />
+                    </button>
                 {/if}
             </div>
+            {@render catalogList(shownMore)}
+        </section>
+    {/if}
 
-            {#if featured.length > 0}
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {#each featured as spec (spec.provider_type)}
-                        {@render catalogCard(spec, false)}
-                    {/each}
-                </div>
-            {/if}
-
-            {#if more.length > 0}
-                <div class="space-y-2 pt-2">
-                    <h4 class="text-muted-foreground text-sm font-medium">More providers</h4>
-                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {#each more as spec (spec.provider_type)}
-                            {@render catalogCard(spec, true)}
-                        {/each}
-                    </div>
-                </div>
-            {/if}
-
-            {#if featured.length === 0 && more.length === 0}
-                <p class="text-muted-foreground text-sm">No providers match "{query}".</p>
-            {/if}
-        </div>
+    {#if searching && featured.length === 0 && more.length === 0}
+        <p class="text-muted-foreground text-sm">No providers match "{query}".</p>
     {/if}
 </div>
 
 <Dialog.Root bind:open={dialogOpen}>
     <Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-        {#if dialogSpec}
-            {@const spec = dialogSpec}
+        {#if dialogEntry}
+            {@const spec = dialogEntry.spec}
+            {@const group = dialogEntry.group}
             <Dialog.Header>
                 <Dialog.Title>{editing ? 'Edit' : 'Connect'} {spec.label}</Dialog.Title>
                 <Dialog.Description>{spec.description}</Dialog.Description>
@@ -376,7 +445,7 @@
 
             <form
                 method="POST"
-                action={editing ? actions.edit : actions.add}
+                action={editing ? group.actions.edit : group.actions.add}
                 use:enhance={submitDialog}
                 class="space-y-4">
                 {#if editing}

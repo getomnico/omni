@@ -16,24 +16,29 @@
         </div>
 
         <ProviderCatalog
-            specs={data.specs}
-            catalogError={data.catalogError}
-            providers={data.providers}
-            noun="provider"
-            actions={{
-                add: '?/add',
-                edit: '?/edit',
-                remove: '?/delete',
-                setCurrent: '?/setCurrent',
-            }}
-            setCurrentConfirm={(p) => ({
-                title: 'Switch embedding provider?',
-                description: `Omni will switch to ${p.label} and re-index all documents with the new model. This can take a while if you have a lot of documents. Semantic search moves over to the new model gradually while re-indexing runs.`,
-                actionLabel: 'Switch and re-index',
-            })}
-            removeWarning={(p) =>
-                p.isCurrent
-                    ? 'This is the current provider, so semantic search stops working until you set another provider as current.'
-                    : null} />
+            groups={[
+                {
+                    id: 'embedding',
+                    label: 'Embedding',
+                    specs: data.specs,
+                    catalogError: data.catalogError,
+                    providers: data.providers,
+                    actions: {
+                        add: '?/add',
+                        edit: '?/edit',
+                        remove: '?/delete',
+                        setCurrent: '?/setCurrent',
+                    },
+                    setCurrentConfirm: (p) => ({
+                        title: 'Switch embedding provider?',
+                        description: `Omni will switch to ${p.label} and re-index all documents with the new model. This can take a while if you have a lot of documents. Semantic search moves over to the new model gradually while re-indexing runs.`,
+                        actionLabel: 'Switch and re-index',
+                    }),
+                    removeWarning: (p) =>
+                        p.isCurrent
+                            ? 'This is the current provider, so semantic search stops working until you set another provider as current.'
+                            : null,
+                },
+            ]} />
     </div>
 </div>

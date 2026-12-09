@@ -41,50 +41,49 @@
 
         <section class="space-y-4">
             <div>
-                <h2 class="text-xl font-semibold">Search Providers</h2>
+                <h2 class="text-xl font-semibold">Providers</h2>
                 <p class="text-muted-foreground text-sm">
-                    The agent uses the current search provider when it searches the public web.
+                    The agent uses the current search provider to search the public web, and the
+                    current fetch provider to read a web page.
                 </p>
             </div>
             <ProviderCatalog
-                specs={data.search.specs}
-                catalogError={data.search.catalogError}
-                providers={data.search.providers}
-                noun="search provider"
-                actions={{
-                    add: '?/addSearchProvider',
-                    edit: '?/editSearchProvider',
-                    remove: '?/deleteSearchProvider',
-                    setCurrent: '?/setCurrentSearchProvider',
-                }}
-                removeWarning={(p) =>
-                    p.isCurrent
-                        ? "The agent can't search the web until you set another provider as current."
-                        : null} />
-        </section>
-
-        <section class="space-y-4">
-            <div>
-                <h2 class="text-xl font-semibold">Fetch Providers</h2>
-                <p class="text-muted-foreground text-sm">
-                    The agent uses the current fetch provider to read the contents of a web page.
-                </p>
-            </div>
-            <ProviderCatalog
-                specs={data.fetch.specs}
-                catalogError={data.fetch.catalogError}
-                providers={data.fetch.providers}
-                noun="fetch provider"
-                actions={{
-                    add: '?/addFetchProvider',
-                    edit: '?/editFetchProvider',
-                    remove: '?/deleteFetchProvider',
-                    setCurrent: '?/setCurrentFetchProvider',
-                }}
-                removeWarning={(p) =>
-                    p.isCurrent
-                        ? "The agent can't read web pages until you set another provider as current."
-                        : null} />
+                groups={[
+                    {
+                        id: 'web_search',
+                        label: 'Web search',
+                        specs: data.search.specs,
+                        catalogError: data.search.catalogError,
+                        providers: data.search.providers,
+                        actions: {
+                            add: '?/addSearchProvider',
+                            edit: '?/editSearchProvider',
+                            remove: '?/deleteSearchProvider',
+                            setCurrent: '?/setCurrentSearchProvider',
+                        },
+                        removeWarning: (p) =>
+                            p.isCurrent
+                                ? "The agent can't search the web until you set another provider as current."
+                                : null,
+                    },
+                    {
+                        id: 'web_fetch',
+                        label: 'Web fetch',
+                        specs: data.fetch.specs,
+                        catalogError: data.fetch.catalogError,
+                        providers: data.fetch.providers,
+                        actions: {
+                            add: '?/addFetchProvider',
+                            edit: '?/editFetchProvider',
+                            remove: '?/deleteFetchProvider',
+                            setCurrent: '?/setCurrentFetchProvider',
+                        },
+                        removeWarning: (p) =>
+                            p.isCurrent
+                                ? "The agent can't read web pages until you set another provider as current."
+                                : null,
+                    },
+                ]} />
         </section>
 
         <section class="space-y-4">
