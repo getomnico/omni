@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import httpx
 
-from .base import WebProviderError, WebSearchProvider, WebSearchRequest, WebSearchResponse, WebSearchResult
+from provider_registry import ProviderMaintainer, ProviderSpec, ProviderTier
+
+from .base import (
+    WebProviderError,
+    WebSearchProvider,
+    WebSearchRequest,
+    WebSearchResponse,
+    WebSearchResult,
+)
+from .registry import API_KEY_AND_BASE_URL, web_search_providers
 
 
 class KeenableSearchProvider(WebSearchProvider):
@@ -52,3 +61,18 @@ class KeenableSearchProvider(WebSearchProvider):
             return bool(response.results)
         except Exception:
             return False
+
+
+web_search_providers.register(
+    ProviderSpec(
+        provider_type="keenable",
+        label="Keenable",
+        description="Web search from the Keenable index. Queries are logged on its default data policy.",
+        fields=API_KEY_AND_BASE_URL,
+        tier=ProviderTier.COMMUNITY,
+        maintainer=ProviderMaintainer(name="Keenable", contact="https://github.com/KGKallasmaa"),
+        factory=lambda config: KeenableSearchProvider(
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+        ),
+    )
+)

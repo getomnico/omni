@@ -4,23 +4,13 @@ import { webSearchProviders } from './schema'
 import type { WebSearchProvider } from './schema'
 import { ulid } from 'ulid'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
+import type { ProviderConfigValues } from '$lib/types/provider-catalog'
 
-export {
-    WEB_SEARCH_PROVIDER_TYPES,
-    WEB_SEARCH_PROVIDER_LABELS,
-    type WebSearchProviderType,
-} from '$lib/types'
-import type { WebSearchProviderType } from '$lib/types'
-
-export interface WebSearchProviderConfig {
-    apiKey?: string | null
-    baseUrl?: string | null
-    engineId?: string | null
-}
+export type WebSearchProviderConfig = ProviderConfigValues
 
 export interface CreateWebSearchProviderInput {
     name: string
-    providerType: WebSearchProviderType
+    providerType: string
     config: WebSearchProviderConfig
 }
 

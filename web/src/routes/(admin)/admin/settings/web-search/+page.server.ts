@@ -1,57 +1,19 @@
-import { fail } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
-import {
-    listActiveProviders as listSearchProviders,
-    getProvider as getSearchProvider,
-    createProvider as createSearchProvider,
-    updateProvider as updateSearchProvider,
-    deleteProvider as deleteSearchProvider,
-    setCurrentProvider as setCurrentSearchProvider,
-    WEB_SEARCH_PROVIDER_TYPES,
-    WEB_SEARCH_PROVIDER_LABELS,
-    type WebSearchProviderConfig,
-    type WebSearchProviderType,
-} from '$lib/server/db/web-search-providers'
-import {
-    listActiveProviders as listFetchProviders,
-    getProvider as getFetchProvider,
-    createProvider as createFetchProvider,
-    updateProvider as updateFetchProvider,
-    deleteProvider as deleteFetchProvider,
-    setCurrentProvider as setCurrentFetchProvider,
-    WEB_FETCH_PROVIDER_TYPES,
-    WEB_FETCH_PROVIDER_LABELS,
-    type WebFetchProviderConfig,
-    type WebFetchProviderType,
-} from '$lib/server/db/web-fetch-providers'
+import * as searchStore from '$lib/server/db/web-search-providers'
+import * as fetchStore from '$lib/server/db/web-fetch-providers'
 import { getGlobal, setGlobal } from '$lib/server/db/configuration'
+import {
+    addProvider,
+    editProvider,
+    fetchProviderCatalog,
+    makeProviderCurrent,
+    removeProvider,
+    toConfiguredProviders,
+} from '$lib/server/providers/catalog'
+import { fail } from '@sveltejs/kit'
 
 const WEB_ACCESS_POLICY_KEY = 'web_access_policy'
-
-function stripSecrets(config: Record<string, unknown>): Record<string, unknown> {
-    const { apiKey, ...rest } = config
-    return rest
-}
-
-function parseSearchConfig(formData: FormData): WebSearchProviderConfig {
-    return {
-        apiKey: ((formData.get('apiKey') as string) || '').trim() || null,
-        baseUrl: ((formData.get('baseUrl') as string) || '').trim() || null,
-    }
-}
-
-function parseFetchConfig(formData: FormData): WebFetchProviderConfig {
-    return {
-        apiKey: ((formData.get('apiKey') as string) || '').trim() || null,
-        baseUrl: ((formData.get('baseUrl') as string) || '').trim() || null,
-    }
-}
-
-function validateConfig(config: { apiKey?: string | null }, isEdit = false): string | null {
-    if (!config.apiKey && !isEdit) return 'API key is required'
-    return null
-}
 
 function parseBlocklist(value: string): string[] {
     return value
@@ -77,30 +39,26 @@ function validateBlocklist(patterns: string[]): string | null {
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
 
-    const [searchProviders, fetchProviders, policy] = await Promise.all([
-        listSearchProviders(),
-        listFetchProviders(),
+    const [searchCatalog, fetchCatalog, searchRows, fetchRows, policy] = await Promise.all([
+        fetchProviderCatalog('web_search'),
+        fetchProviderCatalog('web_fetch'),
+        searchStore.listActiveProviders(),
+        fetchStore.listActiveProviders(),
         getGlobal(WEB_ACCESS_POLICY_KEY),
     ])
     const blocklist = Array.isArray(policy?.blocklist) ? (policy.blocklist as string[]) : []
 
     return {
-        searchProviders: searchProviders.map((p) => ({
-            id: p.id,
-            name: p.name,
-            providerType: p.providerType,
-            config: stripSecrets(p.config as Record<string, unknown>),
-            hasApiKey: !!(p.config as Record<string, unknown>).apiKey,
-            isCurrent: p.isCurrent,
-        })),
-        fetchProviders: fetchProviders.map((p) => ({
-            id: p.id,
-            name: p.name,
-            providerType: p.providerType,
-            config: stripSecrets(p.config as Record<string, unknown>),
-            hasApiKey: !!(p.config as Record<string, unknown>).apiKey,
-            isCurrent: p.isCurrent,
-        })),
+        search: {
+            specs: searchCatalog.specs,
+            catalogError: searchCatalog.error,
+            providers: toConfiguredProviders(searchRows, searchCatalog.specs),
+        },
+        fetch: {
+            specs: fetchCatalog.specs,
+            catalogError: fetchCatalog.error,
+            providers: toConfiguredProviders(fetchRows, fetchCatalog.specs),
+        },
         blocklist,
     }
 }
@@ -108,128 +66,50 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
     addSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const providerType = formData.get('providerType') as WebSearchProviderType
-        if (!providerType || !WEB_SEARCH_PROVIDER_TYPES.includes(providerType)) {
-            return fail(400, { error: 'Invalid web search provider type' })
-        }
-        const config = parseSearchConfig(formData)
-        const validation = validateConfig(config)
-        if (validation) return fail(400, { error: validation })
-
-        try {
-            await createSearchProvider({
-                name: WEB_SEARCH_PROVIDER_LABELS[providerType],
-                providerType,
-                config,
-            })
-            return { success: true, message: 'Web search provider connected' }
-        } catch (err) {
-            console.error('Failed to add web search provider:', err)
-            return fail(500, { error: 'Failed to add web search provider' })
-        }
+        return addProvider('web_search', searchStore, await request.formData(), {
+            testConnection: false,
+        })
     },
 
     editSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        const existing = await getSearchProvider(id)
-        if (!existing) return fail(404, { error: 'Provider not found' })
-        const config = parseSearchConfig(formData)
-        if (!config.apiKey) config.apiKey = (existing.config as Record<string, string>).apiKey || null
-        const validation = validateConfig(config, true)
-        if (validation) return fail(400, { error: validation })
-
-        try {
-            await updateSearchProvider(id, { config })
-            return { success: true, message: 'Web search provider updated' }
-        } catch (err) {
-            console.error('Failed to update web search provider:', err)
-            return fail(500, { error: 'Failed to update web search provider' })
-        }
+        return editProvider('web_search', searchStore, await request.formData(), {
+            testConnection: false,
+        })
     },
 
     deleteSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        await deleteSearchProvider(id)
-        return { success: true, message: 'Web search provider removed' }
+        return removeProvider(searchStore, await request.formData())
     },
 
     setCurrentSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        await setCurrentSearchProvider(id)
-        return { success: true, message: 'Current web search provider updated' }
+        return makeProviderCurrent(searchStore, await request.formData())
     },
 
     addFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const providerType = formData.get('providerType') as WebFetchProviderType
-        if (!providerType || !WEB_FETCH_PROVIDER_TYPES.includes(providerType)) {
-            return fail(400, { error: 'Invalid web fetch provider type' })
-        }
-        const config = parseFetchConfig(formData)
-        const validation = validateConfig(config)
-        if (validation) return fail(400, { error: validation })
-
-        try {
-            await createFetchProvider({
-                name: WEB_FETCH_PROVIDER_LABELS[providerType],
-                providerType,
-                config,
-            })
-            return { success: true, message: 'Web fetch provider connected' }
-        } catch (err) {
-            console.error('Failed to add web fetch provider:', err)
-            return fail(500, { error: 'Failed to add web fetch provider' })
-        }
+        return addProvider('web_fetch', fetchStore, await request.formData(), {
+            testConnection: false,
+        })
     },
 
     editFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        const existing = await getFetchProvider(id)
-        if (!existing) return fail(404, { error: 'Provider not found' })
-        const config = parseFetchConfig(formData)
-        if (!config.apiKey) config.apiKey = (existing.config as Record<string, string>).apiKey || null
-        const validation = validateConfig(config, true)
-        if (validation) return fail(400, { error: validation })
-
-        try {
-            await updateFetchProvider(id, { config })
-            return { success: true, message: 'Web fetch provider updated' }
-        } catch (err) {
-            console.error('Failed to update web fetch provider:', err)
-            return fail(500, { error: 'Failed to update web fetch provider' })
-        }
+        return editProvider('web_fetch', fetchStore, await request.formData(), {
+            testConnection: false,
+        })
     },
 
     deleteFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        await deleteFetchProvider(id)
-        return { success: true, message: 'Web fetch provider removed' }
+        return removeProvider(fetchStore, await request.formData())
     },
 
     setCurrentFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        const formData = await request.formData()
-        const id = formData.get('id') as string
-        if (!id) return fail(400, { error: 'Provider ID is required' })
-        await setCurrentFetchProvider(id)
-        return { success: true, message: 'Current web fetch provider updated' }
+        return makeProviderCurrent(fetchStore, await request.formData())
     },
 
     savePolicy: async ({ request, locals }) => {

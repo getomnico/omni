@@ -135,6 +135,34 @@ If you're building a new connector, we have a Claude Code skill that covers the 
 
 Just invoke `/build-connector <service name>` in Claude Code — e.g., `/build-connector Asana`. The skill is auto-discovered from `.claude/skills/` in the repo.
 
+## Adding a Provider
+
+Omni has pluggable providers for web search, web page fetch and embeddings. We welcome new ones, including from the companies that run them. To keep the list easy to maintain, a provider PR has to follow these rules.
+
+### Put everything in one file
+
+A provider is a single Python module in `services/ai/web_providers/` or `services/ai/embeddings/`. The module holds the provider class and a `register(ProviderSpec(...))` call at the bottom. Omni imports every module in those folders at startup, so that call is all it takes to add the provider.
+
+The settings page reads the provider list from omni-ai. You don't need a database migration, a change to `factory.py`, or any change under `web/`. Look at `services/ai/web_providers/keenable.py` for a complete example.
+
+Add tests for the new module under `services/ai/tests/unit/`. Mock the HTTP calls so the tests don't need an API key.
+
+### Don't change shared code
+
+Don't change shared clients, base classes or other providers to make yours work. For example, an embedding provider that speaks the OpenAI API should configure `OpenAIEmbeddingProvider` from its own module, not add options to `embeddings/openai.py`. If you really need a change to shared code, open an issue first so we can talk about it.
+
+### Name a maintainer
+
+Set `tier=ProviderTier.COMMUNITY` and fill in `maintainer` with a name and a way to reach you, such as a GitHub profile or a support email. Admins don't see this in the UI. We use it to contact you when the provider breaks. Only the Omni maintainers decide which providers are featured at the top of the settings page.
+
+### Keep the description factual
+
+The label and description show up as they are in the admin UI. Describe what the provider does in one sentence of up to 140 characters. Leave out links, pricing, sign-up offers and claims like "fastest" or "best". If the service logs or keeps queries, say so. Put setup instructions in `docs_url` instead.
+
+### We remove providers that break
+
+If a community provider stops working, or its maintainer doesn't respond to an issue within 30 days, we may remove it in a later release. We'll tag the maintainer on the issue before we do.
+
 ## Getting Help
 
 - **GitHub Issues**: Bug reports and feature requests

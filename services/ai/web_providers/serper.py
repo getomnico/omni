@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import httpx
 
-from .base import WebProviderError, WebSearchProvider, WebSearchRequest, WebSearchResponse, WebSearchResult
+from provider_registry import ProviderSpec
+
+from .base import (
+    WebProviderError,
+    WebSearchProvider,
+    WebSearchRequest,
+    WebSearchResponse,
+    WebSearchResult,
+)
+from .registry import API_KEY_AND_BASE_URL, web_search_providers
 
 
 class SerperSearchProvider(WebSearchProvider):
@@ -53,3 +62,18 @@ class SerperSearchProvider(WebSearchProvider):
             return bool(response.results)
         except Exception:
             return False
+
+
+web_search_providers.register(
+    ProviderSpec(
+        provider_type="serper",
+        label="Serper",
+        description="Google search results through Serper.dev.",
+        fields=API_KEY_AND_BASE_URL,
+        featured=True,
+        order=20,
+        factory=lambda config: SerperSearchProvider(
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+        ),
+    )
+)

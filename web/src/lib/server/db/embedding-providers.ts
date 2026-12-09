@@ -4,21 +4,13 @@ import { embeddingProviders } from './schema'
 import type { EmbeddingProvider } from './schema'
 import { ulid } from 'ulid'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
+import type { ProviderConfigValues } from '$lib/types/provider-catalog'
 
-export { EMBEDDING_PROVIDER_TYPES, type EmbeddingProviderType, PROVIDER_LABELS } from '$lib/types'
-import { type EmbeddingProviderType } from '$lib/types'
-
-export interface EmbeddingProviderConfig {
-    apiKey?: string | null
-    apiUrl?: string | null
-    model?: string | null
-    dimensions?: number | null
-    maxModelLen?: number | null
-}
+export type EmbeddingProviderConfig = ProviderConfigValues
 
 export interface CreateEmbeddingProviderInput {
     name: string
-    providerType: EmbeddingProviderType
+    providerType: string
     config: EmbeddingProviderConfig
 }
 
