@@ -40,6 +40,7 @@ from anthropic.types.message_stream_event import MessageStreamEvent
 from anthropic.types.raw_message_delta_event import Delta
 from botocore.exceptions import ClientError
 
+from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import (
     build_messages_for_anthropic_api,
@@ -539,7 +540,7 @@ class BedrockProvider(LLMProvider):
                 request_params: dict[str, Any] = {
                     "model": active_model,
                     "messages": msg_list,
-                    "max_tokens": max_tokens or 4096,
+                    "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
                     "stream": True,
                 }
 
@@ -643,7 +644,7 @@ class BedrockProvider(LLMProvider):
                     "modelId": active_model,
                     "messages": messages,
                     "inferenceConfig": {
-                        "maxTokens": max_tokens or 4096,
+                        "maxTokens": max_tokens or DEFAULT_MAX_TOKENS,
                     },
                 }
 

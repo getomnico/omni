@@ -40,6 +40,7 @@ from google import genai
 from google.genai import types
 from google.genai.errors import APIError
 
+from config import DEFAULT_MAX_TOKENS
 from . import ContextWindowInfo, LLMProvider, TokenUsage
 from .anthropic_message_adapter import extract_text_document
 from .stream_utils import (
@@ -293,12 +294,16 @@ class GeminiProvider(LLMProvider):
         self.model = model
         self.model_name = model
         self._context_window_info: ContextWindowInfo | None = None
+        self._output_token_limit: int | None = None
 
     async def get_context_window_tokens(self) -> ContextWindowInfo:
         if self._context_window_info is not None:
             return self._context_window_info
         try:
             model_info = await self.client.aio.models.get(model=self.model)
+            output_limit = model_info.output_token_limit
+            if isinstance(output_limit, int) and output_limit > 0:
+                self._output_token_limit = output_limit
             input_limit = model_info.input_token_limit
             if isinstance(input_limit, int) and input_limit > 0:
                 self._context_window_info = ContextWindowInfo(
@@ -311,6 +316,13 @@ class GeminiProvider(LLMProvider):
             )
         self._context_window_info = await super().get_context_window_tokens()
         return self._context_window_info
+
+    async def get_max_output_tokens(self, model: str) -> int | None:
+        limit = await super().get_max_output_tokens(model)
+        if limit is not None or model != self.model:
+            return limit
+        await self.get_context_window_tokens()
+        return self._output_token_limit
 
     async def stream_response(
         self,
@@ -331,7 +343,7 @@ class GeminiProvider(LLMProvider):
             )
 
             config = types.GenerateContentConfig(
-                max_output_tokens=max_tokens or 4096,
+                max_output_tokens=max_tokens or DEFAULT_MAX_TOKENS,
             )
 
             if system_prompt:
@@ -575,7 +587,7 @@ class GeminiProvider(LLMProvider):
         try:
             active_model = model or self.model
             config = types.GenerateContentConfig(
-                max_output_tokens=max_tokens or 4096,
+                max_output_tokens=max_tokens or DEFAULT_MAX_TOKENS,
             )
 
             response = await self.client.aio.models.generate_content(

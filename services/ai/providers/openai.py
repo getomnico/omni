@@ -28,6 +28,7 @@ from anthropic.types.message_stream_event import MessageStreamEvent
 from anthropic.types.raw_message_delta_event import Delta
 from openai import APIStatusError, AsyncOpenAI
 
+from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import extract_text_document
 from .types import ProviderError, ProviderType
@@ -118,7 +119,7 @@ class OpenAIProvider(LLMProvider):
                 "model": active_model,
                 "input": input_items,
                 "max_output_tokens": _effective_max_output_tokens(
-                    active_model, max_tokens
+                    active_model, max_tokens or DEFAULT_MAX_TOKENS
                 ),
                 "stream": True,
             }

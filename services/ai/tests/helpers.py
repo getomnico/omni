@@ -651,3 +651,6 @@ class GatedRecordingLLM:
         return ContextWindowInfo(
             tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
         )
+
+    async def get_max_output_tokens(self, model: str) -> int | None:
+        return None

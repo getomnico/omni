@@ -168,6 +168,7 @@ module "compute" {
   windshift_internal_base_url = var.windshift_internal_base_url
   sandbox_url                  = var.sandbox_url
   agent_max_iterations       = var.agent_max_iterations
+  default_max_tokens         = var.default_max_tokens
   approval_timeout_seconds   = var.approval_timeout_seconds
   otel_endpoint              = var.otel_endpoint
   service_version            = var.service_version

@@ -65,6 +65,9 @@ class VertexAIProvider(LLMProvider):
     async def get_context_window_tokens(self) -> ContextWindowInfo:
         return await self._delegate.get_context_window_tokens()
 
+    async def get_max_output_tokens(self, model: str) -> int | None:
+        return await self._delegate.get_max_output_tokens(model)
+
     async def stream_response(
         self,
         prompt: str,

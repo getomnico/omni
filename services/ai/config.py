@@ -57,7 +57,7 @@ DATABASE_URL = (
 # Embedding configuration (provider config is in DB; only window size remains here)
 EMBEDDING_MAX_MODEL_LEN = int(get_optional_env("EMBEDDING_MAX_MODEL_LEN", "8192"))
 
-DEFAULT_MAX_TOKENS = int(get_optional_env("DEFAULT_MAX_TOKENS", "8192"))
+DEFAULT_MAX_TOKENS = int(get_optional_env("DEFAULT_MAX_TOKENS", "32768"))
 
 # AWS configuration (used by online Bedrock embedding/LLM providers)
 AWS_REGION = get_optional_env("AWS_REGION", "")  # Optional, auto-detected in ECS

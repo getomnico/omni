@@ -10,6 +10,7 @@ from anthropic.types.message_stream_event import MessageStreamEvent
 
 from utils.async_iterators import ClosableAsyncIterator
 
+from .output_limits import known_output_limit, learned_output_limit
 from .types import ProviderError, ProviderType
 
 
@@ -83,6 +84,13 @@ class LLMProvider(ABC):
         return ContextWindowInfo(
             tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
         )
+
+    async def get_max_output_tokens(self, model: str) -> int | None:
+        """Return the model's output token limit, or None when it is not known."""
+        learned = learned_output_limit(self.provider_type, model)
+        if learned is not None:
+            return learned
+        return known_output_limit(model)
 
     @property
     def supports_citations(self) -> bool:

@@ -59,6 +59,7 @@ from openai.types.chat.chat_completion_content_part_text_param import (
 )
 from openai.types.chat.chat_completion_message_tool_call_param import Function
 
+from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, LLMProviderEmptyResponseError, TokenUsage
 from .anthropic_message_adapter import extract_text_document
 from .stream_utils import (
@@ -638,7 +639,7 @@ class OpenAICompatibleProvider(LLMProvider):
             params: dict[str, Any] = {
                 "model": active_model,
                 "messages": openai_messages,
-                "max_tokens": max_tokens or 4096,
+                "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
                 "stream": True,
                 "stream_options": {"include_usage": True},
             }

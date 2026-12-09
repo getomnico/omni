@@ -23,6 +23,7 @@ from config import (
 from db.compactions import Compaction, CompactionsRepository
 from db.models import ChatMessage
 from providers import ContextWindowInfo, LLMProvider, TokenUsage
+from providers.output_limits import resolve_max_output_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +201,34 @@ class ConversationCompactor:
             self.estimate_tokens(messages)
             + (self.estimate_tools_tokens(tools) if tools else 0)
             + self.estimate_text_tokens(system_prompt)
+        )
+
+    async def output_tokens_for_request(
+        self,
+        provider: LLMProvider,
+        model: str | None,
+        messages: list[MessageParam],
+        tools: list[ToolParam] | None,
+        system_prompt: str | None,
+        context_window_tokens: int | None,
+    ) -> int:
+        """Pick max_tokens for one model request.
+
+        Compaction keeps only DEFAULT_OUTPUT_RESERVE_TOKENS free for the reply,
+        so a long conversation gets a smaller limit instead of being compacted
+        early or rejected for exceeding the context window.
+        """
+        model_limit = (
+            await provider.get_max_output_tokens(model) if model is not None else None
+        )
+        return resolve_max_output_tokens(
+            model_limit,
+            context_window_tokens=context_window_tokens,
+            estimated_input_tokens=self.estimate_request_tokens(
+                messages, tools, system_prompt
+            ),
+            min_output_tokens=DEFAULT_OUTPUT_RESERVE_TOKENS,
+            safety_margin_ratio=DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO,
         )
 
     def needs_compaction(
