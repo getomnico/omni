@@ -19,6 +19,9 @@
     } from '@lucide/svelte'
     import Button from '$lib/components/ui/button/button.svelte'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
+    import { extensions } from '$lib/extensions/registry'
+    import { buildAdminNav } from '$lib/extensions/admin-nav'
+    import type { AdminNavItem } from '$lib/extensions/types'
     import type { LayoutData } from './$types.js'
 
     interface Props {
@@ -27,6 +30,59 @@
     }
 
     let { data, children }: Props = $props()
+
+    const coreNavItems = $derived<AdminNavItem[]>([
+        {
+            id: 'integrations',
+            href: '/admin/settings/integrations',
+            label: 'Integrations',
+            icon: Cable,
+        },
+        {
+            id: 'user-management',
+            href: '/admin/settings/user-management',
+            label: 'User Management',
+            icon: Users,
+        },
+        {
+            id: 'authentication',
+            href: '/admin/settings/authentication',
+            label: 'Authentication',
+            icon: Shield,
+        },
+        { id: 'llm', href: '/admin/settings/llm', label: 'LLM Providers', icon: Cpu },
+        {
+            id: 'embeddings',
+            href: '/admin/settings/embeddings',
+            label: 'Embedding Providers',
+            icon: ArrowUpRight,
+        },
+        { id: 'email', href: '/admin/settings/email', label: 'Email', icon: Mail },
+        {
+            id: 'web-search',
+            href: '/admin/settings/web-search',
+            label: 'Web Providers',
+            icon: Globe,
+        },
+        ...(data.doclingEnabled
+            ? [
+                  {
+                      id: 'document-conversion',
+                      href: '/admin/settings/document-conversion',
+                      label: 'Document Conversion',
+                      icon: FileText,
+                  },
+              ]
+            : []),
+        ...(data.memoryEnabled
+            ? [{ id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain }]
+            : []),
+        ...(data.agentsEnabled
+            ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org Agents', icon: Bot }]
+            : []),
+    ])
+
+    const navItems = $derived(buildAdminNav(coreNavItems, extensions))
 
     // logout is handled inside SidebarUserMenu
 </script>
@@ -48,153 +104,22 @@
                 <Sidebar.GroupLabel>Account</Sidebar.GroupLabel>
                 <Sidebar.GroupContent>
                     <Sidebar.Menu>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/integrations' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/integrations" {...props}>
-                                        <Cable class="h-4 w-4" />
-                                        <span>Integrations</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/user-management' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/user-management" {...props}>
-                                        <Users class="h-4 w-4" />
-                                        <span>User Management</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/authentication' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/authentication" {...props}>
-                                        <Shield class="h-4 w-4" />
-                                        <span>Authentication</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/llm' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/llm" {...props}>
-                                        <Cpu class="h-4 w-4" />
-                                        <span>LLM Providers</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/embeddings' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/embeddings" {...props}>
-                                        <ArrowUpRight class="h-4 w-4" />
-                                        <span>Embedding Providers</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/email' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/email" {...props}>
-                                        <Mail class="h-4 w-4" />
-                                        <span>Email</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        <Sidebar.MenuItem>
-                            <Sidebar.MenuButton
-                                class={cn(
-                                    page.url.pathname === '/admin/settings/web-search' &&
-                                        'bg-sidebar-accent text-sidebar-accent-foreground',
-                                )}>
-                                {#snippet child({ props })}
-                                    <a href="/admin/settings/web-search" {...props}>
-                                        <Globe class="h-4 w-4" />
-                                        <span>Web Providers</span>
-                                    </a>
-                                {/snippet}
-                            </Sidebar.MenuButton>
-                        </Sidebar.MenuItem>
-                        {#if data.doclingEnabled}
+                        {#each navItems as item (item.id)}
                             <Sidebar.MenuItem>
                                 <Sidebar.MenuButton
                                     class={cn(
-                                        page.url.pathname ===
-                                            '/admin/settings/document-conversion' &&
+                                        page.url.pathname === item.href &&
                                             'bg-sidebar-accent text-sidebar-accent-foreground',
                                     )}>
                                     {#snippet child({ props })}
-                                        <a href="/admin/settings/document-conversion" {...props}>
-                                            <FileText class="h-4 w-4" />
-                                            <span>Document Conversion</span>
+                                        <a href={item.href} {...props}>
+                                            <item.icon class="h-4 w-4" />
+                                            <span>{item.label}</span>
                                         </a>
                                     {/snippet}
                                 </Sidebar.MenuButton>
                             </Sidebar.MenuItem>
-                        {/if}
-                        {#if data.memoryEnabled}
-                            <Sidebar.MenuItem>
-                                <Sidebar.MenuButton
-                                    class={cn(
-                                        page.url.pathname === '/admin/settings/memory' &&
-                                            'bg-sidebar-accent text-sidebar-accent-foreground',
-                                    )}>
-                                    {#snippet child({ props })}
-                                        <a href="/admin/settings/memory" {...props}>
-                                            <Brain class="h-4 w-4" />
-                                            <span>Memory</span>
-                                        </a>
-                                    {/snippet}
-                                </Sidebar.MenuButton>
-                            </Sidebar.MenuItem>
-                        {/if}
-                        {#if data.agentsEnabled}
-                            <Sidebar.MenuItem>
-                                <Sidebar.MenuButton
-                                    class={cn(
-                                        page.url.pathname === '/admin/settings/agents' &&
-                                            'bg-sidebar-accent text-sidebar-accent-foreground',
-                                    )}>
-                                    {#snippet child({ props })}
-                                        <a href="/admin/settings/agents" {...props}>
-                                            <Bot class="h-4 w-4" />
-                                            <span>Org Agents</span>
-                                        </a>
-                                    {/snippet}
-                                </Sidebar.MenuButton>
-                            </Sidebar.MenuItem>
-                        {/if}
+                        {/each}
                     </Sidebar.Menu>
                 </Sidebar.GroupContent>
             </Sidebar.Group>
@@ -208,13 +133,13 @@
     </Sidebar.Root>
 
     <!-- Main content area -->
-    <div class="flex max-h-[100svh] min-h-screen w-full flex-col">
+    <div class="flex max-h-[100svh] min-h-screen w-full min-w-0 flex-col">
         <header
             class="bg-background sticky top-0 z-50 flex h-14 items-center border-b px-4 md:hidden">
             <Sidebar.Trigger class="size-11 cursor-pointer" />
             <span class="ml-2 text-sm font-medium">Admin Settings</span>
         </header>
-        <main class="min-h-0 flex-1 overflow-y-auto">
+        <main class="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {@render children()}
         </main>
     </div>
