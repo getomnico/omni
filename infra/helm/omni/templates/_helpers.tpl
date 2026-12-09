@@ -236,6 +236,10 @@ the services start before the schema exists.
     {{- include "omni.env.pg" . | nindent 4 }}
   resources:
     {{- toYaml .Values.migrator.resources | nindent 4 }}
+  {{- with include "omni.containerSecurityContext" (dict "root" . "readOnlyRoot" true) }}
+  securityContext:
+    {{- . | nindent 4 }}
+  {{- end }}
 {{- end }}
 
 {{/* libpq settings for the psql-based init containers. */}}
@@ -301,11 +305,12 @@ livenessProbe:
 Deployment and Service for one component. Call with a dict:
   root, component, svc (the component's values), repository, env (rendered YAML),
   waitForMigrations (bool), volumes, volumeMounts, podSecurityContext,
-  securityContext (rendered YAML, optional), strategy (optional), probeType (http or tcp, optional).
+  securityContext (rendered YAML, optional), readOnlyRoot (bool, used with podSecurity.restricted), runAsUser (optional), strategy (optional), probeType (http or tcp, optional).
 */}}
 {{- define "omni.workload" -}}
 {{- $root := .root -}}
 {{- $fullname := include "omni.svc" (dict "root" $root "component" .component) -}}
+{{- $addTmp := and $root.Values.podSecurity.restricted .readOnlyRoot (not (contains "name: tmp" (default "" .volumes))) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -329,12 +334,13 @@ spec:
       annotations:
         checksum/secret: {{ include (print $root.Template.BasePath "/secret.yaml") $root | sha256sum }}
     spec:
+      {{- include "omni.podBase" $root | nindent 6 }}
       enableServiceLinks: false
       {{- with $root.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .podSecurityContext }}
+      {{- with include "omni.podSecurityContext" (dict "root" $root "runAsUser" .runAsUser "extra" .podSecurityContext) }}
       securityContext:
         {{- . | nindent 8 }}
       {{- end }}
@@ -356,17 +362,29 @@ spec:
           {{- include "omni.probes" (dict "probes" $root.Values.probes "type" .probeType) | nindent 10 }}
           resources:
             {{- toYaml .svc.resources | nindent 12 }}
-          {{- with .securityContext }}
+          {{- with include "omni.containerSecurityContext" (dict "root" $root "readOnlyRoot" .readOnlyRoot "extra" .securityContext) }}
           securityContext:
             {{- . | nindent 12 }}
           {{- end }}
-          {{- with .volumeMounts }}
+          {{- if or .volumeMounts $addTmp }}
           volumeMounts:
+            {{- with .volumeMounts }}
             {{- . | nindent 12 }}
+            {{- end }}
+            {{- if $addTmp }}
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
           {{- end }}
-      {{- with .volumes }}
+      {{- if or .volumes $addTmp }}
       volumes:
+        {{- with .volumes }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if $addTmp }}
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1
@@ -402,4 +420,53 @@ spec:
 {{ include "omni.env.encryption" $root }}
 {{- end }}
 {{ include "omni.env.extra" .c }}
+{{- end }}
+
+{{/* ---- Pod security and service account ---- */}}
+{{- define "omni.serviceAccountName" -}}
+{{- include "omni.fullname" . -}}
+{{- end }}
+
+{{/*
+Pod-level settings shared by every pod: the release's ServiceAccount, with no API token.
+*/}}
+{{- define "omni.podBase" -}}
+serviceAccountName: {{ include "omni.serviceAccountName" . }}
+automountServiceAccountToken: false
+{{- end }}
+
+{{/*
+Pod securityContext as YAML, or nothing. Call with a dict: root, runAsUser (optional),
+extra (YAML string merged on top, optional). With podSecurity.restricted the pod runs
+as a non-root user with the runtime default seccomp profile.
+*/}}
+{{- define "omni.podSecurityContext" -}}
+{{- $sc := dict -}}
+{{- if .root.Values.podSecurity.restricted -}}
+{{- $uid := int (default .root.Values.podSecurity.runAsUser .runAsUser) -}}
+{{- $sc = dict "runAsNonRoot" true "runAsUser" $uid "runAsGroup" $uid "seccompProfile" (dict "type" "RuntimeDefault") -}}
+{{- end -}}
+{{- if .extra -}}
+{{- $sc = merge (fromYaml .extra) $sc -}}
+{{- end -}}
+{{- if $sc -}}
+{{- toYaml $sc -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Container securityContext as YAML, or nothing. Call with a dict: root, readOnlyRoot
+(bool, applied only when restricted), extra (YAML string merged on top, optional).
+*/}}
+{{- define "omni.containerSecurityContext" -}}
+{{- $sc := dict -}}
+{{- if .root.Values.podSecurity.restricted -}}
+{{- $sc = dict "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL")) "readOnlyRootFilesystem" (default false .readOnlyRoot) -}}
+{{- end -}}
+{{- if .extra -}}
+{{- $sc = merge (fromYaml .extra) $sc -}}
+{{- end -}}
+{{- if $sc -}}
+{{- toYaml $sc -}}
+{{- end -}}
 {{- end }}

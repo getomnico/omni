@@ -70,6 +70,65 @@ For an external Redis, set `redis.enabled=false` and either `externalRedis.url` 
 - **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
 - **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Only the web connector ships in the defaults. To add another, add an entry with its port and any environment it needs.
 
+## Hardening
+
+Omni's services trust each other and don't authenticate calls between them. Anything that can reach the searcher, indexer, AI service or connector manager can read and change data. If you run Omni next to other workloads, turn on the options below. Both are off by default so a simple install keeps working.
+
+```bash
+helm install omni ./infra/helm/omni \
+  --set networkPolicy.enabled=true \
+  --set podSecurity.restricted=true
+```
+
+| Value | What it does |
+| --- | --- |
+| `networkPolicy.enabled` | Denies all ingress and egress for the release's pods, then allows only the connections in the table below. Needs a network plugin that enforces NetworkPolicy, such as Calico or Cilium. |
+| `networkPolicy.ingressNamespaceSelector` | Limits which namespaces can reach `web`, for example your ingress controller's. Empty means any source. |
+| `networkPolicy.dns` | Where the cluster DNS runs. Pods may only send DNS queries there. Change it if you use a node-local DNS cache. |
+| `networkPolicy.internetEgress.except` | Private, link-local and metadata ranges that pods with internet access can't reach. Remove an entry to allow it, such as a private LLM endpoint. If your pod or Service network uses public addresses, add it here. |
+| `networkPolicy.externalEgress.database` / `.redis` | Egress rules for a database or Redis outside the release. Added only to the pods that connect to it. |
+| `podSecurity.restricted` | Runs every pod to the Kubernetes restricted standard: non-root, no privilege escalation, all capabilities dropped, default seccomp profile, and a read-only root filesystem where the image allows it. |
+| `podSecurity.runAsUser` | User and group for the Omni images, which don't set one. Default `10001`. |
+| `podSecurity.postgresql` / `.redis` | User and `fsGroup` for those images. Default `999`. |
+
+Two things are always on, with no option: the release has one ServiceAccount with no roles, and no pod mounts a Kubernetes API token.
+
+The sandbox is locked down in both modes. It gets no database, Redis or encryption variables, and runs with a read-only root filesystem and no privilege escalation. With `networkPolicy.enabled` it can only receive connections from the AI service and can't open any connection except DNS.
+
+### Network policy rules
+
+The rules follow the `*_URL` settings in `docker/docker-compose.yml`. Every pod can also send DNS queries to the cluster DNS.
+
+| Pod | Accepts connections from | May connect to |
+| --- | --- | --- |
+| `web` | `networkPolicy.ingressNamespaceSelector`, or anywhere if unset | searcher, indexer, AI, connector manager, docling, Postgres, Redis, public addresses |
+| `searcher` | web, AI | AI, Postgres, Redis |
+| `indexer` | web | AI, Postgres, Redis |
+| `ai` | web, searcher, indexer | searcher, connector manager, sandbox, Postgres, Redis, public addresses |
+| `connector-manager` | web, AI, every connector | every connector, docling, Postgres, Redis, public addresses |
+| `<name>-connector` | connector manager | connector manager, Redis (if `redis: true`), public addresses |
+| `sandbox` | AI | nothing |
+| `migrator` | nothing | Postgres |
+| `postgresql` | web, searcher, indexer, AI, connector manager, migrator | nothing |
+| `redis` | web, searcher, indexer, AI, connector manager, connectors with `redis: true` | nothing |
+
+Connectors added under `connectors` are covered automatically. Public addresses means every address outside the `except` list. With an external database or Redis, the rules from `networkPolicy.externalEgress` replace the in-release rule.
+
+Some notes:
+
+- The policies match pod ports, so if you change a service port, the policy follows it.
+- If the ingress controller runs on the host network, a namespace selector can't match it. Leave `ingressNamespaceSelector` empty and restrict access at the controller.
+- Kubelet health checks aren't blocked by the common network plugins. If yours blocks them, allow the node addresses.
+
+### Pod security exceptions
+
+With `podSecurity.restricted`, all pods run non-root with no added privileges. The root filesystem is read-only for the searcher, indexer, connector manager, connectors, migrator, sandbox and Redis, with an `emptyDir` at `/tmp`. These keep a writable root filesystem:
+
+- `web` and `ai`, which write cache and temporary files outside `/tmp`.
+- `postgresql`, the bundled ParadeDB image, which writes to `/var/run/postgresql` and `/tmp`. It runs as the `postgres` user (999) with its data volume owned through `fsGroup`.
+
+Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted` to have Kubernetes check this.
+
 ## Values
 
 | Key | Default | Description |
@@ -155,4 +214,5 @@ For an external Redis, set `redis.enabled=false` and either `externalRedis.url` 
 | `ingress.className` | `""` | Ingress class |
 | `ingress.host` | `""` | Host name |
 | `ingress.annotations` | `{}` | Ingress annotations |
+| `networkPolicy.*`, `podSecurity.*` | off | See [Hardening](#hardening) |
 | `ingress.tls.secretName` | `""` | Existing TLS Secret. Leave empty for plain HTTP |

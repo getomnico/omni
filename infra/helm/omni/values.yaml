@@ -306,3 +306,56 @@ ingress:
   tls:
     # Name of an existing TLS Secret. Leave empty for plain HTTP.
     secretName: ""
+
+# Hardening. Every option is off by default so a simple install keeps working.
+# Pods never get a Kubernetes API token, whatever these are set to.
+
+# Restricts which pods can talk to each other and to the outside. Needs a
+# network plugin that enforces NetworkPolicy (Calico, Cilium, and similar).
+networkPolicy:
+  enabled: false
+  # Which namespaces may reach the web Service, for example your ingress
+  # controller's: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}.
+  # Leave empty to accept traffic from anywhere.
+  ingressNamespaceSelector: {}
+  # The cluster DNS pods. Pods may only send DNS queries here.
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  # Pods that call external APIs (web, AI service, connector manager and the
+  # connectors) may reach any address except these ranges. Remove a range to
+  # allow it, for example a private LLM endpoint. If your pod or Service
+  # network uses public addresses, add it here.
+  internetEgress:
+    except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+    exceptIPv6:
+      - fc00::/7
+      - fe80::/10
+  # Egress rules for a database or Redis outside the release, in the format of
+  # NetworkPolicy egress "to" and "ports". Added to the pods that connect to it.
+  externalEgress:
+    database: []
+    redis: []
+
+# Runs every pod to the Kubernetes "restricted" pod security standard:
+# non-root, no privilege escalation, no capabilities, default seccomp profile.
+podSecurity:
+  restricted: false
+  # User and group for the Omni services. The images don't set one.
+  runAsUser: 10001
+  postgresql:
+    runAsUser: 999
+    fsGroup: 999
+  redis:
+    runAsUser: 999
+    fsGroup: 999
