@@ -1,8 +1,10 @@
 """Prompt cache breakpoints for Anthropic Messages API requests on Bedrock.
 
-Model support follows the model table in the AWS Bedrock prompt caching guide. A
-model it does not list gets no cache points, because Bedrock does not document
-what it does with a cache point on a model that cannot cache.
+Model support follows the model table in the AWS Bedrock prompt caching guide
+and the Bedrock model cards. The table leaves out Sonnet 4, Sonnet 4.5 and Opus
+4.1, but their model cards list explicit caching with a 1,024-token minimum. A
+model neither source lists gets no cache points, because Bedrock does not
+document what it does with a cache point on a model that cannot cache.
 """
 
 import re
@@ -26,9 +28,10 @@ _UNCACHEABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 
 # Earliest version of each Claude family that Bedrock lists for prompt caching.
 # Families missing here (Fable, Mythos) support it from their first release.
+# Opus 4.0 has no model card that lists caching, so Opus starts at 4.1.
 _BEDROCK_CLAUDE_MIN_CACHING_VERSION: dict[str, tuple[int, int]] = {
-    "opus": (4, 5),
-    "sonnet": (4, 6),
+    "opus": (4, 1),
+    "sonnet": (4, 0),
     "haiku": (4, 5),
 }
 _BEDROCK_CLAUDE_CACHING_FAMILIES = frozenset(
