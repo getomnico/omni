@@ -26,7 +26,7 @@ futures-util = "0.3"
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
 axum = { workspace = true }
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 base64 = "0.22"
 chrono = { workspace = true }
 chrono-tz = { workspace = true }

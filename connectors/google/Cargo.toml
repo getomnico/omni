@@ -28,7 +28,7 @@ dotenvy = { workspace = true }
 chrono = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 base64 = "0.21"
 uuid = { workspace = true }
 time = { workspace = true }
