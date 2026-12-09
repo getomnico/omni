@@ -11,6 +11,7 @@ from anthropic import APIStatusError, AsyncAnthropic, AsyncStream
 from anthropic.types import MessageParam, ToolParam
 from anthropic.types.message_stream_event import MessageStreamEvent
 
+from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import build_messages_for_anthropic_api
 from .types import ProviderError, ProviderType
@@ -43,6 +44,10 @@ class AnthropicProvider(LLMProvider):
 
     @property
     def supports_citations(self) -> bool:
+        return True
+
+    @property
+    def requires_max_tokens(self) -> bool:
         return True
 
     def __init__(self, api_key: str, model: str):
@@ -119,7 +124,7 @@ class AnthropicProvider(LLMProvider):
             request_params: dict[str, Any] = {
                 "model": active_model,
                 "messages": msg_list,
-                "max_tokens": max_tokens or 8192,
+                "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
                 "stream": True,
             }
 

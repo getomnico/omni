@@ -17,6 +17,7 @@ from agents.models import AgentRunLog
 from config import (
     COMPACTION_RECENT_MESSAGES_COUNT,
     COMPACTION_SUMMARY_MAX_TOKENS,
+    DEFAULT_MAX_TOKENS,
     ENABLE_CONVERSATION_COMPACTION,
     MAX_CONVERSATION_INPUT_TOKENS,
 )
@@ -200,6 +201,33 @@ class ConversationCompactor:
             self.estimate_tokens(messages)
             + (self.estimate_tools_tokens(tools) if tools else 0)
             + self.estimate_text_tokens(system_prompt)
+        )
+
+    def output_tokens_for_request(
+        self,
+        messages: list[MessageParam],
+        tools: list[ToolParam] | None,
+        system_prompt: str | None,
+        context_window_tokens: int | None,
+    ) -> int:
+        """Pick max_tokens for a provider that requires one.
+
+        Anthropic rejects a request when input plus max_tokens exceeds the
+        context window. Compaction keeps only DEFAULT_OUTPUT_RESERVE_TOKENS free
+        for the reply, so a long conversation gets a smaller limit instead of
+        being compacted early or rejected.
+        """
+        if context_window_tokens is None:
+            return DEFAULT_MAX_TOKENS
+        margin = int(context_window_tokens * DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO)
+        room = (
+            context_window_tokens
+            - self.estimate_request_tokens(messages, tools, system_prompt)
+            - margin
+        )
+        return min(
+            DEFAULT_MAX_TOKENS,
+            max(room, DEFAULT_OUTPUT_RESERVE_TOKENS),
         )
 
     def needs_compaction(

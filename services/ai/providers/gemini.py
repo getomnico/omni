@@ -331,7 +331,7 @@ class GeminiProvider(LLMProvider):
             )
 
             config = types.GenerateContentConfig(
-                max_output_tokens=max_tokens or 4096,
+                max_output_tokens=max_tokens,
             )
 
             if system_prompt:
@@ -575,7 +575,7 @@ class GeminiProvider(LLMProvider):
         try:
             active_model = model or self.model
             config = types.GenerateContentConfig(
-                max_output_tokens=max_tokens or 4096,
+                max_output_tokens=max_tokens,
             )
 
             response = await self.client.aio.models.generate_content(

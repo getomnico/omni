@@ -638,10 +638,11 @@ class OpenAICompatibleProvider(LLMProvider):
             params: dict[str, Any] = {
                 "model": active_model,
                 "messages": openai_messages,
-                "max_tokens": max_tokens or 4096,
                 "stream": True,
                 "stream_options": {"include_usage": True},
             }
+            if max_tokens is not None:
+                params["max_tokens"] = max_tokens
 
             if tools:
                 params["tools"] = _convert_tools_to_openai(tools)
@@ -869,9 +870,10 @@ class OpenAICompatibleProvider(LLMProvider):
             params: dict[str, Any] = {
                 "model": active_model,
                 "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": max_tokens or 4096,
                 "stream": False,
             }
+            if max_tokens is not None:
+                params["max_tokens"] = max_tokens
 
             response = await self.client.chat.completions.create(**params)
 

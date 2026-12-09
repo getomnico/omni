@@ -99,6 +99,10 @@ class AzureFoundryProvider(LLMProvider):
     async def get_context_window_tokens(self) -> ContextWindowInfo:
         return await self._delegate.get_context_window_tokens()
 
+    @property
+    def requires_max_tokens(self) -> bool:
+        return self._delegate.requires_max_tokens
+
     async def stream_response(
         self,
         prompt: str,

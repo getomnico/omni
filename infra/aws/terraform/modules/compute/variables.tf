@@ -345,6 +345,12 @@ variable "sandbox_url" {
   default     = ""
 }
 
+variable "default_max_tokens" {
+  description = "Default maximum output tokens per LLM response; lowered automatically for models with a smaller limit"
+  type        = string
+  default     = "32768"
+}
+
 variable "agent_max_iterations" {
   description = "Maximum iterations for AI agent loops"
   type        = string

@@ -274,6 +274,7 @@ resource "aws_ecs_task_definition" "ai" {
       { name = "EMBEDDING_BATCH_ACCUMULATION_POLL_INTERVAL", value = var.embedding_batch_accumulation_poll_interval },
       { name = "EMBEDDING_BATCH_MONITOR_POLL_INTERVAL", value = var.embedding_batch_monitor_poll_interval },
       { name = "AGENT_MAX_ITERATIONS", value = var.agent_max_iterations },
+      { name = "DEFAULT_MAX_TOKENS", value = var.default_max_tokens },
       { name = "APPROVAL_TIMEOUT_SECONDS", value = var.approval_timeout_seconds },
       { name = "AGENTS_ENABLED", value = var.agents_enabled }
     ])

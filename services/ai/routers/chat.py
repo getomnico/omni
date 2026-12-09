@@ -32,7 +32,6 @@ from attachments import expand_mentions, expand_uploads
 from config import (
     AGENT_MAX_ITERATIONS,
     CONNECTOR_MANAGER_URL,
-    DEFAULT_MAX_TOKENS,
     SANDBOX_URL,
 )
 from db import (
@@ -1264,7 +1263,6 @@ class StreamChatHandler:
             effective_mode=effective_mode,
             approvals_repo=approvals_repo,
             pending_interventions=pending_interventions,
-            max_output_tokens=DEFAULT_MAX_TOKENS,
             transform_steering_message=transform_steering_message,
         )
 

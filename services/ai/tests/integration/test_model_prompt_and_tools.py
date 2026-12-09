@@ -72,6 +72,7 @@ class _RecordingLLM:
     PERSISTED_BLOCK_EXTRAS: tuple[str, ...] = ()
     model_name = "recording-model"
     provider_type = "test"
+    requires_max_tokens = False
 
     def __init__(self, responses: list[tuple[str, Any]], model_id: str) -> None:
         self.responses = responses

@@ -26,10 +26,7 @@ from anthropic.types import (
 )
 from anthropic.types.message_stream_event import MessageStreamEvent
 
-from config import (
-    AGENT_MAX_ITERATIONS,
-    DEFAULT_MAX_TOKENS,
-)
+from config import AGENT_MAX_ITERATIONS
 from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
@@ -42,7 +39,7 @@ from services.citations import (
     CitationProcessor,
     CitationStreamProcessor,
 )
-from services.compaction import ConversationCompactor
+from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompactor
 from services.usage import UsageContext, UsagePurpose, UsageTracker
 from streaming.persist import (
     EndOfStreamReason,
@@ -118,6 +115,7 @@ async def event_stream_with_context_retry(
     summarizer_context_window_tokens: int,
     model_record_id: str | None = None,
     model_name: str | None = None,
+    model_context_window_tokens: int | None = None,
 ) -> AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]:
     """Stream events from the LLM provider with one automatic compaction retry
     on context-overflow errors.
@@ -148,11 +146,21 @@ async def event_stream_with_context_retry(
                 )
                 provider_system_prompt = (system_prompt or "") + CITATION_INSTRUCTION
 
+        max_tokens = (
+            compactor.output_tokens_for_request(
+                provider_messages,
+                turn_tools,
+                provider_system_prompt,
+                model_context_window_tokens,
+            )
+            if llm_provider.requires_max_tokens
+            else None
+        )
         raw_stream = llm_provider.stream_response(
             prompt="",
             messages=provider_messages,
             tools=turn_tools,
-            max_tokens=DEFAULT_MAX_TOKENS,
+            max_tokens=max_tokens,
             system_prompt=provider_system_prompt,
             model=model_name or llm_provider.model_name,
         )
@@ -609,7 +617,7 @@ async def prepare_and_stream_chat(
     effective_mode=MemoryMode.OFF,
     approvals_repo=None,
     pending_interventions: list[ToolApproval] | None = None,
-    max_output_tokens: int = DEFAULT_MAX_TOKENS,
+    output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
 ) -> AsyncIterator[str]:
     compaction_started = asyncio.Event()
@@ -632,7 +640,7 @@ async def prepare_and_stream_chat(
                 target_provider=target_provider,
                 tools=initial_tools,
                 system_prompt=system_prompt,
-                max_output_tokens=max_output_tokens,
+                max_output_tokens=output_reserve_tokens,
                 on_compaction_start=on_compaction_start,
             )
         )
@@ -707,6 +715,7 @@ async def prepare_and_stream_chat(
                 latest_compaction.summary if latest_compaction else None
             ),
             summarizer_context_window_tokens=summarizer_context.tokens,
+            model_context_window_tokens=prepared.model_context.tokens,
             memory_provider=memory_provider,
             memory_write_key=memory_write_key,
             effective_mode=effective_mode,
@@ -767,6 +776,7 @@ async def stream_generator(
     compactor: ConversationCompactor,
     latest_compaction_summary: str | None = None,
     summarizer_context_window_tokens: int = 0,
+    model_context_window_tokens: int | None = None,
     memory_provider=None,
     memory_write_key: str | None = None,
     effective_mode=MemoryMode.OFF,
@@ -1032,6 +1042,7 @@ async def stream_generator(
                     summarizer_context_window_tokens,
                     model_record_id=model_record_id,
                     model_name=model_name,
+                    model_context_window_tokens=model_context_window_tokens,
                 )
                 active_stream = stream
 

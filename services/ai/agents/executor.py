@@ -37,7 +37,6 @@ from config import (
     AGENT_RUN_LEASE_SECONDS,
     AGENT_RUN_MAX_ATTEMPTS,
     CONNECTOR_MANAGER_URL,
-    DEFAULT_MAX_TOKENS,
     SANDBOX_URL,
 )
 from db import (
@@ -56,7 +55,7 @@ from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
 from providers import LLMProvider, ProviderError
 from provider_cache import ResolvedModel
-from services.compaction import ConversationCompactor
+from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompactor
 from services.usage import UsageContext, UsagePurpose, UsageTracker, track_usage
 from state import AppState
 from tools import (
@@ -628,7 +627,7 @@ async def _run_agent_loop(
             target_provider=llm_provider,
             tools=turn_tools,
             system_prompt=system_prompt,
-            max_output_tokens=DEFAULT_MAX_TOKENS,
+            max_output_tokens=DEFAULT_OUTPUT_RESERVE_TOKENS,
             coalesce_messages=lambda rows: _conversation_from_log_messages(
                 [row.message for row in rows]
             ),
@@ -666,11 +665,21 @@ async def _run_agent_loop(
                 ),
             )
 
+            max_tokens = (
+                compactor.output_tokens_for_request(
+                    conversation_messages,
+                    turn_tools,
+                    system_prompt,
+                    prepared.model_context.tokens,
+                )
+                if llm_provider.requires_max_tokens
+                else None
+            )
             raw_stream = llm_provider.stream_response(
                 prompt="",
                 messages=conversation_messages,
                 tools=turn_tools,
-                max_tokens=DEFAULT_MAX_TOKENS,
+                max_tokens=max_tokens,
                 system_prompt=system_prompt,
                 model=llm_model_name,
             )

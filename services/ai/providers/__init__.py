@@ -85,6 +85,15 @@ class LLMProvider(ABC):
         )
 
     @property
+    def requires_max_tokens(self) -> bool:
+        """Whether the provider's API rejects requests that leave out max_tokens.
+
+        Providers that accept it as optional are sent no limit unless the
+        caller asks for one, so the model can use its full output length.
+        """
+        return False
+
+    @property
     def supports_citations(self) -> bool:
         """Whether this provider natively generates citation events for documents and search results."""
         return False
