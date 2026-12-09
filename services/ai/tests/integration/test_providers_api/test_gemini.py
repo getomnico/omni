@@ -11,6 +11,7 @@ from anthropic.types import MessageParam
 from dotenv import load_dotenv
 
 from providers.gemini import GeminiProvider
+from tests.integration.test_providers_api import cloud_scenarios as scenarios
 from services.usage import UsageContext, UsagePurpose, UsageTracker
 from tests.integration.test_providers_api.conftest import (
     report_usage,
@@ -292,3 +293,22 @@ class TestGeminiCachedUsage:
         assert tracker.input_tokens == input_uncached
         assert tracker.cache_read_tokens == cached
         assert tracker.output_tokens == out
+
+
+class TestGeminiMaxTokens:
+    async def test_generate(self) -> None:
+        await scenarios.check_generate(
+            GeminiProvider(api_key=API_KEY, model=MODEL), "Gemini", max_tokens=256
+        )
+
+    async def test_small_cap_truncates(self) -> None:
+        await scenarios.check_small_cap_truncates(
+            GeminiProvider(api_key=API_KEY, model=MODEL),
+            "Gemini",
+            reports_max_tokens_stop=False,
+        )
+
+    async def test_uncapped_completes(self) -> None:
+        await scenarios.check_uncapped_completes(
+            GeminiProvider(api_key=API_KEY, model=MODEL), "Gemini"
+        )

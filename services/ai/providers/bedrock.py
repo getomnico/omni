@@ -124,7 +124,9 @@ class BedrockProvider(LLMProvider):
         else:
             self.client = boto3.client("bedrock-runtime", region_name=region_name)
 
-    def _to_provider_error(self, e: Exception, model: str | None = None) -> ProviderError:
+    def _to_provider_error(
+        self, e: Exception, model: str | None = None
+    ) -> ProviderError:
         is_context_overflow = False
         if isinstance(e, ClientError):
             error = e.response.get("Error", {})
@@ -139,9 +141,7 @@ class BedrockProvider(LLMProvider):
         else:
             body = str(e)
             status = e.status_code if isinstance(e, APIStatusError) else None
-            is_context_overflow = (
-                isinstance(e, APIStatusError) and e.status_code == 413
-            )
+            is_context_overflow = isinstance(e, APIStatusError) and e.status_code == 413
         return ProviderError(
             body,
             provider_type=self.provider_type,
@@ -643,6 +643,7 @@ class BedrockProvider(LLMProvider):
 
                 logger.info(f"[BEDROCK-AMAZON] Stream created, processing chunks")
                 chunk_count = 0
+                held_message_stop: MessageStreamEvent | None = None
                 iterator = iter(response["stream"])
                 while True:
                     chunk = await asyncio.to_thread(_next_stream_item, iterator)
@@ -653,12 +654,19 @@ class BedrockProvider(LLMProvider):
                         f"[BEDROCK-AMAZON] Chunk {chunk_count}: {list(chunk.keys())}"
                     )
                     event = self._convert_response_to_anthropic_events(chunk)
-                    if event:
-                        yield event
-                    else:
+                    if event is None:
                         logger.debug(
                             f"[BEDROCK-AMAZON] Skipping unknown chunk type: {list(chunk.keys())}"
                         )
+                    elif event.type == "message_stop":
+                        # Converse sends messageStop before the metadata chunk
+                        # that carries usage. Consumers stop reading at
+                        # message_stop, so emit it last.
+                        held_message_stop = event
+                    else:
+                        yield event
+                if held_message_stop is not None:
+                    yield held_message_stop
                 logger.info(
                     f"[BEDROCK-AMAZON] Stream completed after {chunk_count} chunks"
                 )
@@ -777,9 +785,7 @@ class BedrockProvider(LLMProvider):
                 await asyncio.to_thread(
                     self.client.converse,
                     modelId=active_model,
-                    messages=[
-                        {"role": "user", "content": [{"text": "Hello"}]}
-                    ],
+                    messages=[{"role": "user", "content": [{"text": "Hello"}]}],
                     inferenceConfig={"maxTokens": 1},
                 )
             else:

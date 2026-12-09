@@ -3,8 +3,13 @@
 import os
 import pytest
 
-from tests.integration.test_providers_api.conftest import require_env, stream_usage, report_usage
+from tests.integration.test_providers_api.conftest import (
+    require_env,
+    stream_usage,
+    report_usage,
+)
 from providers.openai_compatible import OpenAICompatibleProvider
+from tests.integration.test_providers_api import cloud_scenarios as scenarios
 
 pytestmark = pytest.mark.real_llm
 
@@ -28,3 +33,22 @@ class TestOpenAICompatible:
         u = stream_usage(events)
         if u:
             report_usage("OpenAICompat.stream", u[0], u[1])
+
+    def _provider(self) -> OpenAICompatibleProvider:
+        return OpenAICompatibleProvider(base_url=BASE_URL, api_key=API_KEY, model=MODEL)
+
+    async def test_generate(self) -> None:
+        await scenarios.check_generate(self._provider(), "OpenAICompat", max_tokens=256)
+
+    async def test_tool_use(self) -> None:
+        await scenarios.check_tool_round_trip(
+            self._provider(), "OpenAICompat", max_tokens=1024
+        )
+
+    async def test_small_cap_truncates(self) -> None:
+        await scenarios.check_small_cap_truncates(
+            self._provider(), "OpenAICompat", reports_max_tokens_stop=False
+        )
+
+    async def test_uncapped_completes(self) -> None:
+        await scenarios.check_uncapped_completes(self._provider(), "OpenAICompat")
