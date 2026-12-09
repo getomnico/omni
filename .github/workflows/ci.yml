@@ -730,11 +730,19 @@ jobs:
     uses: ./.github/workflows/package-deployment.yml
     secrets: inherit
 
+  release-chart:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.is-tag == 'true'
+    uses: ./.github/workflows/package-chart.yml
+    with:
+      version: ${{ github.ref_name }}
+      push: true
+
   # ---------------------------------------------------------------------------
   # Release publishing (only after all builds succeed)
   # ---------------------------------------------------------------------------
   publish-release:
-    needs: [detect-changes, release-services, release-connectors, build-cli, package-deployment]
+    needs: [detect-changes, release-services, release-connectors, build-cli, package-deployment, release-chart]
     if: needs.detect-changes.outputs.is-tag == 'true'
     runs-on: ubuntu-latest
     permissions:

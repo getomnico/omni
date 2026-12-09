@@ -1,0 +1,69 @@
+name: Helm Chart
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'infra/helm/**'
+      - '.github/workflows/helm-chart.yml'
+      - '.github/workflows/package-chart.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'infra/helm/**'
+      - '.github/workflows/helm-chart.yml'
+      - '.github/workflows/package-chart.yml'
+
+concurrency:
+  group: helm-chart-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CHART: infra/helm/omni
+  KUBERNETES_VERSION: 1.31.0
+  KUBECONFORM_VERSION: v0.6.7
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: azure/setup-helm@v4
+
+      - name: Install kubeconform
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+
+      - name: Lint and validate with default values
+        run: |
+          helm lint "$CHART" --strict
+          helm template omni "$CHART" \
+            | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
+
+      - name: Lint and validate with each value file in ci/
+        run: |
+          for f in "$CHART"/ci/*.yaml; do
+            echo "::group::$f"
+            helm lint "$CHART" --strict --values "$f"
+            helm template omni "$CHART" --values "$f" \
+              | kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
+            echo "::endgroup::"
+          done
+
+  # Packages the chart the way a release does, without pushing it.
+  package-dry-run:
+    # The reusable workflow declares packages: write for the push step, so the
+    # caller has to allow it. Nothing is pushed here.
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/package-chart.yml
+    with:
+      version: 0.0.0-dryrun
+      push: false
+

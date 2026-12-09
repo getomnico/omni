@@ -1,0 +1,36 @@
+# External Postgres, Redis and Docling, with every credential in an existing
+# Secret, behind network policies.
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+externalDatabase:
+  host: db.example.com
+  ssl: true
+  existingSecret: omni-db
+externalRedis:
+  existingSecret: omni-redis
+  urlKey: url
+encryption:
+  existingSecret: omni-encryption
+config:
+  doclingEnabled: true
+  docling:
+    url: http://docling.example.com:3005
+networkPolicy:
+  enabled: true
+  externalEgress:
+    database:
+      - to:
+          - ipBlock:
+              cidr: 10.20.0.0/16
+        ports:
+          - protocol: TCP
+            port: 5432
+    redis:
+      - to:
+          - ipBlock:
+              cidr: 10.30.0.0/16
+        ports:
+          - protocol: TCP
+            port: 6379
