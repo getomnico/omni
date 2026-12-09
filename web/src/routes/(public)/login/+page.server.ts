@@ -18,6 +18,13 @@ import {
 import { loadOktaOAuthService } from '$lib/server/oauth/okta'
 import { loadEntraOAuthService } from '$lib/server/oauth/entra'
 import { verify } from '@node-rs/argon2'
+import {
+    anonymousActor,
+    emitEvent,
+    requestContext,
+    userActor,
+    type LoginFailureReason,
+} from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
 export const load: PageServerLoad = async ({ cookies, locals, url }) => {
@@ -135,9 +142,20 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, cookies }) => {
+    default: async (event) => {
+        const { request, cookies } = event
+        const emitFailure = (reason: LoginFailureReason, attemptedEmail: string | null) =>
+            emitEvent('auth.login', {
+                ...requestContext(event, anonymousActor),
+                method: 'password',
+                success: false,
+                reason,
+                attemptedEmail,
+            })
+
         const passwordEnabled = await isPasswordAuthEnabled()
         if (!passwordEnabled) {
+            emitFailure('method_disabled', null)
             return fail(403, {
                 error: 'Password authentication is disabled. Please use an alternative sign-in method.',
                 email: '',
@@ -182,6 +200,7 @@ export const actions: Actions = {
             const foundUser = await userRepository.findByEmail(email)
 
             if (!foundUser) {
+                emitFailure('unknown_user', email)
                 return fail(400, {
                     error: 'Invalid email or password.',
                     email,
@@ -190,6 +209,7 @@ export const actions: Actions = {
 
             const validPassword = await verify(foundUser.passwordHash, password)
             if (!validPassword) {
+                emitFailure('invalid_password', email)
                 return fail(400, {
                     error: 'Invalid email or password.',
                     email,
@@ -197,6 +217,7 @@ export const actions: Actions = {
             }
 
             if (!foundUser.isActive) {
+                emitFailure('account_inactive', email)
                 return fail(403, {
                     error: 'Your account has been deactivated. Please contact an administrator.',
                     email,
@@ -208,8 +229,15 @@ export const actions: Actions = {
             const session = await createSession(sessionToken, foundUser.id)
 
             setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
+            emitEvent('auth.login', {
+                ...requestContext(event, userActor(foundUser)),
+                method: 'password',
+                success: true,
+                userId: foundUser.id,
+            })
         } catch (error) {
             console.error('Login error:', error)
+            emitFailure('error', email)
             return fail(500, {
                 error: 'An unexpected error occurred. Please try again.',
                 email,

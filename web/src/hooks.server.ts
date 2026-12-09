@@ -6,6 +6,7 @@ import { validateApiKey } from '$lib/server/apiKeys.js'
 import { rateLimit } from '$lib/server/rateLimit.js'
 import { Logger } from '$lib/server/logger.js'
 import { initTelemetry, extractTraceContext, getRequestId } from '$lib/server/telemetry.js'
+import { serverExtensions } from '$lib/server/extensions/registry'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
@@ -129,7 +130,11 @@ const handleLogging: Handle = async ({ event, resolve }) => {
     return response
 }
 
-export const handle = sequence(handleLogging, handleAuth, handlePasswordChange)
+const extensionHandles = serverExtensions.flatMap((extension) =>
+    extension.handle ? [extension.handle] : [],
+)
+
+export const handle = sequence(handleLogging, handleAuth, handlePasswordChange, ...extensionHandles)
 
 export const handleError: HandleServerError = ({ error, event }) => {
     const logger = event.locals.logger || new Logger('error')

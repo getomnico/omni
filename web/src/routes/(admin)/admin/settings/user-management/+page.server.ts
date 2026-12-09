@@ -7,6 +7,7 @@ import { requireAdmin } from '$lib/server/authHelpers'
 import { hashPassword, generateSecurePassword } from '$lib/server/password-utils'
 import { userRepository } from '$lib/server/db/users'
 import { DomainService } from '$lib/server/domains'
+import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -39,7 +40,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 }
 
 export const actions: Actions = {
-    createUser: async ({ request, locals }) => {
+    createUser: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -73,9 +75,10 @@ export const actions: Actions = {
             const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
 
             const newUserId = ulid()
+            const newUserEmail = email.toLowerCase()
             await userRepository.create({
                 id: newUserId,
-                email: email.toLowerCase(),
+                email: newUserEmail,
                 passwordHash,
                 role,
                 authMethod: 'password',
@@ -84,12 +87,19 @@ export const actions: Actions = {
                 mustChangePassword: true,
                 createdAt: new Date(),
             })
+            emitEvent('user.created', {
+                ...requestContext(event, userActor(currentUser)),
+                userId: newUserId,
+                email: newUserEmail,
+                role,
+                method: 'admin',
+            })
 
             return {
                 success: true,
                 action: 'createUser',
                 password,
-                email: email.toLowerCase(),
+                email: newUserEmail,
             }
         } catch (error) {
             console.error('Error creating user:', error)
@@ -141,7 +151,8 @@ export const actions: Actions = {
         }
     },
 
-    updateUser: async ({ request, locals }) => {
+    updateUser: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -198,12 +209,22 @@ export const actions: Actions = {
 
             const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
 
+            const updatedEmail = email.toLowerCase()
             await userRepository.update(userId, {
-                email: email.toLowerCase(),
+                email: updatedEmail,
                 role,
                 domain,
                 updatedAt: new Date(),
             })
+            if (role !== targetUser.role) {
+                emitEvent('user.roleChanged', {
+                    ...requestContext(event, userActor(currentUser)),
+                    userId,
+                    email: updatedEmail,
+                    previousRole: targetUser.role,
+                    role,
+                })
+            }
 
             return {
                 success: true,
@@ -266,7 +287,8 @@ export const actions: Actions = {
         }
     },
 
-    toggleActive: async ({ request, locals }) => {
+    toggleActive: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -289,9 +311,13 @@ export const actions: Actions = {
                 return fail(404, { error: 'User not found', field: 'general' })
             }
 
-            await userRepository.update(userId, {
-                isActive: !targetUser.isActive,
-                updatedAt: new Date(),
+            const isActive = !targetUser.isActive
+            await userRepository.update(userId, { isActive, updatedAt: new Date() })
+            emitEvent('user.activeChanged', {
+                ...requestContext(event, userActor(currentUser)),
+                userId,
+                email: targetUser.email,
+                isActive,
             })
 
             return {

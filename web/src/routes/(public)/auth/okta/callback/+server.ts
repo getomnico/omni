@@ -3,8 +3,8 @@ import { loadOktaOAuthService } from '$lib/server/oauth/okta'
 import { handleSsoCallback } from '$lib/server/oauth/sso-callback'
 import type { RequestHandler } from './$types'
 
-export const GET: RequestHandler = async ({ url, cookies }) => {
-    await handleSsoCallback(url, cookies, {
+export const GET: RequestHandler = async (event) => {
+    await handleSsoCallback(event, {
         provider: 'okta',
         loadConfig: getOktaAuthConfig,
         loadService: loadOktaOAuthService,
