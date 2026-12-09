@@ -146,7 +146,11 @@ export type ChatStreamError = {
     provider?: string | null
     model?: string | null
     statusCode?: number | null
+    // Set when the turn stopped at a limit and can be resumed with Continue.
+    kind?: ResumableErrorKind | null
 }
+
+export type ResumableErrorKind = 'output_limit' | 'iteration_limit'
 
 export type ProcessedMessage = {
     id: number

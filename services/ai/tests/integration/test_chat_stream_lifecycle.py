@@ -1218,8 +1218,7 @@ class TestOutputLimitTermination:
     ):
         chat_id, _user_id, model_id = seeded_chat
         expected_error = (
-            "The response reached the model’s output limit and was cut short. "
-            "Ask it to continue or request a shorter answer."
+            "The response reached the model’s output limit and was cut short."
         )
 
         class TruncatedLLM(GatedRecordingLLM):
@@ -1297,7 +1296,10 @@ class TestOutputLimitTermination:
             events = await collect_sse_events(client, chat_id, timeout=5)
             assert [e[0] for e in events][-1] == "stream_error"
             error_payload = json.loads(events[-1][1])
-            assert error_payload == {"message": expected_error}
+            assert error_payload == {
+                "message": expected_error,
+                "kind": "output_limit",
+            }
             lock_deadline = time.monotonic() + 5
             while await redis_client.exists(run_lock_key(chat_id)) and time.monotonic() < lock_deadline:
                 await asyncio.sleep(0.01)
@@ -1308,6 +1310,15 @@ class TestOutputLimitTermination:
                 client, chat_id, headers={"Last-Event-ID": "0"}, timeout=5
             )
             assert sum(event_type == "stream_error" for event_type, _, _ in replay) == 1
+
+            # A fresh connection must not rerun the turn, even when nothing
+            # visible was kept and the stored assistant row is empty.
+            reconnect = await collect_sse_events(client, chat_id, timeout=5)
+            assert any(
+                event_type == "end_of_stream"
+                and json.loads(data)["reason"] == "no_new_message"
+                for event_type, data, _ in reconnect
+            )
 
         assert len(llm.calls) == 1, "Output truncation triggered an automatic retry"
         assert llm.closed_streams == 1, "Provider stream was not closed promptly"
@@ -2412,6 +2423,120 @@ class TestInterruptedToolCall:
 
 class TestMultiTurn:
     """The agent loop runs through multiple LLM + tool-execution iterations."""
+
+    @pytest.mark.asyncio
+    async def test_iteration_limit_persists_resumable_error(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        from streaming import generate
+
+        monkeypatch.setattr(generate, "AGENT_MAX_ITERATIONS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": "search",
+                        "input": {"query": "bounded"},
+                        "id": "toolu_limit",
+                    },
+                )
+            ],
+            model_id,
+        )
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with _client(app) as client:
+            events = await collect_sse_events(client, chat_id)
+            reloaded_events = await collect_sse_events(client, chat_id)
+
+        assert [e[0] for e in events][-1] == "stream_error"
+        error_payload = json.loads(events[-1][1])
+        assert error_payload == {
+            "message": "The agent reached its iteration limit before completing the request.",
+            "kind": "iteration_limit",
+        }
+        path = await MessagesRepository().get_active_path(chat_id)
+        leaf = path[-1]
+        assert leaf.message == {"role": "assistant", "content": []}
+        assert leaf.error == error_payload
+        assert path[-2].message["role"] == "user"
+        assert len(llm.calls) == 1
+        assert any(
+            event_type == "end_of_stream"
+            and json.loads(data)["reason"] == "no_new_message"
+            for event_type, data, _ in reloaded_events
+        ), "Reconnecting to a limited turn must not start another run"
+
+    @pytest.mark.asyncio
+    async def test_continue_after_iteration_limit_resumes_with_tool_results(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        from streaming import generate
+
+        monkeypatch.setattr(generate, "AGENT_MAX_ITERATIONS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": "search",
+                        "input": {"query": "bounded"},
+                        "id": "toolu_limit",
+                    },
+                ),
+                ("text", "Finished."),
+            ],
+            model_id,
+        )
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with _client(app) as client:
+            await collect_sse_events(client, chat_id)
+            messages_repo = MessagesRepository()
+            limited = (await messages_repo.get_active_path(chat_id))[-1]
+            await messages_repo.create(
+                chat_id,
+                {"role": "user", "content": "Continue from where you left off."},
+                parent_id=limited.id,
+            )
+            events = await collect_sse_events(client, chat_id)
+
+        terminal = json.loads(
+            next(data for event_type, data, _ in events if event_type == "end_of_stream")
+        )
+        assert terminal["reason"] == "completed"
+        resumed_request = llm.calls[-1]["messages"]
+        assert any(
+            block.get("type") == "tool_result"
+            for message in resumed_request
+            if isinstance(message.get("content"), list)
+            for block in message["content"]
+        ), "The resumed run lost the earlier tool results"
+        assert not any(
+            message["role"] == "assistant" and message.get("content") == []
+            for message in resumed_request
+        ), "The empty limit marker row was sent to the provider"
+
+    @pytest.mark.asyncio
+    async def test_normal_completion_at_limit_has_no_error(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        from streaming import generate
+
+        monkeypatch.setattr(generate, "AGENT_MAX_ITERATIONS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = GatedRecordingLLM([("text", "Done.")], model_id)
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with _client(app) as client:
+            events = await collect_sse_events(client, chat_id)
+
+        terminal = json.loads(
+            next(data for event_type, data, _ in events if event_type == "end_of_stream")
+        )
+        assert terminal["reason"] == "completed"
+        leaf = (await MessagesRepository().get_active_path(chat_id))[-1]
+        assert leaf.error is None
 
     @pytest.mark.asyncio
     async def test_multi_turn_executes_tool_then_responds(
