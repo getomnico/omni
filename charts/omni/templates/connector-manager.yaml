@@ -1,0 +1,31 @@
+{{- define "omni.connectorManager.env" -}}
+{{- include "omni.env.db" . }}
+{{ include "omni.env.dbPool" . }}
+{{ include "omni.env.redis" . }}
+{{ include "omni.env.otel" . }}
+{{ include "omni.env.encryption" . }}
+- name: DOCLING_URL
+  value: {{ include "omni.url.docling" . | quote }}
+- name: RUST_LOG
+  value: {{ .Values.config.logLevel | quote }}
+- name: MAX_CONCURRENT_SYNCS
+  value: {{ .Values.connectorManager.maxConcurrentSyncs | quote }}
+- name: MAX_CONCURRENT_SYNCS_PER_TYPE
+  value: {{ .Values.connectorManager.maxConcurrentSyncsPerType | quote }}
+- name: EXTRACTION_CONCURRENCY
+  value: {{ .Values.connectorManager.extractionConcurrency | quote }}
+- name: EXTRACTION_RETRY_AFTER_SECONDS
+  value: {{ .Values.connectorManager.extractionRetryAfterSeconds | quote }}
+- name: CONNECTOR_MANAGER_MAX_EXTRACT_INPUT_BYTES
+  value: {{ .Values.connectorManager.maxExtractInputBytes | int64 | quote }}
+- name: CONNECTOR_MANAGER_MAX_EXTRACTED_TEXT_BYTES
+  value: {{ .Values.connectorManager.maxExtractedTextBytes | int64 | quote }}
+- name: CONNECTOR_MANAGER_SPREADSHEET_MAX_INDEXED_ROWS
+  value: {{ .Values.connectorManager.spreadsheetMaxIndexedRows | quote }}
+- name: SCHEDULER_POLL_INTERVAL_SECONDS
+  value: {{ .Values.connectorManager.schedulerPollIntervalSeconds | quote }}
+- name: STALE_SYNC_TIMEOUT_MINUTES
+  value: {{ .Values.connectorManager.staleSyncTimeoutMinutes | quote }}
+{{ include "omni.env.extra" .Values.connectorManager }}
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "connector-manager" "svc" .Values.connectorManager "repository" "omni-connector-manager" "env" (include "omni.connectorManager.env" .) "waitForMigrations" true) }}

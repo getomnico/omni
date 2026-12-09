@@ -1,0 +1,48 @@
+{{- define "omni.sandbox.env" -}}
+- name: SCRATCH_DIR
+  value: /scratch
+- name: EXECUTION_TIMEOUT
+  value: {{ .Values.sandbox.executionTimeoutSeconds | quote }}
+- name: SANDBOX_ENABLED
+  value: "true"
+{{ include "omni.env.extra" .Values.sandbox }}
+{{- end }}
+{{- define "omni.sandbox.volumes" -}}
+- name: tmp
+  emptyDir: {}
+- name: scratch
+{{- if .Values.sandbox.scratch.persistence.enabled }}
+  persistentVolumeClaim:
+    claimName: {{ include "omni.svc" (dict "root" . "component" "sandbox-scratch") }}
+{{- else }}
+  emptyDir:
+    sizeLimit: {{ .Values.sandbox.scratch.sizeLimit }}
+{{- end }}
+{{- end }}
+{{- define "omni.sandbox.volumeMounts" -}}
+- name: tmp
+  mountPath: /tmp
+- name: scratch
+  mountPath: /scratch
+{{- end }}
+{{- if .Values.sandbox.enabled }}
+{{- if .Values.sandbox.scratch.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "omni.svc" (dict "root" . "component" "sandbox-scratch") }}
+  labels:
+    {{- include "omni.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.sandbox.scratch.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.sandbox.scratch.persistence.size }}
+---
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "sandbox" "svc" .Values.sandbox "repository" "omni-sandbox" "env" (include "omni.sandbox.env" .) "waitForMigrations" false "volumes" (include "omni.sandbox.volumes" .) "volumeMounts" (include "omni.sandbox.volumeMounts" .) "podSecurityContext" (printf "fsGroup: %d" (int .Values.sandbox.fsGroup)) "securityContext" "allowPrivilegeEscalation: false\nreadOnlyRootFilesystem: true" "strategy" "type: Recreate") }}
+{{- end }}

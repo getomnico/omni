@@ -1,0 +1,157 @@
+# Omni Helm chart
+
+This chart deploys one complete Omni install on Kubernetes. It is the equivalent of `docker/docker-compose.yml`: the web app, searcher, indexer, AI service, connector manager and sandbox, plus ParadeDB and Redis.
+
+## Quick start
+
+You need Helm 3 and a cluster with a default storage class.
+
+```bash
+helm install omni ./charts/omni \
+  --set config.appUrl=http://localhost:3000 \
+  --set encryption.key="$(openssl rand -base64 48)" \
+  --set encryption.salt="$(openssl rand -hex 16)" \
+  --set postgresql.auth.password="$(openssl rand -hex 16)"
+```
+
+Wait for the pods to become ready, then open the web UI:
+
+```bash
+kubectl port-forward svc/omni-web 3000:3000
+```
+
+Go to http://localhost:3000 and sign up. The first account becomes the admin. `config.appUrl` must match the address you use in the browser.
+
+The chart installs without any `--set` flags, but then the encryption key, salt and database password are the public placeholder values from `.env.example`. Set your own before you store real data.
+
+### Keep the encryption key
+
+`encryption.key` and `encryption.salt` encrypt the credentials your connectors store. If you lose them, those credentials can't be read again. Save them somewhere safe, and pass the same values on every `helm upgrade`.
+
+## Using existing Secrets
+
+To keep credentials out of your values files and out of the release, create the Secrets yourself and point the chart at them:
+
+```bash
+kubectl create secret generic omni-encryption \
+  --from-literal=ENCRYPTION_KEY="$(openssl rand -base64 48)" \
+  --from-literal=ENCRYPTION_SALT="$(openssl rand -hex 16)"
+
+kubectl create secret generic omni-db --from-literal=password='...'
+
+helm install omni ./charts/omni \
+  --set encryption.existingSecret=omni-encryption \
+  --set postgresql.auth.existingSecret=omni-db
+```
+
+When every credential comes from an existing Secret, the chart renders no credentials at all.
+
+## External Postgres
+
+Turn off the bundled database and describe your server. It must have the ParadeDB extensions (`pg_search` and `pgvector`).
+
+```bash
+helm install omni ./charts/omni \
+  --set postgresql.enabled=false \
+  --set externalDatabase.host=db.example.com \
+  --set externalDatabase.ssl=true \
+  --set externalDatabase.existingSecret=omni-db \
+  --set encryption.existingSecret=omni-encryption
+```
+
+For an external Redis, set `redis.enabled=false` and either `externalRedis.url` or `externalRedis.existingSecret` (with `externalRedis.urlKey`).
+
+## How it works
+
+- **Migrations.** The migrator runs as a Job. Each release revision creates a new Job, so `helm upgrade` runs the migrations again. It is a plain Job rather than a Helm hook so that `helm install --wait` works with the bundled database, which doesn't exist yet when a pre-install hook runs. The web, searcher, indexer, AI and connector manager pods have an init container that waits until the database has every migration from their image.
+- **Sandbox.** The sandbox gets only `PORT`, `SCRATCH_DIR`, `EXECUTION_TIMEOUT` and `SANDBOX_ENABLED`. It runs with a read-only root filesystem, no privilege escalation, and writable volumes at `/tmp` and `/scratch`.
+- **Ingress.** The chart doesn't ship a reverse proxy. Enable `ingress` to expose the web service, or use your own.
+- **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
+- **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Only the web connector ships in the defaults. To add another, add an entry with its port and any environment it needs.
+
+## Values
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `image.registry` | `ghcr.io/getomnico/omni` | Registry and path for the Omni images |
+| `image.tag` | `""` | Image tag. Defaults to `appVersion` |
+| `image.pullPolicy` | `IfNotPresent` | Image pull policy |
+| `imagePullSecrets` | `[]` | Pull secrets for the images |
+| `config.appUrl` | `http://localhost:3000` | Public URL of the web UI (`APP_URL`, `ORIGIN`) |
+| `config.logLevel` | `info` | `RUST_LOG` for the Rust services and connectors |
+| `config.sessionCookieName` | `auth-session` | `SESSION_COOKIE_NAME` |
+| `config.sessionDurationDays` | `7` | `SESSION_DURATION_DAYS` |
+| `config.aiAnswerEnabled` | `false` | `AI_ANSWER_ENABLED` |
+| `config.agentsEnabled` | `false` | `AGENTS_ENABLED` |
+| `config.memoryEnabled` | `false` | `MEMORY_ENABLED` |
+| `config.memoryProvider` | `mem0` | `MEMORY_PROVIDER` |
+| `config.doclingEnabled` | `false` | `DOCLING_ENABLED` |
+| `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
+| `config.semanticSearchTimeoutMs` | `1000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
+| `config.database.maxConnections` | `10` | `DB_MAX_CONNECTIONS` |
+| `config.database.acquireTimeoutSeconds` | `3` | `DB_ACQUIRE_TIMEOUT_SECONDS` |
+| `config.storage.backend` | `postgres` | `STORAGE_BACKEND`, `postgres` or `s3` |
+| `config.storage.s3Bucket` | `""` | `S3_BUCKET`, when the backend is `s3` |
+| `config.storage.s3Region` | `""` | `S3_REGION`, when the backend is `s3` |
+| `config.otel.endpoint` | `""` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| `config.otel.deploymentId` | `""` | `OTEL_DEPLOYMENT_ID` |
+| `config.otel.deploymentEnvironment` | `production` | `OTEL_DEPLOYMENT_ENVIRONMENT` |
+| `config.otel.serviceVersion` | `""` | `SERVICE_VERSION`. Defaults to `appVersion` |
+| `encryption.existingSecret` | `""` | Secret holding the encryption key and salt |
+| `encryption.keyKey` / `encryption.saltKey` | `ENCRYPTION_KEY` / `ENCRYPTION_SALT` | Keys inside that Secret |
+| `encryption.key` / `encryption.salt` | placeholders | Used when no existing Secret is set |
+| `postgresql.enabled` | `true` | Run the bundled ParadeDB StatefulSet |
+| `postgresql.image.repository` / `.tag` | `paradedb/paradedb` / `0.24.0-pg17` | Bundled database image |
+| `postgresql.auth.database` / `.username` | `omni` / `omni` | Bundled database name and user |
+| `postgresql.auth.password` | `omni` | Bundled database password |
+| `postgresql.auth.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding the password |
+| `postgresql.args` | Compose settings | Arguments passed to `postgres` |
+| `postgresql.shmSize` | `2Gi` | Size of `/dev/shm` |
+| `postgresql.persistence.size` / `.storageClass` | `20Gi` / `""` | Data volume |
+| `postgresql.resources` | 1 CPU, 3Gi limit | Requests and limits |
+| `externalDatabase.host` | `""` | Server host, when `postgresql.enabled` is false |
+| `externalDatabase.port` | `5432` | Server port |
+| `externalDatabase.database` / `.username` | `omni` / `omni` | Database name and user |
+| `externalDatabase.ssl` | `false` | Require TLS |
+| `externalDatabase.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding the password |
+| `externalDatabase.password` | `""` | Password, when no existing Secret is set |
+| `redis.enabled` | `true` | Run the bundled Redis StatefulSet |
+| `redis.persistence.enabled` / `.size` | `true` / `1Gi` | Redis data volume |
+| `redis.resources` | 0.2 CPU, 256Mi limit | Requests and limits |
+| `externalRedis.url` | `""` | `REDIS_URL`, when `redis.enabled` is false |
+| `externalRedis.existingSecret` / `.urlKey` | `""` / `REDIS_URL` | Secret and key holding the URL |
+| `probes.*` | see `values.yaml` | Startup, readiness and liveness timings for all services |
+| `migrator.resources` | 0.25 CPU, 256Mi limit | Requests and limits |
+| `web.port` | `3000` | Service and container port |
+| `web.bodySizeLimit` | `50M` | `BODY_SIZE_LIMIT` |
+| `searcher.port` | `3001` | Service and container port |
+| `indexer.port` | `3002` | Service and container port |
+| `ai.port` | `3003` | Service and container port |
+| `ai.workers` | `2` | `AI_WORKERS` |
+| `ai.modelPath` | `/models` | `MODEL_PATH`, where the models volume is mounted |
+| `ai.cudaVisibleDevices` | `0` | `CUDA_VISIBLE_DEVICES` |
+| `ai.awsRegion` | `""` | `AWS_REGION` |
+| `ai.agentMaxIterations` | `50` | `AGENT_MAX_ITERATIONS` |
+| `ai.defaultMaxTokens` | `32768` | `DEFAULT_MAX_TOKENS` |
+| `ai.approvalTimeoutSeconds` | `600` | `APPROVAL_TIMEOUT_SECONDS` |
+| `ai.persistence.enabled` / `.size` | `true` / `10Gi` | Models volume. Uses an `emptyDir` when disabled |
+| `connectorManager.port` | `3004` | Service and container port |
+| `connectorManager.*` | see `values.yaml` | Sync, extraction and scheduler limits |
+| `sandbox.enabled` | `true` | Deploy the sandbox and point the AI service at it |
+| `sandbox.port` | `8090` | Service and container port |
+| `sandbox.executionTimeoutSeconds` | `30` | `EXECUTION_TIMEOUT` |
+| `sandbox.scratch.persistence.enabled` | `false` | Keep `/scratch` on a volume instead of an `emptyDir` |
+| `sandbox.fsGroup` | `1000` | Group that owns the writable volumes |
+| `<service>.replicas` | `1` | Replica count for each Deployment |
+| `<service>.resources` | Compose limits | Requests and limits for each service |
+| `<service>.env` / `.extraEnv` | `{}` / `[]` | Extra environment, as a map or as raw Kubernetes entries |
+| `connectors.<name>.enabled` | `true` for `web` | Deploy the connector |
+| `connectors.<name>.port` | `4004` for `web` | Connector port |
+| `connectors.<name>.image` | `omni-<name>-connector` | Image repository under `image.registry` |
+| `connectors.<name>.redis` | `true` for `web` | Pass `REDIS_URL` |
+| `connectors.<name>.encryption` | `false` | Pass the encryption key and salt |
+| `ingress.enabled` | `false` | Create an Ingress for the web service |
+| `ingress.className` | `""` | Ingress class |
+| `ingress.host` | `""` | Host name |
+| `ingress.annotations` | `{}` | Ingress annotations |
+| `ingress.tls.secretName` | `""` | Existing TLS Secret. Leave empty for plain HTTP |

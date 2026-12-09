@@ -1,0 +1,37 @@
+{{- define "omni.web.env" -}}
+{{- include "omni.env.db" . }}
+{{ include "omni.env.dbPool" . }}
+{{ include "omni.env.redis" . }}
+{{ include "omni.env.otel" . }}
+{{ include "omni.env.encryption" . }}
+- name: DOCLING_URL
+  value: {{ include "omni.url.docling" . | quote }}
+- name: SEARCHER_URL
+  value: {{ include "omni.url.searcher" . | quote }}
+- name: INDEXER_URL
+  value: {{ include "omni.url.indexer" . | quote }}
+- name: AI_SERVICE_URL
+  value: {{ include "omni.url.ai" . | quote }}
+- name: CONNECTOR_MANAGER_URL
+  value: {{ include "omni.url.connectorManager" . | quote }}
+- name: SESSION_COOKIE_NAME
+  value: {{ .Values.config.sessionCookieName | quote }}
+- name: SESSION_DURATION_DAYS
+  value: {{ .Values.config.sessionDurationDays | quote }}
+- name: APP_URL
+  value: {{ .Values.config.appUrl | quote }}
+- name: ORIGIN
+  value: {{ .Values.config.appUrl | quote }}
+- name: AI_ANSWER_ENABLED
+  value: {{ .Values.config.aiAnswerEnabled | quote }}
+- name: AGENTS_ENABLED
+  value: {{ .Values.config.agentsEnabled | quote }}
+- name: MEMORY_ENABLED
+  value: {{ .Values.config.memoryEnabled | quote }}
+- name: DOCLING_ENABLED
+  value: {{ .Values.config.doclingEnabled | quote }}
+- name: BODY_SIZE_LIMIT
+  value: {{ .Values.web.bodySizeLimit | quote }}
+{{ include "omni.env.extra" .Values.web }}
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "web" "svc" .Values.web "repository" "omni-web" "env" (include "omni.web.env" .) "waitForMigrations" true) }}

@@ -1,0 +1,14 @@
+{{- define "omni.indexer.env" -}}
+{{- include "omni.env.db" . }}
+{{ include "omni.env.dbPool" . }}
+{{ include "omni.env.redis" . }}
+{{ include "omni.env.otel" . }}
+{{ include "omni.env.storage" . }}
+{{ include "omni.env.encryption" . }}
+- name: RUST_LOG
+  value: {{ .Values.config.logLevel | quote }}
+- name: AI_SERVICE_URL
+  value: {{ include "omni.url.ai" . | quote }}
+{{ include "omni.env.extra" .Values.indexer }}
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "indexer" "svc" .Values.indexer "repository" "omni-indexer" "env" (include "omni.indexer.env" .) "waitForMigrations" true) }}

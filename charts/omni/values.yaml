@@ -1,0 +1,307 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  registry: ghcr.io/getomnico/omni
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Settings shared across services. These mirror the variables in .env.example.
+config:
+  # Public URL of the web UI. Used for APP_URL and ORIGIN, so it must match
+  # the address users open in the browser.
+  appUrl: http://localhost:3000
+  logLevel: info
+  sessionCookieName: auth-session
+  sessionDurationDays: 7
+  aiAnswerEnabled: false
+  agentsEnabled: false
+  memoryEnabled: false
+  memoryProvider: mem0
+  doclingEnabled: false
+  docling:
+    # Leave empty to use the chart's docling Service name.
+    url: ""
+  semanticSearchTimeoutMs: 1000
+  database:
+    maxConnections: 10
+    acquireTimeoutSeconds: 3
+  storage:
+    # postgres or s3
+    backend: postgres
+    # Only used when backend is s3.
+    s3Bucket: ""
+    s3Region: ""
+  otel:
+    # Leave empty for local-only telemetry.
+    endpoint: ""
+    deploymentId: ""
+    deploymentEnvironment: production
+    # Defaults to the chart's appVersion.
+    serviceVersion: ""
+
+# Used to encrypt connector credentials. Change both values before storing
+# real data, and keep them: losing them makes stored credentials unreadable.
+# To keep them out of the release, point existingSecret at a Secret you manage.
+encryption:
+  existingSecret: ""
+  keyKey: ENCRYPTION_KEY
+  saltKey: ENCRYPTION_SALT
+  # At least 32 characters.
+  key: your-encryption-key-must-be-at-least-32-characters-long
+  # At least 16 characters.
+  salt: your-salt-16-chars
+
+# Bundled ParadeDB (Postgres with BM25 and pgvector). Same image and settings
+# as docker/docker-compose.yml.
+postgresql:
+  enabled: true
+  image:
+    repository: paradedb/paradedb
+    tag: 0.24.0-pg17
+  auth:
+    database: omni
+    username: omni
+    # Change this before storing real data, or use existingSecret.
+    password: omni
+    existingSecret: ""
+    passwordKey: password
+  args:
+    - -c
+    - shared_buffers=1GB
+    - -c
+    - max_parallel_workers_per_gather=2
+    - -c
+    - max_parallel_workers=4
+    - -c
+    - max_parallel_maintenance_workers=2
+    - -c
+    - max_worker_processes=8
+  shmSize: 2Gi
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1536Mi
+    limits:
+      cpu: "1"
+      memory: 3Gi
+  extraEnv: []
+
+# Used when postgresql.enabled is false. The server needs the ParadeDB
+# extensions (pg_search and pgvector).
+externalDatabase:
+  host: ""
+  port: 5432
+  database: omni
+  username: omni
+  # Require TLS for connections.
+  ssl: false
+  existingSecret: ""
+  passwordKey: password
+  password: ""
+
+redis:
+  enabled: true
+  image:
+    repository: redis
+    tag: 7-alpine
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# Used when redis.enabled is false. Set url, or existingSecret with the key
+# that holds it.
+externalRedis:
+  url: ""
+  existingSecret: ""
+  urlKey: REDIS_URL
+
+# Probe timings, shared by every service.
+probes:
+  startup:
+    periodSeconds: 5
+    failureThreshold: 60
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+# Runs the database migrations. Every release revision creates a new Job, so an
+# upgrade runs the migrations again. Services wait for them to finish before
+# they start.
+migrator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+web:
+  replicas: 1
+  port: 3000
+  bodySizeLimit: 50M
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 2Gi
+  env: {}
+  extraEnv: []
+
+searcher:
+  replicas: 1
+  port: 3001
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  env: {}
+  extraEnv: []
+
+indexer:
+  replicas: 1
+  port: 3002
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: 250m
+      memory: 512Mi
+  env: {}
+  extraEnv: []
+
+ai:
+  replicas: 1
+  port: 3003
+  workers: 2
+  cudaVisibleDevices: "0"
+  awsRegion: ""
+  agentMaxIterations: 50
+  defaultMaxTokens: 32768
+  approvalTimeoutSeconds: 600
+  modelPath: /models
+  # The AI service's /health returns an error until an embedding provider is
+  # configured, which is the state of every fresh install. Use tcp to only check
+  # the port, or http to check /health once a provider is set up.
+  probeType: tcp
+  # Volume for downloaded models, mounted at modelPath.
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 750m
+      memory: 1Gi
+  env: {}
+  extraEnv: []
+
+connectorManager:
+  replicas: 1
+  port: 3004
+  maxConcurrentSyncs: 10
+  maxConcurrentSyncsPerType: 3
+  extractionConcurrency: 2
+  extractionRetryAfterSeconds: 30
+  maxExtractInputBytes: 52428800
+  maxExtractedTextBytes: 5242880
+  spreadsheetMaxIndexedRows: 1000
+  schedulerPollIntervalSeconds: 60
+  staleSyncTimeoutMinutes: 60
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 3Gi
+  env: {}
+  extraEnv: []
+
+# Isolated code execution for the agent. It gets no database, Redis or
+# encryption settings, and runs with a read-only root filesystem.
+sandbox:
+  enabled: true
+  replicas: 1
+  port: 8090
+  executionTimeoutSeconds: 30
+  scratch:
+    # Set to true to keep scratch files across restarts.
+    persistence:
+      enabled: false
+      size: 5Gi
+      storageClass: ""
+    sizeLimit: 5Gi
+  # Group that owns the writable volumes. Matches the image's sandbox user.
+  fsGroup: 1000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  env: {}
+  extraEnv: []
+
+# One entry per connector container. The template works for any entry:
+#   enabled   deploy it
+#   port      port the connector listens on (also the Service port)
+#   image     repository under image.registry; defaults to omni-<name>-connector
+#   redis     pass REDIS_URL
+#   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
+#   env       extra environment variables, as a map
+#   extraEnv  extra environment variables, as raw Kubernetes entries
+connectors:
+  web:
+    enabled: true
+    port: 4004
+    redis: true
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls:
+    # Name of an existing TLS Secret. Leave empty for plain HTTP.
+    secretName: ""
