@@ -2379,7 +2379,26 @@
                 } | null
                 throw new Error(body?.error ?? 'Unable to continue this turn')
             }
-            await invalidate(`app:chat:${data.chat.id}`)
+            const { messageId, text } = (await response.json()) as {
+                messageId: string
+                text: string
+            }
+            if (!chatMessages.some((message) => message.id === messageId)) {
+                const continuation: ChatMessage = {
+                    id: messageId,
+                    chatId: data.chat.id,
+                    parentId: terminalMessageId,
+                    message: { role: 'user', content: text },
+                    contentText: text,
+                    error: null,
+                    messageSeqNum: nextMessageSeqNum(chatMessages),
+                    createdAt: new Date(),
+                }
+                chatMessages = [...chatMessages, continuation]
+                selectBranch(continuation.parentId, continuation.id)
+            }
+            isAwayFromBottom = false
+            scrollUserMessageToTop()
             streamResponse(data.chat.id)
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Unable to continue this turn')

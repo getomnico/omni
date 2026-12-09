@@ -45,7 +45,10 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     const activePath = await chatMessageRepository.getActivePath(chatId)
     const existingContinuation = activePath.find((message) => message.id === continuationId)
     if (existingContinuation) {
-        return json({ messageId: existingContinuation.id }, { status: 200 })
+        return json(
+            { messageId: existingContinuation.id, text: existingContinuation.contentText },
+            { status: 200 },
+        )
     }
     const terminalMessage = activePath.at(-1)
     if (terminalMessage?.id !== terminalMessageId || !terminalMessage.error?.kind) {
@@ -60,5 +63,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     if (!continuedMessage) {
         return json({ error: 'This turn can no longer be continued' }, { status: 409 })
     }
-    return json({ messageId: continuedMessage.id }, { status: 200 })
+    return json(
+        { messageId: continuedMessage.id, text: continuedMessage.contentText },
+        { status: 200 },
+    )
 }
