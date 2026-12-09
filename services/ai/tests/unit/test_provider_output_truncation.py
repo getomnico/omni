@@ -17,6 +17,24 @@ from services.usage import UsageContext, UsagePurpose, UsageTracker
 
 pytestmark = pytest.mark.unit
 
+TEST_FINAL_USAGE_DRAIN_SECONDS = 0.25
+
+
+@pytest.fixture(autouse=True)
+def _short_final_usage_drain(monkeypatch):
+    # The timing assertions below bound the drain, not its production length.
+    monkeypatch.setattr(
+        "providers.gemini.FINAL_USAGE_DRAIN_SECONDS", TEST_FINAL_USAGE_DRAIN_SECONDS
+    )
+    monkeypatch.setattr(
+        "providers.bedrock.FINAL_USAGE_DRAIN_SECONDS", TEST_FINAL_USAGE_DRAIN_SECONDS
+    )
+    monkeypatch.setattr(
+        OpenAICompatibleProvider,
+        "_FINAL_USAGE_TIMEOUT_SECONDS",
+        TEST_FINAL_USAGE_DRAIN_SECONDS,
+    )
+
 
 class _AsyncEvents:
     def __init__(self, events):

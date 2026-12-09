@@ -7,7 +7,9 @@ from typing import TypeVar, cast
 
 T = TypeVar("T")
 
-FINAL_USAGE_DRAIN_SECONDS = 0.25
+# Usage normally arrives within milliseconds of the stop event, but a slow
+# stream can take longer, and missing it records the response as zero tokens.
+FINAL_USAGE_DRAIN_SECONDS = 2.0
 STREAM_CLEANUP_TIMEOUT_SECONDS = 0.25
 logger = logging.getLogger(__name__)
 _detached_tasks: set[asyncio.Future[object]] = set()
