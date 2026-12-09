@@ -1,0 +1,9 @@
+{{- range $name, $c := .Values.connectors }}
+{{- if $c.enabled }}
+{{- $component := printf "%s-connector" ($name | replace "_" "-") }}
+{{- $env := include "omni.connector.env" (dict "root" $ "component" $component "c" $c) }}
+{{- $repo := default (printf "omni-%s" $component) $c.image }}
+---
+{{ include "omni.workload" (dict "root" $ "component" $component "svc" $c "repository" $repo "env" $env "waitForMigrations" false) }}
+{{- end }}
+{{- end }}

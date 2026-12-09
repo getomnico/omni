@@ -1,0 +1,9 @@
+apiVersion: v2
+name: omni
+description: Omni, a self-hosted AI agent for the workplace, deployed as a single stack
+type: application
+version: 0.1.0
+appVersion: "0.1.30"
+home: https://github.com/getomnico/omni
+sources:
+  - https://github.com/getomnico/omni

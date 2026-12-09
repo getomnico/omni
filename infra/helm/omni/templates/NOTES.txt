@@ -1,0 +1,21 @@
+Omni {{ .Chart.AppVersion }} is installing as release "{{ .Release.Name }}".
+
+Open the web UI at {{ .Values.config.appUrl }}. The first account you sign up with becomes the admin.
+{{- if not .Values.ingress.enabled }}
+
+To reach it from your machine without an Ingress:
+
+  kubectl port-forward svc/{{ include "omni.svc" (dict "root" . "component" "web") }} {{ .Values.web.port }}:{{ .Values.web.port }}
+
+Set config.appUrl to the address you use in the browser, or sign-in will fail.
+{{- end }}
+{{- if and (not .Values.encryption.existingSecret) (eq .Values.encryption.salt "your-salt-16-chars") }}
+
+WARNING: encryption.key and encryption.salt still have their placeholder values.
+Set your own, or point encryption.existingSecret at a Secret, before storing real data.
+{{- end }}
+{{- if and .Values.postgresql.enabled (not .Values.postgresql.auth.existingSecret) (eq .Values.postgresql.auth.password "omni") }}
+
+WARNING: the bundled database still uses the default password. Set
+postgresql.auth.password, or point postgresql.auth.existingSecret at a Secret.
+{{- end }}

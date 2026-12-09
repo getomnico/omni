@@ -1,0 +1,15 @@
+{{- define "omni.searcher.env" -}}
+{{- include "omni.env.db" . }}
+{{ include "omni.env.dbPool" . }}
+{{ include "omni.env.redis" . }}
+{{ include "omni.env.otel" . }}
+{{ include "omni.env.storage" . }}
+- name: RUST_LOG
+  value: {{ .Values.config.logLevel | quote }}
+- name: AI_SERVICE_URL
+  value: {{ include "omni.url.ai" . | quote }}
+- name: SEMANTIC_SEARCH_TIMEOUT_MS
+  value: {{ .Values.config.semanticSearchTimeoutMs | quote }}
+{{ include "omni.env.extra" .Values.searcher }}
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "searcher" "svc" .Values.searcher "repository" "omni-searcher" "env" (include "omni.searcher.env" .) "waitForMigrations" true) }}

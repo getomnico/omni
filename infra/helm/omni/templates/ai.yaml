@@ -1,0 +1,71 @@
+{{- define "omni.ai.env" -}}
+{{- include "omni.env.db" . }}
+{{ include "omni.env.dbPool" . }}
+{{ include "omni.env.redis" . }}
+{{ include "omni.env.otel" . }}
+{{ include "omni.env.storage" . }}
+{{ include "omni.env.encryption" . }}
+- name: MODEL_PATH
+  value: {{ .Values.ai.modelPath | quote }}
+- name: AI_WORKERS
+  value: {{ .Values.ai.workers | quote }}
+- name: CUDA_VISIBLE_DEVICES
+  value: {{ .Values.ai.cudaVisibleDevices | quote }}
+- name: SEARCHER_URL
+  value: {{ include "omni.url.searcher" . | quote }}
+{{- with .Values.ai.awsRegion }}
+- name: AWS_REGION
+  value: {{ . | quote }}
+{{- end }}
+- name: CONNECTOR_MANAGER_URL
+  value: {{ include "omni.url.connectorManager" . | quote }}
+{{- if .Values.sandbox.enabled }}
+- name: SANDBOX_URL
+  value: {{ include "omni.url.sandbox" . | quote }}
+{{- end }}
+- name: MEMORY_ENABLED
+  value: {{ .Values.config.memoryEnabled | quote }}
+- name: MEMORY_PROVIDER
+  value: {{ .Values.config.memoryProvider | quote }}
+- name: AGENT_MAX_ITERATIONS
+  value: {{ .Values.ai.agentMaxIterations | quote }}
+- name: DEFAULT_MAX_TOKENS
+  value: {{ .Values.ai.defaultMaxTokens | quote }}
+- name: APPROVAL_TIMEOUT_SECONDS
+  value: {{ .Values.ai.approvalTimeoutSeconds | quote }}
+- name: AGENTS_ENABLED
+  value: {{ .Values.config.agentsEnabled | quote }}
+{{ include "omni.env.extra" .Values.ai }}
+{{- end }}
+{{- define "omni.ai.volumes" -}}
+- name: models
+{{- if .Values.ai.persistence.enabled }}
+  persistentVolumeClaim:
+    claimName: {{ include "omni.svc" (dict "root" . "component" "ai-models") }}
+{{- else }}
+  emptyDir: {}
+{{- end }}
+{{- end }}
+{{- define "omni.ai.volumeMounts" -}}
+- name: models
+  mountPath: {{ .Values.ai.modelPath }}
+{{- end }}
+{{- if .Values.ai.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "omni.svc" (dict "root" . "component" "ai-models") }}
+  labels:
+    {{- include "omni.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ai
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.ai.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.ai.persistence.size }}
+---
+{{- end }}
+{{ include "omni.workload" (dict "root" . "component" "ai" "svc" .Values.ai "repository" "omni-ai" "env" (include "omni.ai.env" .) "waitForMigrations" true "volumes" (include "omni.ai.volumes" .) "volumeMounts" (include "omni.ai.volumeMounts" .) "strategy" "type: Recreate" "probeType" .Values.ai.probeType) }}
