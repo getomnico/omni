@@ -27,14 +27,13 @@
     let icon = $derived(icons[providerType] ?? null)
 </script>
 
-<div
-    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
+<div class="flex h-10 w-10 shrink-0 items-center justify-center">
     {#if icon}
-        <img src={icon} alt={label} class="h-7 w-7 object-contain" />
+        <img src={icon} alt={label} class="h-8 w-8 rounded-md object-contain" />
     {:else if providerType === 'local'}
-        <Server class="h-6 w-6 text-slate-700" />
+        <Server class="text-muted-foreground h-7 w-7" />
     {:else}
-        <span class="text-lg font-semibold text-slate-600" aria-hidden="true">
+        <span class="text-muted-foreground text-2xl font-semibold" aria-hidden="true">
             {label.charAt(0).toUpperCase()}
         </span>
     {/if}

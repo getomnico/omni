@@ -253,12 +253,6 @@
     </div>
 {/snippet}
 
-{#snippet divider()}
-    <span
-        class="border-border/70 pointer-events-none absolute right-3 bottom-0 left-[4.25rem] border-b group-hover/row:border-transparent"
-    ></span>
-{/snippet}
-
 {#snippet catalogList(entries: CatalogEntry[])}
     <ul class="grid grid-cols-1 gap-x-8 md:grid-cols-2">
         {#each entries as entry (`${entry.group.id}:${entry.spec.provider_type}`)}
@@ -281,7 +275,6 @@
                         aria-hidden="true">
                         <Plus class="h-4 w-4" />
                     </span>
-                    {@render divider()}
                 </button>
             </li>
         {/each}
@@ -396,7 +389,6 @@
                                 </Button>
                             </form>
                         </div>
-                        {@render divider()}
                     </li>
                 {/each}
             </ul>
