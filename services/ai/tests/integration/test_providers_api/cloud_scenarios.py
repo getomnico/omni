@@ -72,9 +72,18 @@ async def collect(
             and event.content_block.type == "tool_use"
         ):
             block = event.content_block
-            tool_blocks.append(
-                {"type": "tool_use", "id": block.id, "name": block.name, "input": ""}
-            )
+            rebuilt = {
+                "type": "tool_use",
+                "id": block.id,
+                "name": block.name,
+                "input": "",
+            }
+            # Gemini 3 rejects the follow-up request unless the opaque
+            # thought signature travels back on the tool_use block.
+            signature = getattr(block, "_gemini_thought_signature", None)
+            if signature is not None:
+                rebuilt["_gemini_thought_signature"] = signature
+            tool_blocks.append(rebuilt)
         elif event.type == "content_block_delta":
             if event.delta.type == "text_delta":
                 text += event.delta.text

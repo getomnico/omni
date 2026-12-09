@@ -7,6 +7,7 @@ import pytest
 from anthropic.types import MessageParam, ToolUseBlockParam
 
 from providers.anthropic import AnthropicProvider
+from tests.integration.test_providers_api import cloud_scenarios as scenarios
 from streaming.persist import parse_tool_call_inputs
 from tests.integration.test_providers_api.conftest import (
     report_usage,
@@ -220,3 +221,22 @@ class TestAnthropic:
             "token usage tracking would silently record nothing"
         )
         report_usage("Anthropic.stream", u[0], u[1])
+
+
+class TestAnthropicMaxTokens:
+    async def test_generate(self) -> None:
+        await scenarios.check_generate(
+            AnthropicProvider(api_key=API_KEY, model=MODEL), "Anthropic", max_tokens=64
+        )
+
+    async def test_small_cap_truncates(self) -> None:
+        await scenarios.check_small_cap_truncates(
+            AnthropicProvider(api_key=API_KEY, model=MODEL),
+            "Anthropic",
+            reports_max_tokens_stop=True,
+        )
+
+    async def test_uncapped_completes(self) -> None:
+        await scenarios.check_uncapped_completes(
+            AnthropicProvider(api_key=API_KEY, model=MODEL), "Anthropic"
+        )
