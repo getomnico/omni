@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-import pytest
+from typing import cast
 
+import pytest
+import respx
+
+from db.models import Source
 from tools.connector_handler import ConnectorAction, ConnectorToolHandler
 from tools.meta_handler import MetaToolHandler
 from tools.registry import ToolContext
@@ -29,21 +33,55 @@ def _make_action(
     )
 
 
-def _make_handler(
+CONNECTOR_MANAGER_URL = "http://connector-manager.test"
+
+
+async def _make_handler(
     actions: list[ConnectorAction],
     *,
     source_filter: dict[str, list[str]] | None = None,
     action_whitelist: list[str] | None = None,
 ) -> ConnectorToolHandler:
+    """Build a handler by serving the actions through connector-manager's
+    ``/connectors`` endpoint, the same path production uses."""
+    sources: dict[str, Source] = {}
+    manifests: dict[str, dict[str, object]] = {}
+    for action in actions:
+        sources[action.source_id] = Source(
+            id=action.source_id,
+            name=action.source_name,
+            source_type=action.source_type,
+            is_active=True,
+            is_deleted=False,
+        )
+        manifest = manifests.setdefault(
+            action.source_type,
+            {"display_name": action.source_type, "actions": []},
+        )
+        cast(list[object], manifest["actions"]).append(
+            {
+                "name": action.action_name,
+                "description": action.description,
+                "input_schema": action.input_schema,
+                "mode": action.mode,
+            }
+        )
+    payload = [
+        {"source_type": source_type, "healthy": True, "manifest": manifest}
+        for source_type, manifest in manifests.items()
+    ]
+
     handler = ConnectorToolHandler(
-        connector_manager_url="http://unused",
+        connector_manager_url=CONNECTOR_MANAGER_URL,
         user_id="u1",
+        prefetched_sources=list(sources.values()),
         is_admin=True,
         source_filter=source_filter,
         action_whitelist=action_whitelist,
     )
-    handler._build_tools(actions)
-    handler._initialized = True
+    with respx.mock(base_url=CONNECTOR_MANAGER_URL) as router:
+        router.get("/connectors").respond(json=payload)
+        await handler._ensure_initialized()
     return handler
 
 
@@ -112,8 +150,9 @@ def actions() -> list[ConnectorAction]:
     ]
 
 
-def test_load_tool_set_schema_avoids_unsupported_combinators(actions):
-    handler = _make_handler(actions)
+@pytest.mark.asyncio
+async def test_load_tool_set_schema_avoids_unsupported_combinators(actions):
+    handler = await _make_handler(actions)
     meta = MetaToolHandler(handler, set(), lambda _: None)
 
     load_tool_set = next(
@@ -126,8 +165,9 @@ def test_load_tool_set_schema_avoids_unsupported_combinators(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_returns_matches_without_loading(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     fired: list[set[str]] = []
 
@@ -149,8 +189,9 @@ async def test_tool_search_returns_matches_without_loading(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_loads_unique_exact_action_name_match(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     fired: list[set[str]] = []
 
@@ -171,8 +212,9 @@ async def test_tool_search_loads_unique_exact_action_name_match(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_loads_all_tools_for_exact_source_match(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     fired: list[set[str]] = []
 
@@ -194,8 +236,9 @@ async def test_tool_search_loads_all_tools_for_exact_source_match(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_uses_searcher_without_loading(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     searcher = _FakeSearcherClient()
     meta = MetaToolHandler(handler, loaded, lambda _: None, searcher_client=searcher)
@@ -216,8 +259,9 @@ async def test_tool_search_uses_searcher_without_loading(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_publish_tool_capabilities_skips_unchanged_refresh(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     searcher = _FakeSearcherClient()
     meta = MetaToolHandler(handler, set(), lambda _: None, searcher_client=searcher)
 
@@ -234,6 +278,7 @@ async def test_publish_tool_capabilities_skips_unchanged_refresh(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_publish_tool_capabilities_groups_by_publisher():
     many_actions = [
         _make_action(
@@ -244,7 +289,7 @@ async def test_publish_tool_capabilities_groups_by_publisher():
         )
         for idx in range(501)
     ]
-    handler = _make_handler(many_actions)
+    handler = await _make_handler(many_actions)
     searcher = _FakeSearcherClient()
     meta = MetaToolHandler(handler, set(), lambda _: None, searcher_client=searcher)
 
@@ -255,8 +300,9 @@ async def test_publish_tool_capabilities_groups_by_publisher():
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_no_matches_returns_no_load(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     meta = MetaToolHandler(
         handler, loaded, lambda _: None, searcher_client=_FakeSearcherClient([])
@@ -270,8 +316,9 @@ async def test_tool_search_no_matches_returns_no_load(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_tool_search_respects_limit(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     meta = MetaToolHandler(
         handler,
         set(),
@@ -293,8 +340,9 @@ async def test_tool_search_respects_limit(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_loads_one_exact_tool(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     fired: list[set[str]] = []
 
@@ -311,8 +359,9 @@ async def test_load_tool_loads_one_exact_tool(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_unknown_tool_errors(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     meta = MetaToolHandler(handler, set(), lambda _: None)
 
     result = await meta.execute("load_tool", {"tool_name": "missing_tool"}, _ctx())
@@ -322,8 +371,9 @@ async def test_load_tool_unknown_tool_errors(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_set_by_source_type_loads_all_matching_tools(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     fired: list[set[str]] = []
 
@@ -342,8 +392,9 @@ async def test_load_tool_set_by_source_type_loads_all_matching_tools(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_set_by_source_id_loads_matching_tools(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = set()
     meta = MetaToolHandler(handler, loaded, lambda _: None)
 
@@ -354,16 +405,18 @@ async def test_load_tool_set_by_source_id_loads_matching_tools(actions):
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_set_unknown_source_errors(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     meta = MetaToolHandler(handler, set(), lambda _: None)
     result = await meta.execute("load_tool_set", {"source_type": "nonexistent"}, _ctx())
     assert result.is_error
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_load_tool_set_already_loaded_skips_persist(actions):
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
     loaded: set[str] = {"gmail__send_email", "gmail__list_threads"}
     fired: list[set[str]] = []
 
@@ -378,8 +431,9 @@ async def test_load_tool_set_already_loaded_skips_persist(actions):
     assert "already loaded" in result.content[0]["text"].lower()
 
 
-def test_filtered_tools_returns_only_loaded_tool_names(actions):
-    handler = _make_handler(actions)
+@pytest.mark.asyncio
+async def test_filtered_tools_returns_only_loaded_tool_names(actions):
+    handler = await _make_handler(actions)
 
     assert handler.filtered_tools(set()) == []
 
@@ -395,35 +449,38 @@ def test_filtered_tools_returns_only_loaded_tool_names(actions):
     assert multi_names == {"gmail__send_email", "google_drive__create_doc"}
 
 
-def test_source_filter_limits_actions_by_source_and_mode():
+@pytest.mark.asyncio
+async def test_source_filter_limits_actions_by_source_and_mode():
     actions = [
         _make_action("src-gmail", "gmail", "send_email", mode="write"),
         _make_action("src-gmail", "gmail", "list_threads", mode="read"),
         _make_action("src-drive", "google_drive", "fetch_file", mode="read"),
     ]
 
-    handler = _make_handler(actions, source_filter={"src-gmail": ["read"]})
+    handler = await _make_handler(actions, source_filter={"src-gmail": ["read"]})
 
     assert set(handler.actions) == {"gmail__list_threads"}
     assert handler.requires_approval("gmail__list_threads") is False
     assert {tool["name"] for tool in handler.get_tools()} == {"gmail__list_threads"}
 
 
-def test_action_whitelist_limits_actions_by_namespaced_tool_name():
+@pytest.mark.asyncio
+async def test_action_whitelist_limits_actions_by_namespaced_tool_name():
     actions = [
         _make_action("src-gmail", "gmail", "send_email", mode="write"),
         _make_action("src-gmail", "gmail", "list_threads", mode="read"),
     ]
 
-    handler = _make_handler(actions, action_whitelist=["gmail__list_threads"])
+    handler = await _make_handler(actions, action_whitelist=["gmail__list_threads"])
 
     assert set(handler.actions) == {"gmail__list_threads"}
     assert handler.requires_approval("gmail__list_threads") is False
     assert {tool["name"] for tool in handler.get_tools()} == {"gmail__list_threads"}
 
 
-def test_list_toolsets_groups_by_source(actions):
-    handler = _make_handler(actions)
+@pytest.mark.asyncio
+async def test_list_toolsets_groups_by_source(actions):
+    handler = await _make_handler(actions)
     toolsets = handler.list_toolsets()
 
     by_source = {ts["source_id"]: ts for ts in toolsets}
@@ -435,7 +492,8 @@ def test_list_toolsets_groups_by_source(actions):
     assert "send_email" in by_source["src-gmail-1"]["sample_tool_names"]
 
 
-def test_duplicate_source_type_actions_are_not_dropped():
+@pytest.mark.asyncio
+async def test_duplicate_source_type_actions_are_not_dropped():
     actions = [
         _make_action(
             "src-gmail-work",
@@ -452,7 +510,7 @@ def test_duplicate_source_type_actions_are_not_dropped():
             "Personal Gmail",
         ),
     ]
-    handler = _make_handler(actions)
+    handler = await _make_handler(actions)
 
     toolsets = handler.list_toolsets()
     assert {ts["source_id"] for ts in toolsets} == {

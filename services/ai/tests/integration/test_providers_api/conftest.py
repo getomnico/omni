@@ -19,6 +19,26 @@ load_dotenv(_repo_root / ".env")
 load_dotenv(_service_root / ".env")
 
 
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Skip the live provider suites in a plain ``pytest`` run.
+
+    Each module reads its API keys at import time and fails collection when
+    they are missing, which would break ``pytest tests/integration`` for
+    anyone without keys. They still run when selected with ``-m real_llm`` or
+    by passing this directory (or one of its files) explicitly.
+    """
+    if collection_path.suffix != ".py" or not collection_path.name.startswith("test_"):
+        return None
+    if "real_llm" in (config.option.markexpr or ""):
+        return None
+    here = Path(__file__).parent.resolve()
+    for arg in config.invocation_params.args:
+        target = Path(str(arg).split("::")[0]).resolve()
+        if target == here or here in target.parents:
+            return None
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Session-level token usage tracker — shared via a temp file to avoid
 # module-identity issues with pytest's conftest loading.
@@ -102,12 +122,12 @@ def assert_usage(
     input_tokens = getattr(usage, "input_tokens", None)
     output_tokens = getattr(usage, "output_tokens", None)
 
-    assert input_tokens is not None and input_tokens > 0, (
-        f"{tag}expected positive input_tokens, got {input_tokens}"
-    )
-    assert output_tokens is not None and output_tokens > 0, (
-        f"{tag}expected positive output_tokens, got {output_tokens}"
-    )
+    assert (
+        input_tokens is not None and input_tokens > 0
+    ), f"{tag}expected positive input_tokens, got {input_tokens}"
+    assert (
+        output_tokens is not None and output_tokens > 0
+    ), f"{tag}expected positive output_tokens, got {output_tokens}"
 
     if max_output_tokens is not None:
         assert output_tokens <= max_output_tokens, (

@@ -277,15 +277,22 @@ class SearchToolHandler:
         search_user_email = (
             None if context.skip_permission_check else context.user_email
         )
-        search_results = await _execute_search_tool(
-            self._searcher,
-            params,
-            search_user_id,
-            search_user_email,
-            context.original_user_query,
-            context.user_configuration,
-            admin_access=context.skip_permission_check,
-        )
+        try:
+            search_results = await _execute_search_tool(
+                self._searcher,
+                params,
+                search_user_id,
+                search_user_email,
+                context.original_user_query,
+                context.user_configuration,
+                admin_access=context.skip_permission_check,
+            )
+        except Exception as e:
+            logger.error(f"Search failed: {e}")
+            return ToolResult(
+                content=[{"type": "text", "text": f"Search failed: {e}"}],
+                is_error=True,
+            )
 
         content_blocks: list = []
         for result in search_results:
@@ -425,9 +432,5 @@ async def _execute_search_tool(
         include_facets=False,
         ignore_typos=True,
     )
-    try:
-        response: SearchResponse = await searcher_tool.handle(search_request)
-    except Exception as e:
-        logger.error(f"Search failed: {e}")
-        return []
+    response: SearchResponse = await searcher_tool.handle(search_request)
     return response.results
