@@ -4,6 +4,13 @@ import { AccountLinkingService } from '$lib/server/oauth/accountLinking'
 import { createSession, generateSessionToken, setSessionTokenCookie } from '$lib/server/auth'
 import type { RequestHandler } from './$types'
 import { logger } from '$lib/server/logger'
+import {
+    anonymousActor,
+    emitEvent,
+    requestContext,
+    userActor,
+    type LoginFailureReason,
+} from '$lib/server/extensions/events'
 
 function getErrorRedirect(error: unknown): string {
     if (error instanceof Error) {
@@ -19,22 +26,33 @@ function getErrorRedirect(error: unknown): string {
     return '/login?error=oauth_error'
 }
 
-export const GET: RequestHandler = async ({ url, cookies }) => {
+export const GET: RequestHandler = async (event) => {
+    const { url, cookies } = event
     // Extract OAuth parameters from the callback URL
     const code = url.searchParams.get('code')
     const state = url.searchParams.get('state')
     const error = url.searchParams.get('error')
+    const emitFailure = (reason: LoginFailureReason) =>
+        emitEvent('auth.login', {
+            ...requestContext(event, anonymousActor),
+            method: 'google',
+            success: false,
+            reason,
+            attemptedEmail: null,
+        })
 
     // Handle OAuth errors
     if (error) {
         const errorDescription = url.searchParams.get('error_description') || 'Unknown OAuth error'
         logger.error('OAuth callback error:', errorDescription)
+        emitFailure('provider_error')
         redirect(302, '/login?error=oauth_error')
     }
 
     // Validate required parameters
     if (!code || !state) {
         logger.error('Missing required OAuth parameters')
+        emitFailure('provider_error')
         redirect(302, '/login?error=invalid_oauth_response')
     }
 
@@ -60,6 +78,23 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 
         // Set session cookie
         setSessionTokenCookie(cookies, token, session.expiresAt)
+
+        const actor = userActor(user)
+        if (isNewUser) {
+            emitEvent('user.created', {
+                ...requestContext(event, actor),
+                userId: user.id,
+                email: user.email,
+                role: user.role,
+                method: 'google',
+            })
+        }
+        emitEvent('auth.login', {
+            ...requestContext(event, actor),
+            method: 'google',
+            success: true,
+            userId: user.id,
+        })
 
         // Determine redirect URL
         let redirectTo = '/'
@@ -87,6 +122,11 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
         successUrl = redirectUrl.toString()
     } catch (error) {
         logger.error('OAuth callback error:', error)
+        emitFailure(
+            error instanceof Error && error.message.includes('domain')
+                ? 'domain_not_approved'
+                : 'error',
+        )
         redirect(302, getErrorRedirect(error))
     }
 

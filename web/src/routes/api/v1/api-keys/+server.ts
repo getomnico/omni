@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { createApiKey, listApiKeys, revokeApiKey, deleteApiKey } from '$lib/server/apiKeys'
 import { isValid } from 'ulid'
+import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
 
 function parseJson(request: Request): Promise<Record<string, unknown>> {
     return request.json().catch(() => null) as Promise<Record<string, unknown>>
@@ -20,7 +21,8 @@ export const GET: RequestHandler = async ({ locals }) => {
     return json({ keys })
 }
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -51,7 +53,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     // Validate allowed_sources if provided
     let allowedSources: string[] | null = null
     if (allowed_sources != null) {
-        if (!Array.isArray(allowed_sources) || !allowed_sources.every((s) => typeof s === 'string')) {
+        if (
+            !Array.isArray(allowed_sources) ||
+            !allowed_sources.every((s) => typeof s === 'string')
+        ) {
             return json(
                 { error: 'allowed_sources must be an array of source type strings' },
                 { status: 400 },
@@ -72,7 +77,22 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     }
 
     try {
-        const result = await createApiKey(locals.user.id, name.trim(), expiresAt, allowedSources, scope)
+        const result = await createApiKey(
+            locals.user.id,
+            name.trim(),
+            expiresAt,
+            allowedSources,
+            scope,
+        )
+        emitEvent('apiKey.created', {
+            ...requestContext(event, userActor(locals.user)),
+            keyId: result.id,
+            userId: locals.user.id,
+            name: name.trim(),
+            scope,
+            allowedSources,
+            expiresAt: expiresAt ?? null,
+        })
         return json(
             {
                 id: result.id,
@@ -90,7 +110,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     }
 }
 
-export const PATCH: RequestHandler = async ({ request, locals }) => {
+export const PATCH: RequestHandler = async (event) => {
+    const { request, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -111,13 +132,20 @@ export const PATCH: RequestHandler = async ({ request, locals }) => {
         if (!revoked) {
             return json({ error: 'API key not found' }, { status: 404 })
         }
+        emitEvent('apiKey.revoked', {
+            ...requestContext(event, userActor(locals.user)),
+            keyId: id,
+            userId: locals.user.id,
+            deleted: false,
+        })
         return json({ success: true })
     }
 
     return json({ error: 'Invalid action' }, { status: 400 })
 }
 
-export const DELETE: RequestHandler = async ({ request, locals }) => {
+export const DELETE: RequestHandler = async (event) => {
+    const { request, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -137,6 +165,12 @@ export const DELETE: RequestHandler = async ({ request, locals }) => {
     if (!deleted) {
         return json({ error: 'API key not found' }, { status: 404 })
     }
+    emitEvent('apiKey.revoked', {
+        ...requestContext(event, userActor(locals.user)),
+        keyId: id,
+        userId: locals.user.id,
+        deleted: true,
+    })
 
     return json({ success: true })
 }

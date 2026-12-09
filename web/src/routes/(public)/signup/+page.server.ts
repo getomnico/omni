@@ -6,6 +6,7 @@ import { DomainService } from '$lib/server/domains.js'
 import { userRepository } from '$lib/server/db/users'
 import { SystemFlags } from '$lib/server/system-flags'
 import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
+import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -30,7 +31,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, cookies }) => {
+    default: async (event) => {
+        const { request, cookies } = event
         const isInitialized = await SystemFlags.isInitialized()
         if (isInitialized) {
             const passwordEnabled = await isPasswordAuthEnabled()
@@ -115,11 +117,13 @@ export const actions: Actions = {
 
             // Create user
             const newUserId = ulid()
+            const newUserEmail = email.toLowerCase()
+            const role = isFirstUser ? 'admin' : 'user'
             await userRepository.create({
                 id: newUserId,
-                email: email.toLowerCase(),
+                email: newUserEmail,
                 passwordHash,
-                role: isFirstUser ? 'admin' : 'user',
+                role,
                 authMethod: 'password',
                 domain,
                 isActive: true,
@@ -136,6 +140,21 @@ export const actions: Actions = {
             const sessionToken = generateSessionToken()
             const session = await createSession(sessionToken, newUserId)
             setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
+
+            const actor = userActor({ id: newUserId, email: newUserEmail })
+            emitEvent('user.created', {
+                ...requestContext(event, actor),
+                userId: newUserId,
+                email: newUserEmail,
+                role,
+                method: 'signup',
+            })
+            emitEvent('auth.login', {
+                ...requestContext(event, actor),
+                method: 'password',
+                success: true,
+                userId: newUserId,
+            })
         } catch (error) {
             console.error('Registration error:', error)
             return fail(500, {

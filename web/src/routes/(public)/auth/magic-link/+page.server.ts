@@ -7,9 +7,11 @@ import { user, magicLinks } from '$lib/server/db/schema'
 import { createId } from '@paralleldrive/cuid2'
 import { eq } from 'drizzle-orm'
 import { createHash } from 'crypto'
+import { anonymousActor, emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
 import type { PageServerLoad } from './$types'
 
-export const load: PageServerLoad = async ({ url, cookies }) => {
+export const load: PageServerLoad = async (event) => {
+    const { url, cookies } = event
     const token = url.searchParams.get('token')
 
     if (!token) {
@@ -19,13 +21,27 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
     const verificationResult = await MagicLinkService.verifyMagicLink(token)
 
     if (!verificationResult.success) {
+        emitEvent('auth.login', {
+            ...requestContext(event, anonymousActor),
+            method: 'magic_link',
+            success: false,
+            reason: 'invalid_token',
+            attemptedEmail: null,
+        })
         throw error(400, verificationResult.error || 'Invalid magic link')
     }
 
     // If user exists, create session and redirect
     if (verificationResult.user) {
-        const sessionResult = await createUserSession(verificationResult.user.id)
+        const existingUser = verificationResult.user
+        const sessionResult = await createUserSession(existingUser.id)
         if (sessionResult.success && sessionResult.session) {
+            emitEvent('auth.login', {
+                ...requestContext(event, userActor(existingUser)),
+                method: 'magic_link',
+                success: true,
+                userId: existingUser.id,
+            })
             cookies.set('session', sessionResult.session.token, {
                 httpOnly: true,
                 secure: true,
@@ -61,6 +77,13 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
         const isDomainApproved = await DomainService.isDomainApproved(domain)
 
         if (!isDomainApproved) {
+            emitEvent('auth.login', {
+                ...requestContext(event, anonymousActor),
+                method: 'magic_link',
+                success: false,
+                reason: 'domain_not_approved',
+                attemptedEmail: email,
+            })
             throw error(403, 'Your email domain is not approved for this Omni instance')
         }
 
@@ -78,10 +101,24 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
         }
 
         await db.insert(user).values(newUser)
+        const actor = userActor({ id: userId, email })
+        emitEvent('user.created', {
+            ...requestContext(event, actor),
+            userId,
+            email,
+            role: newUser.role,
+            method: 'magic_link',
+        })
 
         // Create session for the new user
         const sessionResult = await createUserSession(userId)
         if (sessionResult.success && sessionResult.session) {
+            emitEvent('auth.login', {
+                ...requestContext(event, actor),
+                method: 'magic_link',
+                success: true,
+                userId,
+            })
             cookies.set('session', sessionResult.session.token, {
                 httpOnly: true,
                 secure: true,
