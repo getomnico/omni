@@ -4,6 +4,8 @@ import { getAgent } from '$lib/server/db/agents.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
 import { ProjectRepository } from '$lib/server/db/projects.js'
 import { SourcesRepository } from '$lib/server/repositories/sources.js'
+import { serverExtensions } from '$lib/server/extensions/registry.js'
+import { loadChatPageExtensionData } from '$lib/server/extensions/chat-page.js'
 import { error } from '@sveltejs/kit'
 import type { ChatMessage } from '$lib/server/db/schema.js'
 
@@ -105,6 +107,11 @@ export const load = async ({ params, locals, fetch, depends }) => {
     }
 
     const messages = await chatMessageRepository.getByChatId(chat.id)
+    const extensionsPromise = loadChatPageExtensionData(
+        serverExtensions,
+        { chatId: chat.id, userId: locals.user.id, messageIds: messages.map((m) => m.id) },
+        locals.logger,
+    )
 
     let modelDisplayName: string | null = null
     if (chat.modelId) {
@@ -165,5 +172,6 @@ export const load = async ({ params, locals, fetch, depends }) => {
         pendingOAuth,
         approvedOAuth,
         projects,
+        extensions: await extensionsPromise,
     }
 }
