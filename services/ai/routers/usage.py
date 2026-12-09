@@ -3,6 +3,7 @@ from dataclasses import asdict
 
 from fastapi import APIRouter, Query
 
+from config import USAGE_TIMEZONE
 from db.usage import UsageRepository
 
 logger = logging.getLogger(__name__)
@@ -17,5 +18,5 @@ async def get_usage_summary(
 ):
     """Return aggregated token usage summary grouped by model, provider, and purpose."""
     repo = UsageRepository()
-    summary = await repo.get_summary(days=days, user_id=user_id)
+    summary = await repo.get_summary(USAGE_TIMEZONE, days=days, user_id=user_id)
     return {"period_days": days, "usage": [asdict(row) for row in summary]}

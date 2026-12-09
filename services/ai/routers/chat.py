@@ -59,7 +59,6 @@ from db.tool_approvals import (
     ToolApprovalType,
 )
 from db.uploads import UploadsRepository
-from db.usage import UsageRepository
 from db.users import UsersRepository
 from memory import (
     MemoryMode,
@@ -424,7 +423,9 @@ async def _build_registry(
         skills_repository=SkillsRepository(),
         skill_user_id=chat.user_id,
         allowed_source_ids={
-            source.id for source in sources if source.is_active and not source.is_deleted
+            source.id
+            for source in sources
+            if source.is_active and not source.is_deleted
         },
     )
     await skill_handler.refresh_library_skills()
@@ -580,7 +581,9 @@ async def _build_agent_chat_registry(
         skills_repository=SkillsRepository(),
         skill_user_id=agent.user_id,
         allowed_source_ids={
-            source.id for source in sources if source.is_active and not source.is_deleted
+            source.id
+            for source in sources
+            if source.is_active and not source.is_deleted
         },
     )
     await skill_handler.refresh_library_skills()
@@ -706,7 +709,9 @@ async def enqueue_chat_steering(
     if result.startswith("persisted:"):
         persisted_message_id = result.removeprefix("persisted:")
         if not persisted_message_id:
-            raise HTTPException(status_code=500, detail="Invalid persisted steering result")
+            raise HTTPException(
+                status_code=500, detail="Invalid persisted steering result"
+            )
         return {
             "status": "persisted",
             "persisted": True,
@@ -1209,7 +1214,9 @@ class StreamChatHandler:
                 user_groups=user_groups,
             )
             if len(transformed) != 1:
-                raise ValueError("Steering message expansion returned an invalid message")
+                raise ValueError(
+                    "Steering message expansion returned an invalid message"
+                )
             return transformed[0]
 
         # Compaction
@@ -1217,7 +1224,6 @@ class StreamChatHandler:
 
         def _on_compaction_usage(usage):
             track_usage(
-                UsageRepository(),
                 UsageContext(
                     user_id=chat.user_id,
                     model_id=secondary_provider.model_record_id,
@@ -1415,7 +1421,6 @@ async def generate_chat_title(
 
         if title_result.usage is not None:
             track_usage(
-                UsageRepository(),
                 UsageContext(
                     user_id=chat.user_id,
                     model_id=llm_provider.model_record_id,
@@ -1460,7 +1465,9 @@ async def download_artifact(
     request: Request,
     chat_id: str = Path(..., description="Chat thread ID"),
     path: str = Path(..., description="Relative file path in the sandbox"),
-    v: str | None = Query(None, description="Optional git SHA pinning the file version"),
+    v: str | None = Query(
+        None, description="Optional git SHA pinning the file version"
+    ),
 ):
     try:
         params = {"chat_id": chat_id, "path": path}
@@ -1480,7 +1487,8 @@ async def download_artifact(
             content_type = resp.headers.get("content-type")
             if not content_type:
                 raise HTTPException(
-                    status_code=502, detail="Artifact response did not include a content type"
+                    status_code=502,
+                    detail="Artifact response did not include a content type",
                 )
             # Version-pinned responses never change, so browsers can cache them
             # indefinitely; unpinned URLs always serve the latest file content.
@@ -1504,7 +1512,9 @@ async def download_artifact(
                     "frame-ancestors 'self'; navigate-to 'none'; "
                     "sandbox allow-scripts allow-downloads"
                 )
-            return Response(content=resp.content, media_type=content_type, headers=headers)
+            return Response(
+                content=resp.content, media_type=content_type, headers=headers
+            )
     except HTTPException:
         raise
     except httpx.HTTPStatusError as e:

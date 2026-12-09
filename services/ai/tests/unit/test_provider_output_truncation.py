@@ -120,7 +120,7 @@ async def test_openai_incomplete_without_final_usage_preserves_known_input_token
         SimpleNamespace(type="response.incomplete", response=incomplete_response),
     ]
     tracker = UsageTracker(
-        repo=AsyncMock(),
+        events_repo=AsyncMock(),
         ctx=UsageContext(
             user_id="u",
             model_id="m",
@@ -166,7 +166,9 @@ async def test_openai_compatible_length_emits_max_tokens_and_preserves_usage_and
     provider.model_name = "test-model"
     provider.client = SimpleNamespace(
         chat=SimpleNamespace(
-            completions=SimpleNamespace(create=AsyncMock(return_value=_AsyncEvents(chunks)))
+            completions=SimpleNamespace(
+                create=AsyncMock(return_value=_AsyncEvents(chunks))
+            )
         )
     )
 
@@ -188,7 +190,8 @@ async def test_openai_compatible_length_emits_max_tokens_and_preserves_usage_and
     tool_block = next(
         event.content_block
         for event in output
-        if event.type == "content_block_start" and event.content_block.type == "tool_use"
+        if event.type == "content_block_start"
+        and event.content_block.type == "tool_use"
     )
     assert tool_block.name == "search"
     assert sum(event.type == "content_block_stop" for event in output) == 3
@@ -221,7 +224,9 @@ async def test_openai_compatible_normal_finish_waits_for_delayed_usage():
     provider.model = "test-model"
     provider.model_name = "test-model"
     provider.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=stream)))
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(return_value=stream))
+        )
     )
 
     output = [event async for event in provider.stream_response("hi")]
@@ -282,11 +287,15 @@ async def _collect(stream):
 
 @pytest.mark.asyncio
 async def test_gemini_max_tokens_stops_stream_and_emits_reason_without_usage():
-    text_part = SimpleNamespace(text="partial", function_call=None, thought_signature=None)
+    text_part = SimpleNamespace(
+        text="partial", function_call=None, thought_signature=None
+    )
     candidate = SimpleNamespace(
         content=SimpleNamespace(parts=[text_part]), finish_reason="MAX_TOKENS"
     )
-    chunks = _AsyncEvents([SimpleNamespace(candidates=[candidate], usage_metadata=None)])
+    chunks = _AsyncEvents(
+        [SimpleNamespace(candidates=[candidate], usage_metadata=None)]
+    )
     models = SimpleNamespace(generate_content_stream=AsyncMock(return_value=chunks))
     provider = GeminiProvider.__new__(GeminiProvider)
     provider.model = "test-model"
@@ -388,7 +397,9 @@ async def test_gemini_read_timeout_before_terminal_is_not_suppressed():
 
             return iterate()
 
-    models = SimpleNamespace(generate_content_stream=AsyncMock(return_value=TimedOutStream()))
+    models = SimpleNamespace(
+        generate_content_stream=AsyncMock(return_value=TimedOutStream())
+    )
     provider = GeminiProvider.__new__(GeminiProvider)
     provider.model = "test-model"
     provider.model_name = "test-model"
@@ -528,7 +539,9 @@ async def test_bedrock_normal_finish_stops_reading_after_final_usage():
     metadata_received = False
     completed_promptly = False
     try:
-        metadata_received = await asyncio.to_thread(event_stream.metadata_received.wait, 0.8)
+        metadata_received = await asyncio.to_thread(
+            event_stream.metadata_received.wait, 0.8
+        )
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout=0.4)
             completed_promptly = True
@@ -627,7 +640,9 @@ async def test_bedrock_amazon_message_stop_without_metadata_has_bounded_drain():
             return {"stream": event_stream}
 
     provider.client = Client()
-    output = await asyncio.wait_for(_collect(provider.stream_response("hi")), timeout=1.0)
+    output = await asyncio.wait_for(
+        _collect(provider.stream_response("hi")), timeout=1.0
+    )
 
     delta = next(event for event in output if event.type == "message_delta")
     assert delta.delta.stop_reason == "max_tokens"
@@ -747,9 +762,7 @@ async def test_openai_compatible_read_timeout_before_finish_is_not_suppressed():
     provider.model_name = "test-model"
     provider.client = SimpleNamespace(
         chat=SimpleNamespace(
-            completions=SimpleNamespace(
-                create=AsyncMock(return_value=TimedOutStream())
-            )
+            completions=SimpleNamespace(create=AsyncMock(return_value=TimedOutStream()))
         )
     )
 

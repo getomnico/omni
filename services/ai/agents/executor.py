@@ -49,7 +49,6 @@ from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.groups import GroupRepository
 from db.models import Source, UserConfiguration, filter_sources_for_user
-from db.usage import UsageRepository
 from db.users import UsersRepository
 from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
@@ -302,7 +301,9 @@ async def _build_agent_registry(
         skills_repository=SkillsRepository(),
         skill_user_id=agent.user_id,
         allowed_source_ids={
-            source.id for source in sources if source.is_active and not source.is_deleted
+            source.id
+            for source in sources
+            if source.is_active and not source.is_deleted
         },
     )
     await skill_handler.refresh_library_skills()
@@ -437,7 +438,10 @@ async def _load_or_initialize_conversation(
     logs = await run_repo.list_run_logs(run.id)
     messages = [log.message for log in logs]
     if not messages:
-        initial: MessageParam = {"role": "user", "content": "Execute your scheduled task now."}
+        initial: MessageParam = {
+            "role": "user",
+            "content": "Execute your scheduled task now.",
+        }
         await run_repo.append_run_log_messages(run.id, claim_token, [initial])
         messages.append(initial)
         return messages
@@ -588,13 +592,13 @@ async def _run_agent_loop(
 
     def _on_compaction_usage(usage):
         track_usage(
-            UsageRepository(),
             UsageContext(
                 user_id=agent.user_id if not is_org_agent else None,
                 model_id=secondary_model_record_id,
                 model_name=secondary_model_name,
                 provider_type=secondary_model_provider_type,
                 purpose=UsagePurpose.COMPACTION,
+                agent_id=agent.id,
                 agent_run_id=run.id,
             ),
             input_tokens=usage.input_tokens,
@@ -652,15 +656,14 @@ async def _run_agent_loop(
         tracker: UsageTracker | None = None
         for llm_attempt in range(2):
             content_blocks = []
-            usage_repo = UsageRepository()
             tracker = UsageTracker(
-                usage_repo,
                 UsageContext(
                     user_id=agent.user_id if not is_org_agent else None,
                     model_id=llm_model_record_id,
                     model_name=llm_model_name,
                     provider_type=llm_provider.provider_type,
                     purpose=UsagePurpose.AGENT_RUN,
+                    agent_id=agent.id,
                     agent_run_id=run.id,
                 ),
             )
@@ -809,7 +812,10 @@ async def _run_agent_loop(
                     )
                 )
 
-        assistant_message: MessageParam = {"role": "assistant", "content": content_blocks}
+        assistant_message: MessageParam = {
+            "role": "assistant",
+            "content": content_blocks,
+        }
         await _append_log_message(
             run, run_repo, claim_token, log_messages, assistant_message
         )
@@ -843,7 +849,10 @@ async def _run_agent_loop(
                 content=result.content,
                 is_error=result.is_error,
             )
-            tool_result_message: MessageParam = {"role": "user", "content": [tool_result]}
+            tool_result_message: MessageParam = {
+                "role": "user",
+                "content": [tool_result],
+            }
             await _append_log_message(
                 run, run_repo, claim_token, log_messages, tool_result_message
             )
@@ -866,13 +875,13 @@ async def _run_agent_loop(
 
     summary_blocks: list = []
     summary_tracker = UsageTracker(
-        UsageRepository(),
         UsageContext(
             user_id=agent.user_id if not is_org_agent else None,
             model_id=llm_model_record_id,
             model_name=llm_model_name,
             provider_type=llm_provider.provider_type,
             purpose=UsagePurpose.AGENT_SUMMARY,
+            agent_id=agent.id,
             agent_run_id=run.id,
         ),
     )

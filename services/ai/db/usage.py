@@ -1,15 +1,14 @@
 from dataclasses import dataclass
-from typing import Optional
 
 from asyncpg import Pool
-from ulid import ULID
 
 from .connection import get_db_pool
+from .usage_rollup import usage_rows_sql
 
 
 @dataclass
 class UsageSummary:
-    model_name: str
+    model_name: str | None
     provider_type: str
     purpose: str
     call_count: int
@@ -20,7 +19,7 @@ class UsageSummary:
 
 
 class UsageRepository:
-    def __init__(self, pool: Optional[Pool] = None):
+    def __init__(self, pool: Pool | None = None):
         self.pool = pool
 
     async def _get_pool(self) -> Pool:
@@ -28,89 +27,32 @@ class UsageRepository:
             return self.pool
         return await get_db_pool()
 
-    async def upsert(
-        self,
-        user_id: str | None,
-        model_id: str,
-        model_name: str,
-        provider_type: str,
-        purpose: str,
-        input_tokens: int,
-        output_tokens: int,
-        cache_read_tokens: int = 0,
-        cache_creation_tokens: int = 0,
-        chat_id: str | None = None,
-        agent_run_id: str | None = None,
-    ) -> None:
-        if chat_id is None and agent_run_id is None:
-            raise ValueError("At least one of chat_id or agent_run_id must be set")
-
-        pool = await self._get_pool()
-        usage_id = str(ULID())
-
-        if chat_id is not None:
-            conflict_clause = "(chat_id, model_id, purpose) WHERE chat_id IS NOT NULL"
-        else:
-            conflict_clause = (
-                "(agent_run_id, model_id, purpose) WHERE agent_run_id IS NOT NULL"
-            )
-
-        query = f"""
-            INSERT INTO model_usage (
-                id, user_id, model_id, model_name, provider_type,
-                purpose, input_tokens, output_tokens,
-                cache_read_tokens, cache_creation_tokens,
-                chat_id, agent_run_id
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-            ON CONFLICT {conflict_clause}
-            DO UPDATE SET
-                input_tokens = model_usage.input_tokens + EXCLUDED.input_tokens,
-                output_tokens = model_usage.output_tokens + EXCLUDED.output_tokens,
-                cache_read_tokens = model_usage.cache_read_tokens + EXCLUDED.cache_read_tokens,
-                cache_creation_tokens = model_usage.cache_creation_tokens + EXCLUDED.cache_creation_tokens,
-                call_count = model_usage.call_count + 1,
-                updated_at = NOW()
-        """
-        async with pool.acquire() as conn:
-            await conn.execute(
-                query,
-                usage_id,
-                user_id,
-                model_id,
-                model_name,
-                provider_type,
-                purpose,
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_creation_tokens,
-                chat_id,
-                agent_run_id,
-            )
-
     async def get_summary(
-        self, days: int = 30, user_id: str | None = None
+        self, time_zone: str, days: int = 30, user_id: str | None = None
     ) -> list[UsageSummary]:
+        """LLM usage for the last ``days`` days, counted in ``time_zone``."""
         pool = await self._get_pool()
-
-        query = """
+        user_filter = "AND user_id = $3" if user_id else ""
+        query = f"""
+            WITH usage AS ({usage_rows_sql("day", "$1")})
             SELECT model_name, provider_type, purpose,
-                   SUM(call_count) as call_count,
-                   SUM(input_tokens) as total_input_tokens,
-                   SUM(output_tokens) as total_output_tokens,
-                   SUM(cache_read_tokens) as total_cache_read_tokens,
-                   SUM(cache_creation_tokens) as total_cache_creation_tokens
-            FROM model_usage
-            WHERE created_at >= NOW() - INTERVAL '1 day' * $1
+                   SUM(request_count)::BIGINT AS call_count,
+                   SUM(input_tokens)::BIGINT AS total_input_tokens,
+                   SUM(output_tokens)::BIGINT AS total_output_tokens,
+                   SUM(cache_read_tokens)::BIGINT AS total_cache_read_tokens,
+                   SUM(cache_creation_tokens)::BIGINT AS total_cache_creation_tokens
+            FROM usage
+            WHERE kind = 'llm'
+              -- Local midnight on the first day of the range.
+              AND bucket >= ((NOW() AT TIME ZONE $1)::date - $2::int + 1)::timestamp
+                            AT TIME ZONE $1
+              {user_filter}
+            GROUP BY model_name, provider_type, purpose
+            ORDER BY total_input_tokens DESC
         """
-        params: list = [days]
-
+        params: list[str | int] = [time_zone, days]
         if user_id:
-            query += " AND user_id = $2"
             params.append(user_id)
-
-        query += " GROUP BY model_name, provider_type, purpose ORDER BY total_input_tokens DESC"
 
         async with pool.acquire() as conn:
             rows = await conn.fetch(query, *params)

@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from enum import StrEnum
 
 from anthropic.types.message_stream_event import MessageStreamEvent
 
-from db.usage import UsageRepository
+from db.usage_events import UsageEvent, UsageEventKind, UsageEventsRepository
 from utils.async_iterators import ClosableAsyncIterator, close_async_iterator
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,45 @@ class UsageContext:
     provider_type: str
     purpose: UsagePurpose
     chat_id: str | None = None
+    agent_id: str | None = None
     agent_run_id: str | None = None
+
+
+@dataclass
+class TokenCounts:
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+
+async def _persist_usage(
+    events_repo: UsageEventsRepository,
+    ctx: UsageContext,
+    tokens: TokenCounts,
+    latency_ms: int | None,
+) -> None:
+    try:
+        await events_repo.insert(
+            UsageEvent(
+                kind=UsageEventKind.LLM,
+                purpose=ctx.purpose,
+                provider_type=ctx.provider_type,
+                user_id=ctx.user_id,
+                chat_id=ctx.chat_id,
+                agent_id=ctx.agent_id,
+                agent_run_id=ctx.agent_run_id,
+                model_id=ctx.model_id,
+                model_name=ctx.model_name,
+                input_tokens=tokens.input_tokens,
+                output_tokens=tokens.output_tokens,
+                cache_read_tokens=tokens.cache_read_tokens,
+                cache_creation_tokens=tokens.cache_creation_tokens,
+                latency_ms=latency_ms,
+            )
+        )
+    except Exception:
+        logger.warning("Failed to persist usage event", exc_info=True)
 
 
 class UsageTracker:
@@ -40,11 +79,12 @@ class UsageTracker:
 
     def __init__(
         self,
-        repo: UsageRepository,
         ctx: UsageContext,
+        events_repo: UsageEventsRepository | None = None,
     ):
-        self._repo = repo
+        self._events_repo = events_repo or UsageEventsRepository()
         self._ctx = ctx
+        self._started_at: float | None = None
         self.input_tokens = 0
         self.output_tokens = 0
         self.cache_read_tokens = 0
@@ -53,13 +93,16 @@ class UsageTracker:
     async def wrap_stream(
         self, stream: ClosableAsyncIterator[MessageStreamEvent]
     ) -> AsyncGenerator[MessageStreamEvent, None]:
+        self._started_at = time.monotonic()
         async with close_async_iterator(stream) as input_stream:
             async for event in input_stream:
                 if event.type == "message_start":
                     usage = event.message.usage
                     self.input_tokens = usage.input_tokens
                     self.output_tokens = usage.output_tokens
-                    self.cache_read_tokens = getattr(usage, "cache_read_input_tokens", 0) or 0
+                    self.cache_read_tokens = (
+                        getattr(usage, "cache_read_input_tokens", 0) or 0
+                    )
                     self.cache_creation_tokens = (
                         getattr(usage, "cache_creation_input_tokens", 0) or 0
                     )
@@ -75,7 +118,9 @@ class UsageTracker:
                         cache_read = getattr(usage, "cache_read_input_tokens", None)
                         if cache_read is not None:
                             self.cache_read_tokens = cache_read
-                        cache_creation = getattr(usage, "cache_creation_input_tokens", None)
+                        cache_creation = getattr(
+                            usage, "cache_creation_input_tokens", None
+                        )
                         if cache_creation is not None:
                             self.cache_creation_tokens = cache_creation
                 yield event
@@ -92,56 +137,40 @@ class UsageTracker:
             self.input_tokens,
             self.output_tokens,
         )
-        asyncio.create_task(self._persist())
+        # Callers save as soon as the stream ends, so this is the end-of-stream time.
+        latency_ms = (
+            round((time.monotonic() - self._started_at) * 1000)
+            if self._started_at is not None
+            else None
+        )
+        asyncio.create_task(self._persist(latency_ms))
 
-    async def _persist(self) -> None:
-        try:
-            await self._repo.upsert(
-                user_id=self._ctx.user_id,
-                model_id=self._ctx.model_id,
-                model_name=self._ctx.model_name,
-                provider_type=self._ctx.provider_type,
-                purpose=self._ctx.purpose,
+    async def _persist(self, latency_ms: int | None) -> None:
+        await _persist_usage(
+            self._events_repo,
+            self._ctx,
+            TokenCounts(
                 input_tokens=self.input_tokens,
                 output_tokens=self.output_tokens,
                 cache_read_tokens=self.cache_read_tokens,
                 cache_creation_tokens=self.cache_creation_tokens,
-                chat_id=self._ctx.chat_id,
-                agent_run_id=self._ctx.agent_run_id,
-            )
-        except Exception:
-            logger.warning("Failed to persist usage record", exc_info=True)
+            ),
+            latency_ms,
+        )
 
 
 def track_usage(
-    repo: UsageRepository,
     ctx: UsageContext,
     input_tokens: int,
     output_tokens: int,
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
+    latency_ms: int | None = None,
+    events_repo: UsageEventsRepository | None = None,
 ) -> None:
     """One-shot helper for non-streaming calls where we already have the token counts."""
     if not (input_tokens or output_tokens):
         return
-
-    async def _persist():
-        try:
-            await repo.upsert(
-                user_id=ctx.user_id,
-                model_id=ctx.model_id,
-                model_name=ctx.model_name,
-                provider_type=ctx.provider_type,
-                purpose=ctx.purpose,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cache_read_tokens=cache_read_tokens,
-                cache_creation_tokens=cache_creation_tokens,
-                chat_id=ctx.chat_id,
-                agent_run_id=ctx.agent_run_id,
-            )
-        except Exception:
-            logger.warning("Failed to persist usage record", exc_info=True)
 
     logger.info(
         "LLM usage: purpose=%s model=%s input_tokens=%s output_tokens=%s",
@@ -150,4 +179,16 @@ def track_usage(
         input_tokens,
         output_tokens,
     )
-    asyncio.create_task(_persist())
+    asyncio.create_task(
+        _persist_usage(
+            events_repo or UsageEventsRepository(),
+            ctx,
+            TokenCounts(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+            ),
+            latency_ms,
+        )
+    )

@@ -249,7 +249,7 @@ class TestGeminiCachedUsage:
 
             # Through the real pipeline UsageTracker.
             tracker = UsageTracker(
-                repo=AsyncMock(),
+                events_repo=AsyncMock(),
                 ctx=UsageContext(
                     user_id="u",
                     model_id="m",

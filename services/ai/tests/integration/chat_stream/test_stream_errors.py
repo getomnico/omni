@@ -158,7 +158,7 @@ class TestOutputLimitTermination:
         while usage_row is None and time.monotonic() < deadline:
             async with db_pool.acquire() as conn:
                 usage_row = await conn.fetchrow(
-                    "SELECT input_tokens, output_tokens FROM model_usage WHERE chat_id = $1",
+                    "SELECT input_tokens, output_tokens FROM token_usage_events WHERE chat_id = $1",
                     chat_id,
                 )
             if usage_row is None:

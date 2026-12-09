@@ -100,7 +100,7 @@ async def seeded_chat(
             async with db_pool.acquire() as conn:
                 try:
                     await conn.execute(
-                        "DELETE FROM model_usage WHERE chat_id = $1", chat_id
+                        "DELETE FROM token_usage_events WHERE chat_id = $1", chat_id
                     )
                     await conn.execute(
                         "DELETE FROM chat_messages WHERE chat_id = $1", chat_id

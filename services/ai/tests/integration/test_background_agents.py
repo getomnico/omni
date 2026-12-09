@@ -10,6 +10,7 @@ their user's documents, org agents see all documents.
 Uses real Postgres (testcontainers), real searcher container, mocked LLM.
 """
 
+import asyncio
 import json
 import subprocess
 import time
@@ -276,6 +277,57 @@ async def test_background_agent_end_to_end(db_pool, _patch_db_pool, _patch_env):
     # Agent is no longer due
     due_agents_after = await agent_repo.find_due_agents(now)
     assert agent_id not in [a.id for a in due_agents_after]
+
+
+@pytest.mark.asyncio
+async def test_org_agent_run_writes_ledger_rows_with_agent_ids(
+    db_pool, _patch_db_pool, _patch_env
+):
+    """Org agents have no user, so ledger rows carry the agent and run only."""
+    admin_id, _ = await create_test_user(db_pool, "admin")
+    await create_test_source(db_pool, admin_id)
+    agent_id = await create_test_agent(db_pool, admin_id, "org")
+    agent = await AgentRepository(pool=db_pool).get_agent(agent_id)
+    assert agent is not None
+
+    mock_searcher = AsyncMock()
+    mock_searcher.handle.return_value = AsyncMock(
+        results=[], total_count=0, query_time_ms=1
+    )
+    mock_llm = create_mock_llm_multi(
+        [
+            ("tool_call", {"query": "recent documents"}),
+            ("text", "Here are the results from my search."),
+            ("text", SUMMARY_TEXT),
+        ]
+    )
+    mock_llm.provider_type = "test"
+
+    run = await execute_agent(agent, _build_app_state(mock_llm, mock_searcher))
+    assert run.status == "completed"
+
+    # Usage writes are fire-and-forget; two loop turns plus the summary.
+    rows = []
+    for _ in range(100):
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM token_usage_events WHERE agent_run_id = $1", run.id
+            )
+        if len(rows) >= 3:
+            break
+        await asyncio.sleep(0.05)
+
+    assert sorted(row["purpose"] for row in rows) == [
+        "agent_run",
+        "agent_run",
+        "agent_summary",
+    ]
+    for row in rows:
+        assert row["agent_id"] == agent_id
+        assert row["agent_run_id"] == run.id
+        assert row["user_id"] is None
+        assert row["chat_id"] is None
+        assert row["kind"] == "llm"
 
 
 @pytest.mark.asyncio
