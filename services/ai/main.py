@@ -23,6 +23,7 @@ from routers import (
     memory_router,
     model_providers_router,
     prompts_router,
+    provider_catalog_router,
     uploads_router,
     usage_router,
 )
@@ -55,6 +56,7 @@ app.include_router(uploads_router)
 app.include_router(usage_router)
 app.include_router(internal_router)
 app.include_router(memory_router)
+app.include_router(provider_catalog_router)
 
 
 @app.on_event("startup")

@@ -4,22 +4,13 @@ import { webFetchProviders } from './schema'
 import type { WebFetchProvider } from './schema'
 import { ulid } from 'ulid'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
+import type { ProviderConfigValues } from '$lib/types/provider-catalog'
 
-export {
-    WEB_FETCH_PROVIDER_TYPES,
-    WEB_FETCH_PROVIDER_LABELS,
-    type WebFetchProviderType,
-} from '$lib/types'
-import type { WebFetchProviderType } from '$lib/types'
-
-export interface WebFetchProviderConfig {
-    apiKey?: string | null
-    baseUrl?: string | null
-}
+export type WebFetchProviderConfig = ProviderConfigValues
 
 export interface CreateWebFetchProviderInput {
     name: string
-    providerType: WebFetchProviderType
+    providerType: string
     config: WebFetchProviderConfig
 }
 
@@ -57,7 +48,9 @@ export async function getCurrentProvider(): Promise<WebFetchProvider | null> {
     return { ...provider, config: decryptConfig(provider.config) }
 }
 
-export async function createProvider(input: CreateWebFetchProviderInput): Promise<WebFetchProvider> {
+export async function createProvider(
+    input: CreateWebFetchProviderInput,
+): Promise<WebFetchProvider> {
     const existing = await getCurrentProvider()
     const [provider] = await db
         .insert(webFetchProviders)
@@ -103,7 +96,9 @@ export async function deleteProvider(id: string): Promise<boolean> {
     return !!updated
 }
 
-export async function setCurrentProvider(id: string): Promise<{ previous: WebFetchProvider | null }> {
+export async function setCurrentProvider(
+    id: string,
+): Promise<{ previous: WebFetchProvider | null }> {
     const previous = await getCurrentProvider()
 
     await db

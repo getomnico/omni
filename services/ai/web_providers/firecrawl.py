@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import httpx
 
+from provider_registry import ProviderSpec
+
 from .base import FetchedWebPage, WebFetchProvider, WebProviderError
+from .registry import API_KEY_AND_BASE_URL, web_fetch_providers
 
 
 class FirecrawlFetchProvider(WebFetchProvider):
@@ -54,3 +57,18 @@ class FirecrawlFetchProvider(WebFetchProvider):
 
     async def health_check(self) -> bool:
         return True
+
+
+web_fetch_providers.register(
+    ProviderSpec(
+        provider_type="firecrawl",
+        label="Firecrawl",
+        description="Page scraping with markdown extraction.",
+        fields=API_KEY_AND_BASE_URL,
+        featured=True,
+        order=20,
+        factory=lambda config: FirecrawlFetchProvider(
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+        ),
+    )
+)

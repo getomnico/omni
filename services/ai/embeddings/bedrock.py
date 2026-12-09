@@ -7,6 +7,10 @@ import json
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
 from processing import Chunker
+from config import AWS_REGION
+from provider_registry import ProviderSpec
+from .registry import MAX_MODEL_LEN_FIELD, embedding_providers, model_field
+
 
 logger = logging.getLogger(__name__)
 
@@ -185,3 +189,20 @@ class BedrockEmbeddingClient:
                         raise Exception(f"Bedrock embedding failed: {e}")
 
         return all_embeddings
+
+
+embedding_providers.register(
+    ProviderSpec(
+        provider_type="bedrock",
+        label="AWS Bedrock",
+        description="Embedding models via AWS Bedrock with IAM auth.",
+        fields=(model_field("amazon.titan-embed-text-v2:0", label="Model ID"), MAX_MODEL_LEN_FIELD),
+        setup_notice="Ensure the AI service has IAM permissions to invoke Bedrock embedding models.",
+        order=50,
+        factory=lambda config: BedrockEmbeddingProvider(
+            model_id=config.require_str("model"),
+            region_name=AWS_REGION or None,
+            max_model_len=config.require_int("maxModelLen"),
+        ),
+    )
+)

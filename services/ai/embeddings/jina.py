@@ -8,6 +8,9 @@ from transformers import AutoTokenizer
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
 from processing import Chunker
+from provider_registry import ProviderSpec
+from .registry import MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+
 
 logger = logging.getLogger(__name__)
 
@@ -240,3 +243,25 @@ class JINAEmbeddingClient:
             all_embeddings.extend(embeddings)
 
         return all_embeddings
+
+
+embedding_providers.register(
+    ProviderSpec(
+        provider_type="jina",
+        label="Jina AI",
+        description="Multilingual embeddings via the Jina API.",
+        fields=(
+            model_field("jina-embeddings-v3"),
+            api_key_field(),
+            api_url_field("https://api.jina.ai/v1/embeddings"),
+            MAX_MODEL_LEN_FIELD,
+        ),
+        order=30,
+        factory=lambda config: JinaEmbeddingProvider(
+            api_key=config.require_str("apiKey"),
+            model=config.require_str("model"),
+            api_url=config.require_str("apiUrl"),
+            max_model_len=config.require_int("maxModelLen"),
+        ),
+    )
+)

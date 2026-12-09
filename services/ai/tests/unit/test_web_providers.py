@@ -170,6 +170,6 @@ async def test_keenable_search_http_error():
 
 
 def test_factory_creates_keenable_and_requires_key():
-    assert isinstance(create_web_search_provider("keenable", api_key="key"), KeenableSearchProvider)
+    assert isinstance(create_web_search_provider("keenable", {"apiKey": "key"}), KeenableSearchProvider)
     with pytest.raises(ValueError):
-        create_web_search_provider("keenable")
+        create_web_search_provider("keenable", {})

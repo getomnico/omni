@@ -6,6 +6,9 @@ import asyncio
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
 from processing import Chunker
+from provider_registry import ProviderSpec
+from .registry import DIMENSIONS_FIELD, MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+
 
 logger = logging.getLogger(__name__)
 
@@ -244,3 +247,50 @@ class OpenAIEmbeddingClient:
             all_embeddings.extend(embeddings)
 
         return all_embeddings
+
+
+embedding_providers.register(
+    ProviderSpec(
+        provider_type="local",
+        label="Self-hosted",
+        description="Self-hosted embeddings from any OpenAI-compatible server, such as HuggingFace TEI.",
+        fields=(
+            model_field("nomic-ai/nomic-embed-text-v1.5"),
+            api_url_field("http://embeddings:8001/v1", required=True),
+            MAX_MODEL_LEN_FIELD,
+        ),
+        featured=True,
+        order=10,
+        factory=lambda config: OpenAIEmbeddingProvider(
+            api_key="not-needed",
+            model=config.require_str("model"),
+            base_url=config.require_str("apiUrl"),
+            dimensions=None,
+            max_model_len=config.require_int("maxModelLen"),
+        ),
+    )
+)
+
+embedding_providers.register(
+    ProviderSpec(
+        provider_type="openai",
+        label="OpenAI",
+        description="Embedding models via the OpenAI API.",
+        fields=(
+            model_field("text-embedding-3-small"),
+            api_key_field(),
+            api_url_field("https://api.openai.com/v1", label="Base URL"),
+            DIMENSIONS_FIELD,
+            MAX_MODEL_LEN_FIELD,
+        ),
+        featured=True,
+        order=20,
+        factory=lambda config: OpenAIEmbeddingProvider(
+            api_key=config.require_str("apiKey"),
+            model=config.require_str("model"),
+            base_url=config.require_str("apiUrl"),
+            dimensions=config.optional_int("dimensions"),
+            max_model_len=config.require_int("maxModelLen"),
+        ),
+    )
+)

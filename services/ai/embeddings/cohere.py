@@ -6,6 +6,9 @@ import cohere
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
 from processing import Chunker
+from provider_registry import ProviderSpec
+from .registry import DIMENSIONS_FIELD, MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+
 
 logger = logging.getLogger(__name__)
 
@@ -140,3 +143,27 @@ class CohereEmbeddingProvider(EmbeddingProvider):
         except Exception as e:
             logger.error(f"Error generating embeddings with Cohere: {str(e)}")
             raise Exception(f"Cohere embedding generation failed: {str(e)}")
+
+
+embedding_providers.register(
+    ProviderSpec(
+        provider_type="cohere",
+        label="Cohere",
+        description="Embed models via the Cohere API.",
+        fields=(
+            model_field("embed-v4.0"),
+            api_key_field(),
+            api_url_field("https://api.cohere.com/v2/embed"),
+            DIMENSIONS_FIELD,
+            MAX_MODEL_LEN_FIELD,
+        ),
+        order=40,
+        factory=lambda config: CohereEmbeddingProvider(
+            api_key=config.require_str("apiKey"),
+            model=config.require_str("model"),
+            api_url=config.optional_str("apiUrl"),
+            max_model_len=config.require_int("maxModelLen"),
+            dimensions=config.optional_int("dimensions"),
+        ),
+    )
+)
