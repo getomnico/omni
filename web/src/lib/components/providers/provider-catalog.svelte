@@ -39,7 +39,6 @@
     import * as Dialog from '$lib/components/ui/dialog'
     import {
         ArrowRight,
-        BadgeCheck,
         Info,
         Loader2,
         Pencil,
@@ -114,17 +113,6 @@
         { id: null, label: 'All' },
         ...groups.map((g) => ({ id: g.id, label: g.label })),
     ])
-
-    function metaLine(group: ProviderGroup, spec: ProviderSpec | null): string {
-        const parts = [group.label]
-        if (spec?.tier === 'community') {
-            parts.push('Community')
-            if (spec.maintainer) parts.push(`By ${spec.maintainer.name}`)
-        } else if (spec) {
-            parts.push('By Omni')
-        }
-        return parts.join(' · ')
-    }
 
     // Setup / edit dialog
     let dialogOpen = $state(false)
@@ -228,21 +216,13 @@
 {#snippet rowBody(
     name: string,
     providerType: string,
-    spec: ProviderSpec | null,
     description: string | null,
     meta: string,
     current: boolean,
 )}
     <ProviderIcon {providerType} label={name} />
     <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1.5">
-            <span class="truncate text-sm font-semibold">{name}</span>
-            {#if spec?.tier === 'core'}
-                <span title="Maintained by Omni" class="text-muted-foreground shrink-0">
-                    <BadgeCheck class="h-4 w-4" />
-                </span>
-            {/if}
-        </div>
+        <p class="truncate text-sm font-semibold">{name}</p>
         {#if description}
             <p class="text-muted-foreground truncate text-sm">{description}</p>
         {/if}
@@ -265,9 +245,8 @@
                     {@render rowBody(
                         entry.spec.label,
                         entry.spec.provider_type,
-                        entry.spec,
                         entry.spec.description,
-                        metaLine(entry.group, entry.spec),
+                        entry.group.label,
                         false,
                     )}
                     <span
@@ -334,11 +313,10 @@
                         {@render rowBody(
                             entry.provider.label,
                             entry.provider.providerType,
-                            entry.spec,
                             entry.spec
                                 ? null
                                 : `This provider type (${entry.provider.providerType}) isn't available in this version of Omni.`,
-                            metaLine(entry.group, entry.spec),
+                            entry.group.label,
                             entry.provider.isCurrent,
                         )}
                         <div
@@ -444,17 +422,6 @@
                     <input type="hidden" name="id" value={editing.id} />
                 {/if}
                 <input type="hidden" name="providerType" value={spec.provider_type} />
-
-                {#if spec.tier === 'community' && spec.maintainer}
-                    <Alert.Root>
-                        <Info class="h-4 w-4" />
-                        <Alert.Description>
-                            {spec.maintainer.name} maintains this provider, not the Omni team. Contact
-                            them at {spec.maintainer.contact} if it stops working.
-                        </Alert.Description>
-                    </Alert.Root>
-                {/if}
-
                 {#each spec.fields as field (field.key)}
                     <div class="space-y-2">
                         <Label for="provider-field-{field.key}">

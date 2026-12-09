@@ -151,9 +151,9 @@ Add tests for the new module under `services/ai/tests/unit/`. Mock the HTTP call
 
 Don't change shared clients, base classes or other providers to make yours work. For example, an embedding provider that speaks the OpenAI API should configure `OpenAIEmbeddingProvider` from its own module, not add options to `embeddings/openai.py`. If you really need a change to shared code, open an issue first so we can talk about it.
 
-### Mark it as a community provider and name a maintainer
+### Name a maintainer
 
-Set `tier=ProviderTier.COMMUNITY` and fill in `maintainer` with a name and a way to reach you, such as a GitHub profile or a support email. The settings page shows a "Community" tag on the provider, and tells admins to contact you if it breaks. Only providers the Omni maintainers look after are featured at the top of the page.
+Set `tier=ProviderTier.COMMUNITY` and fill in `maintainer` with a name and a way to reach you, such as a GitHub profile or a support email. Admins don't see this in the UI. We use it to contact you when the provider breaks. Only the Omni maintainers decide which providers are featured at the top of the settings page.
 
 ### Keep the description factual
 

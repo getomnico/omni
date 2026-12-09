@@ -54,7 +54,7 @@ function group(overrides: Partial<ProviderGroup>): ProviderGroup {
 }
 
 describe('ProviderCatalog SSR', () => {
-    it('shows featured providers, then a searchable list with community tags', () => {
+    it('shows featured providers, then a searchable list of the rest', () => {
         const { body } = render(ProviderCatalog, {
             props: { groups: [group({})] },
         })
@@ -62,8 +62,8 @@ describe('ProviderCatalog SSR', () => {
         expect(body).toContain('Featured')
         expect(body).toContain('More providers')
         expect(body).toContain('Search providers')
-        expect(body).toContain('Web search · Community · By Keenable')
-        expect(body).toContain('Web search · By Omni')
+        expect(body).not.toContain('Community')
+        expect(body).not.toContain('By Omni')
         expect(body).not.toContain('role="tablist"')
         expect(body.indexOf('Exa')).toBeLessThan(body.indexOf('More providers'))
         expect(body.indexOf('More providers')).toBeLessThan(body.indexOf('Keenable'))
@@ -96,7 +96,6 @@ describe('ProviderCatalog SSR', () => {
 
         expect(body).toContain('role="tablist"')
         expect(body).toContain('>All<')
-        expect(body).toContain('Web fetch · By Omni')
     })
 
     it('explains when the catalog cannot be loaded', () => {
