@@ -17,9 +17,11 @@ pytestmark = pytest.mark.unit
 async def test_openai_embedding_provider_uses_custom_api_url():
     provider = create_embedding_provider(
         "openai",
-        api_key="sk-test",
-        model="text-embedding-3-small",
-        api_url="https://embeddings.example.test/v1/",
+        {
+            "apiKey": "sk-test",
+            "model": "text-embedding-3-small",
+            "apiUrl": "https://embeddings.example.test/v1/",
+        },
     )
 
     try:

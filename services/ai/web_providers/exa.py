@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import httpx
 
+from provider_registry import ProviderSpec
+
 from .base import (
     FetchedWebPage,
     WebFetchProvider,
@@ -11,6 +13,7 @@ from .base import (
     WebSearchResponse,
     WebSearchResult,
 )
+from .registry import API_KEY_AND_BASE_URL, web_fetch_providers, web_search_providers
 
 
 class ExaSearchProvider(WebSearchProvider):
@@ -108,3 +111,32 @@ class ExaFetchProvider(WebFetchProvider):
 
     async def health_check(self) -> bool:
         return True
+
+
+web_search_providers.register(
+    ProviderSpec(
+        provider_type="exa",
+        label="Exa",
+        description="Semantic web search tuned for AI agents.",
+        fields=API_KEY_AND_BASE_URL,
+        featured=True,
+        order=10,
+        factory=lambda config: ExaSearchProvider(
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+        ),
+    )
+)
+
+web_fetch_providers.register(
+    ProviderSpec(
+        provider_type="exa",
+        label="Exa",
+        description="Fetch page contents through Exa.",
+        fields=API_KEY_AND_BASE_URL,
+        featured=True,
+        order=10,
+        factory=lambda config: ExaFetchProvider(
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+        ),
+    )
+)

@@ -248,17 +248,6 @@ export const DEFAULT_SYNC_INTERVAL_SECONDS: Record<SourceType, number> = {
     [SourceType.ZENDESK]: 1800,
 }
 
-export const EMBEDDING_PROVIDER_TYPES = ['local', 'jina', 'openai', 'cohere', 'bedrock'] as const
-export type EmbeddingProviderType = (typeof EMBEDDING_PROVIDER_TYPES)[number]
-
-export const PROVIDER_LABELS: Record<EmbeddingProviderType, string> = {
-    local: 'Local (TEI)',
-    jina: 'Jina AI',
-    openai: 'OpenAI',
-    cohere: 'Cohere',
-    bedrock: 'AWS Bedrock',
-}
-
 export const EMAIL_PROVIDER_TYPES = ['acs', 'resend', 'smtp'] as const
 export type EmailProviderType = (typeof EMAIL_PROVIDER_TYPES)[number]
 
@@ -266,22 +255,4 @@ export const EMAIL_PROVIDER_LABELS: Record<EmailProviderType, string> = {
     acs: 'Azure Communication Services',
     resend: 'Resend',
     smtp: 'SMTP',
-}
-
-export const WEB_SEARCH_PROVIDER_TYPES = ['exa', 'serper', 'brave', 'keenable'] as const
-export type WebSearchProviderType = (typeof WEB_SEARCH_PROVIDER_TYPES)[number]
-
-export const WEB_SEARCH_PROVIDER_LABELS: Record<WebSearchProviderType, string> = {
-    exa: 'Exa',
-    serper: 'Serper',
-    brave: 'Brave Search',
-    keenable: 'Keenable',
-}
-
-export const WEB_FETCH_PROVIDER_TYPES = ['exa', 'firecrawl'] as const
-export type WebFetchProviderType = (typeof WEB_FETCH_PROVIDER_TYPES)[number]
-
-export const WEB_FETCH_PROVIDER_LABELS: Record<WebFetchProviderType, string> = {
-    exa: 'Exa',
-    firecrawl: 'Firecrawl',
 }

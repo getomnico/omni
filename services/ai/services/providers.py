@@ -5,14 +5,8 @@ import logging
 
 import redis.asyncio as aioredis
 
-from config import (
-    AWS_REGION,
-    REDIS_URL,
-)
-from db_config import (
-    get_embedding_config,
-    invalidate_embedding_config_cache,
-)
+from config import REDIS_URL
+from db_config import invalidate_embedding_config_cache
 from db import (
     EmbeddingProvidersRepository,
     WebFetchProvidersRepository,
@@ -56,67 +50,15 @@ async def _init_embedding_provider(app_state: AppState) -> None:
     app_state.embedding_provider_id = fingerprint[0]
     app_state.embedding_provider_updated_at = fingerprint[1]
 
-    embedding_config = await get_embedding_config()
-    provider = embedding_config.provider
-    logger.info(f"Loaded embedding configuration (provider: {provider})")
+    record = await repo.get_current()
+    if record is None:
+        app_state.embedding_provider = None
+        app_state.embedding_provider_type = None
+        logger.warning("Current embedding provider disappeared while loading")
+        return
 
-    max_model_len = embedding_config.max_model_len or 8192
-
-    if provider == "jina":
-        if not embedding_config.api_key:
-            raise ValueError("Embedding API key is required when using Jina provider")
-        app_state.embedding_provider = create_embedding_provider(
-            "jina",
-            api_key=embedding_config.api_key,
-            model=embedding_config.model,
-            api_url=embedding_config.api_url,
-            max_model_len=max_model_len,
-        )
-
-    elif provider == "bedrock":
-        region_name = AWS_REGION if AWS_REGION else None
-        app_state.embedding_provider = create_embedding_provider(
-            "bedrock",
-            model_id=embedding_config.model,
-            region_name=region_name,
-            max_model_len=max_model_len,
-        )
-
-    elif provider == "openai":
-        if not embedding_config.api_key:
-            raise ValueError("Embedding API key is required when using OpenAI provider")
-        app_state.embedding_provider = create_embedding_provider(
-            "openai",
-            api_key=embedding_config.api_key,
-            model=embedding_config.model,
-            api_url=embedding_config.api_url,
-            dimensions=embedding_config.dimensions,
-            max_model_len=max_model_len,
-        )
-
-    elif provider == "cohere":
-        if not embedding_config.api_key:
-            raise ValueError("Embedding API key is required when using Cohere provider")
-        app_state.embedding_provider = create_embedding_provider(
-            "cohere",
-            api_key=embedding_config.api_key,
-            model=embedding_config.model,
-            api_url=embedding_config.api_url,
-            max_model_len=max_model_len,
-            dimensions=embedding_config.dimensions,
-        )
-
-    elif provider == "local":
-        app_state.embedding_provider = create_embedding_provider(
-            "local",
-            base_url=embedding_config.api_url or "",
-            model=embedding_config.model,
-            max_model_len=max_model_len,
-        )
-
-    else:
-        raise ValueError(f"Unknown embedding provider: {provider}")
-
+    provider = record.provider_type
+    app_state.embedding_provider = create_embedding_provider(provider, record.config)
     app_state.embedding_provider_type = provider
     logger.info(
         f"Initialized {provider} embedding provider with model: {app_state.embedding_provider.get_model_name()}"
@@ -139,13 +81,6 @@ async def reload_embedding_provider(app_state: AppState) -> None:
         await start_batch_processor(app_state)
 
 
-def _config_value(config: dict, key: str) -> str | None:
-    value = config.get(key)
-    if isinstance(value, str) and value:
-        return value
-    return None
-
-
 async def _init_web_search_provider(app_state: AppState) -> None:
     repo = WebSearchProvidersRepository()
     record = await repo.get_current()
@@ -155,11 +90,7 @@ async def _init_web_search_provider(app_state: AppState) -> None:
         logger.info("No current web search provider configured")
         return
 
-    app_state.web_search_provider = create_web_search_provider(
-        record.provider_type,
-        api_key=_config_value(record.config, "apiKey") or _config_value(record.config, "api_key"),
-        base_url=_config_value(record.config, "baseUrl") or _config_value(record.config, "base_url"),
-    )
+    app_state.web_search_provider = create_web_search_provider(record.provider_type, record.config)
     app_state.web_search_provider_type = record.provider_type
     logger.info(
         "Initialized web search provider '%s' (type=%s, id=%s)",
@@ -178,11 +109,7 @@ async def _init_web_fetch_provider(app_state: AppState) -> None:
         logger.info("No current web fetch provider configured")
         return
 
-    app_state.web_fetch_provider = create_web_fetch_provider(
-        record.provider_type,
-        api_key=_config_value(record.config, "apiKey") or _config_value(record.config, "api_key"),
-        base_url=_config_value(record.config, "baseUrl") or _config_value(record.config, "base_url"),
-    )
+    app_state.web_fetch_provider = create_web_fetch_provider(record.provider_type, record.config)
     app_state.web_fetch_provider_type = record.provider_type
     logger.info(
         "Initialized web fetch provider '%s' (type=%s, id=%s)",
