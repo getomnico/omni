@@ -34,7 +34,7 @@ always use the public URL regardless.
 
 No OAuth client ID or secret is configured manually. Omni dynamically registers
 as a public client, uses S256 PKCE, and requests tokens bound to
-`${WINDSHIFT_BASE_URL}/mcp`. Windshift 0.8.4 or newer is required.
+`${WINDSHIFT_BASE_URL}/mcp`. Windshift 0.8.9 or newer is required.
 
 Each user connects Windshift from **My Integrations**. The initial authorization
 grants read access for that user's sync and read-only MCP tools. Write and
