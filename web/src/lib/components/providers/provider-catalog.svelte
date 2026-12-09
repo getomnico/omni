@@ -239,7 +239,7 @@
             <li class="relative">
                 <button
                     type="button"
-                    class="group/row hover:bg-accent/50 relative -mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors disabled:cursor-not-allowed"
+                    class="group/row hover:bg-accent/50 relative -mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors disabled:cursor-not-allowed"
                     disabled={!entry.group.specs}
                     onclick={() => openDialog(entry.group, entry.spec, null)}>
                     {@render rowBody(
@@ -250,7 +250,7 @@
                         false,
                     )}
                     <span
-                        class="bg-background flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
+                        class="bg-background flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-lg border opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
                         aria-hidden="true">
                         <Plus class="h-4 w-4" />
                     </span>
@@ -309,7 +309,7 @@
                 {#each connected as entry (entry.provider.id)}
                     {@const confirm = entry.group.setCurrentConfirm}
                     <li
-                        class="group/row hover:bg-accent/50 relative -mx-3 flex items-center gap-3 rounded-xl px-3 py-3 transition-colors">
+                        class="group/row hover:bg-accent/50 relative -mx-3 flex items-start gap-3 rounded-xl px-3 py-3 transition-colors">
                         {@render rowBody(
                             entry.provider.label,
                             entry.provider.providerType,
@@ -320,7 +320,7 @@
                             entry.provider.isCurrent,
                         )}
                         <div
-                            class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
+                            class="flex shrink-0 items-center gap-1 self-center opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
                             {#if !entry.provider.isCurrent && entry.spec}
                                 <form
                                     method="POST"

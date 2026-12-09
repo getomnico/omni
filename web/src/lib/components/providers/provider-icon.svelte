@@ -27,7 +27,7 @@
     let icon = $derived(icons[providerType] ?? null)
 </script>
 
-<div class="flex h-10 w-10 shrink-0 items-center justify-center">
+<div class="flex w-10 shrink-0 justify-center pt-0.5">
     {#if icon}
         <img src={icon} alt={label} class="h-8 w-8 rounded-md object-contain" />
     {:else if providerType === 'local'}
