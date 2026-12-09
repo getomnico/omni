@@ -30,6 +30,8 @@ from anthropic.types import (
 from anthropic.types.raw_message_delta_event import Delta
 from ulid import ULID
 
+from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
+
 # =============================================================================
 # DB data factories
 # =============================================================================
@@ -366,6 +368,9 @@ def create_mock_llm(
     provider = AsyncMock()
     provider.stream_response = stream_response
     provider.health_check.return_value = True
+    provider.get_context_window_tokens.return_value = ContextWindowInfo(
+        tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+    )
     return provider
 
 
@@ -396,6 +401,9 @@ def create_mock_llm_multi(
     provider = AsyncMock()
     provider.stream_response = stream_response
     provider.health_check.return_value = True
+    provider.get_context_window_tokens.return_value = ContextWindowInfo(
+        tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+    )
     return provider
 
 
@@ -648,8 +656,6 @@ class GatedRecordingLLM:
         return True
 
     async def get_context_window_tokens(self):
-        from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
-
         return ContextWindowInfo(
             tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
         )

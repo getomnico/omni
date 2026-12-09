@@ -17,6 +17,7 @@ from ulid import ULID
 
 import db.connection
 from db import ChatsRepository, MessagesRepository, UsersRepository
+from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
 from routers import chat_router
 from state import AppState
 from tests.helpers import text_response_events, tool_call_events
@@ -73,11 +74,17 @@ class _RecordingLLM:
     model_name = "recording-model"
     provider_type = "test"
     requires_max_tokens = False
+    supports_citations = False
 
     def __init__(self, responses: list[tuple[str, Any]], model_id: str) -> None:
         self.responses = responses
         self.model_record_id = model_id
         self.calls: list[dict[str, Any]] = []
+
+    async def get_context_window_tokens(self) -> ContextWindowInfo:
+        return ContextWindowInfo(
+            tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+        )
 
     async def stream_response(self, **kwargs):
         self.calls.append(kwargs)
@@ -173,6 +180,7 @@ async def connector_state(
                 "mode": "write",
                 "source_types": [],
                 "admin_only": False,
+                "actor_scoped": True,
             },
             {
                 "name": "list_threads",
@@ -312,7 +320,7 @@ async def test_load_tool_persists_for_subsequent_model_turns(
                 "tool_call",
                 {
                     "name": "tool_search",
-                    "input": {"query": "send email"},
+                    "input": {"query": "quokka"},
                     "id": "toolu_search_first",
                 },
             ),

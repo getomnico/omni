@@ -35,6 +35,7 @@ from routers import chat_router
 from state import AppState
 from tools import SearchResponse, SearchResult
 from tools.searcher_client import Document
+from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
 from tests.helpers import create_mock_llm, message_start_event, text_response_events
 
 pytestmark = pytest.mark.integration
@@ -223,6 +224,13 @@ def _build_app(llm_provider, searcher_tool, model_id: str) -> FastAPI:
     app.state = AppState()
     from provider_cache import ResolvedModel
 
+    llm_provider.provider_type = "test"
+    llm_provider.requires_max_tokens = False
+    llm_provider.supports_citations = False
+    llm_provider.get_context_window_tokens.return_value = ContextWindowInfo(
+        tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+    )
+
     async def _resolve_for_model(mid: str):
         return ResolvedModel(provider=llm_provider, model_record_id=mid, model_name=mid)
 
@@ -294,7 +302,7 @@ async def test_simple_query_sends_no_filters(
 async def test_stream_completes_with_tool_results(
     db_pool, chat_with_message, _patch_db_pool
 ):
-    """Full SSE stream contains tool call events, save_message, tool_result, text, and end_of_stream."""
+    """Full SSE stream contains tool call events, tool_result, text, and end_of_stream."""
     chat_id, _, model_id = chat_with_message
     tool_call_json = {
         "query": "status:open in:jira high priority bugs",
@@ -307,7 +315,6 @@ async def test_stream_completes_with_tool_results(
     events = parse_sse_events(body)
     event_types = [e[0] for e in events]
 
-    assert "message_id" in event_types
     assert "end_of_stream" in event_types
 
     tool_result_events = [

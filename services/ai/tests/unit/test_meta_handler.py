@@ -38,6 +38,7 @@ def _make_handler(
     handler = ConnectorToolHandler(
         connector_manager_url="http://unused",
         user_id="u1",
+        is_admin=True,
         source_filter=source_filter,
         action_whitelist=action_whitelist,
     )
@@ -115,7 +116,9 @@ def test_load_tool_set_schema_avoids_unsupported_combinators(actions):
     handler = _make_handler(actions)
     meta = MetaToolHandler(handler, set(), lambda _: None)
 
-    load_tool_set = next(tool for tool in meta.get_tools() if tool["name"] == "load_tool_set")
+    load_tool_set = next(
+        tool for tool in meta.get_tools() if tool["name"] == "load_tool_set"
+    )
 
     assert "oneOf" not in load_tool_set["input_schema"]
     assert "anyOf" not in load_tool_set["input_schema"]
@@ -161,9 +164,10 @@ async def test_tool_search_loads_unique_exact_action_name_match(actions):
     assert not result.is_error
     assert loaded == {"gmail__list_threads"}
     assert fired == [{"gmail__list_threads"}]
-    assert "Exact match loaded and now callable: gmail__list_threads" in result.content[
-        0
-    ]["text"]
+    assert (
+        "Exact match loaded and now callable: gmail__list_threads"
+        in result.content[0]["text"]
+    )
 
 
 @pytest.mark.asyncio
@@ -183,9 +187,10 @@ async def test_tool_search_loads_all_tools_for_exact_source_match(actions):
     assert not result.is_error
     assert loaded == gmail_tools
     assert fired == [gmail_tools]
-    assert "Exact match loaded and now callable: 2 matching source tools" in result.content[
-        0
-    ]["text"]
+    assert (
+        "Exact match loaded and now callable: 2 matching source tools"
+        in result.content[0]["text"]
+    )
 
 
 @pytest.mark.asyncio

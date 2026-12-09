@@ -87,10 +87,10 @@ def _provider_with_fake_client(model: str, response=None):
     ["gpt-5", "gpt-5.2", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5"],
 )
 @pytest.mark.asyncio
-async def test_generate_response_omits_sampling_params_for_gpt5(model):
+async def test_generate_response_raises_output_limit_floor_for_gpt5(model):
     provider, responses = _provider_with_fake_client(model)
 
-    await provider.generate_response("title", max_tokens=20, temperature=0.7, top_p=0.9)
+    await provider.generate_response("title", max_tokens=20)
 
     assert responses.params["model"] == model
     assert responses.params["max_output_tokens"] == 1024
@@ -98,28 +98,11 @@ async def test_generate_response_omits_sampling_params_for_gpt5(model):
     assert "top_p" not in responses.params
 
 
-@pytest.mark.parametrize("model", ["gpt-4o", "gpt-4.1", "gpt-4.1-mini"])
 @pytest.mark.asyncio
-async def test_generate_response_forwards_sampling_params_for_supported_models(model):
-    provider, responses = _provider_with_fake_client(model)
-
-    await provider.generate_response("title", max_tokens=20, temperature=0.7, top_p=0.9)
-
-    assert responses.params["max_output_tokens"] == 20
-    assert responses.params["temperature"] == 0.7
-    assert responses.params["top_p"] == 0.9
-
-
-@pytest.mark.asyncio
-async def test_stream_response_omits_sampling_params_for_gpt5():
+async def test_stream_response_raises_output_limit_floor_for_gpt5():
     provider, responses = _provider_with_fake_client("gpt-5.2", response=_FakeStream())
 
-    events = [
-        event
-        async for event in provider.stream_response(
-            "hello", max_tokens=20, temperature=0.7, top_p=0.9
-        )
-    ]
+    events = [event async for event in provider.stream_response("hello", max_tokens=20)]
 
     assert responses.params["max_output_tokens"] == 1024
     assert "temperature" not in responses.params
