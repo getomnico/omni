@@ -176,6 +176,7 @@ Some notes:
 With `podSecurity.restricted`, all pods run non-root with no added privileges. The root filesystem is read-only for the searcher, indexer, connector manager, connectors, migrator, sandbox and Redis, with an `emptyDir` at `/tmp`. These keep a writable root filesystem:
 
 - `web` and `ai`, which write cache and temporary files outside `/tmp`.
+- The AI pod also gets `HOME=/tmp` and an `emptyDir` at `/tmp`, because the non-root user's default home is `/`, which it can't write, and mem0 creates `~/.mem0` at startup.
 - `docling` and `embeddings`, which write model caches. Their model volumes are owned through `fsGroup`, and Docling keeps its models under `HOME=/cache` because the non-root user can't enter `/root`.
 - `postgresql`, the bundled ParadeDB image, which writes to `/var/run/postgresql` and `/tmp`. It runs as the `postgres` user (999) with its data volume owned through `fsGroup`.
 
