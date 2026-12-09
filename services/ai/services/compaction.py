@@ -17,13 +17,13 @@ from agents.models import AgentRunLog
 from config import (
     COMPACTION_RECENT_MESSAGES_COUNT,
     COMPACTION_SUMMARY_MAX_TOKENS,
+    DEFAULT_MAX_TOKENS,
     ENABLE_CONVERSATION_COMPACTION,
     MAX_CONVERSATION_INPUT_TOKENS,
 )
 from db.compactions import Compaction, CompactionsRepository
 from db.models import ChatMessage
 from providers import ContextWindowInfo, LLMProvider, TokenUsage
-from providers.output_limits import resolve_max_output_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -203,32 +203,31 @@ class ConversationCompactor:
             + self.estimate_text_tokens(system_prompt)
         )
 
-    async def output_tokens_for_request(
+    def output_tokens_for_request(
         self,
-        provider: LLMProvider,
-        model: str | None,
         messages: list[MessageParam],
         tools: list[ToolParam] | None,
         system_prompt: str | None,
         context_window_tokens: int | None,
     ) -> int:
-        """Pick max_tokens for one model request.
+        """Pick max_tokens for a provider that requires one.
 
-        Compaction keeps only DEFAULT_OUTPUT_RESERVE_TOKENS free for the reply,
-        so a long conversation gets a smaller limit instead of being compacted
-        early or rejected for exceeding the context window.
+        Anthropic rejects a request when input plus max_tokens exceeds the
+        context window. Compaction keeps only DEFAULT_OUTPUT_RESERVE_TOKENS free
+        for the reply, so a long conversation gets a smaller limit instead of
+        being compacted early or rejected.
         """
-        model_limit = (
-            await provider.get_max_output_tokens(model) if model is not None else None
+        if context_window_tokens is None:
+            return DEFAULT_MAX_TOKENS
+        margin = int(context_window_tokens * DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO)
+        room = (
+            context_window_tokens
+            - self.estimate_request_tokens(messages, tools, system_prompt)
+            - margin
         )
-        return resolve_max_output_tokens(
-            model_limit,
-            context_window_tokens=context_window_tokens,
-            estimated_input_tokens=self.estimate_request_tokens(
-                messages, tools, system_prompt
-            ),
-            min_output_tokens=DEFAULT_OUTPUT_RESERVE_TOKENS,
-            safety_margin_ratio=DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO,
+        return min(
+            DEFAULT_MAX_TOKENS,
+            max(room, DEFAULT_OUTPUT_RESERVE_TOKENS),
         )
 
     def needs_compaction(

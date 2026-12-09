@@ -28,7 +28,6 @@ from anthropic.types.message_stream_event import MessageStreamEvent
 from anthropic.types.raw_message_delta_event import Delta
 from openai import APIStatusError, AsyncOpenAI
 
-from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import extract_text_document
 from .types import ProviderError, ProviderType
@@ -66,11 +65,10 @@ def _is_reasoning_model(model: str) -> bool:
     return normalized.startswith(("gpt-5", "o1", "o3", "o4"))
 
 
-def _effective_max_output_tokens(model: str, max_tokens: int | None) -> int:
-    tokens = max_tokens or 4096
+def _effective_max_output_tokens(model: str, max_tokens: int) -> int:
     if _is_reasoning_model(model):
-        return max(tokens, MIN_REASONING_OUTPUT_TOKENS)
-    return tokens
+        return max(max_tokens, MIN_REASONING_OUTPUT_TOKENS)
+    return max_tokens
 
 
 def _convert_tools_to_openai(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -118,11 +116,12 @@ class OpenAIProvider(LLMProvider):
             request_params: dict[str, Any] = {
                 "model": active_model,
                 "input": input_items,
-                "max_output_tokens": _effective_max_output_tokens(
-                    active_model, max_tokens or DEFAULT_MAX_TOKENS
-                ),
                 "stream": True,
             }
+            if max_tokens is not None:
+                request_params["max_output_tokens"] = _effective_max_output_tokens(
+                    active_model, max_tokens
+                )
 
             if system_prompt:
                 request_params["instructions"] = system_prompt
@@ -134,7 +133,7 @@ class OpenAIProvider(LLMProvider):
                 )
 
             logger.info(
-                f"Model: {active_model}, Input items: {len(input_items)}, Max tokens: {request_params['max_output_tokens']}"
+                f"Model: {active_model}, Input items: {len(input_items)}, Max tokens: {request_params.get('max_output_tokens')}"
             )
 
             stream = await self.client.responses.create(**request_params)
@@ -473,15 +472,15 @@ class OpenAIProvider(LLMProvider):
             # max_output_tokens before producing any visible text. Enforce a
             # minimum so short utility calls, like title generation, still have
             # room to write an answer.
-            effective_max_tokens = _effective_max_output_tokens(
-                active_model, max_tokens
-            )
             params: dict[str, Any] = {
                 "model": active_model,
                 "input": prompt,
-                "max_output_tokens": effective_max_tokens,
                 "stream": False,
             }
+            if max_tokens is not None:
+                params["max_output_tokens"] = _effective_max_output_tokens(
+                    active_model, max_tokens
+                )
 
             response = await self.client.responses.create(**params)
 

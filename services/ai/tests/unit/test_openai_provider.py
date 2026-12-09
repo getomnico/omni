@@ -163,3 +163,12 @@ def test_convert_messages_handles_only_user_text_documents():
             ),
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_stream_response_omits_max_output_tokens_when_not_given():
+    provider, responses = _provider_with_fake_client("gpt-5.2", response=_FakeStream())
+
+    [event async for event in provider.stream_response("hello")]
+
+    assert "max_output_tokens" not in responses.params

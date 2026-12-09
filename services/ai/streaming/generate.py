@@ -33,7 +33,6 @@ from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
 from db.usage import UsageRepository
 from memory import MemoryMode
 from providers import LLMProvider, ProviderError
-from providers.output_limits import smaller_max_tokens_from_error
 from services.citations import (
     CITATION_INSTRUCTION,
     CitableRef,
@@ -119,17 +118,12 @@ async def event_stream_with_context_retry(
     model_context_window_tokens: int | None = None,
 ) -> AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]:
     """Stream events from the LLM provider with one automatic compaction retry
-    on context-overflow errors, and one retry with a smaller max_tokens when the
-    provider rejects the requested output size.
+    on context-overflow errors.
 
     ``conversation_messages`` is mutated in-place when a compaction retry
     replaces the full history with a compacted version.
     """
-    active_model = model_name or llm_provider.model_name
-    compaction_retried = False
-    output_size_retried = False
-    max_tokens_override: int | None = None
-    while True:
+    for llm_attempt in range(2):
         tracker = UsageTracker(
             UsageRepository(),
             UsageContext(
@@ -152,13 +146,15 @@ async def event_stream_with_context_retry(
                 )
                 provider_system_prompt = (system_prompt or "") + CITATION_INSTRUCTION
 
-        max_tokens = max_tokens_override or await compactor.output_tokens_for_request(
-            llm_provider,
-            active_model,
-            provider_messages,
-            turn_tools,
-            provider_system_prompt,
-            model_context_window_tokens,
+        max_tokens = (
+            compactor.output_tokens_for_request(
+                provider_messages,
+                turn_tools,
+                provider_system_prompt,
+                model_context_window_tokens,
+            )
+            if llm_provider.requires_max_tokens
+            else None
         )
         raw_stream = llm_provider.stream_response(
             prompt="",
@@ -166,7 +162,7 @@ async def event_stream_with_context_retry(
             tools=turn_tools,
             max_tokens=max_tokens,
             system_prompt=provider_system_prompt,
-            model=active_model,
+            model=model_name or llm_provider.model_name,
         )
         tracked_stream = tracker.wrap_stream(raw_stream)
         processed_stream = tracked_stream
@@ -181,23 +177,7 @@ async def event_stream_with_context_retry(
                 emitted_event = True
                 yield wrapped_event
         except ProviderError as e:
-            if not emitted_event and not output_size_retried:
-                smaller_max_tokens = smaller_max_tokens_from_error(
-                    e, active_model, max_tokens
-                )
-                if smaller_max_tokens is not None:
-                    logger.warning(
-                        "Chat %s: provider rejected max_tokens=%s; retrying with %s",
-                        chat_id,
-                        max_tokens,
-                        smaller_max_tokens,
-                    )
-                    output_size_retried = True
-                    max_tokens_override = smaller_max_tokens
-                    continue
-            if e.is_context_overflow and not compaction_retried and not emitted_event:
-                compaction_retried = True
-                max_tokens_override = None
+            if e.is_context_overflow and llm_attempt == 0 and not emitted_event:
                 logger.warning(
                     "Chat %s hit provider context limit; retrying once after forced compaction",
                     chat_id,

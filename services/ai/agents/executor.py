@@ -54,7 +54,6 @@ from db.users import UsersRepository
 from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
 from providers import LLMProvider, ProviderError
-from providers.output_limits import smaller_max_tokens_from_error
 from provider_cache import ResolvedModel
 from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompactor
 from services.usage import UsageContext, UsagePurpose, UsageTracker, track_usage
@@ -651,10 +650,7 @@ async def _run_agent_loop(
         # force one extra compaction pass and retry once.
         content_blocks: list[TextBlockParam | ToolUseBlockParam] = []
         tracker: UsageTracker | None = None
-        compaction_retried = False
-        output_size_retried = False
-        max_tokens_override: int | None = None
-        while True:
+        for llm_attempt in range(2):
             content_blocks = []
             usage_repo = UsageRepository()
             tracker = UsageTracker(
@@ -670,15 +666,14 @@ async def _run_agent_loop(
             )
 
             max_tokens = (
-                max_tokens_override
-                or await compactor.output_tokens_for_request(
-                    llm_provider,
-                    llm_model_name,
+                compactor.output_tokens_for_request(
                     conversation_messages,
                     turn_tools,
                     system_prompt,
                     prepared.model_context.tokens,
                 )
+                if llm_provider.requires_max_tokens
+                else None
             )
             raw_stream = llm_provider.stream_response(
                 prompt="",
@@ -764,27 +759,7 @@ async def _run_agent_loop(
                         break
                 break
             except ProviderError as e:
-                if not content_blocks and not output_size_retried:
-                    smaller_max_tokens = smaller_max_tokens_from_error(
-                        e, llm_model_name, max_tokens
-                    )
-                    if smaller_max_tokens is not None:
-                        logger.warning(
-                            "Agent run %s: provider rejected max_tokens=%s; retrying with %s",
-                            run.id,
-                            max_tokens,
-                            smaller_max_tokens,
-                        )
-                        output_size_retried = True
-                        max_tokens_override = smaller_max_tokens
-                        continue
-                if (
-                    e.is_context_overflow
-                    and not compaction_retried
-                    and not content_blocks
-                ):
-                    compaction_retried = True
-                    max_tokens_override = None
+                if e.is_context_overflow and llm_attempt == 0 and not content_blocks:
                     logger.warning(
                         "Agent run %s hit provider context limit; retrying once after forced compaction",
                         run.id,

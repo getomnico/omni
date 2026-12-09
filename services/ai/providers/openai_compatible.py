@@ -59,7 +59,6 @@ from openai.types.chat.chat_completion_content_part_text_param import (
 )
 from openai.types.chat.chat_completion_message_tool_call_param import Function
 
-from config import DEFAULT_MAX_TOKENS
 from . import LLMProvider, LLMProviderEmptyResponseError, TokenUsage
 from .anthropic_message_adapter import extract_text_document
 from .stream_utils import (
@@ -639,10 +638,11 @@ class OpenAICompatibleProvider(LLMProvider):
             params: dict[str, Any] = {
                 "model": active_model,
                 "messages": openai_messages,
-                "max_tokens": max_tokens or DEFAULT_MAX_TOKENS,
                 "stream": True,
                 "stream_options": {"include_usage": True},
             }
+            if max_tokens is not None:
+                params["max_tokens"] = max_tokens
 
             if tools:
                 params["tools"] = _convert_tools_to_openai(tools)
@@ -870,9 +870,10 @@ class OpenAICompatibleProvider(LLMProvider):
             params: dict[str, Any] = {
                 "model": active_model,
                 "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": max_tokens or 4096,
                 "stream": False,
             }
+            if max_tokens is not None:
+                params["max_tokens"] = max_tokens
 
             response = await self.client.chat.completions.create(**params)
 

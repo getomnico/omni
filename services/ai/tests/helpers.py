@@ -536,6 +536,8 @@ class GatedRecordingLLM:
     scenarios where you need the agent loop to pause after a turn.
     """
 
+    requires_max_tokens = False
+
     PERSISTED_BLOCK_EXTRAS: tuple[str, ...] = ()
     supports_citations: bool = False
     model_name = "gated-test"
@@ -651,6 +653,3 @@ class GatedRecordingLLM:
         return ContextWindowInfo(
             tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
         )
-
-    async def get_max_output_tokens(self, model: str) -> int | None:
-        return None

@@ -116,6 +116,10 @@ class BedrockProvider(LLMProvider):
     def supports_citations(self) -> bool:
         return self.model_family == "anthropic"
 
+    @property
+    def requires_max_tokens(self) -> bool:
+        return self.model_family == "anthropic"
+
     def __init__(self, model_id: str, region_name: str | None = None):
         self.model_id = model_id
         self.model_name = model_id
@@ -640,13 +644,12 @@ class BedrockProvider(LLMProvider):
                 else:
                     messages = [{"role": "user", "content": [{"text": prompt}]}]
 
-                request_params = {
+                request_params: dict[str, Any] = {
                     "modelId": active_model,
                     "messages": messages,
-                    "inferenceConfig": {
-                        "maxTokens": max_tokens or DEFAULT_MAX_TOKENS,
-                    },
                 }
+                if max_tokens is not None:
+                    request_params["inferenceConfig"] = {"maxTokens": max_tokens}
 
                 if system_prompt:
                     request_params["system"] = [{"text": system_prompt}]
@@ -826,13 +829,14 @@ class BedrockProvider(LLMProvider):
             elif self.model_family == "amazon":
                 conversation = [{"role": "user", "content": [{"text": prompt}]}]
 
+                converse_params: dict[str, Any] = {
+                    "modelId": active_model,
+                    "messages": conversation,
+                }
+                if max_tokens is not None:
+                    converse_params["inferenceConfig"] = {"maxTokens": max_tokens}
                 response = await asyncio.to_thread(
-                    self.client.converse,
-                    modelId=active_model,
-                    messages=conversation,
-                    inferenceConfig={
-                        "maxTokens": max_tokens or 512,
-                    },
+                    self.client.converse, **converse_params
                 )
                 logger.debug(f"generate_response: response from LLM -> {response}")
 
