@@ -10,7 +10,12 @@ logger = logging.getLogger(__name__)
 T_co = TypeVar("T_co", covariant=True)
 
 
-class ClosableAsyncIterator(AsyncIterator[T_co], Protocol[T_co]):
+# Python 3.12 rejects collections.abc.AsyncIterator as a Protocol base.
+class ClosableAsyncIterator(Protocol[T_co]):
+    def __aiter__(self) -> "ClosableAsyncIterator[T_co]": ...
+
+    async def __anext__(self) -> T_co: ...
+
     async def aclose(self) -> None: ...
 
 
@@ -25,7 +30,9 @@ async def close_async_iterator(
         try:
             await stream.aclose()
         except Exception:
-            logger.warning("Failed to close async stream after iteration failed", exc_info=True)
+            logger.warning(
+                "Failed to close async stream after iteration failed", exc_info=True
+            )
         raise
     else:
         await stream.aclose()
