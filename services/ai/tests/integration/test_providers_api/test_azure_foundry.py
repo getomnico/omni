@@ -64,6 +64,11 @@ class TestAzureFoundryClaude:
             _build(CLAUDE_MODEL, auth), f"Azure.claude.{auth}"
         )
 
+    async def test_prompt_cache_across_turns(self, auth: str) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            _build(CLAUDE_MODEL, auth), f"Azure.claude.{auth}", max_tokens=64
+        )
+
 
 class TestAzureFoundryOpenAI:
     async def test_generate(self, auth: str) -> None:
@@ -91,4 +96,9 @@ class TestAzureFoundryOpenAI:
     async def test_uncapped_completes(self, auth: str) -> None:
         await scenarios.check_uncapped_completes(
             _build(OPENAI_MODEL, auth), f"Azure.openai.{auth}"
+        )
+
+    async def test_prompt_cache_across_turns(self, auth: str) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            _build(OPENAI_MODEL, auth), f"Azure.openai.{auth}", max_tokens=1024
         )

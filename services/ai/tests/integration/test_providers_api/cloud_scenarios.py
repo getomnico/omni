@@ -6,6 +6,7 @@ way the chat pipeline does and asserts on the Anthropic-shaped event stream
 every provider emits.
 """
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
@@ -53,11 +54,16 @@ async def collect(
     messages: list[MessageParam] | None = None,
     tools: list[dict] | None = None,
     max_tokens: int | None,
+    system_prompt: str | None = None,
 ) -> StreamResult:
     events = [
         e
         async for e in provider.stream_response(
-            prompt=prompt, messages=messages, tools=tools, max_tokens=max_tokens
+            prompt=prompt,
+            messages=messages,
+            tools=tools,
+            max_tokens=max_tokens,
+            system_prompt=system_prompt,
         )
     ]
     assert events, "stream produced no events"
@@ -195,3 +201,77 @@ async def check_uncapped_completes(provider: LLMProvider, tag: str) -> None:
     )
     assert result.text.strip()
     assert result.stop_reason == "end_turn"
+
+
+# Long enough to clear every provider's minimum cacheable prefix (4,096 tokens
+# for the strictest Claude models, 1,024 for OpenAI and Nova).
+CACHEABLE_SYSTEM_PROMPT = "You are a terse assistant. Follow these reference rules.\n" + "\n".join(
+    f"Rule {i}: if the user mentions project {i}, reply with code word W{(i * 7919) % 10007}."
+    for i in range(400)
+)
+_CACHE_HIT_ATTEMPTS = 3
+
+
+def cache_read_tokens(events: list[MessageStreamEvent]) -> int:
+    """Largest cache read count on the stream's message_start or message_delta."""
+    reads = [0]
+    for event in events:
+        usage = None
+        if event.type == "message_start":
+            usage = event.message.usage
+        elif event.type == "message_delta":
+            usage = event.usage
+        if usage is not None and usage.cache_read_input_tokens:
+            reads.append(usage.cache_read_input_tokens)
+    return max(reads)
+
+
+async def check_prompt_cache_across_turns(
+    provider: LLMProvider,
+    tag: str,
+    *,
+    max_tokens: int | None,
+    tools: list[dict] | None = None,
+) -> int:
+    """The second turn of a chat must read the prefix the first turn cached.
+
+    Hits are best effort (a request can land on a server without the entry),
+    so the second turn is retried a few times. Returns the tokens read.
+    """
+    tools = tools if tools is not None else [WEATHER_TOOL]
+    first_turn: list[MessageParam] = [
+        {"role": "user", "content": "Reply with one word: hello."}
+    ]
+    first = await collect(
+        provider,
+        messages=first_turn,
+        tools=tools,
+        max_tokens=max_tokens,
+        system_prompt=CACHEABLE_SYSTEM_PROMPT,
+    )
+    assert first.text.strip(), f"{tag}: first turn produced no text"
+    second_turn: list[MessageParam] = [
+        *first_turn,
+        {"role": "assistant", "content": [{"type": "text", "text": first.text}]},
+        {"role": "user", "content": "Now reply with one word: goodbye."},
+    ]
+
+    async def second_turn_cache_read() -> tuple[StreamResult, int]:
+        result = await collect(
+            provider,
+            messages=second_turn,
+            tools=tools,
+            max_tokens=max_tokens,
+            system_prompt=CACHEABLE_SYSTEM_PROMPT,
+        )
+        return result, cache_read_tokens(result.events)
+
+    second, read = await second_turn_cache_read()
+    for _ in range(_CACHE_HIT_ATTEMPTS - 1):
+        if read > 0:
+            break
+        await asyncio.sleep(2)
+        second, read = await second_turn_cache_read()
+    assert read > 0, f"{tag}: second turn read no cached tokens"
+    report_usage(f"{tag}.cache", *(stream_usage(second.events) or (0, 0)))
+    return read

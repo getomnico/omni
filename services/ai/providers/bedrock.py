@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from typing import Any, ClassVar, cast
 
 import boto3
@@ -32,7 +33,9 @@ from anthropic.types import (
     RawMessageStartEvent,
     RawMessageStopEvent,
     TextBlock,
+    TextBlockParam,
     TextDelta,
+    ToolParam,
     ToolUseBlock,
     Usage,
 )
@@ -45,6 +48,11 @@ from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import (
     build_messages_for_anthropic_api,
     extract_text_document,
+)
+from .prompt_cache import (
+    bedrock_claude_supports_prompt_caching,
+    bedrock_nova_supports_prompt_caching,
+    with_anthropic_cache_breakpoints,
 )
 from .stream_utils import (
     FINAL_USAGE_DRAIN_SECONDS,
@@ -64,6 +72,25 @@ def _next_stream_item(iterator: Any) -> Any:
         return next(iterator)
     except StopIteration:
         return _STREAM_END
+
+
+@dataclass(frozen=True)
+class _ConverseUsage:
+    """Converse token usage. inputTokens excludes cache reads and writes."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+    @classmethod
+    def from_response(cls, usage: dict[str, Any]) -> "_ConverseUsage":
+        return cls(
+            input_tokens=usage.get("inputTokens", 0),
+            output_tokens=usage.get("outputTokens", 0),
+            cache_read_tokens=usage.get("cacheReadInputTokens", 0),
+            cache_write_tokens=usage.get("cacheWriteInputTokens", 0),
+        )
 
 
 def sanitize_document_name(name: str) -> str:
@@ -534,13 +561,20 @@ class BedrockProvider(LLMProvider):
         try:
             active_model = model or self.model_id
             if self.model_family == "anthropic":
-                msg_list = (
+                msg_list: list[MessageParam] = (
                     build_messages_for_anthropic_api(cast(list[MessageParam], messages))
                     if messages
                     else [{"role": "user", "content": prompt}]
                 )
+                system: str | list[TextBlockParam] | None = system_prompt or None
+                if bedrock_claude_supports_prompt_caching(active_model):
+                    cached = with_anthropic_cache_breakpoints(
+                        msg_list, cast(list[ToolParam] | None, tools), system_prompt
+                    )
+                    msg_list = cached.messages
+                    tools = cast(list[dict[str, Any]] | None, cached.tools)
+                    system = cached.system
 
-                # Prepare the request body for Claude models
                 request_params: dict[str, Any] = {
                     "model": active_model,
                     "messages": msg_list,
@@ -570,8 +604,8 @@ class BedrockProvider(LLMProvider):
                     f"[BEDROCK] Invoking model {active_model} with streaming response"
                 )
 
-                if system_prompt:
-                    request_params["system"] = system_prompt
+                if system:
+                    request_params["system"] = system
 
                 stream = await self.client.messages.create(**request_params)
 
@@ -651,8 +685,16 @@ class BedrockProvider(LLMProvider):
                 if max_tokens is not None:
                     request_params["inferenceConfig"] = {"maxTokens": max_tokens}
 
-                if system_prompt:
-                    request_params["system"] = [{"text": system_prompt}]
+                system_blocks: list[dict[str, Any]] | None = (
+                    [{"text": system_prompt}] if system_prompt else None
+                )
+                # Nova takes cache points in system and messages but not tools.
+                # Only the system prompt gets one: Bedrock caps a Nova cache at
+                # 20K tokens and does not say what a longer cached prefix does.
+                if system_blocks and bedrock_nova_supports_prompt_caching(active_model):
+                    system_blocks.append({"cachePoint": {"type": "default"}})
+                if system_blocks:
+                    request_params["system"] = system_blocks
 
                 if tools:
                     request_params["toolConfig"] = {"tools": tools}
@@ -664,7 +706,7 @@ class BedrockProvider(LLMProvider):
 
                 logger.info(f"[BEDROCK-AMAZON] Stream created, processing chunks")
                 chunk_count = 0
-                stream_usage: dict[str, int] = {"inputTokens": 0, "outputTokens": 0}
+                stream_usage = _ConverseUsage()
                 stop_reason: str | None = None
                 terminal_deadline: float | None = None
                 event_stream = response["stream"]
@@ -677,7 +719,9 @@ class BedrockProvider(LLMProvider):
                         if terminal_deadline is None:
                             chunk = await asyncio.shield(pending_read_task)
                         else:
-                            remaining = terminal_deadline - asyncio.get_running_loop().time()
+                            remaining = (
+                                terminal_deadline - asyncio.get_running_loop().time()
+                            )
                             if remaining <= 0:
                                 break
                             chunk = await asyncio.wait_for(
@@ -703,11 +747,9 @@ class BedrockProvider(LLMProvider):
                         f"[BEDROCK-AMAZON] Chunk {chunk_count}: {list(chunk.keys())}"
                     )
                     if "metadata" in chunk:
-                        usage_data = chunk["metadata"].get("usage", {})
-                        stream_usage = {
-                            "inputTokens": usage_data.get("inputTokens", 0),
-                            "outputTokens": usage_data.get("outputTokens", 0),
-                        }
+                        stream_usage = _ConverseUsage.from_response(
+                            chunk["metadata"].get("usage", {})
+                        )
                         if stop_reason is not None:
                             break
                         continue
@@ -720,9 +762,11 @@ class BedrockProvider(LLMProvider):
                         stop_reason = (
                             "max_tokens"
                             if native_reason in ("max_tokens", "MaxTokens")
-                            else "tool_use"
-                            if native_reason in ("tool_use", "ToolUse")
-                            else "end_turn"
+                            else (
+                                "tool_use"
+                                if native_reason in ("tool_use", "ToolUse")
+                                else "end_turn"
+                            )
                         )
                         if stop_reason == "max_tokens":
                             terminal_deadline = (
@@ -742,8 +786,10 @@ class BedrockProvider(LLMProvider):
                         type="message_delta",
                         delta=Delta(stop_reason=stop_reason),
                         usage=MessageDeltaUsage(
-                            input_tokens=stream_usage["inputTokens"],
-                            output_tokens=stream_usage["outputTokens"],
+                            input_tokens=stream_usage.input_tokens,
+                            output_tokens=stream_usage.output_tokens,
+                            cache_read_input_tokens=stream_usage.cache_read_tokens,
+                            cache_creation_input_tokens=stream_usage.cache_write_tokens,
                         ),
                     )
                     yield RawMessageStopEvent(type="message_stop")
@@ -840,10 +886,12 @@ class BedrockProvider(LLMProvider):
                 )
                 logger.debug(f"generate_response: response from LLM -> {response}")
 
-                usage_data = response.get("usage", {})
+                converse_usage = _ConverseUsage.from_response(response.get("usage", {}))
                 usage = TokenUsage(
-                    input_tokens=usage_data.get("inputTokens", 0),
-                    output_tokens=usage_data.get("outputTokens", 0),
+                    input_tokens=converse_usage.input_tokens,
+                    output_tokens=converse_usage.output_tokens,
+                    cache_read_tokens=converse_usage.cache_read_tokens,
+                    cache_creation_tokens=converse_usage.cache_write_tokens,
                 )
 
                 response_text = response["output"]["message"]["content"][0]["text"]

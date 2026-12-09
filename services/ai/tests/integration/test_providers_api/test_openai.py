@@ -52,3 +52,8 @@ class TestOpenAI:
         await scenarios.check_uncapped_completes(
             OpenAIProvider(api_key=API_KEY, model=MODEL), "OpenAI"
         )
+
+    async def test_prompt_cache_across_turns(self) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            OpenAIProvider(api_key=API_KEY, model=MODEL), "OpenAI", max_tokens=1024
+        )

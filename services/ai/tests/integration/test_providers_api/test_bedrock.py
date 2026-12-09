@@ -42,6 +42,11 @@ class TestBedrockClaude:
     async def test_uncapped_completes(self, provider: BedrockProvider) -> None:
         await scenarios.check_uncapped_completes(provider, "Bedrock.claude")
 
+    async def test_prompt_cache_across_turns(self, provider: BedrockProvider) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            provider, "Bedrock.claude", max_tokens=64
+        )
+
 
 class TestBedrockConverse:
     @pytest.fixture
@@ -64,3 +69,8 @@ class TestBedrockConverse:
 
     async def test_uncapped_completes(self, provider: BedrockProvider) -> None:
         await scenarios.check_uncapped_completes(provider, "Bedrock.nova")
+
+    async def test_prompt_cache_across_turns(self, provider: BedrockProvider) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            provider, "Bedrock.nova", max_tokens=64
+        )

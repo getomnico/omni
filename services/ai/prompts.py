@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -185,6 +186,19 @@ Connected apps: {connected_apps}
 
 
 MEMORY_BLOCK_MAX_CHARS = 4000
+
+
+def _current_hour(
+    user_configuration: UserConfiguration | None,
+    now: datetime | None = None,
+) -> str:
+    """The current hour, not minute, so the system prompt stays the same for an
+    hour and providers can reuse their prompt cache across turns of a chat."""
+    start = (now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0)
+    end = start + timedelta(hours=1)
+    return format_datetime(
+        start, user_configuration, "%A, %B %d, %Y, between %H:%M"
+    ) + format_datetime(end, user_configuration, " and %H:%M {zone}")
 
 
 def _build_memory_bullets(memories: list[str]) -> str:
@@ -380,7 +394,7 @@ def build_agent_system_prompt(
 
     base_prompt = AGENT_SYSTEM_PROMPT_TEMPLATE.format(
         instructions=agent.instructions,
-        current_datetime=format_datetime(user_configuration=user_configuration),
+        current_datetime=_current_hour(user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         toolsets_section=toolsets_section,
@@ -436,7 +450,7 @@ def build_chat_system_prompt(
     user_line = _format_user_line(user_name, user_email)
 
     base_prompt = SYSTEM_PROMPT_TEMPLATE.format(
-        current_datetime=format_datetime(user_configuration=user_configuration),
+        current_datetime=_current_hour(user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         toolsets_section=toolsets_section,
@@ -614,7 +628,7 @@ def build_agent_chat_system_prompt(
         agent_schedule_type=agent.schedule_type,
         agent_schedule_value=agent.schedule_value,
         run_history_section=run_history_section,
-        current_datetime=format_datetime(user_configuration=user_configuration),
+        current_datetime=_current_hour(user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         web_tool_lines=_web_tool_lines(include_web_search, include_fetch_web_page),

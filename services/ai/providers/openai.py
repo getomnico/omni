@@ -112,6 +112,11 @@ class OpenAIProvider(LLMProvider):
             input_items = self._convert_messages(
                 messages or [{"role": "user", "content": prompt}]
             )
+            # A developer message keeps the system prompt in the cached prefix.
+            # On newer models, top-level `instructions` is placed after the
+            # input and is never cached.
+            if system_prompt:
+                input_items.insert(0, {"role": "developer", "content": system_prompt})
 
             request_params: dict[str, Any] = {
                 "model": active_model,
@@ -122,9 +127,6 @@ class OpenAIProvider(LLMProvider):
                 request_params["max_output_tokens"] = _effective_max_output_tokens(
                     active_model, max_tokens
                 )
-
-            if system_prompt:
-                request_params["instructions"] = system_prompt
 
             if tools:
                 request_params["tools"] = _convert_tools_to_openai(tools)
@@ -288,7 +290,8 @@ class OpenAIProvider(LLMProvider):
                     )
                     stop_reason = (
                         "max_tokens"
-                        if getattr(incomplete_details, "reason", None) == "max_output_tokens"
+                        if getattr(incomplete_details, "reason", None)
+                        == "max_output_tokens"
                         else "end_turn"
                     )
                     if resp_usage:
@@ -334,7 +337,9 @@ class OpenAIProvider(LLMProvider):
                     )
 
                 elif event_type == "error":
-                    raise RuntimeError(getattr(event, "message", "Unknown stream error"))
+                    raise RuntimeError(
+                        getattr(event, "message", "Unknown stream error")
+                    )
 
             yield RawMessageStopEvent(type="message_stop")
 

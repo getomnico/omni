@@ -111,6 +111,22 @@ async def test_stream_response_raises_output_limit_floor_for_gpt5():
 
 
 @pytest.mark.asyncio
+async def test_stream_response_sends_system_prompt_as_first_input_item():
+    provider, responses = _provider_with_fake_client("gpt-5.2", response=_FakeStream())
+
+    _ = [
+        event
+        async for event in provider.stream_response(
+            "", messages=[{"role": "user", "content": "hi"}], system_prompt="Be brief."
+        )
+    ]
+
+    assert "instructions" not in responses.params
+    assert responses.params["input"][0] == {"role": "developer", "content": "Be brief."}
+    assert responses.params["input"][1] == {"role": "user", "content": "hi"}
+
+
+@pytest.mark.asyncio
 async def test_health_check_uses_reasoning_model_token_floor():
     provider, responses = _provider_with_fake_client("gpt-5.2")
 
