@@ -7,7 +7,7 @@ This chart deploys one complete Omni install on Kubernetes. It is the equivalent
 You need Helm 3 and a cluster with a default storage class.
 
 ```bash
-helm install omni ./charts/omni \
+helm install omni ./infra/helm/omni \
   --set config.appUrl=http://localhost:3000 \
   --set encryption.key="$(openssl rand -base64 48)" \
   --set encryption.salt="$(openssl rand -hex 16)" \
@@ -39,7 +39,7 @@ kubectl create secret generic omni-encryption \
 
 kubectl create secret generic omni-db --from-literal=password='...'
 
-helm install omni ./charts/omni \
+helm install omni ./infra/helm/omni \
   --set encryption.existingSecret=omni-encryption \
   --set postgresql.auth.existingSecret=omni-db
 ```
@@ -51,7 +51,7 @@ When every credential comes from an existing Secret, the chart renders no creden
 Turn off the bundled database and describe your server. It must have the ParadeDB extensions (`pg_search` and `pgvector`).
 
 ```bash
-helm install omni ./charts/omni \
+helm install omni ./infra/helm/omni \
   --set postgresql.enabled=false \
   --set externalDatabase.host=db.example.com \
   --set externalDatabase.ssl=true \
