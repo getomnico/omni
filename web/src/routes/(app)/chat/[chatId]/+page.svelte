@@ -99,6 +99,8 @@
     import ImapCitationSource from '$lib/components/search-results/imap-citation-source.svelte'
     import * as Drawer from '$lib/components/ui/drawer'
     import { formatChatTimestamp } from '$lib/utils/datetime'
+    import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
+    import type { ChatFeedbackType } from '$lib/extensions/types'
 
     let { data }: PageProps = $props()
     let chatMessages = $state<ChatMessage[]>([...data.messages])
@@ -574,6 +576,9 @@
 
     let processedMessages = $derived(processMessages(chatMessages))
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
+    let assistantMessageIds = $derived(
+        processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
+    )
 
     // Artifact side-pane state. Panel-mode artifacts (everything that is not an
     // image) are collected across the conversation; chips in the message rows
@@ -713,19 +718,31 @@
         }
     }
 
-    async function handleFeedback(messageId: string, feedbackType: 'upvote' | 'downvote') {
+    async function handleFeedback(
+        messageId: string,
+        feedbackType: ChatFeedbackType,
+    ): Promise<boolean> {
         try {
-            await fetch(`/api/chat/${data.chat.id}/messages/${messageId}/feedback`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
+            const response = await fetch(
+                `/api/chat/${data.chat.id}/messages/${messageId}/feedback`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ feedbackType }),
                 },
-                body: JSON.stringify({ feedbackType }),
-            })
+            )
+            if (!response.ok) {
+                throw new Error(`Feedback request failed with status ${response.status}`)
+            }
 
             messageFeedback[messageId] = feedbackType
+            return true
         } catch (error) {
             console.error('Failed to submit feedback:', error)
+            toast.error("Couldn't save your feedback. Try again.")
+            return false
         }
     }
 
@@ -3446,6 +3463,22 @@
                         {/if}
                     </div>
                 {/if}
+
+                <ExtensionSlot
+                    name="chat.afterMessages"
+                    extensionData={data.extensions}
+                    props={{
+                        chatId: data.chat.id,
+                        assistantMessageIds,
+                        lastAssistantMessageId: assistantMessageIds.at(-1) ?? null,
+                        isBusy:
+                            isStreaming ||
+                            Boolean(pendingApproval) ||
+                            oauthBlockerActive ||
+                            Boolean(error) ||
+                            Boolean(processedMessages.at(-1)?.error),
+                        submitFeedback: handleFeedback,
+                    }} />
             </div>
 
             {#snippet uploadChips()}

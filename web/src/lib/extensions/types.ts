@@ -10,8 +10,33 @@ export interface AdminNavItem {
     order?: number
 }
 
+export type ChatFeedbackType = 'upvote' | 'downvote'
+
+/** Props for the `chat.afterMessages` slot, rendered after the chat's message list. */
+export interface ChatSlotProps {
+    chatId: string
+    /** Visible assistant responses on the active branch, in order. */
+    assistantMessageIds: string[]
+    lastAssistantMessageId: string | null
+    /** True while a response streams, waits on a tool approval, or shows an error. */
+    isBusy: boolean
+    /** The value this extension's `chatPageLoad` returned, or undefined if it has none or failed. */
+    extensionData: unknown
+    /** Records a vote on a response. Resolves to false when the vote was not saved. */
+    submitFeedback: (messageId: string, type: ChatFeedbackType) => Promise<boolean>
+}
+
+/** Props each named slot passes to the components that fill it. */
+export interface ExtensionSlotProps {
+    'chat.afterMessages': ChatSlotProps
+}
+
+export type ExtensionSlotName = keyof ExtensionSlotProps
+
 /** Named places in the UI where an extension can render a component. */
-export interface OmniExtensionSlots {}
+export type OmniExtensionSlots = {
+    [K in ExtensionSlotName]?: Component<ExtensionSlotProps[K]>
+}
 
 export interface OmniExtension {
     id: string
