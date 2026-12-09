@@ -27,6 +27,7 @@ class SearchRequest(BaseModel):
     mode: str = "hybrid"
     user_id: str | None = None
     user_email: str | None = None
+    admin_access: bool = False
     user_configuration: UserConfiguration | None = None
     is_generated_query: bool | None = None
     original_user_query: str | None = None

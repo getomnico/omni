@@ -44,6 +44,7 @@ from ulid import ULID
 import db.connection
 import routers.chat as chat_module
 from db import ChatsRepository, MessagesRepository, UsersRepository
+from db.models import Source
 from db.tool_approvals import (
     ToolApprovalsRepository,
     ToolApprovalStatus,
@@ -334,8 +335,17 @@ def _install_scripted_registry(monkeypatch, handler) -> None:
             always_on_handlers=[handler],
             connector_handler=None,
             toolsets=[],
-            sources=[],
+            sources=[
+                Source(
+                    id="source-1",
+                    name="Test source",
+                    source_type="gmail",
+                    is_active=True,
+                    is_deleted=False,
+                )
+            ],
             search_operators=[],
+            sources_fetch_succeeded=True,
         )
 
     monkeypatch.setattr(chat_module, "_build_registry", build_registry)
@@ -820,24 +830,26 @@ class TestChatSteering:
         first_message = {"role": "user", "content": "first"}
         second_message = {"role": "user", "content": "second"}
         assert (
-            await enqueue_steering_message(redis_client, chat_id, first_id, first_message)
+            await enqueue_steering_message(
+                redis_client, chat_id, first_id, first_message
+            )
             == "accepted"
         )
         assert (
-            await enqueue_steering_message(redis_client, chat_id, second_id, second_message)
+            await enqueue_steering_message(
+                redis_client, chat_id, second_id, second_message
+            )
             == "accepted"
         )
 
         first_entry = SteeringQueueEntry.from_json(
             await redis_client.lindex(steering_queue_key(chat_id), 0)
         )
-        await acknowledge_steering_message(
-            redis_client, chat_id, first_entry, first_id
-        )
+        await acknowledge_steering_message(redis_client, chat_id, first_entry, first_id)
         remaining = await redis_client.lrange(steering_queue_key(chat_id), 0, -1)
-        assert [SteeringQueueEntry.from_json(raw).client_message_id for raw in remaining] == [
-            second_id
-        ]
+        assert [
+            SteeringQueueEntry.from_json(raw).client_message_id for raw in remaining
+        ] == [second_id]
         assert await redis_client.ttl(steering_queue_key(chat_id)) > 0
 
         app = _build_chat_app(
@@ -1301,7 +1313,10 @@ class TestOutputLimitTermination:
                 "kind": "output_limit",
             }
             lock_deadline = time.monotonic() + 5
-            while await redis_client.exists(run_lock_key(chat_id)) and time.monotonic() < lock_deadline:
+            while (
+                await redis_client.exists(run_lock_key(chat_id))
+                and time.monotonic() < lock_deadline
+            ):
                 await asyncio.sleep(0.01)
             assert await redis_client.exists(run_lock_key(chat_id)) == 0
 
@@ -1333,7 +1348,9 @@ class TestOutputLimitTermination:
                 )
             if usage_row is None:
                 await asyncio.sleep(0.05)
-        assert usage_row is not None, "Usage was not saved when the provider stream closed"
+        assert (
+            usage_row is not None
+        ), "Usage was not saved when the provider stream closed"
         assert usage_row["input_tokens"] == 10
 
         path = await MessagesRepository().get_active_path(chat_id)
@@ -1341,9 +1358,10 @@ class TestOutputLimitTermination:
         failed = path[-1]
         assert failed.error == error_payload
         assert failed.message["role"] == "assistant"
-        assert unanswered_tool_calls(
-            [cast(dict, message.message) for message in path]
-        ) == []
+        assert (
+            unanswered_tool_calls([cast(dict, message.message) for message in path])
+            == []
+        )
         blocks = failed.message["content"]
         assert not any(block.get("type") == "tool_use" for block in blocks)
         if content_kind == "text":
@@ -1355,8 +1373,7 @@ class TestOutputLimitTermination:
             assert handler.executions == []
         else:
             assert any(
-                block.get("type") == "thinking"
-                and block.get("signature") == "signed"
+                block.get("type") == "thinking" and block.get("signature") == "signed"
                 for block in blocks
             )
 
@@ -1419,7 +1436,9 @@ class TestStreamErrorPersistence:
         ]
         event_types = [event_type for event_type, _data, _sid in events]
         assert "message_finalized" in event_types
-        assert event_types.index("message_finalized") < event_types.index("stream_error")
+        assert event_types.index("message_finalized") < event_types.index(
+            "stream_error"
+        )
 
         db_msgs = await MessagesRepository().get_active_path(chat_id)
         failed = db_msgs[-1]
@@ -2503,7 +2522,9 @@ class TestMultiTurn:
             events = await collect_sse_events(client, chat_id)
 
         terminal = json.loads(
-            next(data for event_type, data, _ in events if event_type == "end_of_stream")
+            next(
+                data for event_type, data, _ in events if event_type == "end_of_stream"
+            )
         )
         assert terminal["reason"] == "completed"
         resumed_request = llm.calls[-1]["messages"]
@@ -2532,7 +2553,9 @@ class TestMultiTurn:
             events = await collect_sse_events(client, chat_id)
 
         terminal = json.loads(
-            next(data for event_type, data, _ in events if event_type == "end_of_stream")
+            next(
+                data for event_type, data, _ in events if event_type == "end_of_stream"
+            )
         )
         assert terminal["reason"] == "completed"
         leaf = (await MessagesRepository().get_active_path(chat_id))[-1]
@@ -2802,7 +2825,9 @@ class TestInterventionResume:
             def requires_approval(self, _tool_name: str) -> bool:
                 return False
 
-            async def check_oauth_required(self, _tool_name: str, _tool_input: dict, _context):
+            async def check_oauth_required(
+                self, _tool_name: str, _tool_input: dict, _context
+            ):
                 return oauth_payload
 
             async def execute(self, _tool_name: str, tool_input: dict, _context):

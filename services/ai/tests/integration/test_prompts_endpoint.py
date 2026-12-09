@@ -37,15 +37,13 @@ async def test_prompt_streaming_returns_text_chunks(async_client):
 
 @pytest.mark.integration
 async def test_prompt_passes_parameters_to_provider(async_client, mock_llm_provider):
-    """Verify temperature, max_tokens, top_p are passed to provider."""
+    """Verify max_tokens is passed to the provider; sampling params are not."""
     await async_client.post(
         "/prompt",
         json={
             "prompt": "Test",
             "stream": False,
             "max_tokens": 100,
-            "temperature": 0.5,
-            "top_p": 0.9,
         },
     )
 
@@ -53,8 +51,8 @@ async def test_prompt_passes_parameters_to_provider(async_client, mock_llm_provi
     mock_llm_provider.generate_response.assert_called_once()
     call_kwargs = mock_llm_provider.generate_response.call_args.kwargs
     assert call_kwargs["max_tokens"] == 100
-    assert call_kwargs["temperature"] == 0.5
-    assert call_kwargs["top_p"] == 0.9
+    assert "temperature" not in call_kwargs
+    assert "top_p" not in call_kwargs
 
 
 @pytest.mark.integration

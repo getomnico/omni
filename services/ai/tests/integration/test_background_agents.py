@@ -131,14 +131,29 @@ def searcher_url(searcher_container):
 
 async def create_test_agent(db_pool, user_id: str, agent_type: str = "user") -> str:
     agent_id = str(ULID())
+    provider_id = str(ULID())
+    model_id = str(ULID())
     async with db_pool.acquire() as conn:
+        # The executor refuses to run an agent without a model.
+        await conn.execute(
+            "INSERT INTO model_providers (id, name, provider_type, config) "
+            "VALUES ($1, $2, 'anthropic', '{}')",
+            provider_id,
+            f"Agent Test Provider {provider_id}",
+        )
+        await conn.execute(
+            "INSERT INTO models (id, model_provider_id, model_id, display_name, is_default) "
+            "VALUES ($1, $2, 'agent-test-model', 'Agent Test Model', false)",
+            model_id,
+            provider_id,
+        )
         await conn.execute(
             """INSERT INTO agents (id, user_id, name, instructions, agent_type,
-                                   schedule_type, schedule_value,
+                                   schedule_type, schedule_value, model_id,
                                    allowed_sources, allowed_actions,
                                    is_enabled, is_deleted,
                                    created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, 'interval', '60',
+               VALUES ($1, $2, $3, $4, $5, 'interval', '60', $6,
                        '[]'::jsonb, '[]'::jsonb,
                        true, false,
                        NOW() - INTERVAL '2 minutes', NOW() - INTERVAL '2 minutes')""",
@@ -147,6 +162,7 @@ async def create_test_agent(db_pool, user_id: str, agent_type: str = "user") -> 
             f"Test {agent_type} Agent",
             "Search for recent documents and summarize the findings.",
             agent_type,
+            model_id,
         )
     return agent_id
 
@@ -170,19 +186,34 @@ def _patch_env(monkeypatch):
 
 def _build_app_state(mock_llm, searcher_tool) -> AppState:
     app_state = AppState()
+
     # Stub provider_cache to return the mock LLM
     async def _resolve_for_model(model_id: str):
         from provider_cache import ResolvedModel
-        return ResolvedModel(provider=mock_llm, model_record_id=model_id, model_name="mock-model")
+
+        return ResolvedModel(
+            provider=mock_llm, model_record_id=model_id, model_name="mock-model"
+        )
+
     async def _resolve_default():
         from provider_cache import ResolvedModel
-        return ResolvedModel(provider=mock_llm, model_record_id="mock-model", model_name="mock-model")
+
+        return ResolvedModel(
+            provider=mock_llm, model_record_id="mock-model", model_name="mock-model"
+        )
+
     async def _resolve_secondary_or_default():
         from provider_cache import ResolvedModel
-        return ResolvedModel(provider=mock_llm, model_record_id="mock-model", model_name="mock-model")
+
+        return ResolvedModel(
+            provider=mock_llm, model_record_id="mock-model", model_name="mock-model"
+        )
+
     app_state.provider_cache.resolve_for_model = _resolve_for_model
     app_state.provider_cache.resolve_default = _resolve_default
-    app_state.provider_cache.resolve_secondary_or_default = _resolve_secondary_or_default
+    app_state.provider_cache.resolve_secondary_or_default = (
+        _resolve_secondary_or_default
+    )
     app_state.searcher_tool = searcher_tool
     app_state.content_storage = AsyncMock()
     app_state.redis_client = None

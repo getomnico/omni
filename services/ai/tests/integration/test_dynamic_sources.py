@@ -568,6 +568,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
                 "mode": "write",
                 "source_types": [],
                 "admin_only": False,
+                "actor_scoped": True,
             },
             {
                 "name": "list_threads",

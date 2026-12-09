@@ -37,18 +37,34 @@ async def _patch_db_pool(db_pool, monkeypatch):
 
 async def _create_agent(db_pool, user_id: str) -> str:
     agent_id = str(ULID())
+    provider_id = str(ULID())
+    model_id = str(ULID())
     async with db_pool.acquire() as conn:
+        # The executor refuses to run an agent without a model.
+        await conn.execute(
+            "INSERT INTO model_providers (id, name, provider_type, config) "
+            "VALUES ($1, $2, 'anthropic', '{}')",
+            provider_id,
+            f"Queue Test Provider {provider_id}",
+        )
+        await conn.execute(
+            "INSERT INTO models (id, model_provider_id, model_id, display_name, is_default) "
+            "VALUES ($1, $2, 'queue-test-model', 'Queue Test Model', false)",
+            model_id,
+            provider_id,
+        )
         await conn.execute(
             """INSERT INTO agents (id, user_id, name, instructions, agent_type,
-                                   schedule_type, schedule_value,
+                                   schedule_type, schedule_value, model_id,
                                    allowed_sources, allowed_actions,
                                    is_enabled, is_deleted,
                                    created_at, updated_at)
                VALUES ($1, $2, 'Queue Test Agent', 'Do queue test work', 'user',
-                       'interval', '60', '[]'::jsonb, '[]'::jsonb,
+                       'interval', '60', $3, '[]'::jsonb, '[]'::jsonb,
                        true, false, NOW() - INTERVAL '2 minutes', NOW() - INTERVAL '2 minutes')""",
             agent_id,
             user_id,
+            model_id,
         )
     return agent_id
 
@@ -204,12 +220,17 @@ async def test_run_logs_are_fenced_and_ordered(db_pool, _patch_db_pool):
     claim = await repo.claim_next_run(10, timedelta(minutes=5), _policy())
     assert claim is not None
 
-    tool_use = cast(MessageParam, {
-        "role": "assistant",
-        "content": [
-            ToolUseBlockParam(type="tool_use", id="toolu_1", name="search", input={})
-        ],
-    })
+    tool_use = cast(
+        MessageParam,
+        {
+            "role": "assistant",
+            "content": [
+                ToolUseBlockParam(
+                    type="tool_use", id="toolu_1", name="search", input={}
+                )
+            ],
+        },
+    )
     assert await repo.append_run_log_messages(claim.run.id, "0" * 26, [tool_use]) == []
     rows = await repo.append_run_log_messages(
         claim.run.id, claim.claim_token, [tool_use]
@@ -289,18 +310,23 @@ async def test_executor_recovers_interrupted_tool_call_from_run_logs(
     claim = await run_repo.claim_next_run(10, timedelta(minutes=5), _policy())
     assert claim is not None
 
-    initial = cast(MessageParam, {"role": "user", "content": "Execute your scheduled task now."})
-    interrupted_tool_use = cast(MessageParam, {
-        "role": "assistant",
-        "content": [
-            ToolUseBlockParam(
-                type="tool_use",
-                id="toolu_interrupted",
-                name="search",
-                input={"query": "quarterly report"},
-            )
-        ],
-    })
+    initial = cast(
+        MessageParam, {"role": "user", "content": "Execute your scheduled task now."}
+    )
+    interrupted_tool_use = cast(
+        MessageParam,
+        {
+            "role": "assistant",
+            "content": [
+                ToolUseBlockParam(
+                    type="tool_use",
+                    id="toolu_interrupted",
+                    name="search",
+                    input={"query": "quarterly report"},
+                )
+            ],
+        },
+    )
     await run_repo.append_run_log_messages(
         claim.run.id, claim.claim_token, [initial, interrupted_tool_use]
     )

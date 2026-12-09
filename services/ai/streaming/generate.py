@@ -203,7 +203,9 @@ async def event_stream_with_context_retry(
             try:
                 await processed_stream.aclose()
             except Exception:
-                logger.warning("Failed to close processed provider stream", exc_info=True)
+                logger.warning(
+                    "Failed to close processed provider stream", exc_info=True
+                )
             tracker.save()
         return
 
@@ -327,9 +329,7 @@ def coalesce_adjacent_tool_result_messages(
                 and all(block["type"] == "tool_result" for block in previous_blocks)
             )
             if previous_is_tool_result_message:
-                coalesced[-1] = {
-                    "role": "user", "content": [*previous_blocks, *blocks]
-                }
+                coalesced[-1] = {"role": "user", "content": [*previous_blocks, *blocks]}
                 continue
         coalesced.append(message)
     return coalesced
@@ -473,6 +473,10 @@ def drop_empty_assistant_messages(
     kept: list[MessageParam] = []
     for message in messages:
         if message.get("role") == "assistant":
+            if isinstance(message["content"], str):
+                if message["content"]:
+                    kept.append(message)
+                continue
             blocks = message_content_blocks(message)
             has_tool_use = any(b.get("type") == "tool_use" for b in blocks)
             has_content = bool(blocks) and any(
@@ -509,7 +513,9 @@ def steering_message_event(entry: SteeringQueueEntry) -> str:
     )
 
 
-def synthetic_superseded_tool_result(tool_call: ToolUseBlockParam) -> ToolResultBlockParam:
+def synthetic_superseded_tool_result(
+    tool_call: ToolUseBlockParam,
+) -> ToolResultBlockParam:
     return ToolResultBlockParam(
         type="tool_result",
         tool_use_id=tool_call["id"],
@@ -526,7 +532,9 @@ def synthetic_superseded_tool_result(tool_call: ToolUseBlockParam) -> ToolResult
     )
 
 
-async def _queued_steering_messages(redis_client, chat_id: str) -> list[SteeringQueueEntry]:
+async def _queued_steering_messages(
+    redis_client, chat_id: str
+) -> list[SteeringQueueEntry]:
     if redis_client is None:
         return []
     raw_entries = await redis_client.lrange(steering_queue_key(chat_id), 0, -1)
@@ -794,9 +802,10 @@ async def stream_generator(
     formerly defined inside ``stream_chat``.  All closure-captured locals are
     now explicit parameters.
     """
-    active_stream: AsyncGenerator[
-        MessageStreamEvent | CompactionStart | CompactionEnd, None
-    ] | None = None
+    active_stream: (
+        AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]
+        | None
+    ) = None
     try:
         conversation_messages = messages.copy()
         content_blocks: list[TextBlockParam | ToolUseBlockParam] = []
@@ -834,18 +843,24 @@ async def stream_generator(
             ),
             None,
         )
-        blocked_intervention_queue = await _queued_steering_messages(redis_client, chat_id)
+        blocked_intervention_queue = await _queued_steering_messages(
+            redis_client, chat_id
+        )
         blocked_intervention_queued = (
             blocked_intervention_queue[0] if blocked_intervention_queue else None
         )
         if blocked_oauth is not None and blocked_intervention_queued is None:
             if await _close_without_steering(redis_client, chat_id):
-                yield sse_event("oauth_required", oauth_event_from_approval(blocked_oauth))
+                yield sse_event(
+                    "oauth_required", oauth_event_from_approval(blocked_oauth)
+                )
                 yield end_of_stream(
                     EndOfStreamReason.OAUTH_REQUIRED, message="OAuth required"
                 )
                 return
-            blocked_intervention_queue = await _queued_steering_messages(redis_client, chat_id)
+            blocked_intervention_queue = await _queued_steering_messages(
+                redis_client, chat_id
+            )
             blocked_intervention_queued = (
                 blocked_intervention_queue[0] if blocked_intervention_queue else None
             )
@@ -866,12 +881,16 @@ async def stream_generator(
                     EndOfStreamReason.APPROVAL_REQUIRED, message="Approval required"
                 )
                 return
-            blocked_intervention_queue = await _queued_steering_messages(redis_client, chat_id)
+            blocked_intervention_queue = await _queued_steering_messages(
+                redis_client, chat_id
+            )
             blocked_intervention_queued = (
                 blocked_intervention_queue[0] if blocked_intervention_queue else None
             )
 
-        if blocked_intervention_queued is not None and (blocked_oauth or blocked_approvals):
+        if blocked_intervention_queued is not None and (
+            blocked_oauth or blocked_approvals
+        ):
             if approvals_repo is None:
                 raise ValueError("Tool approvals repository is required")
             blocked_ids = {
@@ -896,7 +915,11 @@ async def stream_generator(
                 "save_message",
                 {"role": "user", "content": superseded_results},
             )
-            for approval in [*blocked_approvals, blocked_oauth] if blocked_oauth else blocked_approvals:
+            for approval in (
+                [*blocked_approvals, blocked_oauth]
+                if blocked_oauth
+                else blocked_approvals
+            ):
                 if approval is not None:
                     await approvals_repo.update_status(
                         approval.id, ToolApprovalStatus.EXPIRED, chat_user_id
@@ -1287,9 +1310,7 @@ async def stream_generator(
                         ]
                     )
                     error = OutputLimitError()
-                    persisted_partial = partial or {
-                        "role": "assistant", "content": []
-                    }
+                    persisted_partial = partial or {"role": "assistant", "content": []}
                     if partial is not None:
                         conversation_messages.append(partial)
                     yield save_error_sse(error, partial_message=persisted_partial)
@@ -1310,9 +1331,7 @@ async def stream_generator(
                             model_iteration,
                         )
                         conversation_messages.append(
-                            {
-                                "role": "user", "content": _EMPTY_RESPONSE_RECOVERY_PROMPT
-                            }
+                            {"role": "user", "content": _EMPTY_RESPONSE_RECOVERY_PROMPT}
                         )
                         continue
 
@@ -1328,9 +1347,7 @@ async def stream_generator(
                     error["tool_use_id"]: error for error in parse_errors
                 }
 
-                assistant_message = {
-                    "role": "assistant", "content": content_blocks
-                }
+                assistant_message = {"role": "assistant", "content": content_blocks}
                 conversation_messages.append(assistant_message)
                 yield f"event: save_message\ndata: {json.dumps(assistant_message)}\n\n"
                 content_blocks_finalized = True
@@ -1402,17 +1419,21 @@ async def stream_generator(
                     if await _close_without_steering(redis_client, chat_id):
                         for oauth_intervention in oauth_required:
                             yield sse_event(
-                                "oauth_required", oauth_event_from_approval(oauth_intervention)
+                                "oauth_required",
+                                oauth_event_from_approval(oauth_intervention),
                             )
                         yield end_of_stream(
                             EndOfStreamReason.OAUTH_REQUIRED, message="OAuth required"
                         )
                         return
-                    queued_entries = await _queued_steering_messages(redis_client, chat_id)
+                    queued_entries = await _queued_steering_messages(
+                        redis_client, chat_id
+                    )
                 if not queued_entries:
                     for oauth_intervention in oauth_required:
                         yield sse_event(
-                            "oauth_required", oauth_event_from_approval(oauth_intervention)
+                            "oauth_required",
+                            oauth_event_from_approval(oauth_intervention),
                         )
                     yield end_of_stream(
                         EndOfStreamReason.OAUTH_REQUIRED, message="OAuth required"
@@ -1541,7 +1562,10 @@ async def stream_generator(
                     conversation_messages,
                     {result["tool_use_id"] for result in tool_results},
                 )
-                tool_result_message: MessageParam = {"role": "user", "content": tool_results}
+                tool_result_message: MessageParam = {
+                    "role": "user",
+                    "content": tool_results,
+                }
                 conversation_messages.append(tool_result_message)
                 for tool_result in tool_results:
                     yield sse_event("message", tool_result)
@@ -1560,7 +1584,9 @@ async def stream_generator(
                 if await _close_without_steering(redis_client, chat_id):
                     queued_entries = []
                 else:
-                    queued_entries = await _queued_steering_messages(redis_client, chat_id)
+                    queued_entries = await _queued_steering_messages(
+                        redis_client, chat_id
+                    )
             if queued_entries and blocked_for_intervention:
                 answered_ids = {
                     result_id
@@ -1580,7 +1606,8 @@ async def stream_generator(
                 ]
                 if superseded_results:
                     superseded_message: MessageParam = {
-                        "role": "user", "content": superseded_results
+                        "role": "user",
+                        "content": superseded_results,
                     }
                     conversation_messages.append(superseded_message)
                     for result in superseded_results:
