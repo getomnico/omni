@@ -114,11 +114,13 @@ spec:
 {{- $dbClients := list "web" "searcher" "indexer" "ai" "connector-manager" }}
 {{- $connectors := list }}
 {{- $redisConnectors := list }}
+{{- $dbConnectors := list }}
 {{- range $name, $c := $v.connectors }}
 {{- if $c.enabled }}
 {{- $component := printf "%s-connector" ($name | replace "_" "-") }}
 {{- $connectors = append $connectors (dict "component" $component "port" $c.port) }}
 {{- if $c.redis }}{{ $redisConnectors = append $redisConnectors $component }}{{ end }}
+{{- if $c.database }}{{ $dbConnectors = append $dbConnectors $component }}{{ end }}
 {{- end }}
 {{- end }}
 {{- $connectorNames := list }}
@@ -136,28 +138,37 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes: [Ingress, Egress]
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "web" "port" $v.web.port "anywhere" (not $v.networkPolicy.ingressNamespaceSelector) "nsFrom" $v.networkPolicy.ingressNamespaceSelector "to" (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "indexer" "port" $v.indexer.port) (dict "component" "ai" "port" $v.ai.port) (dict "component" "connector-manager" "port" $v.connectorManager.port) (dict "component" "docling" "port" 8003)) "db" true "redis" true "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "web" "port" $v.web.port "anywhere" (not $v.networkPolicy.ingressNamespaceSelector) "nsFrom" $v.networkPolicy.ingressNamespaceSelector "to" (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "indexer" "port" $v.indexer.port) (dict "component" "ai" "port" $v.ai.port) (dict "component" "connector-manager" "port" $v.connectorManager.port) (dict "component" "docling" "port" $v.docling.port)) "db" true "redis" true "internet" true) }}
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "searcher" "port" $v.searcher.port "from" (list "web" "ai") "to" (list (dict "component" "ai" "port" $v.ai.port)) "db" true "redis" true) }}
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "indexer" "port" $v.indexer.port "from" (list "web") "to" (list (dict "component" "ai" "port" $v.ai.port)) "db" true "redis" true) }}
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "ai" "port" $v.ai.port "from" (list "web" "searcher" "indexer") "to" (concat (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "connector-manager" "port" $v.connectorManager.port)) (ternary (list (dict "component" "sandbox" "port" $v.sandbox.port)) (list) $v.sandbox.enabled)) "db" true "redis" true "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "ai" "port" $v.ai.port "from" (list "web" "searcher" "indexer") "to" (concat (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "connector-manager" "port" $v.connectorManager.port)) (ternary (list (dict "component" "sandbox" "port" $v.sandbox.port)) (list) $v.sandbox.enabled) (ternary (list (dict "component" "embeddings" "port" $v.embeddings.port)) (list) $v.embeddings.enabled)) "db" true "redis" true "internet" true) }}
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "connector-manager" "port" $v.connectorManager.port "from" (concat (list "web" "ai") $connectorNames) "to" (concat $connectors (list (dict "component" "docling" "port" 8003))) "db" true "redis" true "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "connector-manager" "port" $v.connectorManager.port "from" (concat (list "web" "ai") $connectorNames) "to" (concat $connectors (list (dict "component" "docling" "port" $v.docling.port))) "db" true "redis" true "internet" true) }}
 {{- if $v.sandbox.enabled }}
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "sandbox" "port" $v.sandbox.port "from" (list "ai")) }}
 {{- end }}
 {{- range $connectors }}
 ---
-{{ include "omni.np.policy" (dict "root" $ "component" .component "port" .port "from" (list "connector-manager") "to" (list (dict "component" "connector-manager" "port" $v.connectorManager.port)) "redis" (has .component $redisConnectors) "internet" true) }}
+{{ include "omni.np.policy" (dict "root" $ "component" .component "port" .port "from" (list "connector-manager") "to" (list (dict "component" "connector-manager" "port" $v.connectorManager.port)) "db" (has .component $dbConnectors) "redis" (has .component $redisConnectors) "internet" true) }}
+{{- end }}
+{{- if $v.docling.enabled }}
+---
+{{- /* Internet egress lets Docling download its models on first start. */}}
+{{ include "omni.np.policy" (dict "root" . "component" "docling" "port" $v.docling.port "from" (list "web" "connector-manager") "internet" true) }}
+{{- end }}
+{{- if $v.embeddings.enabled }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "embeddings" "port" $v.embeddings.port "from" (list "ai") "internet" true) }}
 {{- end }}
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "migrator" "db" true) }}
 {{- if .Values.postgresql.enabled }}
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "postgresql" "port" 5432 "from" (concat $dbClients (list "migrator"))) }}
+{{ include "omni.np.policy" (dict "root" . "component" "postgresql" "port" 5432 "from" (concat $dbClients (list "migrator") $dbConnectors)) }}
 {{- end }}
 {{- if .Values.redis.enabled }}
 ---

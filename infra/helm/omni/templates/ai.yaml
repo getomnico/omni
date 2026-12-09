@@ -35,6 +35,11 @@
   value: {{ .Values.ai.approvalTimeoutSeconds | quote }}
 - name: AGENTS_ENABLED
   value: {{ .Values.config.agentsEnabled | quote }}
+{{- if .Values.podSecurity.restricted }}
+{{- /* The non-root user has HOME=/, which it can't write; mem0 creates ~/.mem0 at import. */}}
+- name: HOME
+  value: /tmp
+{{- end }}
 {{ include "omni.env.extra" .Values.ai }}
 {{- end }}
 {{- define "omni.ai.volumes" -}}
@@ -45,10 +50,18 @@
 {{- else }}
   emptyDir: {}
 {{- end }}
+{{- if .Values.podSecurity.restricted }}
+- name: tmp
+  emptyDir: {}
+{{- end }}
 {{- end }}
 {{- define "omni.ai.volumeMounts" -}}
 - name: models
   mountPath: {{ .Values.ai.modelPath }}
+{{- if .Values.podSecurity.restricted }}
+- name: tmp
+  mountPath: /tmp
+{{- end }}
 {{- end }}
 {{- if .Values.ai.persistence.enabled }}
 apiVersion: v1

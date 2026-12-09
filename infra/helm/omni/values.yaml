@@ -21,6 +21,9 @@ config:
   agentsEnabled: false
   memoryEnabled: false
   memoryProvider: mem0
+  # Set to true to show the Document Conversion settings when you run Docling
+  # outside this chart (set config.docling.url too). It is turned on for you
+  # when docling.enabled is true.
   doclingEnabled: false
   docling:
     # Leave empty to use the chart's docling Service name.
@@ -274,12 +277,69 @@ sandbox:
   env: {}
   extraEnv: []
 
+# Docling converts PDFs and office files to text. Off by default.
+docling:
+  enabled: false
+  image:
+    repository: omni-docling
+    # cpu or cuda. cuda adds a "-cuda" suffix to the image tag; request a GPU
+    # in resources too.
+    device: cpu
+  port: 8003
+  maxConcurrentConversions: 1
+  # Volume for downloaded models, mounted at /root/.cache (/cache with
+  # podSecurity.restricted).
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      cpu: 750m
+      memory: 2Gi
+  env: {}
+  extraEnv: []
+
+# Local embedding models served by HuggingFace text-embeddings-inference. Off by
+# default. After enabling it, add a "Local (TEI)" embedding provider in the
+# admin UI with the API URL from the install notes (it ends in /v1).
+embeddings:
+  enabled: false
+  image:
+    repository: ghcr.io/huggingface/text-embeddings-inference
+    # cpu-1.8 runs anywhere. For an NVIDIA GPU use a CUDA tag such as 1.8, and
+    # request the GPU in resources.
+    tag: cpu-1.8
+  model: BAAI/bge-small-en-v1.5
+  port: 8001
+  # Volume for downloaded models, mounted at /data.
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1Gi
+    limits:
+      cpu: 750m
+      memory: 2Gi
+  extraArgs: []
+  env: {}
+  extraEnv: []
+
 # One entry per connector container. The template works for any entry:
 #   enabled   deploy it
 #   port      port the connector listens on (also the Service port)
 #   image     repository under image.registry; defaults to omni-<name>-connector
 #   redis     pass REDIS_URL
 #   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
+#   database  pass the DATABASE_* and DB_* settings
+#   domain    pass OMNI_DOMAIN, taken from config.appUrl (used for webhooks)
+#   volumes, volumeMounts  raw Kubernetes entries added to the pod
 #   env       extra environment variables, as a map
 #   extraEnv  extra environment variables, as raw Kubernetes entries
 connectors:
@@ -297,6 +357,300 @@ connectors:
         memory: 384Mi
     env: {}
     extraEnv: []
+  google:
+    enabled: false
+    port: 4001
+    redis: true
+    encryption: true
+    domain: true
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env:
+      GOOGLE_MAX_AGE_DAYS: "730"
+      GOOGLE_DRIVE_MAX_DOWNLOAD_BYTES: "52428800"
+      GOOGLE_SHEETS_MAX_INDEXED_ROWS: "1000"
+      GOOGLE_DRIVE_PARALLEL_USERS: "3"
+      GOOGLE_WEBHOOK_DEBOUNCE_SECONDS: "14400"
+      WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS: "3600"
+    extraEnv: []
+  slack:
+    enabled: false
+    port: 4002
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env:
+      SLACK_MAX_AGE_DAYS: "730"
+    extraEnv: []
+  atlassian:
+    enabled: false
+    port: 4003
+    redis: true
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  github:
+    enabled: false
+    port: 4005
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  notion:
+    enabled: false
+    port: 4008
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  hubspot:
+    enabled: false
+    port: 4006
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  google-ads:
+    enabled: false
+    port: 4016
+    image: omni-google_ads-connector
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  darwinbox:
+    enabled: false
+    port: 4017
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  fireflies:
+    enabled: false
+    port: 4009
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  imap:
+    enabled: false
+    port: 4010
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  nextcloud:
+    enabled: false
+    port: 4014
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  paperless:
+    enabled: false
+    port: 4015
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  linear:
+    enabled: false
+    port: 4012
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  windshift:
+    enabled: false
+    port: 4018
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env:
+      WINDSHIFT_BASE_URL: ""
+      WINDSHIFT_INTERNAL_BASE_URL: ""
+    extraEnv: []
+  salesforce:
+    enabled: false
+    port: 4019
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 1Gi
+    env: {}
+    extraEnv: []
+  snowflake:
+    enabled: false
+    port: 4020
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 512Mi
+    env: {}
+    extraEnv: []
+  zendesk:
+    enabled: false
+    port: 4021
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  microsoft:
+    enabled: false
+    port: 4007
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  clickup:
+    enabled: false
+    port: 4011
+    redis: false
+    encryption: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+  filesystem:
+    enabled: false
+    port: 4013
+    redis: false
+    encryption: false
+    database: true
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 384Mi
+    env: {}
+    extraEnv: []
+    volumes: []
+    volumeMounts: []
 
 ingress:
   enabled: false

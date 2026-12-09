@@ -209,7 +209,16 @@ DATABASE_PASSWORD
 {{- define "omni.url.connectorManager" -}}{{ include "omni.svcUrl" (dict "root" . "component" "connector-manager" "port" .Values.connectorManager.port) }}{{- end }}
 {{- define "omni.url.sandbox" -}}{{ include "omni.svcUrl" (dict "root" . "component" "sandbox" "port" .Values.sandbox.port) }}{{- end }}
 {{- define "omni.url.docling" -}}
-{{- default (include "omni.svcUrl" (dict "root" . "component" "docling" "port" 8003)) .Values.config.docling.url -}}
+{{- default (include "omni.svcUrl" (dict "root" . "component" "docling" "port" .Values.docling.port)) .Values.config.docling.url -}}
+{{- end }}
+
+{{/* True when Docling is deployed by this chart or enabled against an external URL. */}}
+{{- define "omni.docling.enabled" -}}
+{{- if or .Values.docling.enabled .Values.config.doclingEnabled -}}true{{- else -}}false{{- end -}}
+{{- end }}
+
+{{- define "omni.url.embeddings" -}}
+{{- printf "%s/v1" (include "omni.svcUrl" (dict "root" . "component" "embeddings" "port" .Values.embeddings.port)) -}}
 {{- end }}
 
 {{/* ---- Pod pieces shared by the services ---- */}}
@@ -305,7 +314,9 @@ livenessProbe:
 Deployment and Service for one component. Call with a dict:
   root, component, svc (the component's values), repository, env (rendered YAML),
   waitForMigrations (bool), volumes, volumeMounts, podSecurityContext,
-  securityContext (rendered YAML, optional), readOnlyRoot (bool, used with podSecurity.restricted), runAsUser (optional), strategy (optional), probeType (http or tcp, optional).
+  securityContext (rendered YAML, optional), readOnlyRoot (bool, used with podSecurity.restricted), runAsUser (optional), strategy (optional), probeType (http or tcp, optional),
+  args (rendered YAML list, optional), image (full image reference, optional, replaces the repository),
+  tag (optional, overrides the default image tag).
 */}}
 {{- define "omni.workload" -}}
 {{- $root := .root -}}
@@ -350,8 +361,12 @@ spec:
       {{- end }}
       containers:
         - name: {{ .component }}
-          image: {{ include "omni.image" (dict "root" $root "repository" .repository) }}
+          image: {{ if .image }}{{ .image }}{{ else }}{{ include "omni.image" (dict "root" $root "repository" .repository "tag" .tag) }}{{ end }}
           imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          {{- with .args }}
+          args:
+            {{- . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .svc.port }}
@@ -419,6 +434,14 @@ spec:
 {{- if .c.encryption }}
 {{ include "omni.env.encryption" $root }}
 {{- end }}
+{{- if .c.database }}
+{{ include "omni.env.db" $root }}
+{{ include "omni.env.dbPool" $root }}
+{{- end }}
+{{- if .c.domain }}
+- name: OMNI_DOMAIN
+  value: {{ (urlParse $root.Values.config.appUrl).hostname | quote }}
+{{- end }}
 {{ include "omni.env.extra" .c }}
 {{- end }}
 
@@ -451,6 +474,13 @@ as a non-root user with the runtime default seccomp profile.
 {{- end -}}
 {{- if $sc -}}
 {{- toYaml $sc -}}
+{{- end -}}
+{{- end }}
+
+{{/* Makes a models volume writable for the non-root user of a restricted pod. */}}
+{{- define "omni.modelsFsGroup" -}}
+{{- if .Values.podSecurity.restricted -}}
+fsGroup: {{ int .Values.podSecurity.runAsUser }}
 {{- end -}}
 {{- end }}
 

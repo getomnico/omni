@@ -29,7 +29,7 @@
 - name: MEMORY_ENABLED
   value: {{ .Values.config.memoryEnabled | quote }}
 - name: DOCLING_ENABLED
-  value: {{ .Values.config.doclingEnabled | quote }}
+  value: {{ include "omni.docling.enabled" . | quote }}
 - name: BODY_SIZE_LIMIT
   value: {{ .Values.web.bodySizeLimit | quote }}
 {{ include "omni.env.extra" .Values.web }}
