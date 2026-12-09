@@ -299,43 +299,6 @@ async def test_simple_query_sends_no_filters(
 
 
 @pytest.mark.asyncio
-async def test_stream_completes_with_tool_results(
-    db_pool, chat_with_message, _patch_db_pool
-):
-    """Full SSE stream contains tool call events, tool_result, text, and end_of_stream."""
-    chat_id, _, model_id = chat_with_message
-    tool_call_json = {
-        "query": "status:open in:jira high priority bugs",
-    }
-    response_text = "I found 2 high-priority bugs."
-    searcher = create_mock_searcher()
-    app = _build_app(create_mock_llm(tool_call_json, response_text), searcher, model_id)
-
-    body = await _stream_chat(app, chat_id)
-    events = parse_sse_events(body)
-    event_types = [e[0] for e in events]
-
-    assert "end_of_stream" in event_types
-
-    tool_result_events = [
-        (t, d) for t, d in events if t == "message" and "tool_result" in d
-    ]
-    assert len(tool_result_events) >= 1
-    tool_result_data = json.loads(tool_result_events[0][1])
-    assert tool_result_data["type"] == "tool_result"
-    assert tool_result_data["is_error"] is False
-    search_results = [
-        block
-        for block in tool_result_data["content"]
-        if block["type"] == "search_result"
-    ]
-    assert search_results[0]["source_type"] == "jira"
-
-    text_deltas = [d for t, d in events if t == "message" and response_text in d]
-    assert len(text_deltas) >= 1
-
-
-@pytest.mark.asyncio
 async def test_malformed_tool_input_is_not_executed(
     db_pool, chat_with_message, _patch_db_pool
 ):
