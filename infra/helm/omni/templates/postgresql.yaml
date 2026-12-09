@@ -34,10 +34,15 @@ spec:
       annotations:
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
     spec:
+      {{- include "omni.podBase" . | nindent 6 }}
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "omni.podSecurityContext" (dict "root" . "runAsUser" .Values.podSecurity.postgresql.runAsUser "extra" (ternary (printf "fsGroup: %d" (int (default .Values.podSecurity.postgresql.runAsUser .Values.podSecurity.postgresql.fsGroup))) "" .Values.podSecurity.restricted)) }}
+      securityContext:
+        {{- . | nindent 8 }}
       {{- end }}
       containers:
         - name: postgresql
@@ -83,6 +88,10 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          {{- with include "omni.containerSecurityContext" (dict "root" .) }}
+          securityContext:
+            {{- . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

@@ -12,11 +12,16 @@ spec:
       labels:
         {{- include "omni.selectorLabels" (dict "root" . "component" "migrator") | nindent 8 }}
     spec:
+      {{- include "omni.podBase" . | nindent 6 }}
       restartPolicy: OnFailure
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "omni.podSecurityContext" (dict "root" .) }}
+      securityContext:
+        {{- . | nindent 8 }}
       {{- end }}
       initContainers:
         - name: wait-for-database
@@ -25,6 +30,10 @@ spec:
           command: ["bash", "-c", "until pg_isready; do echo waiting for database; sleep 3; done"]
           env:
             {{- include "omni.env.pg" . | nindent 12 }}
+          {{- with include "omni.containerSecurityContext" (dict "root" . "readOnlyRoot" true) }}
+          securityContext:
+            {{- . | nindent 12 }}
+          {{- end }}
       containers:
         - name: migrator
           image: {{ include "omni.image" (dict "root" . "repository" "omni-migrator") }}
@@ -33,3 +42,7 @@ spec:
             {{- include "omni.env.db" . | nindent 12 }}
           resources:
             {{- toYaml .Values.migrator.resources | nindent 12 }}
+          {{- with include "omni.containerSecurityContext" (dict "root" . "readOnlyRoot" true) }}
+          securityContext:
+            {{- . | nindent 12 }}
+          {{- end }}

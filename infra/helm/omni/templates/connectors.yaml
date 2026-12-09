@@ -4,6 +4,6 @@
 {{- $env := include "omni.connector.env" (dict "root" $ "component" $component "c" $c) }}
 {{- $repo := default (printf "omni-%s" $component) $c.image }}
 ---
-{{ include "omni.workload" (dict "root" $ "component" $component "svc" $c "repository" $repo "env" $env "waitForMigrations" false) }}
+{{ include "omni.workload" (dict "root" $ "component" $component "svc" $c "repository" $repo "env" $env "waitForMigrations" false "readOnlyRoot" true) }}
 {{- end }}
 {{- end }}

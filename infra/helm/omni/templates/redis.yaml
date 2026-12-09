@@ -32,10 +32,15 @@ spec:
       labels:
         {{- include "omni.selectorLabels" (dict "root" . "component" "redis") | nindent 8 }}
     spec:
+      {{- include "omni.podBase" . | nindent 6 }}
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "omni.podSecurityContext" (dict "root" . "runAsUser" .Values.podSecurity.redis.runAsUser "extra" (ternary (printf "fsGroup: %d" (int (default .Values.podSecurity.redis.runAsUser .Values.podSecurity.redis.fsGroup))) "" .Values.podSecurity.restricted)) }}
+      securityContext:
+        {{- . | nindent 8 }}
       {{- end }}
       containers:
         - name: redis
@@ -58,6 +63,10 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.redis.resources | nindent 12 }}
+          {{- with include "omni.containerSecurityContext" (dict "root" . "readOnlyRoot" true) }}
+          securityContext:
+            {{- . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /data

@@ -1,0 +1,166 @@
+{{/*
+One NetworkPolicy for a component. Call with a dict:
+  root, component,
+  from      list of component names allowed to connect (optional),
+  anywhere  accept the connection from any source (optional),
+  nsFrom    namespaceSelector map that may connect (optional),
+  port      port the component listens on,
+  to        list of dicts (component, port) the component may connect to,
+  db, redis allow the connection to the database or Redis,
+  internet  allow public addresses.
+Every component may query DNS.
+*/}}
+{{- define "omni.np.peer" -}}
+- podSelector:
+    matchLabels:
+      {{- include "omni.selectorLabels" . | nindent 6 }}
+{{- end }}
+
+{{- define "omni.np.policy" -}}
+{{- $root := .root -}}
+{{- $np := $root.Values.networkPolicy -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "omni.svc" (dict "root" $root "component" .component) }}
+  labels:
+    {{- include "omni.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "omni.selectorLabels" (dict "root" $root "component" .component) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if or .from .anywhere .nsFrom }}
+  ingress:
+    - ports:
+        - port: {{ .port }}
+          protocol: TCP
+      {{- if .nsFrom }}
+      from:
+        - namespaceSelector:
+            {{- toYaml .nsFrom | nindent 12 }}
+      {{- else if not .anywhere }}
+      from:
+        {{- range .from }}
+        {{- include "omni.np.peer" (dict "root" $root "component" .) | nindent 8 }}
+        {{- end }}
+      {{- end }}
+  {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            {{- toYaml $np.dns.namespaceSelector | nindent 12 }}
+          podSelector:
+            {{- toYaml $np.dns.podSelector | nindent 12 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- range .to }}
+    - to:
+        {{- include "omni.np.peer" (dict "root" $root "component" .component) | nindent 8 }}
+      ports:
+        - port: {{ .port }}
+          protocol: TCP
+    {{- end }}
+    {{- if .db }}
+    {{- if $root.Values.postgresql.enabled }}
+    - to:
+        {{- include "omni.np.peer" (dict "root" $root "component" "postgresql") | nindent 8 }}
+      ports:
+        - port: 5432
+          protocol: TCP
+    {{- else }}
+    {{- with $np.externalEgress.database }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .redis }}
+    {{- if $root.Values.redis.enabled }}
+    - to:
+        {{- include "omni.np.peer" (dict "root" $root "component" "redis") | nindent 8 }}
+      ports:
+        - port: 6379
+          protocol: TCP
+    {{- else }}
+    {{- with $np.externalEgress.redis }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .internet }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with $np.internetEgress.except }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        - ipBlock:
+            cidr: ::/0
+            {{- with $np.internetEgress.exceptIPv6 }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+    {{- end }}
+{{- end }}
+
+{{- if .Values.networkPolicy.enabled }}
+{{- $v := .Values }}
+{{- /* Components that open database and Redis connections. */}}
+{{- $dbClients := list "web" "searcher" "indexer" "ai" "connector-manager" }}
+{{- $connectors := list }}
+{{- $redisConnectors := list }}
+{{- range $name, $c := $v.connectors }}
+{{- if $c.enabled }}
+{{- $component := printf "%s-connector" ($name | replace "_" "-") }}
+{{- $connectors = append $connectors (dict "component" $component "port" $c.port) }}
+{{- if $c.redis }}{{ $redisConnectors = append $redisConnectors $component }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $connectorNames := list }}
+{{- range $connectors }}{{ $connectorNames = append $connectorNames .component }}{{ end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "omni.fullname" . }}-default-deny
+  labels:
+    {{- include "omni.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "omni.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+---
+{{ include "omni.np.policy" (dict "root" . "component" "web" "port" $v.web.port "anywhere" (not $v.networkPolicy.ingressNamespaceSelector) "nsFrom" $v.networkPolicy.ingressNamespaceSelector "to" (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "indexer" "port" $v.indexer.port) (dict "component" "ai" "port" $v.ai.port) (dict "component" "connector-manager" "port" $v.connectorManager.port) (dict "component" "docling" "port" 8003)) "db" true "redis" true "internet" true) }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "searcher" "port" $v.searcher.port "from" (list "web" "ai") "to" (list (dict "component" "ai" "port" $v.ai.port)) "db" true "redis" true) }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "indexer" "port" $v.indexer.port "from" (list "web") "to" (list (dict "component" "ai" "port" $v.ai.port)) "db" true "redis" true) }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "ai" "port" $v.ai.port "from" (list "web" "searcher" "indexer") "to" (concat (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "connector-manager" "port" $v.connectorManager.port)) (ternary (list (dict "component" "sandbox" "port" $v.sandbox.port)) (list) $v.sandbox.enabled)) "db" true "redis" true "internet" true) }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "connector-manager" "port" $v.connectorManager.port "from" (concat (list "web" "ai") $connectorNames) "to" (concat $connectors (list (dict "component" "docling" "port" 8003))) "db" true "redis" true "internet" true) }}
+{{- if $v.sandbox.enabled }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "sandbox" "port" $v.sandbox.port "from" (list "ai")) }}
+{{- end }}
+{{- range $connectors }}
+---
+{{ include "omni.np.policy" (dict "root" $ "component" .component "port" .port "from" (list "connector-manager") "to" (list (dict "component" "connector-manager" "port" $v.connectorManager.port)) "redis" (has .component $redisConnectors) "internet" true) }}
+{{- end }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "migrator" "db" true) }}
+{{- if .Values.postgresql.enabled }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "postgresql" "port" 5432 "from" (concat $dbClients (list "migrator"))) }}
+{{- end }}
+{{- if .Values.redis.enabled }}
+---
+{{ include "omni.np.policy" (dict "root" . "component" "redis" "port" 6379 "from" (concat $dbClients $redisConnectors)) }}
+{{- end }}
+{{- end }}
