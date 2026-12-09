@@ -206,9 +206,10 @@ ai:
   defaultMaxTokens: 32768
   approvalTimeoutSeconds: 600
   modelPath: /models
-  # The AI service's /health returns an error until an embedding provider is
-  # configured, which is the state of every fresh install. Use tcp to only check
-  # the port, or http to check /health once a provider is set up.
+  # In 0.1.30 and earlier, the AI service's /health returns an error until an
+  # embedding provider is configured, which is the state of every fresh install.
+  # Later releases report healthy without one, so switch the default to http
+  # once appVersion moves past 0.1.30. tcp only checks that the port is open.
   probeType: tcp
   # Volume for downloaded models, mounted at modelPath.
   persistence:
