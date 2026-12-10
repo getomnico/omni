@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from asyncpg import Pool
+from asyncpg import Pool, Record
 
 from .connection import get_db_pool
 from .usage_rollup import usage_rows_sql
@@ -16,6 +16,10 @@ class UsageSummary:
     total_output_tokens: int
     total_cache_read_tokens: int
     total_cache_creation_tokens: int
+    # Cache reads as a share of all input tokens. input_tokens holds only the
+    # uncached input, so the total is input + cache reads + cache writes.
+    # None when the rows have no input tokens at all.
+    cache_hit_rate: float | None
 
 
 class UsageRepository:
@@ -57,4 +61,17 @@ class UsageRepository:
         async with pool.acquire() as conn:
             rows = await conn.fetch(query, *params)
 
-        return [UsageSummary(**row) for row in rows]
+        return [
+            UsageSummary(**row, cache_hit_rate=_cache_hit_rate(row)) for row in rows
+        ]
+
+
+def _cache_hit_rate(row: Record) -> float | None:
+    total_input = (
+        row["total_input_tokens"]
+        + row["total_cache_read_tokens"]
+        + row["total_cache_creation_tokens"]
+    )
+    if total_input == 0:
+        return None
+    return row["total_cache_read_tokens"] / total_input

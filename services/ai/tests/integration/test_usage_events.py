@@ -506,5 +506,54 @@ async def test_summary_counts_rolled_and_unrolled_rows_once(db_pool, rollup_user
             total_output_tokens=3,
             total_cache_read_tokens=0,
             total_cache_creation_tokens=0,
+            cache_hit_rate=0.0,
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_summary_cache_hit_rate_counts_rolled_and_unrolled_rows(
+    db_pool, rollup_user
+):
+    repo = UsageEventsRepository(db_pool)
+    now = datetime.now(UTC)
+    await repo.insert(
+        _event(rollup_user, now, 100, cache_read_tokens=600, cache_creation_tokens=100)
+    )
+    await _roll_up_all(db_pool)
+    await repo.insert(_event(rollup_user, now, 50, cache_read_tokens=150))
+    await repo.insert(
+        UsageEvent(
+            kind=UsageEventKind.LLM,
+            purpose="chat",
+            provider_type="bedrock",
+            user_id=rollup_user,
+            model_name="uncached-model",
+            input_tokens=400,
+            output_tokens=1,
+            occurred_at=now,
+        )
+    )
+
+    summary = await UsageRepository(db_pool).get_summary(
+        "UTC", days=1, user_id=rollup_user
+    )
+
+    rates = {row.model_name: row.cache_hit_rate for row in summary}
+    # (600 + 150) cache reads out of (100 + 50) + (600 + 150) + 100 input tokens.
+    assert rates == {"rollup-model": 750 / 1000, "uncached-model": 0.0}
+
+
+@pytest.mark.asyncio
+async def test_summary_cache_hit_rate_is_none_without_input_tokens(
+    db_pool, rollup_user
+):
+    await UsageEventsRepository(db_pool).insert(
+        _event(rollup_user, datetime.now(UTC), 0)
+    )
+
+    summary = await UsageRepository(db_pool).get_summary(
+        "UTC", days=1, user_id=rollup_user
+    )
+
+    assert [row.cache_hit_rate for row in summary] == [None]
