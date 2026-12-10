@@ -7,6 +7,7 @@ from datetime import datetime
 import redis.asyncio as aioredis
 
 from embeddings import EmbeddingProvider
+from extensions import AIExtension
 from provider_cache import ProviderCache
 from tools import SearcherTool
 from storage import ContentStorage
@@ -37,3 +38,4 @@ class AppState:
     listener_task: asyncio.Task | None = None
     agent_run_queues: dict = field(default_factory=dict)  # {run_id: asyncio.Queue}
     memory_provider: MemoryProvider | None = None
+    extensions: list[AIExtension] = field(default_factory=list)

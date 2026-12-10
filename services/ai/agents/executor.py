@@ -50,6 +50,7 @@ from db.documents import DocumentsRepository
 from db.groups import GroupRepository
 from db.models import Source, UserConfiguration, filter_sources_for_user
 from db.users import UsersRepository
+from extensions import UsageDeniedError, enforce_usage_gates
 from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
 from providers import LLMProvider, ProviderError
@@ -590,17 +591,19 @@ async def _run_agent_loop(
 
     secondary_model_provider_type = secondary_provider.provider_type
 
+    compaction_usage_ctx = UsageContext(
+        user_id=agent.user_id if not is_org_agent else None,
+        model_id=secondary_model_record_id,
+        model_name=secondary_model_name,
+        provider_type=secondary_model_provider_type,
+        purpose=UsagePurpose.COMPACTION,
+        agent_id=agent.id,
+        agent_run_id=run.id,
+    )
+
     def _on_compaction_usage(usage):
         track_usage(
-            UsageContext(
-                user_id=agent.user_id if not is_org_agent else None,
-                model_id=secondary_model_record_id,
-                model_name=secondary_model_name,
-                provider_type=secondary_model_provider_type,
-                purpose=UsagePurpose.COMPACTION,
-                agent_id=agent.id,
-                agent_run_id=run.id,
-            ),
+            compaction_usage_ctx,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             cache_read_tokens=usage.cache_read_tokens,
@@ -611,6 +614,7 @@ async def _run_agent_loop(
         llm_provider=secondary_provider,
         model_name=secondary_model_name,
         on_usage=_on_compaction_usage,
+        before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
     )
     compactions_repo = CompactionsRepository()
     summarizer_context = await secondary_provider.get_context_window_tokens()
@@ -656,17 +660,17 @@ async def _run_agent_loop(
         tracker: UsageTracker | None = None
         for llm_attempt in range(2):
             content_blocks = []
-            tracker = UsageTracker(
-                UsageContext(
-                    user_id=agent.user_id if not is_org_agent else None,
-                    model_id=llm_model_record_id,
-                    model_name=llm_model_name,
-                    provider_type=llm_provider.provider_type,
-                    purpose=UsagePurpose.AGENT_RUN,
-                    agent_id=agent.id,
-                    agent_run_id=run.id,
-                ),
+            run_usage_ctx = UsageContext(
+                user_id=agent.user_id if not is_org_agent else None,
+                model_id=llm_model_record_id,
+                model_name=llm_model_name,
+                provider_type=llm_provider.provider_type,
+                purpose=UsagePurpose.AGENT_RUN,
+                agent_id=agent.id,
+                agent_run_id=run.id,
             )
+            await enforce_usage_gates(run_usage_ctx)
+            tracker = UsageTracker(run_usage_ctx)
 
             max_tokens = (
                 compactor.output_tokens_for_request(
@@ -874,17 +878,17 @@ async def _run_agent_loop(
     conversation_messages = _conversation_from_log_messages(log_messages)
 
     summary_blocks: list = []
-    summary_tracker = UsageTracker(
-        UsageContext(
-            user_id=agent.user_id if not is_org_agent else None,
-            model_id=llm_model_record_id,
-            model_name=llm_model_name,
-            provider_type=llm_provider.provider_type,
-            purpose=UsagePurpose.AGENT_SUMMARY,
-            agent_id=agent.id,
-            agent_run_id=run.id,
-        ),
+    summary_usage_ctx = UsageContext(
+        user_id=agent.user_id if not is_org_agent else None,
+        model_id=llm_model_record_id,
+        model_name=llm_model_name,
+        provider_type=llm_provider.provider_type,
+        purpose=UsagePurpose.AGENT_SUMMARY,
+        agent_id=agent.id,
+        agent_run_id=run.id,
     )
+    await enforce_usage_gates(summary_usage_ctx)
+    summary_tracker = UsageTracker(summary_usage_ctx)
     raw_summary_stream = llm_provider.stream_response(
         prompt="",
         messages=conversation_messages,
@@ -984,7 +988,15 @@ async def execute_agent(
             "Agent %s run %s failed: %s", agent.id, claim.run.id, e, exc_info=True
         )
         failed = await run_repo.fail_run(
-            claim.run.id, claim.claim_token, str(e), retry_policy
+            claim.run.id,
+            claim.claim_token,
+            str(e),
+            # A retry before the limit resets would be denied again.
+            (
+                AgentRunRetryPolicy(max_attempts=0, backoff_delays=())
+                if isinstance(e, UsageDeniedError)
+                else retry_policy
+            ),
         )
         if failed is None:
             raise

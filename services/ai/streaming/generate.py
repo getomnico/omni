@@ -30,6 +30,7 @@ from config import AGENT_MAX_ITERATIONS
 from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
+from extensions import enforce_usage_gates
 from memory import MemoryMode
 from prompts import with_sent_times
 from providers import LLMProvider, ProviderError
@@ -125,16 +126,16 @@ async def event_stream_with_context_retry(
     replaces the full history with a compacted version.
     """
     for llm_attempt in range(2):
-        tracker = UsageTracker(
-            UsageContext(
-                user_id=chat_user_id,
-                model_id=model_record_id or llm_provider.model_record_id,
-                model_name=model_name or llm_provider.model_name,
-                provider_type=llm_provider.provider_type,
-                purpose=UsagePurpose.CHAT,
-                chat_id=chat_id,
-            ),
+        usage_ctx = UsageContext(
+            user_id=chat_user_id,
+            model_id=model_record_id or llm_provider.model_record_id,
+            model_name=model_name or llm_provider.model_name,
+            provider_type=llm_provider.provider_type,
+            purpose=UsagePurpose.CHAT,
+            chat_id=chat_id,
         )
+        await enforce_usage_gates(usage_ctx)
+        tracker = UsageTracker(usage_ctx)
         provider_messages = with_sent_times(conversation_messages)
         provider_system_prompt = system_prompt
         citable_index: dict[int, CitableRef] = {}

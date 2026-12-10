@@ -31,6 +31,7 @@ from config import (
     AGENT_RUN_MAX_ATTEMPTS,
     AGENT_RUN_STALE_RECOVERY_INTERVAL_SECONDS,
 )
+from extensions import UsageDeniedError
 from state import AppState
 
 from .executor import execute_claimed_agent
@@ -64,7 +65,9 @@ async def run_agent_queue_worker(app_state: AppState) -> None:
     )
 
     await run_repo.recover_stale_runs()
-    recovery_task = asyncio.create_task(_recovery_loop(run_repo), name="agent-run-recovery")
+    recovery_task = asyncio.create_task(
+        _recovery_loop(run_repo), name="agent-run-recovery"
+    )
 
     active_tasks: set[asyncio.Task[None]] = set()
     try:
@@ -141,7 +144,9 @@ async def _execute_claimed_run(
                 AgentRunRetryPolicy(max_attempts=0, backoff_delays=()),
             )
             if failed is None:
-                logger.warning("Lost claim while failing unavailable agent run %s", claim.run.id)
+                logger.warning(
+                    "Lost claim while failing unavailable agent run %s", claim.run.id
+                )
             return
 
         result = await execute_claimed_agent(
@@ -167,7 +172,12 @@ async def _execute_claimed_run(
             claim.run.id,
             claim.claim_token,
             str(e),
-            retry_policy,
+            # A retry before the limit resets would be denied again.
+            (
+                AgentRunRetryPolicy(max_attempts=0, backoff_delays=())
+                if isinstance(e, UsageDeniedError)
+                else retry_policy
+            ),
         )
         if failed is None:
             logger.warning("Lost claim before failing agent run %s", claim.run.id)
@@ -190,11 +200,15 @@ async def _heartbeat_loop(
                 _lease_duration(),
             )
             if not ok:
-                logger.warning("Agent run %s lost its claim; cancelling task", claim.run.id)
+                logger.warning(
+                    "Agent run %s lost its claim; cancelling task", claim.run.id
+                )
                 if run_task is not None:
                     run_task.cancel()
                 return
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.error("Heartbeat for agent run %s failed: %s", claim.run.id, e, exc_info=True)
+            logger.error(
+                "Heartbeat for agent run %s failed: %s", claim.run.id, e, exc_info=True
+            )

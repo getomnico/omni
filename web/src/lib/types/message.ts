@@ -148,6 +148,14 @@ export type ChatStreamError = {
     statusCode?: number | null
     // Set when the turn stopped at a limit and can be resumed with Continue.
     kind?: ResumableErrorKind | null
+    // Set when an extension's usage gate refused the model call.
+    usageDenied?: UsageDenied | null
+}
+
+export type UsageDenied = {
+    reason: string
+    scope: string
+    resetsAt: string | null
 }
 
 export type ResumableErrorKind = 'output_limit' | 'iteration_limit'

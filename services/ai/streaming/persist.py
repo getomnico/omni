@@ -20,8 +20,9 @@ from anthropic.types import (
     ToolUseBlockParam,
 )
 
-from db.models import ChatErrorKind, ChatMessage, ChatMessageError
+from db.models import ChatErrorKind, ChatMessage, ChatMessageError, UsageDeniedDetail
 from db.tool_approvals import ToolApproval
+from extensions import UsageDeniedError
 from providers import LLMProviderStreamError, ProviderError
 
 logger = logging.getLogger(__name__)
@@ -99,6 +100,7 @@ class StreamErrorEvent(TypedDict):
     model: NotRequired[str]
     statusCode: NotRequired[int | None]
     kind: NotRequired[ChatErrorKind]
+    usageDenied: NotRequired[UsageDeniedDetail]
 
 
 class MessageFinalizedEvent(TypedDict):
@@ -156,6 +158,8 @@ class ApprovalRequiredEvent(ApprovalRequiredEventItem):
 def _chat_error_message(exc: Exception) -> str:
     if isinstance(exc, ResumableTurnError):
         return exc.message
+    if isinstance(exc, UsageDeniedError):
+        return exc.decision.reason
     if isinstance(exc, ProviderError) and exc.message:
         return f"Failed to generate response: {exc.message}"
     if isinstance(exc, LLMProviderStreamError) and exc.message:
@@ -170,6 +174,13 @@ def _chat_error_payload(exc: Exception) -> StreamErrorEvent:
     payload: StreamErrorEvent = {"message": _chat_error_message(exc)}
     if isinstance(exc, ResumableTurnError):
         payload["kind"] = exc.kind
+    if isinstance(exc, UsageDeniedError):
+        resets_at = exc.decision.resets_at
+        payload["usageDenied"] = {
+            "reason": exc.decision.reason,
+            "scope": exc.decision.scope,
+            "resetsAt": resets_at.isoformat() if resets_at is not None else None,
+        }
     if isinstance(exc, ProviderError):
         payload["provider"] = exc.provider_type
         payload["model"] = exc.model
@@ -389,9 +400,7 @@ async def persist_and_transform(
                 parent_id=parent_id,
                 message_id=entry.client_message_id,
             )
-            await acknowledge_steering_message(
-                redis_client, chat_id, entry, created.id
-            )
+            await acknowledge_steering_message(redis_client, chat_id, entry, created.id)
             parent_id = created.id
             yield sse_event(
                 "steering_message",
@@ -506,9 +515,7 @@ async def persist_and_transform(
                     # The run failed before any message_start (e.g. during
                     # conversation prep): persist the failed turn as a new
                     # assistant error row under the current parent.
-                    content = (
-                        partial.get("content", []) if partial is not None else []
-                    )
+                    content = partial.get("content", []) if partial is not None else []
                     created = await messages_repo.create(
                         chat_id,
                         {"role": "assistant", "content": content},

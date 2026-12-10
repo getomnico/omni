@@ -99,6 +99,14 @@ const finalizedAssistantMessageSchema = z.object({
             model: z.string().nullable().optional(),
             statusCode: z.number().nullable().optional(),
             kind: z.enum(['output_limit', 'iteration_limit']).nullable().optional(),
+            usageDenied: z
+                .object({
+                    reason: z.string(),
+                    scope: z.string(),
+                    resetsAt: z.string().nullable(),
+                })
+                .nullable()
+                .optional(),
         })
         .nullable(),
     created_at: z.iso.datetime({ offset: true }).transform((value) => new Date(value)),

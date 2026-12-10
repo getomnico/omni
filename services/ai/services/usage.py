@@ -10,6 +10,7 @@ from enum import StrEnum
 from anthropic.types.message_stream_event import MessageStreamEvent
 
 from db.usage_events import UsageEvent, UsageEventKind, UsageEventsRepository
+from extensions import usage_team_id
 from utils.async_iterators import ClosableAsyncIterator, close_async_iterator
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ class UsagePurpose(StrEnum):
     COMPACTION = "compaction"
     AGENT_RUN = "agent_run"
     AGENT_SUMMARY = "agent_summary"
+    PROMPT = "prompt"
 
 
 @dataclass
@@ -61,6 +63,7 @@ async def _persist_usage(
                 chat_id=ctx.chat_id,
                 agent_id=ctx.agent_id,
                 agent_run_id=ctx.agent_run_id,
+                team_id=await usage_team_id(ctx),
                 model_id=ctx.model_id,
                 model_name=ctx.model_name,
                 input_tokens=tokens.input_tokens,

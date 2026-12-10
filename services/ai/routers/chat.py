@@ -61,6 +61,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
+from extensions import UsageDeniedError, enforce_usage_gates
 from memory import (
     MemoryMode,
     agent_key,
@@ -1257,16 +1258,18 @@ class StreamChatHandler:
         # Compaction
         secondary_provider = await _resolve_secondary_provider(request.app.state)
 
+        compaction_usage_ctx = UsageContext(
+            user_id=chat.user_id,
+            model_id=secondary_provider.model_record_id,
+            model_name=secondary_provider.model_name,
+            provider_type=secondary_provider.provider.provider_type,
+            purpose=UsagePurpose.COMPACTION,
+            chat_id=chat_id,
+        )
+
         def _on_compaction_usage(usage):
             track_usage(
-                UsageContext(
-                    user_id=chat.user_id,
-                    model_id=secondary_provider.model_record_id,
-                    model_name=secondary_provider.model_name,
-                    provider_type=secondary_provider.provider.provider_type,
-                    purpose=UsagePurpose.COMPACTION,
-                    chat_id=chat_id,
-                ),
+                compaction_usage_ctx,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 cache_read_tokens=usage.cache_read_tokens,
@@ -1277,6 +1280,7 @@ class StreamChatHandler:
             llm_provider=secondary_provider.provider,
             model_name=secondary_provider.model_name,
             on_usage=_on_compaction_usage,
+            before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
         )
         initial_tools = build_turn_tools(
             build_result.always_on_handlers,
@@ -1446,6 +1450,24 @@ async def generate_chat_title(
 
         logger.info(f"Extracted conversation text ({len(conversation_text)} chars)")
 
+        title_usage_ctx = UsageContext(
+            user_id=chat.user_id,
+            model_id=llm_provider.model_record_id,
+            model_name=llm_provider.model_name,
+            provider_type=llm_provider.provider.provider_type,
+            purpose=UsagePurpose.TITLE_GENERATION,
+            chat_id=chat_id,
+        )
+        try:
+            await enforce_usage_gates(title_usage_ctx)
+        except UsageDeniedError as e:
+            logger.info(
+                "Skipping title generation; usage denied: %s",
+                e.decision.reason,
+                extra={"chat_id": chat_id},
+            )
+            return {"status": "skipped", "reason": "usage_denied"}
+
         title_result = await generate_title_for_conversation(
             llm_provider.provider,
             llm_provider.model_name,
@@ -1456,14 +1478,7 @@ async def generate_chat_title(
 
         if title_result.usage is not None:
             track_usage(
-                UsageContext(
-                    user_id=chat.user_id,
-                    model_id=llm_provider.model_record_id,
-                    model_name=llm_provider.model_name,
-                    provider_type=llm_provider.provider.provider_type,
-                    purpose=UsagePurpose.TITLE_GENERATION,
-                    chat_id=chat_id,
-                ),
+                title_usage_ctx,
                 input_tokens=title_result.usage.input_tokens,
                 output_tokens=title_result.usage.output_tokens,
                 cache_read_tokens=title_result.usage.cache_read_tokens,
