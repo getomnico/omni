@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from anthropic.types import ContentBlockParam, MessageParam
 
 from db.models import UserConfiguration
 from datetime_utils import format_datetime
@@ -43,7 +46,8 @@ _SKILL_FILENAME = "SKILL.md"
 
 SYSTEM_PROMPT_TEMPLATE = """You are Omni AI, a workplace agent that helps employees find information and complete tasks across their connected apps.
 
-Current date and time: {current_datetime}
+Today's date: {current_date}
+Each user message ends with the time it was sent, in a <sent_at> tag. Use the newest one as the current time.
 {user_line}
 Connected apps: {connected_apps}
 {toolsets_section}
@@ -156,7 +160,8 @@ Your schedule: {agent_schedule_type} — {agent_schedule_value}
 
 {run_history_section}
 
-Current date and time: {current_datetime}
+Today's date: {current_date}
+Each user message ends with the time it was sent, in a <sent_at> tag. Use the newest one as the current time.
 {user_line}
 Connected apps: {connected_apps}
 
@@ -188,17 +193,64 @@ Connected apps: {connected_apps}
 MEMORY_BLOCK_MAX_CHARS = 4000
 
 
-def _current_hour(
+# Internal message key holding the rendered send time of a user message. It is
+# never stored; with_sent_times turns it into a text block for the provider.
+SENT_AT_KEY = "omni_sent_at"
+
+
+def _current_date(
     user_configuration: UserConfiguration | None,
     now: datetime | None = None,
 ) -> str:
-    """The current hour, not minute, so the system prompt stays the same for an
-    hour and providers can reuse their prompt cache across turns of a chat."""
-    start = (now or datetime.now(UTC)).replace(minute=0, second=0, microsecond=0)
-    end = start + timedelta(hours=1)
-    return format_datetime(
-        start, user_configuration, "%A, %B %d, %Y, between %H:%M"
-    ) + format_datetime(end, user_configuration, " and %H:%M {zone}")
+    """Only the date, so a chat's system prompt changes at most once a day and
+    providers can reuse their prompt cache across its turns. The time of day
+    travels on each user message instead (see stamp_sent_at)."""
+    return format_datetime(now, user_configuration, "%A, %B %d, %Y ({zone})")
+
+
+def stamp_sent_at(
+    message: MessageParam,
+    sent_at: datetime,
+    user_configuration: UserConfiguration | None,
+) -> MessageParam:
+    """Copy of ``message`` marked with its send time, if a person wrote it.
+
+    The time comes from when the message was stored, so it renders the same on
+    every turn and the provider's cached history keeps matching.
+    """
+    if message["role"] != "user":
+        return message
+    content = message["content"]
+    # Stored history holds plain dict blocks, never SDK block objects.
+    if not isinstance(content, str) and all(
+        block["type"] == "tool_result"
+        for block in cast(Iterable[ContentBlockParam], content)
+    ):
+        return message
+    stamped = cast(dict[str, object], dict(message))
+    stamped[SENT_AT_KEY] = format_datetime(
+        sent_at, user_configuration, "%A, %B %d, %Y %H:%M {zone}"
+    )
+    return cast(MessageParam, stamped)
+
+
+def with_sent_times(messages: list[MessageParam]) -> list[MessageParam]:
+    """Render each stamped message's send time as a trailing text block."""
+    rendered: list[MessageParam] = []
+    for message in messages:
+        sent_at = cast(dict[str, object], message).get(SENT_AT_KEY)
+        if not isinstance(sent_at, str):
+            rendered.append(message)
+            continue
+        content = message["content"]
+        blocks: list[ContentBlockParam] = (
+            [{"type": "text", "text": content}]
+            if isinstance(content, str)
+            else list(cast(Iterable[ContentBlockParam], content))
+        )
+        blocks.append({"type": "text", "text": f"<sent_at>{sent_at}</sent_at>"})
+        rendered.append({"role": message["role"], "content": blocks})
+    return rendered
 
 
 def _build_memory_bullets(memories: list[str]) -> str:
@@ -394,7 +446,7 @@ def build_agent_system_prompt(
 
     base_prompt = AGENT_SYSTEM_PROMPT_TEMPLATE.format(
         instructions=agent.instructions,
-        current_datetime=_current_hour(user_configuration),
+        current_datetime=format_datetime(user_configuration=user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         toolsets_section=toolsets_section,
@@ -450,7 +502,7 @@ def build_chat_system_prompt(
     user_line = _format_user_line(user_name, user_email)
 
     base_prompt = SYSTEM_PROMPT_TEMPLATE.format(
-        current_datetime=_current_hour(user_configuration),
+        current_date=_current_date(user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         toolsets_section=toolsets_section,
@@ -628,7 +680,7 @@ def build_agent_chat_system_prompt(
         agent_schedule_type=agent.schedule_type,
         agent_schedule_value=agent.schedule_value,
         run_history_section=run_history_section,
-        current_datetime=_current_hour(user_configuration),
+        current_date=_current_date(user_configuration),
         user_line=user_line,
         connected_apps=connected_apps,
         web_tool_lines=_web_tool_lines(include_web_search, include_fetch_web_page),

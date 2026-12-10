@@ -1,0 +1,65 @@
+import { json, type Handle } from '@sveltejs/kit'
+import { requestInfo, userActor, type AuthLoginEvent } from '$lib/server/extensions/events'
+import type { ChatPageLoadContext, OmniServerExtension } from '$lib/server/extensions/types'
+import { setUserActive, UserNotFoundError } from '$lib/server/users'
+import type { ContractChatData } from './chat-data'
+
+const handle: Handle = async ({ event, resolve }) => {
+    const { pathname } = event.url
+    if (pathname === '/api/extensions/contract/whoami') {
+        const user = event.locals.user
+        if (!user) {
+            return json({ error: 'Unauthorized' }, { status: 401 })
+        }
+        return json({ userId: user.id, requestId: event.locals.requestId })
+    }
+
+    const deactivate = pathname.match(/^\/api\/extensions\/contract\/users\/([^/]+)\/deactivate$/)
+    if (deactivate && event.request.method === 'POST') {
+        const user = event.locals.user
+        if (user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
+        try {
+            const updated = await setUserActive({
+                userId: deactivate[1],
+                isActive: false,
+                actor: userActor(user),
+                request: requestInfo(event),
+            })
+            return json({ userId: updated.id, isActive: updated.isActive })
+        } catch (err) {
+            if (err instanceof UserNotFoundError) {
+                return json({ error: 'User not found' }, { status: 404 })
+            }
+            throw err
+        }
+    }
+
+    return resolve(event)
+}
+
+function onLogin(event: AuthLoginEvent) {
+    if (!event.success) {
+        console.warn('Contract extension saw a failed sign-in', {
+            method: event.method,
+            reason: event.reason,
+            attemptedEmail: event.attemptedEmail,
+            actorType: event.actor.type,
+            ip: event.ip,
+        })
+    }
+}
+
+async function chatPageLoad(ctx: ChatPageLoadContext): Promise<ContractChatData> {
+    return { messageCount: ctx.messageIds.length }
+}
+
+const extension: OmniServerExtension = {
+    id: 'contract',
+    handle,
+    on: { 'auth.login': onLogin },
+    chatPageLoad,
+}
+
+export default extension
