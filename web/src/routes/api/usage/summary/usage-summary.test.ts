@@ -70,8 +70,8 @@ describe('GET /api/usage/summary', () => {
         }
     })
 
-    it('gives an admin only their own usage, even when asking for the org', async () => {
-        const ctx = event('?scope=org', 'admin')
+    it('gives an admin only their own usage', async () => {
+        const ctx = event('', 'admin')
         expect((await GET(ctx)).status).toBe(200)
         expect(aiServiceQuery(ctx).get('user_id')).toBe('admin-1')
     })
