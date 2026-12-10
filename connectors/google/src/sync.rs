@@ -917,6 +917,15 @@ pub struct WebhookDebounce {
     pub count: u32,
 }
 
+/// The Workspace admin to impersonate for domain-wide delegation. This is not
+/// necessarily the Omni user who created the source.
+fn admin_email(credentials: &ServiceCredential) -> Result<&str> {
+    credentials
+        .principal_email
+        .as_deref()
+        .ok_or_else(|| anyhow!("Google Workspace credentials have no admin email"))
+}
+
 pub struct SyncManager {
     drive_client: DriveClient,
     gmail_client: GmailClient,
@@ -3718,8 +3727,7 @@ impl SyncManager {
             vec![email]
         } else {
             let domain = crate::auth::get_domain_from_credentials(service_creds)?;
-            let user_email = ctx.get_user_email_for_source().await
-                .map_err(|e| anyhow::anyhow!("Failed to get user email for source {}: {}. Make sure the source has a valid creator.", source.id, e))?;
+            let user_email = admin_email(service_creds)?;
 
             info!("Listing all users in domain: {}", domain);
             info!("Using user email: {}", user_email);
@@ -4076,8 +4084,7 @@ impl SyncManager {
             vec![email]
         } else {
             let domain = crate::auth::get_domain_from_credentials(service_creds)?;
-            let user_email = ctx.get_user_email_for_source().await
-                .map_err(|e| anyhow::anyhow!("Failed to get user email for source {}: {}. Make sure the source has a valid creator.", source.id, e))?;
+            let user_email = admin_email(service_creds)?;
 
             info!("Listing all users in domain: {}", domain);
             info!("Using user email: {}", user_email);
@@ -4334,13 +4341,7 @@ impl SyncManager {
         );
 
         let domain = crate::auth::get_domain_from_credentials(service_creds)?;
-        let admin_email = ctx.get_user_email_for_source().await.map_err(|e| {
-            anyhow!(
-                "Failed to get source creator/admin email for Google Chat source {}: {}",
-                source.id,
-                e
-            )
-        })?;
+        let admin_email = admin_email(service_creds)?;
         let admin_access_token =
             service_auth
                 .get_access_token(&admin_email)
@@ -5400,13 +5401,6 @@ impl SyncManager {
         }
     }
 
-    async fn get_user_email_from_source(&self, source_id: &str) -> Result<String> {
-        self.sdk_client
-            .get_user_email_for_source(source_id)
-            .await
-            .context("Failed to get user email via SDK")
-    }
-
     pub async fn handle_webhook_notification(
         &self,
         notification: WebhookNotification,
@@ -5568,11 +5562,9 @@ impl SyncManager {
         let auth = self
             .create_auth(&service_creds, SourceType::GoogleDrive)
             .await?;
-        let user_email = if let Some(oauth_email) = auth.oauth_user_email() {
-            oauth_email.to_string()
-        } else {
-            self.get_user_email_from_source(source_id).await
-                .map_err(|e| anyhow::anyhow!("Failed to get user email for source {}: {}. Make sure the source has a valid creator.", source_id, e))?
+        let user_email = match auth.oauth_user_email() {
+            Some(oauth_email) => oauth_email.to_string(),
+            None => admin_email(&service_creds)?.to_string(),
         };
         let access_token = auth.get_access_token(&user_email).await?;
 
@@ -5645,11 +5637,9 @@ impl SyncManager {
         let auth = self
             .create_auth(&service_creds, SourceType::GoogleDrive)
             .await?;
-        let user_email = if let Some(oauth_email) = auth.oauth_user_email() {
-            oauth_email.to_string()
-        } else {
-            self.get_user_email_from_source(source_id).await
-                .map_err(|e| anyhow::anyhow!("Failed to get user email for source {}: {}. Make sure the source has a valid creator.", source_id, e))?
+        let user_email = match auth.oauth_user_email() {
+            Some(oauth_email) => oauth_email.to_string(),
+            None => admin_email(&service_creds)?.to_string(),
         };
         let access_token = auth.get_access_token(&user_email).await?;
 
@@ -6417,10 +6407,10 @@ impl SyncManager {
             }
         };
 
-        let user_email = match ctx.get_user_email_for_source().await {
+        let user_email = match admin_email(service_creds) {
             Ok(email) => email,
             Err(e) => {
-                warn!("Failed to get user email for group sync: {}", e);
+                warn!("Failed to get admin email for group sync: {}", e);
                 return HashSet::new();
             }
         };
