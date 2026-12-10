@@ -196,7 +196,12 @@ export const actions: Actions = {
             }
 
             const updatedEmail = email.toLowerCase()
-            await updateUserProfile({ userId, email: updatedEmail })
+            await updateUserProfile({
+                userId,
+                email: updatedEmail,
+                actor: userActor(currentUser),
+                request: requestInfo(event),
+            })
             await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
                 emitEvent('user.roleChanged', {

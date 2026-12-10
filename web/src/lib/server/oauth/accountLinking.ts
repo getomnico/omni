@@ -4,7 +4,7 @@ import { UserOAuthCredentialsService } from './userCredentials'
 import { isEmailFromApprovedDomain } from '../domains'
 import type { OAuthProfile, OAuthTokens } from './types'
 import { createUser, updateUserProfile as saveUserProfile } from '../users'
-import type { RequestInfo } from '../extensions/events'
+import { userActor, type RequestInfo } from '../extensions/events'
 import { logger } from '../logger'
 
 export interface User {
@@ -73,7 +73,7 @@ export class AccountLinkingService {
 
             // Update user profile with OAuth data if needed
             logger.info(`Updating user profile for user: ${existingUser.id}`)
-            await this.updateUserProfile(existingUser, profile)
+            await this.updateUserProfile(existingUser, profile, request)
 
             return {
                 user: existingUser,
@@ -204,13 +204,22 @@ export class AccountLinkingService {
         return this.getUserById(created.id)
     }
 
-    private static async updateUserProfile(user: User, profile: OAuthProfile): Promise<void> {
+    private static async updateUserProfile(
+        user: User,
+        profile: OAuthProfile,
+        request: RequestInfo,
+    ): Promise<void> {
         // Update name if the OAuth profile has a more complete name
         const oauthName =
             profile.name || `${profile.given_name || ''} ${profile.family_name || ''}`.trim()
 
         if (oauthName && oauthName !== user.name && oauthName !== user.email) {
-            await saveUserProfile({ userId: user.id, fullName: oauthName })
+            await saveUserProfile({
+                userId: user.id,
+                fullName: oauthName,
+                actor: userActor(user),
+                request,
+            })
         }
     }
 }

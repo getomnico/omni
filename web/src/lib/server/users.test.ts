@@ -112,14 +112,18 @@ describe('createUser', () => {
 describe('updateUserProfile', () => {
     afterEach(() => vi.clearAllMocks())
 
-    it('updates the name and email, keeps the domain in step and emits no event', async () => {
-        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
-        vi.mocked(userRepository.update).mockResolvedValue({ ...existing } as never)
+    const named = { ...existing, fullName: 'Old Name' }
+
+    it('updates the name and email, keeps the domain in step and emits user.profileChanged', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(named as never)
+        vi.mocked(userRepository.update).mockResolvedValue({ ...named } as never)
 
         await updateUserProfile({
             userId: 'user-2',
             fullName: 'Member Two',
             email: 'Member@Other.com',
+            actor: directoryActor,
+            request,
         })
 
         expect(userRepository.update).toHaveBeenCalledWith('user-2', {
@@ -128,37 +132,81 @@ describe('updateUserProfile', () => {
             domain: 'other.com',
             updatedAt: expect.any(Date),
         })
-        expect(emitEvent).not.toHaveBeenCalled()
+        expect(emitEvent).toHaveBeenCalledWith('user.profileChanged', {
+            actor: directoryActor,
+            occurredAt: expect.any(Date),
+            ...request,
+            userId: 'user-2',
+            previousEmail: 'member@example.com',
+            email: 'member@other.com',
+            changedFields: ['fullName', 'email'],
+        })
     })
 
-    it('leaves fields that are not passed alone', async () => {
-        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
-        vi.mocked(userRepository.update).mockResolvedValue({ ...existing } as never)
+    it('lists only the fields that changed', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(named as never)
+        vi.mocked(userRepository.update).mockResolvedValue({ ...named } as never)
 
-        await updateUserProfile({ userId: 'user-2', fullName: null })
+        await updateUserProfile({
+            userId: 'user-2',
+            fullName: 'New Name',
+            email: 'member@example.com',
+            actor: directoryActor,
+            request,
+        })
 
         expect(userRepository.update).toHaveBeenCalledWith('user-2', {
-            fullName: null,
+            fullName: 'New Name',
             updatedAt: expect.any(Date),
         })
+        expect(emitEvent).toHaveBeenCalledWith(
+            'user.profileChanged',
+            expect.objectContaining({
+                previousEmail: 'member@example.com',
+                email: 'member@example.com',
+                changedFields: ['fullName'],
+            }),
+        )
+    })
+
+    it('writes nothing and emits nothing when nothing changed, so a resent request is safe', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(named as never)
+
+        await updateUserProfile({
+            userId: 'user-2',
+            fullName: 'Old Name',
+            email: 'MEMBER@example.com',
+            actor: directoryActor,
+            request,
+        })
+        await updateUserProfile({ userId: 'user-2', actor: directoryActor, request })
+
+        expect(userRepository.update).not.toHaveBeenCalled()
+        expect(emitEvent).not.toHaveBeenCalled()
     })
 
     it('throws UserNotFoundError for an unknown user', async () => {
         vi.mocked(userRepository.findById).mockResolvedValue(undefined as never)
 
-        await expect(updateUserProfile({ userId: 'nope', fullName: 'x' })).rejects.toBeInstanceOf(
-            UserNotFoundError,
-        )
+        await expect(
+            updateUserProfile({ userId: 'nope', fullName: 'x', actor: directoryActor, request }),
+        ).rejects.toBeInstanceOf(UserNotFoundError)
         expect(userRepository.update).not.toHaveBeenCalled()
     })
 
-    it('throws UserEmailTakenError when the new email belongs to another user', async () => {
-        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+    it('throws UserEmailTakenError and emits nothing when the email belongs to another user', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(named as never)
         vi.mocked(userRepository.update).mockRejectedValue({ code: '23505' })
 
         await expect(
-            updateUserProfile({ userId: 'user-2', email: 'taken@example.com' }),
+            updateUserProfile({
+                userId: 'user-2',
+                email: 'taken@example.com',
+                actor: directoryActor,
+                request,
+            }),
         ).rejects.toBeInstanceOf(UserEmailTakenError)
+        expect(emitEvent).not.toHaveBeenCalled()
     })
 })
 

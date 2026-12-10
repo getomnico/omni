@@ -9,6 +9,7 @@ import {
     type Actor,
     type RequestInfo,
     type UserCreationMethod,
+    type UserProfileField,
 } from '$lib/server/extensions/events'
 
 export type UserRole = 'admin' | 'user' | 'viewer'
@@ -93,33 +94,55 @@ export interface UpdateUserProfileInput {
     userId: string
     fullName?: string | null
     email?: string
+    actor: Actor
+    request: RequestInfo
 }
 
 /**
- * Changes a user's name and email. Fields left undefined are not touched.
- * Throws `UserNotFoundError` or `UserEmailTakenError`.
+ * Changes a user's name and email and emits `user.profileChanged` for the fields that actually
+ * changed. Fields left undefined are not touched. If nothing changes, nothing is written and no
+ * event is emitted. Throws `UserNotFoundError` or `UserEmailTakenError`.
  */
 export async function updateUserProfile(input: UpdateUserProfileInput): Promise<UserRecord> {
     const existing = await userRepository.findById(input.userId)
     if (!existing) throw new UserNotFoundError(input.userId)
 
-    const changes: Partial<typeof table.user.$inferInsert> = { updatedAt: new Date() }
+    const changes: Partial<typeof table.user.$inferInsert> = {}
+    const changedFields: UserProfileField[] = []
 
-    if (input.fullName !== undefined) {
+    if (input.fullName !== undefined && input.fullName !== existing.fullName) {
         changes.fullName = input.fullName
+        changedFields.push('fullName')
     }
     if (input.email !== undefined) {
         const email = input.email.toLowerCase()
-        changes.email = email
-        changes.domain = DomainService.extractDomainFromEmail(email)
+        if (email !== existing.email) {
+            changes.email = email
+            changes.domain = DomainService.extractDomainFromEmail(email)
+            changedFields.push('email')
+        }
     }
 
+    if (changedFields.length === 0) return existing
+
+    let updated: UserRecord
     try {
-        return await userRepository.update(input.userId, changes)
+        updated = await userRepository.update(input.userId, { ...changes, updatedAt: new Date() })
     } catch (error) {
         if (isUniqueViolation(error) && changes.email) throw new UserEmailTakenError(changes.email)
         throw error
     }
+
+    emitEvent('user.profileChanged', {
+        actor: input.actor,
+        occurredAt: new Date(),
+        ...input.request,
+        userId: existing.id,
+        previousEmail: existing.email,
+        email: changes.email ?? existing.email,
+        changedFields,
+    })
+    return updated
 }
 
 export interface SetUserActiveInput {

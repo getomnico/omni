@@ -92,6 +92,15 @@ export interface UserActiveChangedEvent extends EventContext {
     isActive: boolean
 }
 
+export type UserProfileField = 'fullName' | 'email'
+
+export interface UserProfileChangedEvent extends EventContext {
+    userId: string
+    previousEmail: string
+    email: string
+    changedFields: UserProfileField[]
+}
+
 export interface ApiKeyCreatedEvent extends EventContext {
     keyId: string
     userId: string
@@ -114,6 +123,7 @@ export interface OmniEvents {
     'user.created': UserCreatedEvent
     'user.roleChanged': UserRoleChangedEvent
     'user.activeChanged': UserActiveChangedEvent
+    'user.profileChanged': UserProfileChangedEvent
     'apiKey.created': ApiKeyCreatedEvent
     'apiKey.revoked': ApiKeyRevokedEvent
 }
