@@ -16,9 +16,9 @@ omni-ai reads the `omni_ai.extensions` entry point group when it starts. In your
 my_extension = "my_package.extension:MyExtension"
 ```
 
-The entry point can name an `AiExtension` instance, or a class or function that returns one when called with no arguments. Entry points load in order of their names.
+The entry point can name an `AIExtension` instance, or a class or function that returns one when called with no arguments. Entry points load in order of their names.
 
-If an extension can't be loaded, returns something other than an `AiExtension`, has no `id`, shares an `id` with another extension, or raises in `startup`, omni-ai logs the reason and refuses to start.
+If an extension can't be loaded, returns something other than an `AIExtension`, has no `id`, shares an `id` with another extension, or raises in `startup`, omni-ai logs the reason and refuses to start.
 
 ## Interfaces
 
@@ -27,7 +27,7 @@ All types are in the `extensions` package. The context a gate or enricher receiv
 ```python
 from datetime import UTC, datetime, timedelta
 
-from extensions import AiExtension, Allow, Deny, GateDecision, UsageAttribution
+from extensions import AIExtension, Allow, Deny, GateDecision, UsageAttribution
 from services.usage import UsageContext
 from state import AppState
 
@@ -48,7 +48,7 @@ class MyEnricher:
         return UsageAttribution(team_id=lookup_team(ctx.user_id))
 
 
-class MyExtension(AiExtension):
+class MyExtension(AIExtension):
     id = "my-extension"
     gate = MyGate()
     enricher = MyEnricher()

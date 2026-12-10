@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .registry import active_extensions
-from .types import AiExtension, Allow, Deny, GateDecision, UsageAttribution, UsageGate
+from .types import AIExtension, Allow, Deny, GateDecision, UsageAttribution, UsageGate
 
 if TYPE_CHECKING:
     from services.usage import UsageContext
@@ -24,7 +24,7 @@ class UsageDeniedError(Exception):
 
 
 async def _check_gate(
-    extension: AiExtension, gate: UsageGate, ctx: UsageContext
+    extension: AIExtension, gate: UsageGate, ctx: UsageContext
 ) -> GateDecision:
     # A broken or slow gate must not take chat down with it, so both fail open.
     try:

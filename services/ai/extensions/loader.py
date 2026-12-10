@@ -5,7 +5,7 @@ from importlib.metadata import entry_points
 from typing import TYPE_CHECKING
 
 from .registry import set_active_extensions
-from .types import AiExtension
+from .types import AIExtension
 
 if TYPE_CHECKING:
     from state import AppState
@@ -19,13 +19,13 @@ class ExtensionLoadError(RuntimeError):
     pass
 
 
-def discover_extensions() -> list[AiExtension]:
+def discover_extensions() -> list[AIExtension]:
     """Load every extension registered under the entry point group.
 
-    An entry point may name an ``AiExtension`` instance, or a class or factory
+    An entry point may name an ``AIExtension`` instance, or a class or factory
     that returns one when called with no arguments.
     """
-    extensions: list[AiExtension] = []
+    extensions: list[AIExtension] = []
     seen_ids: set[str] = set()
     for entry_point in sorted(
         entry_points(group=ENTRY_POINT_GROUP), key=lambda ep: ep.name
@@ -34,7 +34,7 @@ def discover_extensions() -> list[AiExtension]:
             target = entry_point.load()
             extension = (
                 target
-                if isinstance(target, AiExtension) or not callable(target)
+                if isinstance(target, AIExtension) or not callable(target)
                 else target()
             )
         except Exception as e:
@@ -42,10 +42,10 @@ def discover_extensions() -> list[AiExtension]:
                 f"Failed to load extension entry point {entry_point.name!r} "
                 f"({entry_point.value}): {e}"
             ) from e
-        if not isinstance(extension, AiExtension):
+        if not isinstance(extension, AIExtension):
             raise ExtensionLoadError(
                 f"Extension entry point {entry_point.name!r} ({entry_point.value}) "
-                f"did not produce an AiExtension, got {type(extension).__name__}"
+                f"did not produce an AIExtension, got {type(extension).__name__}"
             )
         try:
             extension_id = extension.id
@@ -72,7 +72,7 @@ async def start_extensions(app_state: AppState) -> None:
     """
     try:
         extensions = discover_extensions()
-        started: list[AiExtension] = []
+        started: list[AIExtension] = []
         for extension in extensions:
             try:
                 await extension.startup(app_state)
@@ -100,7 +100,7 @@ async def stop_extensions(app_state: AppState) -> None:
     set_active_extensions([])
 
 
-async def _shutdown_all(extensions: list[AiExtension]) -> None:
+async def _shutdown_all(extensions: list[AIExtension]) -> None:
     for extension in reversed(extensions):
         try:
             await extension.shutdown()

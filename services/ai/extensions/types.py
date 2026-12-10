@@ -37,7 +37,7 @@ class UsageEnricher(Protocol):
     async def enrich(self, ctx: UsageContext) -> UsageAttribution: ...
 
 
-class AiExtension:
+class AIExtension:
     """Base class for omni-ai extensions registered under the
     ``omni_ai.extensions`` entry point group."""
 

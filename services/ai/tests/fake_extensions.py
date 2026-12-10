@@ -12,7 +12,7 @@ import pytest
 
 from extensions import (
     ENTRY_POINT_GROUP,
-    AiExtension,
+    AIExtension,
     Allow,
     Deny,
     GateDecision,
@@ -66,37 +66,37 @@ class _RaisingEnricher:
         raise RuntimeError("directory unavailable")
 
 
-class DenyingExtension(AiExtension):
+class DenyingExtension(AIExtension):
     id = "denying"
     gate = _DenyAllGate()
 
 
-class AllowingExtension(AiExtension):
+class AllowingExtension(AIExtension):
     id = "allowing"
     gate = _AllowAllGate()
 
 
-class RaisingGateExtension(AiExtension):
+class RaisingGateExtension(AIExtension):
     id = "raising-gate"
     gate = _RaisingGate()
 
 
-class SlowGateExtension(AiExtension):
+class SlowGateExtension(AIExtension):
     id = "slow-gate"
     gate = _SlowGate()
 
 
-class TeamEnricherExtension(AiExtension):
+class TeamEnricherExtension(AIExtension):
     id = "team-enricher"
     enricher = _TeamEnricher()
 
 
-class RaisingEnricherExtension(AiExtension):
+class RaisingEnricherExtension(AIExtension):
     id = "raising-enricher"
     enricher = _RaisingEnricher()
 
 
-class FailingStartupExtension(AiExtension):
+class FailingStartupExtension(AIExtension):
     id = "failing-startup"
 
     async def startup(self, app_state: AppState) -> None:

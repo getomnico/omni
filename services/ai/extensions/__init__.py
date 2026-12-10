@@ -8,7 +8,7 @@ from .loader import (
     stop_extensions,
 )
 from .types import (
-    AiExtension,
+    AIExtension,
     Allow,
     Deny,
     GateDecision,
@@ -26,7 +26,7 @@ from .usage import (
 __all__ = [
     "ENTRY_POINT_GROUP",
     "GATE_TIMEOUT_SECONDS",
-    "AiExtension",
+    "AIExtension",
     "Allow",
     "Deny",
     "ExtensionLoadError",
