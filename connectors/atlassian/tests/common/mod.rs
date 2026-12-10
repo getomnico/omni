@@ -2,7 +2,9 @@ pub mod mock_atlassian;
 
 use anyhow::Result;
 use mock_atlassian::MockAtlassianApi;
-use omni_connector_manager::{AppState, config::ConnectorManagerConfig, create_app};
+use omni_connector_manager::{
+    AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
+};
 use omni_connector_sdk::SdkClient;
 use redis::AsyncCommands;
 use shared::ObjectStorage;
@@ -113,12 +115,18 @@ pub async fn setup_test_fixture(source_type: SourceType) -> Result<TestFixture> 
         redis_client.clone(),
     ));
 
+    let remote_mcp_gateway = Arc::new(RemoteMcpGateway::new(
+        test_env.db_pool.clone(),
+        redis_client.clone(),
+    )?);
+
     let app_state = AppState {
         db_pool: test_env.db_pool.clone(),
         redis_client,
         extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(config.extraction_concurrency)),
         config,
         sync_manager,
+        remote_mcp_gateway,
         content_storage,
     };
 

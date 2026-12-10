@@ -1,7 +1,7 @@
 use anyhow::Result;
 use omni_connector_manager::{
     AppState as CMAppState, config::ConnectorManagerConfig, create_app as create_cm_app,
-    sync_manager::SyncManager as CMSyncManager,
+    remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager as CMSyncManager,
 };
 use omni_connector_sdk::SdkClient;
 use shared::db::repositories::SyncRunRepository;
@@ -59,6 +59,11 @@ impl SlackConnectorTestFixture {
         let content_storage: Arc<dyn shared::ObjectStorage> =
             Arc::new(PostgresStorage::new(test_env.db_pool.pool().clone()));
 
+        let remote_mcp_gateway = Arc::new(RemoteMcpGateway::new(
+            test_env.db_pool.clone(),
+            redis_client.clone(),
+        )?);
+
         let cm_state = CMAppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
@@ -67,6 +72,7 @@ impl SlackConnectorTestFixture {
             )),
             config: cm_config,
             sync_manager: cm_sync_manager,
+            remote_mcp_gateway,
             content_storage,
         };
 
