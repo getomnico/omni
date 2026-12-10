@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from message_types import UserMessageParam
+from services.usage import UsagePurpose
 
 
 class Priority(IntEnum):
@@ -55,6 +56,8 @@ class PromptRequest(BaseModel):
     prompt: str
     max_tokens: int | None = 512
     stream: bool | None = True
+    purpose: Literal[UsagePurpose.SEARCH_SUMMARY, UsagePurpose.SUGGESTED_QUESTIONS]
+    user_id: str | None = None
 
 
 class PromptResponse(BaseModel):

@@ -11,6 +11,7 @@ use shared::db::repositories::{
     DocumentRepository, GroupRepository, PersonRepository, PersonSearchFilter, PersonUpsert,
 };
 use shared::models::DocumentPermissions;
+use shared::test_utils::TEST_USER_ID;
 use tower::ServiceExt;
 use ulid::Ulid;
 
@@ -1564,6 +1565,34 @@ async fn test_search_requires_resolvable_identity_unless_admin_is_explicit() -> 
         .body(Body::from(json!({"query": "restricted"}).to_string()))?;
     let response = fixture.app.clone().oneshot(request).await?;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_ai_answer_sends_purpose_and_user_to_prompt() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    fixture.seed_search_data().await?;
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/search/ai-answer")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"query": "rust programming", "user_id": TEST_USER_ID}).to_string(),
+        ))?;
+    let response = fixture.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let prompts = fixture
+        .test_env
+        .mock_ai_server
+        .prompt_requests
+        .lock()
+        .unwrap();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["purpose"], "search_summary");
+    assert_eq!(prompts[0]["user_id"], TEST_USER_ID);
 
     Ok(())
 }

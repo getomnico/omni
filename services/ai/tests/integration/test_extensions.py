@@ -153,14 +153,22 @@ class TestPromptEndpoint:
         self, async_client, app_state, mock_llm_provider, monkeypatch
     ):
         async with loaded_extensions(monkeypatch, app_state, "DenyingExtension"):
+            user_id = str(ULID())
             for stream in (False, True):
                 response = await async_client.post(
-                    "/prompt", json={"prompt": "Test", "stream": stream}
+                    "/prompt",
+                    json={
+                        "prompt": "Test",
+                        "stream": stream,
+                        "purpose": "search_summary",
+                        "user_id": user_id,
+                    },
                 )
                 assert response.status_code == 429
                 assert response.json() == {"detail": fake_extensions.DENY_REASON}
             assert [c.purpose for c in fake_extensions.gate_calls] == [
-                UsagePurpose.PROMPT,
-                UsagePurpose.PROMPT,
+                UsagePurpose.SEARCH_SUMMARY,
+                UsagePurpose.SEARCH_SUMMARY,
             ]
+            assert [c.user_id for c in fake_extensions.gate_calls] == [user_id] * 2
         mock_llm_provider.generate_response.assert_not_called()

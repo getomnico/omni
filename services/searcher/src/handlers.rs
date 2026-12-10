@@ -19,6 +19,7 @@ use axum::{
 use futures_util::Stream;
 use redis::AsyncCommands;
 use serde_json::{Value, json};
+use shared::clients::ai::PromptPurpose;
 use shared::{
     ConfigurationRepository, DocumentRepository, GroupRepository, PersonRepository,
     PersonSearchFilter, Repository, UserRepository, models::UserConfiguration,
@@ -276,7 +277,15 @@ pub async fn ai_answer(
     debug!("RAG prompt: {}", prompt);
 
     // Stream AI response
-    let ai_stream = match state.ai_client.stream_prompt(&prompt).await {
+    let ai_stream = match state
+        .ai_client
+        .stream_prompt(
+            &prompt,
+            PromptPurpose::SearchSummary,
+            request.user_id.as_deref(),
+        )
+        .await
+    {
         Ok(stream) => stream,
         Err(e) => {
             error!("Failed to start AI stream: {}", e);
@@ -448,7 +457,7 @@ pub async fn suggested_questions(
 
     let response = state
         .suggested_questions_generator
-        .get_suggested_questions(&user.email)
+        .get_suggested_questions(&user.id, &user.email)
         .await?;
 
     Ok(Json(response))
