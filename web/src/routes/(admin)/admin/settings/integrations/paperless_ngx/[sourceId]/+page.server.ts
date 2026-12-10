@@ -3,7 +3,8 @@ import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { SourceType, type PaperlessNgxSourceConfig } from '$lib/types'
+import { AuthType, ServiceProvider, SourceType, type PaperlessNgxSourceConfig } from '$lib/types'
+import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -56,26 +57,14 @@ export const actions: Actions = {
             await updateSourceById(source.id, { isActive, config })
 
             if (apiKey) {
-                const indexerUrl = getConfig().services.indexerUrl
-                const credResponse = await fetch(`${indexerUrl}/service-credentials`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        source_id: source.id,
-                        provider: 'paperless_ngx',
-                        auth_type: 'api_key',
-                        credentials: { api_key: apiKey },
-                        config: {},
-                    }),
+                await serviceCredentialsRepository.create({
+                    sourceId: source.id,
+                    provider: ServiceProvider.PAPERLESS_NGX,
+                    authType: AuthType.API_KEY,
+                    principalEmail: null,
+                    credentials: { api_key: apiKey },
+                    config: {},
                 })
-                if (!credResponse.ok) {
-                    const text = await credResponse.text()
-                    throw new Error(`Failed to update API key: ${text}`)
-                }
-                const credResult = await credResponse.json()
-                if (!credResult.success) {
-                    throw new Error(credResult.message ?? 'Failed to update API key')
-                }
             }
 
             if (isActive) {

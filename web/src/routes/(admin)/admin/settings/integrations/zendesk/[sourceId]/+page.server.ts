@@ -3,7 +3,8 @@ import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { SourceType, type ZendeskSourceConfig } from '$lib/types'
+import { AuthType, ServiceProvider, SourceType, type ZendeskSourceConfig } from '$lib/types'
+import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { db } from '$lib/server/db'
 import { serviceCredentials } from '$lib/server/db/schema'
 import { eq } from 'drizzle-orm'
@@ -99,37 +100,25 @@ export const actions: Actions = {
             const newCredential = isAccessToken
                 ? accessToken
                     ? {
-                          auth_type: 'bearer_token',
-                          principal_email: null,
+                          authType: AuthType.BEARER_TOKEN,
+                          principalEmail: null,
                           credentials: { access_token: accessToken },
                       }
                     : null
                 : apiToken
                   ? {
-                        auth_type: 'api_key',
-                        principal_email: email,
+                        authType: AuthType.API_KEY,
+                        principalEmail: email,
                         credentials: { email, api_token: apiToken },
                     }
                   : null
             if (newCredential) {
-                const indexerUrl = getConfig().services.indexerUrl
-                const credResponse = await fetch(`${indexerUrl}/service-credentials`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        source_id: source.id,
-                        provider: 'zendesk',
-                        ...newCredential,
-                        config: {},
-                    }),
+                await serviceCredentialsRepository.create({
+                    sourceId: source.id,
+                    provider: ServiceProvider.ZENDESK,
+                    ...newCredential,
+                    config: {},
                 })
-                if (!credResponse.ok) {
-                    throw new Error(`Failed to update credentials (HTTP ${credResponse.status})`)
-                }
-                const credResult = await credResponse.json()
-                if (!credResult.success) {
-                    throw new Error(credResult.message ?? 'Failed to update credentials')
-                }
             }
 
             if (isActive) {
