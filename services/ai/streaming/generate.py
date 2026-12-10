@@ -32,7 +32,7 @@ from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
 from extensions import enforce_usage_gates
 from memory import MemoryMode
-from prompts import with_sent_times
+from prompts import with_message_context
 from providers import LLMProvider, ProviderError
 from services.citations import (
     CITATION_INSTRUCTION,
@@ -136,7 +136,7 @@ async def event_stream_with_context_retry(
         )
         await enforce_usage_gates(usage_ctx)
         tracker = UsageTracker(usage_ctx)
-        provider_messages = with_sent_times(conversation_messages)
+        provider_messages = with_message_context(conversation_messages)
         provider_system_prompt = system_prompt
         citable_index: dict[int, CitableRef] = {}
         if not llm_provider.supports_citations:

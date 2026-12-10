@@ -8,6 +8,7 @@ import pytest
 from ulid import ULID
 import db.connection
 from db import ChatsRepository, MessagesRepository, UsersRepository
+from services.chat_memories import pinned_memories_key
 from streaming.run import (
     cancel_key,
     run_lock_key,
@@ -126,6 +127,7 @@ async def redis_keys(redis_client) -> None:
         cancel_key("*"),
         steering_queue_key("*"),
         steering_dedupe_key("*"),
+        pinned_memories_key("*"),
     ):
         cursor = 0
         while True:

@@ -661,11 +661,15 @@ class GatedRecordingLLM:
         )
 
 
+_REQUEST_TIME_TAGS = ("<sent_at>", "<untrusted-memory>", "<agent-memory>")
+
+
 def without_sent_at(message: dict[str, Any]) -> dict[str, Any]:
     """A provider-bound message as the chat history stores it.
 
-    Drops the ``<sent_at>`` block added at request time and writes string
-    content as a single text block, so stored and sent messages compare equal.
+    Drops the ``<sent_at>`` and memory blocks added at request time and writes
+    string content as a single text block, so stored and sent messages compare
+    equal.
     """
     content = message["content"]
     blocks = (
@@ -678,7 +682,7 @@ def without_sent_at(message: dict[str, Any]) -> dict[str, Any]:
             for block in blocks
             if not (
                 block.get("type") == "text"
-                and str(block.get("text", "")).startswith("<sent_at>")
+                and str(block.get("text", "")).startswith(_REQUEST_TIME_TAGS)
             )
         ],
     }
