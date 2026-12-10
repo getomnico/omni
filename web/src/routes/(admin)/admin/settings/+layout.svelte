@@ -16,6 +16,7 @@
         FileText,
         Brain,
         Globe,
+        ChartColumn,
     } from '@lucide/svelte'
     import Button from '$lib/components/ui/button/button.svelte'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
@@ -58,6 +59,12 @@
             icon: ArrowUpRight,
         },
         { id: 'email', href: '/admin/settings/email', label: 'Email', icon: Mail },
+        {
+            id: 'usage',
+            href: '/admin/settings/usage-summary',
+            label: 'Usage',
+            icon: ChartColumn,
+        },
         {
             id: 'web-search',
             href: '/admin/settings/web-search',
