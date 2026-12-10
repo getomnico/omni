@@ -28,6 +28,7 @@ from anthropic.types import (
 from anthropic.types.message_stream_event import MessageStreamEvent
 from anthropic.types.raw_message_delta_event import Delta
 from openai import APIStatusError, AsyncOpenAI
+from openai.types.responses import ResponseUsage
 
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import extract_text_document
@@ -83,6 +84,20 @@ def _convert_tools_to_openai(tools: list[dict[str, Any]]) -> list[dict[str, Any]
         }
         for tool in tools
     ]
+
+
+def _split_input_tokens(resp_usage: ResponseUsage) -> tuple[int, int | None]:
+    """(uncached input tokens, cached input tokens) for one response. Cached is
+    None when the response doesn't report it.
+
+    OpenAI's input_tokens includes the cached tokens. Omni's usage ledger, like
+    Anthropic, counts input_tokens as only the uncached input, so the cached
+    part is taken out here instead of being counted twice.
+    """
+    details = getattr(resp_usage, "input_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None) if details is not None else None
+    total = getattr(resp_usage, "input_tokens", 0) or 0
+    return max(total - (cached or 0), 0), cached
 
 
 class OpenAIProvider(LLMProvider):
@@ -160,7 +175,7 @@ class OpenAIProvider(LLMProvider):
                 if event_type == "response.created":
                     resp_usage = getattr(event.response, "usage", None)
                     input_tokens = (
-                        getattr(resp_usage, "input_tokens", 0) if resp_usage else 0
+                        _split_input_tokens(resp_usage)[0] if resp_usage else 0
                     )
                     yield RawMessageStartEvent(
                         type="message_start",
@@ -254,27 +269,19 @@ class OpenAIProvider(LLMProvider):
                 # Handle completion — extract usage
                 elif event_type == "response.completed":
                     resp_usage = getattr(event.response, "usage", None)
-                    input_tokens = (
-                        getattr(resp_usage, "input_tokens", 0) or 0
+                    input_tokens, cached_tokens = (
+                        _split_input_tokens(resp_usage)
                         if resp_usage is not None
-                        else None
+                        else (None, None)
                     )
                     output_tokens = getattr(resp_usage, "output_tokens", 0) or 0
-                    details = getattr(resp_usage, "input_tokens_details", None)
-                    cached_tokens = (
-                        getattr(details, "cached_tokens", None)
-                        if details is not None
-                        else None
-                    )
                     yield RawMessageDeltaEvent(
                         type="message_delta",
                         delta=Delta(stop_reason="end_turn"),
                         usage=MessageDeltaUsage(
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,
-                            cache_read_input_tokens=(
-                                cached_tokens if resp_usage is not None else None
-                            ),
+                            cache_read_input_tokens=cached_tokens,
                         ),
                     )
                     break
@@ -302,14 +309,8 @@ class OpenAIProvider(LLMProvider):
                         else "end_turn"
                     )
                     if resp_usage:
-                        input_tokens = getattr(resp_usage, "input_tokens", 0) or 0
+                        input_tokens, cached_tokens = _split_input_tokens(resp_usage)
                         output_tokens = getattr(resp_usage, "output_tokens", 0) or 0
-                        details = getattr(resp_usage, "input_tokens_details", None)
-                        cached_tokens = (
-                            getattr(details, "cached_tokens", None)
-                            if details is not None
-                            else None
-                        )
                         yield RawMessageDeltaEvent(
                             type="message_delta",
                             delta=Delta(stop_reason=stop_reason),
@@ -499,14 +500,11 @@ class OpenAIProvider(LLMProvider):
             usage = TokenUsage()
             resp_usage = getattr(response, "usage", None)
             if resp_usage:
-                details = getattr(resp_usage, "input_tokens_details", None)
-                cached_tokens = (
-                    (getattr(details, "cached_tokens", 0) or 0) if details else 0
-                )
+                input_tokens, cached_tokens = _split_input_tokens(resp_usage)
                 usage = TokenUsage(
-                    input_tokens=getattr(resp_usage, "input_tokens", 0) or 0,
+                    input_tokens=input_tokens,
                     output_tokens=getattr(resp_usage, "output_tokens", 0) or 0,
-                    cache_read_tokens=cached_tokens,
+                    cache_read_tokens=cached_tokens or 0,
                 )
 
             status = getattr(response, "status", None)
