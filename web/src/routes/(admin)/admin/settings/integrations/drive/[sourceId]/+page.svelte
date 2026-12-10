@@ -369,8 +369,9 @@
                         <Alert.Title>Folder-level filtering managed by the owner</Alert.Title>
                         <Alert.Description>
                             This org-source admin screen does not edit OAuth folder scope. Personal
-                            OAuth Drive owners can choose folders from My Integrations; this
-                            org-wide OAuth source continues to index all accessible files.
+                            OAuth Drive owners can choose folders from their personal Integrations
+                            page; this org-wide OAuth source continues to index all accessible
+                            files.
                         </Alert.Description>
                     </Alert.Root>
                 </div>

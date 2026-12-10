@@ -278,14 +278,14 @@
 </script>
 
 <svelte:head>
-    <title>Integrations - Settings</title>
+    <title>Sources - Settings</title>
 </svelte:head>
 
 <div class="h-full overflow-y-auto p-6 py-8 pb-24">
     <div class="mx-auto max-w-screen-lg space-y-8">
         <!-- Page Header -->
         <div>
-            <h1 class="text-3xl font-bold tracking-tight">Integrations</h1>
+            <h1 class="text-3xl font-bold tracking-tight">Sources</h1>
             <p class="text-muted-foreground mt-2">
                 Manage organization-level data source connections
             </p>

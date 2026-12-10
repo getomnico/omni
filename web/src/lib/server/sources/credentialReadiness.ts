@@ -16,7 +16,7 @@ export type CredentialReadiness =
 /// Decides whether `userId` can invoke a write tool against `sourceId` using
 /// existing credentials, without performing the call. Used by:
 ///   * the chat tool-approval card (renders Connect-CTA when not ready)
-///   * the (app)/settings/integrations page (Connected / Connect status)
+///   * the (settings)/settings/integrations page (Connected / Connect status)
 ///
 /// Mirrors the Rust-side `resolve_credentials` rule
 /// (services/connector-manager/src/handlers.rs).

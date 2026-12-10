@@ -288,7 +288,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             oauthProviders.sort((a, b) => a.displayName.localeCompare(b.displayName))
 
             availableIntegrations = Array.from(integrationMap.values())
-                // Windshift is a personal OAuth source. Users connect it under My Integrations.
+                // Windshift is a personal OAuth source. Users connect it on the personal Integrations page.
                 .filter((integration) => integration.id !== 'windshift')
                 .sort((a, b) => {
                     const idxA = CONNECTOR_DISPLAY_ORDER.indexOf(a.id)

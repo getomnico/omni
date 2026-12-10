@@ -6,6 +6,10 @@ export interface AdminNavItem {
     href: string
     label: string
     icon: Component<any>
+    /** The id of another item. This one then shows as a tab on that item's page, not in the menu. */
+    parent?: string
+    /** Name of this item's own tab when other items are tabs under it. Defaults to `label`. */
+    tabLabel?: string
     /** Lower values come first. Items without an order go last. */
     order?: number
 }
