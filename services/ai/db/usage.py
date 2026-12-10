@@ -56,12 +56,6 @@ class ModelUsage:
 
 
 @dataclass
-class PurposeUsage:
-    purpose: str
-    usage: UsageTotals
-
-
-@dataclass
 class DailyUsage:
     day: date
     usage: UsageTotals
@@ -73,20 +67,18 @@ class UsageSummary:
     end: date
     totals: UsageTotals
     by_model: list[ModelUsage]
-    by_purpose: list[PurposeUsage]
     # One entry per day from start to end, including days with no usage.
     daily: list[DailyUsage]
 
 
-# One statement with grouping sets, so the totals, both breakdowns and the
-# daily series read the same rows: a row being rolled up while this runs can't
+# One statement with grouping sets, so the totals, the breakdown by model and
+# the daily series read the same rows: a row being rolled up while this runs can't
 # be counted in one and missed in another.
 _SUMMARY_SQL = """
     WITH usage AS ({rows})
     SELECT GROUPING(kind, model_name, provider_type) = 0 AS is_model,
-           GROUPING(purpose) = 0 AS is_purpose,
            GROUPING(day) = 0 AS is_day,
-           kind, model_name, provider_type, purpose, day,
+           kind, model_name, provider_type, day,
            COALESCE(SUM(request_count), 0)::BIGINT AS request_count,
            COALESCE(SUM(input_tokens), 0)::BIGINT AS input_tokens,
            COALESCE(SUM(output_tokens), 0)::BIGINT AS output_tokens,
@@ -98,9 +90,9 @@ _SUMMARY_SQL = """
         -- Day buckets start at local midnight, so these bounds take whole days.
         WHERE bucket >= $2::date::timestamp AT TIME ZONE $1
           AND bucket < ($3::date + 1)::timestamp AT TIME ZONE $1
-          {user_filter}
+          AND user_id = $4
     ) ranged
-    GROUP BY GROUPING SETS ((kind, model_name, provider_type), (purpose), (day), ())
+    GROUP BY GROUPING SETS ((kind, model_name, provider_type), (day), ())
 """
 
 
@@ -114,28 +106,20 @@ class UsageRepository:
         return await get_db_pool()
 
     async def get_summary(
-        self, time_zone: str, start: date, end: date, user_id: str | None = None
+        self, user_id: str, time_zone: str, start: date, end: date
     ) -> UsageSummary:
-        """Usage from ``start`` to ``end``, both included, with days counted in
+        """One user's usage from ``start`` to ``end``, both included, with days counted in
         ``time_zone``. Reads the daily totals, so the range must fall within
         their retention window."""
         if end < start:
             raise ValueError("end must not be before start")
         pool = await self._get_pool()
-        user_filter = "AND user_id = $4" if user_id else ""
-        query = _SUMMARY_SQL.format(
-            rows=usage_rows_sql("day", "$1"), user_filter=user_filter
-        )
-        params: list[str | date] = [time_zone, start, end]
-        if user_id:
-            params.append(user_id)
-
+        query = _SUMMARY_SQL.format(rows=usage_rows_sql("day", "$1"))
         async with pool.acquire() as conn:
-            rows = await conn.fetch(query, *params)
+            rows = await conn.fetch(query, time_zone, start, end, user_id)
 
         totals = UsageTotals.zero()
         by_model: list[ModelUsage] = []
-        by_purpose: list[PurposeUsage] = []
         by_day: dict[date, UsageTotals] = {}
         for row in rows:
             usage = UsageTotals.from_row(row)
@@ -148,15 +132,12 @@ class UsageRepository:
                         usage=usage,
                     )
                 )
-            elif row["is_purpose"]:
-                by_purpose.append(PurposeUsage(purpose=row["purpose"], usage=usage))
             elif row["is_day"]:
                 by_day[row["day"]] = usage
             else:
                 totals = usage
 
         by_model.sort(key=lambda m: -m.usage.total_tokens())
-        by_purpose.sort(key=lambda p: -p.usage.total_tokens())
         daily = [
             DailyUsage(day=day, usage=by_day.get(day) or UsageTotals.zero())
             for day in _days(start, end)
@@ -166,7 +147,6 @@ class UsageRepository:
             end=end,
             totals=totals,
             by_model=by_model,
-            by_purpose=by_purpose,
             daily=daily,
         )
 

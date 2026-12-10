@@ -7,10 +7,9 @@
     interface Props {
         summary: UsageSummary
         days: number
-        showPurpose: boolean
     }
 
-    let { summary, days, showPurpose }: Props = $props()
+    let { summary, days }: Props = $props()
 
     const full = new Intl.NumberFormat()
     const compact = new Intl.NumberFormat(undefined, {
@@ -43,11 +42,6 @@
         return usage.cache_hit_rate === null ? '–' : percent.format(usage.cache_hit_rate)
     }
 
-    function purposeLabel(purpose: string): string {
-        const words = purpose.replaceAll('_', ' ')
-        return words.charAt(0).toUpperCase() + words.slice(1)
-    }
-
     const total = $derived(totalTokens(summary.totals))
     const peak = $derived(Math.max(...summary.daily.map((d) => totalTokens(d.usage)), 0))
 
@@ -58,32 +52,14 @@
         { label: 'Cache writes', value: summary.totals.cache_creation_tokens },
     ])
 
-    const tables = $derived([
-        {
-            title: 'By model',
-            firstColumn: 'Model',
-            rows: summary.by_model.map((m) => ({
-                key: `${m.kind}:${m.provider_type}:${m.model_name}`,
-                label: m.model_name ?? 'Unknown model',
-                detail: `${formatProviderName(m.provider_type)}${m.kind === 'embedding' ? ' · embeddings' : ''}`,
-                usage: m.usage,
-            })),
-        },
-        ...(showPurpose
-            ? [
-                  {
-                      title: 'By purpose',
-                      firstColumn: 'Purpose',
-                      rows: summary.by_purpose.map((p) => ({
-                          key: p.purpose,
-                          label: purposeLabel(p.purpose),
-                          detail: null,
-                          usage: p.usage,
-                      })),
-                  },
-              ]
-            : []),
-    ])
+    const modelRows = $derived(
+        summary.by_model.map((m) => ({
+            key: `${m.kind}:${m.provider_type}:${m.model_name}`,
+            label: m.model_name ?? 'Unknown model',
+            detail: `${formatProviderName(m.provider_type)}${m.kind === 'embedding' ? ' · embeddings' : ''}`,
+            usage: m.usage,
+        })),
+    )
 </script>
 
 <div class="space-y-6">
@@ -178,62 +154,58 @@
         </Card.Content>
     </Card.Root>
 
-    {#each tables as table (table.title)}
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>{table.title}</Card.Title>
-            </Card.Header>
-            <Card.Content class="overflow-x-auto">
-                {#if table.rows.length === 0}
-                    <p class="text-muted-foreground text-sm">No model calls in this period.</p>
-                {:else}
-                    <table class="w-full text-sm">
-                        <thead>
-                            <tr class="text-muted-foreground border-b text-left">
-                                <th class="py-2 pr-4 font-medium">{table.firstColumn}</th>
-                                <th class="px-3 py-2 text-right font-medium">Calls</th>
-                                <th class="px-3 py-2 text-right font-medium">Input</th>
-                                <th class="px-3 py-2 text-right font-medium">Output</th>
-                                <th class="px-3 py-2 text-right font-medium">Cache reads</th>
-                                <th class="px-3 py-2 text-right font-medium">Cache writes</th>
-                                <th class="py-2 pl-3 text-right font-medium">Cache hit rate</th>
+    <Card.Root>
+        <Card.Header>
+            <Card.Title>By model</Card.Title>
+        </Card.Header>
+        <Card.Content class="overflow-x-auto">
+            {#if modelRows.length === 0}
+                <p class="text-muted-foreground text-sm">No model calls in this period.</p>
+            {:else}
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="text-muted-foreground border-b text-left">
+                            <th class="py-2 pr-4 font-medium">Model</th>
+                            <th class="px-3 py-2 text-right font-medium">Calls</th>
+                            <th class="px-3 py-2 text-right font-medium">Input</th>
+                            <th class="px-3 py-2 text-right font-medium">Output</th>
+                            <th class="px-3 py-2 text-right font-medium">Cache reads</th>
+                            <th class="px-3 py-2 text-right font-medium">Cache writes</th>
+                            <th class="py-2 pl-3 text-right font-medium">Cache hit rate</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {#each modelRows as row (row.key)}
+                            <tr class="border-b last:border-0">
+                                <td class="py-2 pr-4">
+                                    <div class="font-medium">{row.label}</div>
+                                    <div class="text-muted-foreground text-xs">
+                                        {row.detail}
+                                    </div>
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">
+                                    {full.format(row.usage.request_count)}
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">
+                                    {full.format(row.usage.input_tokens)}
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">
+                                    {full.format(row.usage.output_tokens)}
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">
+                                    {full.format(row.usage.cache_read_tokens)}
+                                </td>
+                                <td class="px-3 py-2 text-right tabular-nums">
+                                    {full.format(row.usage.cache_creation_tokens)}
+                                </td>
+                                <td class="py-2 pl-3 text-right tabular-nums">
+                                    {hitRate(row.usage)}
+                                </td>
                             </tr>
-                        </thead>
-                        <tbody>
-                            {#each table.rows as row (row.key)}
-                                <tr class="border-b last:border-0">
-                                    <td class="py-2 pr-4">
-                                        <div class="font-medium">{row.label}</div>
-                                        {#if row.detail}
-                                            <div class="text-muted-foreground text-xs">
-                                                {row.detail}
-                                            </div>
-                                        {/if}
-                                    </td>
-                                    <td class="px-3 py-2 text-right tabular-nums">
-                                        {full.format(row.usage.request_count)}
-                                    </td>
-                                    <td class="px-3 py-2 text-right tabular-nums">
-                                        {full.format(row.usage.input_tokens)}
-                                    </td>
-                                    <td class="px-3 py-2 text-right tabular-nums">
-                                        {full.format(row.usage.output_tokens)}
-                                    </td>
-                                    <td class="px-3 py-2 text-right tabular-nums">
-                                        {full.format(row.usage.cache_read_tokens)}
-                                    </td>
-                                    <td class="px-3 py-2 text-right tabular-nums">
-                                        {full.format(row.usage.cache_creation_tokens)}
-                                    </td>
-                                    <td class="py-2 pl-3 text-right tabular-nums">
-                                        {hitRate(row.usage)}
-                                    </td>
-                                </tr>
-                            {/each}
-                        </tbody>
-                    </table>
-                {/if}
-            </Card.Content>
-        </Card.Root>
-    {/each}
+                        {/each}
+                    </tbody>
+                </table>
+            {/if}
+        </Card.Content>
+    </Card.Root>
 </div>

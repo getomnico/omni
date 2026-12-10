@@ -7,5 +7,5 @@ export const load: PageServerLoad = async ({ locals, url, fetch }) => {
         throw redirect(302, '/login')
     }
     const days = rangeFromUrl(url)
-    return { days, summary: await loadUsageSummary(fetch, 'me', days) }
+    return { days, summary: await loadUsageSummary(fetch, days) }
 }

@@ -6,25 +6,17 @@ import type { RequestHandler } from './$types.js'
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const DAYS = /^\d{1,3}$/
 
-// Anyone signed in can read their own usage. Only an admin can read the org
-// total. Nobody can read another user's usage through this route.
+// Returns only the signed-in user's own usage.
 export const GET: RequestHandler = async ({ url, locals, fetch }) => {
     if (!locals.user) {
         return json({ error: 'Sign in to see usage' }, { status: 401 })
     }
 
-    const scope = url.searchParams.get('scope') ?? 'me'
-    if (scope !== 'me' && scope !== 'org') {
-        return json({ error: 'scope must be "me" or "org"' }, { status: 400 })
-    }
-    if (scope === 'org' && locals.user.role !== 'admin') {
-        return json({ error: 'Only admins can see usage for the whole org' }, { status: 403 })
-    }
     if (url.searchParams.has('user_id')) {
         return json({ error: "You can't ask for another user's usage" }, { status: 403 })
     }
 
-    const params = new URLSearchParams()
+    const params = new URLSearchParams({ user_id: locals.user.id })
     for (const name of ['start', 'end']) {
         const value = url.searchParams.get(name)
         if (value === null) continue
@@ -40,7 +32,6 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
         }
         params.set('days', days)
     }
-    if (scope === 'me') params.set('user_id', locals.user.id)
 
     const { services } = getConfig()
     const response = await fetch(`${services.aiServiceUrl}/usage/summary?${params}`)

@@ -22,14 +22,11 @@ export const usageSummarySchema = z.object({
             usage: usageTotalsSchema,
         }),
     ),
-    by_purpose: z.array(z.object({ purpose: z.string(), usage: usageTotalsSchema })),
     daily: z.array(z.object({ day: z.iso.date(), usage: usageTotalsSchema })),
 })
 
 export type UsageTotals = z.infer<typeof usageTotalsSchema>
 export type UsageSummary = z.infer<typeof usageSummarySchema>
-
-export type UsageScope = 'me' | 'org'
 
 export function totalTokens(usage: UsageTotals): number {
     return (
@@ -50,10 +47,9 @@ export function rangeFromUrl(url: URL): number {
 
 export async function loadUsageSummary(
     fetch: typeof globalThis.fetch,
-    scope: UsageScope,
     days: number,
 ): Promise<UsageSummary> {
-    const params = new URLSearchParams({ scope, days: String(days) })
+    const params = new URLSearchParams({ days: String(days) })
     const response = await fetch(`/api/usage/summary?${params}`)
     if (!response.ok) {
         throw new Error(`Usage summary request failed with status ${response.status}`)

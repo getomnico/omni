@@ -18,6 +18,6 @@
             </p>
         </div>
 
-        <UsageReport summary={data.summary} days={data.days} showPurpose={false} />
+        <UsageReport summary={data.summary} days={data.days} />
     </div>
 </div>

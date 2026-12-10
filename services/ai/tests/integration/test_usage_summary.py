@@ -105,17 +105,13 @@ async def _roll_up_all(pool, time_zone: str) -> None:
 
 
 async def _direct_sql_sum(
-    pool, time_zone: str, start: date, end: date, user_id: str | None
+    pool, user_id: str, time_zone: str, start: date, end: date
 ) -> tuple[int, int, int, int, int]:
-    """Totals summed straight from the tables: daily totals plus raw rows the
-    rollup job hasn't reached yet."""
-    user_filter = "AND user_id = $4" if user_id else ""
-    params: list[str | date] = [time_zone, start, end]
-    if user_id:
-        params.append(user_id)
+    """One user's totals summed straight from the tables: daily totals plus
+    raw rows the rollup job hasn't reached yet."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            f"""
+            """
             SELECT SUM(request_count)::BIGINT, SUM(input_tokens)::BIGINT,
                    SUM(output_tokens)::BIGINT, SUM(cache_read_tokens)::BIGINT,
                    SUM(cache_creation_tokens)::BIGINT
@@ -124,16 +120,19 @@ async def _direct_sql_sum(
                        cache_read_tokens, cache_creation_tokens
                 FROM token_usage_rollups
                 WHERE grain = 'day'
-                  AND (bucket AT TIME ZONE $1)::date BETWEEN $2 AND $3 {user_filter}
+                  AND (bucket AT TIME ZONE $1)::date BETWEEN $2 AND $3 AND user_id = $4
                 UNION ALL
                 SELECT request_count, input_tokens, output_tokens,
                        cache_read_tokens, cache_creation_tokens
                 FROM token_usage_events
                 WHERE rolled_up_at IS NULL
-                  AND (occurred_at AT TIME ZONE $1)::date BETWEEN $2 AND $3 {user_filter}
+                  AND (occurred_at AT TIME ZONE $1)::date BETWEEN $2 AND $3 AND user_id = $4
             ) t
             """,
-            *params,
+            time_zone,
+            start,
+            end,
+            user_id,
         )
     return tuple(row)
 
@@ -182,14 +181,12 @@ async def test_summary_over_three_weeks_matches_rolled_and_unrolled_rows(
     for seed in _seeds([start - timedelta(days=1)], salt=11):
         await events.insert(_seed_event(user, seed, NEW_YORK))
 
-    summary = await UsageRepository(db_pool).get_summary(
-        NEW_YORK, start, today, user_id=user
-    )
+    summary = await UsageRepository(db_pool).get_summary(user, NEW_YORK, start, today)
 
     seeded = rolled + unrolled
     assert _as_tuple(summary.totals) == _sum(seeded)
     assert _as_tuple(summary.totals) == await _direct_sql_sum(
-        db_pool, NEW_YORK, start, today, user
+        db_pool, user, NEW_YORK, start, today
     )
 
     by_day: dict[date, list[Seed]] = defaultdict(list)
@@ -203,46 +200,13 @@ async def test_summary_over_three_weeks_matches_rolled_and_unrolled_rows(
     }
 
     by_model: dict[tuple[str, str], list[Seed]] = defaultdict(list)
-    by_purpose: dict[str, list[Seed]] = defaultdict(list)
     for seed in seeded:
         by_model[(seed.kind.value, seed.model_name)].append(seed)
-        by_purpose[seed.purpose].append(seed)
     assert {(m.kind, m.model_name): _as_tuple(m.usage) for m in summary.by_model} == {
         key: _sum(seeds) for key, seeds in by_model.items()
     }
-    assert {p.purpose: _as_tuple(p.usage) for p in summary.by_purpose} == {
-        key: _sum(seeds) for key, seeds in by_purpose.items()
-    }
     totals = [m.usage.total_tokens() for m in summary.by_model]
     assert totals == sorted(totals, reverse=True)
-
-
-@pytest.mark.asyncio
-async def test_summary_without_user_is_the_org_total(db_pool, usage_users):
-    # A range in the past that no other test writes to, so the org total is
-    # only these two users.
-    day = date(2025, 2, 3)
-    events = UsageEventsRepository(db_pool)
-    first = _seeds([day, day], salt=1)
-    second = _seeds([day], salt=2)
-    for seed in first:
-        await events.insert(_seed_event(usage_users[0], seed, "UTC"))
-    for seed in second:
-        await events.insert(_seed_event(usage_users[1], seed, "UTC"))
-    await _roll_up_all(db_pool, "UTC")
-    for seed in _seeds([day], salt=3):
-        await events.insert(_seed_event(usage_users[1], seed, "UTC"))
-        second.append(seed)
-
-    repo = UsageRepository(db_pool)
-    org = await repo.get_summary("UTC", day, day)
-    mine = await repo.get_summary("UTC", day, day, user_id=usage_users[0])
-
-    assert _as_tuple(org.totals) == _sum(first + second)
-    assert _as_tuple(org.totals) == await _direct_sql_sum(
-        db_pool, "UTC", day, day, None
-    )
-    assert _as_tuple(mine.totals) == _sum(first)
 
 
 @pytest.mark.asyncio
@@ -273,9 +237,7 @@ async def test_summary_cache_hit_rate_counts_rolled_and_unrolled_rows(
     await events.insert(event("empty-model", 0, 0, 0))
 
     today = now.date()
-    summary = await UsageRepository(db_pool).get_summary(
-        "UTC", today, today, user_id=user
-    )
+    summary = await UsageRepository(db_pool).get_summary(user, "UTC", today, today)
 
     rates = {m.model_name: m.usage.cache_hit_rate for m in summary.by_model}
     # (600 + 150) cache reads out of (100 + 50) + (600 + 150) + 100 input tokens.
@@ -291,7 +253,7 @@ async def test_summary_cache_hit_rate_counts_rolled_and_unrolled_rows(
 async def test_summary_fills_days_without_usage(db_pool, usage_users):
     start = date(2025, 3, 1)
     summary = await UsageRepository(db_pool).get_summary(
-        "UTC", start, start + timedelta(days=2), user_id=usage_users[0]
+        usage_users[0], "UTC", start, start + timedelta(days=2)
     )
     assert [d.day for d in summary.daily] == [
         start,
@@ -331,7 +293,6 @@ async def test_endpoint_defaults_to_last_30_days_without_cost(
         "end",
         "totals",
         "by_model",
-        "by_purpose",
         "daily",
     }
     assert "cost" not in response.text
@@ -349,8 +310,10 @@ async def test_endpoint_defaults_to_last_30_days_without_cost(
         {"days": "400"},
     ],
 )
-async def test_endpoint_rejects_bad_ranges(usage_client, params):
-    response = await usage_client.get("/usage/summary", params=params)
+async def test_endpoint_rejects_bad_ranges(usage_client, usage_users, params):
+    response = await usage_client.get(
+        "/usage/summary", params={"user_id": usage_users[0], **params}
+    )
     assert response.status_code == 400
 
 
@@ -364,3 +327,9 @@ async def test_endpoint_counts_days_back_from_end(usage_client, usage_users):
     body = response.json()
     assert (body["start"], body["end"]) == ("2026-03-04", "2026-03-10")
     assert len(body["daily"]) == 7
+
+
+@pytest.mark.asyncio
+async def test_endpoint_requires_a_user(usage_client):
+    response = await usage_client.get("/usage/summary", params={"days": "7"})
+    assert response.status_code == 422

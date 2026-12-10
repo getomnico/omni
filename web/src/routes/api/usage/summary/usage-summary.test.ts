@@ -21,7 +21,6 @@ const summary = {
     end: '2026-12-10',
     totals: emptyTotals,
     by_model: [],
-    by_purpose: [],
     daily: [],
 }
 
@@ -50,7 +49,7 @@ describe('GET /api/usage/summary', () => {
         expect(ctx.fetch).not.toHaveBeenCalled()
     })
 
-    it('scopes a regular user to their own usage', async () => {
+    it("asks only for the signed-in user's usage", async () => {
         const ctx = event('?start=2026-11-01&end=2026-11-30', 'user')
         const response = await GET(ctx)
 
@@ -61,15 +60,9 @@ describe('GET /api/usage/summary', () => {
         expect(query.get('end')).toBe('2026-11-30')
     })
 
-    it('does not give a regular user the org total', async () => {
-        const ctx = event('?scope=org', 'user')
-        expect((await GET(ctx)).status).toBe(403)
-        expect(ctx.fetch).not.toHaveBeenCalled()
-    })
-
     it("does not give anyone another user's usage", async () => {
         for (const role of ['user', 'admin'] as const) {
-            for (const query of ['?user_id=someone-else', '?scope=org&user_id=someone-else']) {
+            for (const query of ['?user_id=someone-else', '?days=7&user_id=someone-else']) {
                 const ctx = event(query, role)
                 expect((await GET(ctx)).status).toBe(403)
                 expect(ctx.fetch).not.toHaveBeenCalled()
@@ -77,16 +70,10 @@ describe('GET /api/usage/summary', () => {
         }
     })
 
-    it('gives an admin their own usage by default', async () => {
-        const ctx = event('', 'admin')
-        expect((await GET(ctx)).status).toBe(200)
-        expect(aiServiceQuery(ctx).get('user_id')).toBe('admin-1')
-    })
-
-    it('gives an admin the org total', async () => {
+    it('gives an admin only their own usage, even when asking for the org', async () => {
         const ctx = event('?scope=org', 'admin')
         expect((await GET(ctx)).status).toBe(200)
-        expect(aiServiceQuery(ctx).has('user_id')).toBe(false)
+        expect(aiServiceQuery(ctx).get('user_id')).toBe('admin-1')
     })
 
     it('rejects malformed dates and day counts', async () => {

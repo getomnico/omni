@@ -15,16 +15,15 @@ MAX_RANGE_DAYS = 366
 
 @router.get("/usage/summary")
 async def get_usage_summary(
+    user_id: str,
     start: date | None = None,
     end: date | None = None,
     days: int | None = None,
-    user_id: str | None = None,
 ):
-    """Token usage from ``start`` to ``end``, both included, as days in
+    """One user's token usage from ``start`` to ``end``, both included, as days in
     USAGE_TIMEZONE. Instead of ``start``, ``days`` counts back from ``end``,
     which defaults to today. With neither, the range is the last 30 days.
-    Returns totals, usage by model and by purpose, and one entry per day. Pass
-    ``user_id`` for one user's usage."""
+    Returns totals, usage by model and one entry per day."""
     if start is not None and days is not None:
         raise HTTPException(400, "pass start or days, not both")
     if days is not None and days < 1:
@@ -41,7 +40,5 @@ async def get_usage_summary(
             400, f"daily usage is kept for {USAGE_DAILY_RETENTION_DAYS} days"
         )
 
-    summary = await UsageRepository().get_summary(
-        USAGE_TIMEZONE, start, end, user_id=user_id
-    )
+    summary = await UsageRepository().get_summary(user_id, USAGE_TIMEZONE, start, end)
     return {"time_zone": USAGE_TIMEZONE, **asdict(summary)}
