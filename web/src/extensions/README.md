@@ -24,6 +24,8 @@ Server code in an extension can import these functions from `$lib/server/users`.
 - `updateUserProfile({ userId, fullName, email, actor, request })` changes a user's name and email and emits `user.profileChanged` with the old and new email and the list of fields that changed. Fields you leave out are not touched. If nothing changes, it writes nothing and emits no event. It throws `UserNotFoundError` or `UserEmailTakenError`.
 - `setUserActive({ userId, isActive, actor, request })` activates or deactivates a user and emits `user.activeChanged`. Deactivating also ends the user's sessions, and their API keys stop working. Setting the state a user already has does nothing and emits no event, so a repeated call is safe.
 
+`actor` says who made the change. Use `userActor(user)` for a signed-in user, and `systemActor({ id, label })` for an integration acting on its own, such as a SCIM connection, so its changes are not recorded as anonymous. Both come from `$lib/server/extensions/events`.
+
 `request` carries the ip, user agent and request ID for the event. Build it from the current request with `requestInfo(event)` from `$lib/server/extensions/events`.
 
 ## Extension points
@@ -40,6 +42,7 @@ These are the places an extension can hook into core:
 | Pages in the `(extensions)` group | SvelteKit routes                                           |
 | Vite config                       | `web/vite.extensions.ts`                                   |
 | User functions                    | `createUser`, `updateUserProfile`, `setUserActive`         |
+| Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)     |
 
 The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts` and `src/lib/server/users.ts`.
 

@@ -16,12 +16,12 @@ vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
 
 const { createUser, setUserActive, updateUserProfile, UserEmailTakenError, UserNotFoundError } =
     await import('./users')
-const { emitEvent } = await import('$lib/server/extensions/events')
+const { emitEvent, systemActor, userActor } = await import('$lib/server/extensions/events')
 const { invalidateUserSessions } = await import('$lib/server/auth')
 const { userRepository } = await import('$lib/server/db/users')
 
 const request = { ip: '10.0.0.1', userAgent: 'test-agent', requestId: 'req-1' }
-const directoryActor = { type: 'user' as const, id: 'admin-1', email: 'admin@example.com' }
+const directoryActor = userActor({ id: 'admin-1', email: 'admin@example.com' })
 
 const existing = {
     id: 'user-2',
@@ -71,6 +71,26 @@ describe('createUser', () => {
         })
     })
 
+    it('passes a system actor through to the event', async () => {
+        vi.mocked(userRepository.create).mockImplementation(async (data) => data as never)
+        const scim = systemActor({ id: 'scim-1', label: 'SCIM: Okta' })
+
+        await createUser({
+            email: 'scim@example.com',
+            role: 'user',
+            method: 'admin',
+            actor: scim,
+            request,
+        })
+
+        expect(emitEvent).toHaveBeenCalledWith(
+            'user.created',
+            expect.objectContaining({
+                actor: { type: 'system', id: 'scim-1', email: null, label: 'SCIM: Okta' },
+            }),
+        )
+    })
+
     it('makes the new user the actor when none is given', async () => {
         vi.mocked(userRepository.create).mockImplementation(async (data) => data as never)
 
@@ -84,7 +104,7 @@ describe('createUser', () => {
         expect(emitEvent).toHaveBeenCalledWith(
             'user.created',
             expect.objectContaining({
-                actor: { type: 'user', id: created.id, email: 'self@example.com' },
+                actor: { type: 'user', id: created.id, email: 'self@example.com', label: null },
                 method: 'signup',
             }),
         )
