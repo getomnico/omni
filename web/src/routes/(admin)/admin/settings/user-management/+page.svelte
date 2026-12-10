@@ -147,6 +147,8 @@
                                 >Status</th>
                             <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
                                 >Created</th>
+                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
+                                >Last active</th>
                             <th class="text-foreground px-6 py-3 text-right text-sm font-semibold"
                             ></th>
                         </tr>
@@ -177,6 +179,9 @@
                                 </td>
                                 <td class="text-muted-foreground px-6 py-4 text-sm">
                                     {formatDate(user.createdAt)}
+                                </td>
+                                <td class="text-muted-foreground px-6 py-4 text-sm">
+                                    {user.lastActiveAt ? formatDate(user.lastActiveAt) : 'Never'}
                                 </td>
                                 <td class="px-6 py-4 text-right text-sm">
                                     <div
@@ -301,7 +306,7 @@
                         {/each}
                         {#if data.users.length === 0}
                             <tr>
-                                <td colspan="5" class="text-muted-foreground px-6 py-8 text-center">
+                                <td colspan="6" class="text-muted-foreground px-6 py-8 text-center">
                                     No users found
                                 </td>
                             </tr>

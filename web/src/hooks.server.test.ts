@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Handle, RequestEvent } from '@sveltejs/kit'
 import type { OmniServerExtension } from '$lib/server/extensions/types'
 
-const { extensions, sessionUser } = vi.hoisted(() => ({
+const { extensions, sessionUser, recordUserActivity, validateApiKey } = vi.hoisted(() => ({
+    recordUserActivity: vi.fn(),
+    validateApiKey: vi.fn(),
     extensions: [] as OmniServerExtension[],
     sessionUser: {
         id: 'user-1',
@@ -31,8 +33,9 @@ vi.mock('$lib/server/telemetry.js', () => ({
     extractTraceContext: vi.fn(),
     getRequestId: () => 'req-1',
 }))
-vi.mock('$lib/server/apiKeys.js', () => ({ validateApiKey: vi.fn() }))
-vi.mock('$lib/server/rateLimit.js', () => ({ rateLimit: vi.fn() }))
+vi.mock('$lib/server/apiKeys.js', () => ({ validateApiKey }))
+vi.mock('$lib/server/rateLimit.js', () => ({ rateLimit: vi.fn(async () => ({ success: true })) }))
+vi.mock('$lib/server/userActivity.js', () => ({ recordUserActivity }))
 vi.mock('$lib/server/auth.js', () => ({
     sessionCookieName: 'session',
     validateSessionToken: vi.fn(async () => ({
@@ -59,12 +62,16 @@ extensions.push({ id: 'test-extension', handle: extensionHandle })
 
 const { handle } = await import('./hooks.server')
 
-function makeEvent(path: string): RequestEvent {
+function makeEvent(
+    path: string,
+    opts: { sessionToken?: string | null; headers?: Record<string, string> } = {},
+): RequestEvent {
     const url = new URL(`http://localhost${path}`)
+    const sessionToken = opts.sessionToken === undefined ? 'session-token' : opts.sessionToken
     return {
         url,
-        request: new Request(url),
-        cookies: { get: () => 'session-token', set: vi.fn(), delete: vi.fn() },
+        request: new Request(url, { headers: opts.headers }),
+        cookies: { get: () => sessionToken ?? undefined, set: vi.fn(), delete: vi.fn() },
         locals: {},
         getClientAddress: () => '127.0.0.1',
     } as unknown as RequestEvent
@@ -93,5 +100,45 @@ describe('extension request handles', () => {
         expect(await response.text()).toBe('core')
         expect(resolve).toHaveBeenCalledTimes(1)
         expect(seenUsers).toEqual([sessionUser])
+    })
+})
+
+describe('user activity', () => {
+    afterEach(() => {
+        recordUserActivity.mockClear()
+        validateApiKey.mockReset()
+        seenUsers.length = 0
+    })
+
+    const resolve = async () => new Response('core')
+
+    it('is recorded for a signed-in request', async () => {
+        await handle({ event: makeEvent('/'), resolve })
+
+        expect(recordUserActivity).toHaveBeenCalledWith(sessionUser.id)
+    })
+
+    it('is recorded for an API key request, for the key owner', async () => {
+        validateApiKey.mockResolvedValue({
+            user: { ...sessionUser, id: 'key-owner' },
+            allowedSources: null,
+            scope: 'user',
+        })
+
+        await handle({
+            event: makeEvent('/api/search', {
+                sessionToken: null,
+                headers: { authorization: 'Bearer omni_test' },
+            }),
+            resolve,
+        })
+
+        expect(recordUserActivity).toHaveBeenCalledWith('key-owner')
+    })
+
+    it('is not recorded for an anonymous request', async () => {
+        await handle({ event: makeEvent('/login', { sessionToken: null }), resolve })
+
+        expect(recordUserActivity).not.toHaveBeenCalled()
     })
 })

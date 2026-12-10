@@ -21,6 +21,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
             role: table.user.role,
             isActive: table.user.isActive,
             mustChangePassword: table.user.mustChangePassword,
+            lastActiveAt: table.user.lastActiveAt,
             createdAt: table.user.createdAt,
             updatedAt: table.user.updatedAt,
         })

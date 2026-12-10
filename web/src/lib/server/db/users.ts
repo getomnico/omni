@@ -1,4 +1,4 @@
-import { eq, count } from 'drizzle-orm'
+import { and, count, eq, isNull, lt, or } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { db } from './index'
 import { user } from './schema'
@@ -7,8 +7,8 @@ import * as schema from './schema'
 export class UserRepository {
     private db: PostgresJsDatabase<typeof schema>
 
-    constructor(private dbInstance: PostgresJsDatabase<typeof schema> = db) {
-        this.db = db
+    constructor(dbInstance: PostgresJsDatabase<typeof schema> = db) {
+        this.db = dbInstance
     }
 
     /**
@@ -82,6 +82,27 @@ export class UserRepository {
             .returning()
 
         return updatedUser
+    }
+
+    async recordLogin(id: string, at: Date): Promise<void> {
+        await this.db.update(user).set({ lastLoginAt: at, lastActiveAt: at }).where(eq(user.id, id))
+    }
+
+    /**
+     * The guard on the old value keeps several web replicas from each writing the same
+     * user within one interval.
+     */
+    async recordActivity(id: string, at: Date, minIntervalMs: number): Promise<void> {
+        const staleBefore = new Date(at.getTime() - minIntervalMs)
+        await this.db
+            .update(user)
+            .set({ lastActiveAt: at })
+            .where(
+                and(
+                    eq(user.id, id),
+                    or(isNull(user.lastActiveAt), lt(user.lastActiveAt, staleBefore)),
+                ),
+            )
     }
 
     /**
