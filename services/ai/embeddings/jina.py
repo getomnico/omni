@@ -7,9 +7,16 @@ from transformers import AutoTokenizer
 
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
+from .usage import EmbeddingUsage, input_tokens_from_response, record_embedding_usage
 from processing import Chunker
 from provider_registry import ProviderSpec
-from .registry import MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+from .registry import (
+    MAX_MODEL_LEN_FIELD,
+    api_key_field,
+    api_url_field,
+    embedding_providers,
+    model_field,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -17,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 class JinaEmbeddingProvider(EmbeddingProvider):
     """Provider for JINA AI Embeddings API."""
+
+    provider_type = "jina"
 
     TASK_MAP = {"query": "retrieval.query", "passage": "retrieval.passage"}
     DEFAULT_TASK = "passage"
@@ -64,13 +73,27 @@ class JinaEmbeddingProvider(EmbeddingProvider):
         chunking_mode: str,
     ) -> list[Chunk]:
         """Generate embeddings using JINA API with chunking support."""
+        with record_embedding_usage(self.provider_type, self.model, task) as usage:
+            return await self._generate_embeddings(
+                text, task, chunk_size, chunking_mode, usage
+            )
 
+    async def _generate_embeddings(
+        self,
+        text: str,
+        task: str,
+        chunk_size: int | None,
+        chunking_mode: str,
+        usage: EmbeddingUsage,
+    ) -> list[Chunk]:
         start_time = time.time()
         api_task = self.TASK_MAP.get(task, task)
 
         try:
             if chunking_mode == "none":
-                embeddings = await self.client.generate_embeddings([text], api_task)
+                embeddings = await self.client.generate_embeddings(
+                    [text], api_task, usage
+                )
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             elif chunking_mode == "sentence":
@@ -85,14 +108,16 @@ class JinaEmbeddingProvider(EmbeddingProvider):
 
                 if chunk_texts:
                     embeddings = await self.client.generate_embeddings(
-                        chunk_texts, api_task
+                        chunk_texts, api_task, usage
                     )
                     chunks = [
                         Chunk(span, embedding)
                         for span, embedding in zip(char_spans, embeddings)
                     ]
                 else:
-                    embeddings = await self.client.generate_embeddings([text], api_task)
+                    embeddings = await self.client.generate_embeddings(
+                        [text], api_task, usage
+                    )
                     chunks = [Chunk((0, len(text)), embeddings[0])]
 
             elif chunking_mode == "fixed":
@@ -106,7 +131,7 @@ class JinaEmbeddingProvider(EmbeddingProvider):
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 embeddings = await self.client.generate_embeddings(
-                    chunk_texts, api_task
+                    chunk_texts, api_task, usage
                 )
                 chunks = [
                     Chunk(span, embedding)
@@ -117,7 +142,9 @@ class JinaEmbeddingProvider(EmbeddingProvider):
                 logger.warning(
                     f"Unsupported chunking mode: {chunking_mode}, using no chunking"
                 )
-                embeddings = await self.client.generate_embeddings([text], api_task)
+                embeddings = await self.client.generate_embeddings(
+                    [text], api_task, usage
+                )
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             end_time = time.time()
@@ -217,7 +244,8 @@ class JINAEmbeddingClient:
     async def generate_embeddings(
         self,
         texts: list[str],
-        task: str = JinaEmbeddingProvider.DEFAULT_TASK,
+        task: str,
+        usage: EmbeddingUsage,
         dimensions: int | None = None,
     ) -> list[list[float]]:
         """Generate embeddings for a list of texts"""
@@ -237,6 +265,7 @@ class JINAEmbeddingClient:
             )
 
             response = await self._make_request(batch, task, dimensions)
+            usage.add_request(input_tokens_from_response(response))
 
             # Extract embeddings from response
             embeddings = [item["embedding"] for item in response["data"]]

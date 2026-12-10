@@ -1,4 +1,4 @@
-"""Token usage tracking for LLM calls."""
+"""Token usage tracking for LLM and embedding calls."""
 
 import asyncio
 import logging
@@ -24,6 +24,8 @@ class UsagePurpose(StrEnum):
     AGENT_SUMMARY = "agent_summary"
     SEARCH_SUMMARY = "search_summary"
     SUGGESTED_QUESTIONS = "suggested_questions"
+    EMBEDDING_INDEX = "embedding_index"
+    EMBEDDING_QUERY = "embedding_query"
 
 
 @dataclass
@@ -31,7 +33,7 @@ class UsageContext:
     """Metadata for a usage record — everything except the token counts."""
 
     user_id: str | None
-    model_id: str
+    model_id: str | None  # None for embedding models, which have no models row
     model_name: str
     provider_type: str
     purpose: UsagePurpose
@@ -53,11 +55,13 @@ async def _persist_usage(
     ctx: UsageContext,
     tokens: TokenCounts,
     latency_ms: int | None,
+    kind: UsageEventKind = UsageEventKind.LLM,
+    request_count: int = 1,
 ) -> None:
     try:
         await events_repo.insert(
             UsageEvent(
-                kind=UsageEventKind.LLM,
+                kind=kind,
                 purpose=ctx.purpose,
                 provider_type=ctx.provider_type,
                 user_id=ctx.user_id,
@@ -71,6 +75,7 @@ async def _persist_usage(
                 output_tokens=tokens.output_tokens,
                 cache_read_tokens=tokens.cache_read_tokens,
                 cache_creation_tokens=tokens.cache_creation_tokens,
+                request_count=request_count,
                 latency_ms=latency_ms,
             )
         )
@@ -194,5 +199,33 @@ def track_usage(
                 cache_creation_tokens=cache_creation_tokens,
             ),
             latency_ms,
+        )
+    )
+
+
+def track_embedding_usage(
+    ctx: UsageContext,
+    input_tokens: int | None,
+    request_count: int,
+    latency_ms: int | None = None,
+    events_repo: UsageEventsRepository | None = None,
+) -> None:
+    """Persist an embedding call without blocking the caller. Providers that
+    report no token count are recorded by their request count alone."""
+    logger.debug(
+        "Embedding usage: purpose=%s model=%s input_tokens=%s requests=%s",
+        ctx.purpose,
+        ctx.model_name,
+        input_tokens,
+        request_count,
+    )
+    asyncio.create_task(
+        _persist_usage(
+            events_repo or UsageEventsRepository(),
+            ctx,
+            TokenCounts(input_tokens=input_tokens or 0, output_tokens=0),
+            latency_ms,
+            kind=UsageEventKind.EMBEDDING,
+            request_count=request_count,
         )
     )

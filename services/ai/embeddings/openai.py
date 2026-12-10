@@ -5,9 +5,17 @@ import asyncio
 
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
+from .usage import EmbeddingUsage, input_tokens_from_response, record_embedding_usage
 from processing import Chunker
 from provider_registry import ProviderSpec
-from .registry import DIMENSIONS_FIELD, MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+from .registry import (
+    DIMENSIONS_FIELD,
+    MAX_MODEL_LEN_FIELD,
+    api_key_field,
+    api_url_field,
+    embedding_providers,
+    model_field,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -26,6 +34,8 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     - OpenAI's API (https://api.openai.com/v1)
     - Any OpenAI-compatible embeddings endpoint serving local models
     """
+
+    provider_type = "openai"
 
     def __init__(
         self,
@@ -60,7 +70,10 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         chunking_mode: str,
     ) -> list[Chunk]:
         """Generate embeddings using OpenAI-compatible API with chunking support."""
-        return await self._generate_embeddings(text, task, chunk_size, chunking_mode)
+        with record_embedding_usage(self.provider_type, self.model, task) as usage:
+            return await self._generate_embeddings(
+                text, chunk_size, chunking_mode, usage
+            )
 
     def get_model_name(self) -> str:
         """Get the name of the model being used."""
@@ -69,9 +82,9 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     async def _generate_embeddings(
         self,
         text: str,
-        task: str,
         chunk_size: int | None,
         chunking_mode: str,
+        usage: EmbeddingUsage,
     ) -> list[Chunk]:
         """Generate embeddings with chunking support."""
 
@@ -80,7 +93,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         try:
             if chunking_mode == "none":
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings([text])
+                embeddings = await self.client.generate_embeddings([text], usage)
                 logger.debug(
                     f"Embedding API call: 1 text in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -88,14 +101,13 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
 
             elif chunking_mode == "sentence":
                 max_chars = (
-                    resolve_chunk_size(chunk_size, self.max_model_len)
-                    * CHARS_PER_TOKEN
+                    resolve_chunk_size(chunk_size, self.max_model_len) * CHARS_PER_TOKEN
                 )
                 char_spans = Chunker.chunk_sentences_by_chars(text, max_chars)
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings(chunk_texts)
+                embeddings = await self.client.generate_embeddings(chunk_texts, usage)
                 logger.debug(
                     f"Embedding API call: {len(chunk_texts)} texts in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -106,14 +118,13 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
 
             elif chunking_mode == "fixed":
                 max_chars = (
-                    resolve_chunk_size(chunk_size, self.max_model_len)
-                    * CHARS_PER_TOKEN
+                    resolve_chunk_size(chunk_size, self.max_model_len) * CHARS_PER_TOKEN
                 )
                 char_spans = Chunker.chunk_by_chars(text, max_chars)
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings(chunk_texts)
+                embeddings = await self.client.generate_embeddings(chunk_texts, usage)
                 logger.debug(
                     f"Embedding API call: {len(chunk_texts)} texts in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -127,7 +138,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
                     f"Unsupported chunking mode: {chunking_mode}, using no chunking"
                 )
                 t0 = time.monotonic()
-                embeddings = await self.client.generate_embeddings([text])
+                embeddings = await self.client.generate_embeddings([text], usage)
                 logger.debug(
                     f"Embedding API call: 1 text in {(time.monotonic() - t0) * 1000:.0f}ms"
                 )
@@ -225,7 +236,9 @@ class OpenAIEmbeddingClient:
 
         raise Exception(f"Failed after {OPENAI_MAX_RETRIES} retries")
 
-    async def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
+    async def generate_embeddings(
+        self, texts: list[str], usage: EmbeddingUsage
+    ) -> list[list[float]]:
         """Generate embeddings for a list of texts."""
         if not texts:
             return []
@@ -240,6 +253,7 @@ class OpenAIEmbeddingClient:
             )
 
             response = await self._make_request(batch)
+            usage.add_request(input_tokens_from_response(response))
 
             # Extract embeddings from response (sorted by index)
             sorted_data = sorted(response["data"], key=lambda x: x["index"])

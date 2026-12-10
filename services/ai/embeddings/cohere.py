@@ -5,9 +5,17 @@ import cohere
 
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
+from .usage import EmbeddingUsage, record_embedding_usage
 from processing import Chunker
 from provider_registry import ProviderSpec
-from .registry import DIMENSIONS_FIELD, MAX_MODEL_LEN_FIELD, api_key_field, api_url_field, embedding_providers, model_field
+from .registry import (
+    DIMENSIONS_FIELD,
+    MAX_MODEL_LEN_FIELD,
+    api_key_field,
+    api_url_field,
+    embedding_providers,
+    model_field,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -15,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 class CohereEmbeddingProvider(EmbeddingProvider):
     """Provider for Cohere Embeddings API."""
+
+    provider_type = "cohere"
 
     MAX_BATCH_SIZE = 96
     CHARS_PER_TOKEN = 3
@@ -52,7 +62,7 @@ class CohereEmbeddingProvider(EmbeddingProvider):
         return self.model
 
     async def _embed_texts(
-        self, texts: list[str], input_type: str
+        self, texts: list[str], input_type: str, usage: EmbeddingUsage
     ) -> list[list[float]]:
         if not texts:
             return []
@@ -76,6 +86,12 @@ class CohereEmbeddingProvider(EmbeddingProvider):
                 kwargs["output_dimension"] = self.dimensions
 
             response = await self.client.embed(**kwargs)
+            billed = response.meta.billed_units if response.meta else None
+            usage.add_request(
+                int(billed.input_tokens)
+                if billed and billed.input_tokens is not None
+                else None
+            )
             all_embeddings.extend(response.embeddings.float_)
 
         return all_embeddings
@@ -87,13 +103,26 @@ class CohereEmbeddingProvider(EmbeddingProvider):
         chunk_size: int | None,
         chunking_mode: str,
     ) -> list[Chunk]:
+        with record_embedding_usage(self.provider_type, self.model, task) as usage:
+            return await self._generate_embeddings(
+                text, task, chunk_size, chunking_mode, usage
+            )
+
+    async def _generate_embeddings(
+        self,
+        text: str,
+        task: str,
+        chunk_size: int | None,
+        chunking_mode: str,
+        usage: EmbeddingUsage,
+    ) -> list[Chunk]:
         start_time = time.time()
 
         cohere_task = self._map_task(task)
 
         try:
             if chunking_mode == "none":
-                embeddings = await self._embed_texts([text], cohere_task)
+                embeddings = await self._embed_texts([text], cohere_task, usage)
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             elif chunking_mode == "sentence":
@@ -104,7 +133,7 @@ class CohereEmbeddingProvider(EmbeddingProvider):
                 char_spans = Chunker.chunk_sentences_by_chars(text, max_chars)
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
-                embeddings = await self._embed_texts(chunk_texts, cohere_task)
+                embeddings = await self._embed_texts(chunk_texts, cohere_task, usage)
                 chunks = [
                     Chunk(span, embedding)
                     for span, embedding in zip(char_spans, embeddings)
@@ -118,7 +147,7 @@ class CohereEmbeddingProvider(EmbeddingProvider):
                 char_spans = Chunker.chunk_by_chars(text, max_chars)
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
-                embeddings = await self._embed_texts(chunk_texts, cohere_task)
+                embeddings = await self._embed_texts(chunk_texts, cohere_task, usage)
                 chunks = [
                     Chunk(span, embedding)
                     for span, embedding in zip(char_spans, embeddings)
@@ -128,7 +157,7 @@ class CohereEmbeddingProvider(EmbeddingProvider):
                 logger.warning(
                     f"Unsupported chunking mode: {chunking_mode}, using no chunking"
                 )
-                embeddings = await self._embed_texts([text], cohere_task)
+                embeddings = await self._embed_texts([text], cohere_task, usage)
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             end_time = time.time()

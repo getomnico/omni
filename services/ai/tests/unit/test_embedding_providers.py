@@ -9,6 +9,7 @@ from embeddings.bedrock import BedrockEmbeddingProvider
 from embeddings.cohere import CohereEmbeddingProvider
 from embeddings.jina import JinaEmbeddingProvider
 from embeddings.openai import OpenAIEmbeddingProvider
+from embeddings.usage import EmbeddingUsage
 
 pytestmark = pytest.mark.unit
 
@@ -27,13 +28,18 @@ async def test_openai_embedding_provider_uses_custom_api_url():
     try:
         assert isinstance(provider, OpenAIEmbeddingProvider)
         assert provider.base_url == "https://embeddings.example.test/v1"
-        assert provider.client.embeddings_url == "https://embeddings.example.test/v1/embeddings"
+        assert (
+            provider.client.embeddings_url
+            == "https://embeddings.example.test/v1/embeddings"
+        )
     finally:
         await provider.client.close()
 
 
 class _SyncEmbeddingClient:
-    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
+    def generate_embeddings(
+        self, texts: list[str], usage: EmbeddingUsage
+    ) -> list[list[float]]:
         return [[0.1, 0.2, 0.3] for _ in texts]
 
 
