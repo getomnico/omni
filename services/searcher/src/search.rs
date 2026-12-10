@@ -8,7 +8,8 @@ use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
 use shared::SourceType;
 use shared::db::repositories::{
-    DocumentRepository, EmbeddingRepository, GroupRepository, PersonRepository, SourceRepository,
+    DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
+    PersonRepository, SourceRepository,
 };
 use shared::models::{ChunkResult, Document, Facet, FacetValue};
 use shared::utils::safe_str_slice;
@@ -1107,10 +1108,20 @@ impl SearchEngine {
             0,
         );
 
+        let embedding_providers = EmbeddingProviderRepository::new(self.db_pool.pool());
+        let semantic_search = async {
+            // Embeddings are optional, so without a provider this is a keyword search.
+            if !embedding_providers.has_active_provider().await? {
+                return Ok(vec![]);
+            }
+            self.semantic_search(request, user_groups, candidate_limit, 0)
+                .await
+        };
+
         // Apply timeout to semantic search
         let semantic_future = tokio::time::timeout(
             Duration::from_millis(self.config.semantic_search_timeout_ms),
-            self.semantic_search(request, user_groups, candidate_limit, 0),
+            semantic_search,
         );
 
         let (fts_results, semantic_results) = tokio::join!(fts_future, semantic_future);
