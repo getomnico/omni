@@ -18,6 +18,10 @@ class Chunk:
 class EmbeddingProvider(ABC):
     """Abstract base class for embedding providers."""
 
+    # The configured type, as recorded in the usage ledger. One class can serve
+    # several types, so create_embedding_provider overrides the class default.
+    provider_type: str
+
     @abstractmethod
     async def generate_embeddings(
         self,
@@ -52,7 +56,9 @@ from provider_registry import ConfigValue, import_provider_modules
 
 from .registry import embedding_providers
 
-import_provider_modules(__package__, __path__, skip={"batch_processor", "options", "registry"})
+import_provider_modules(
+    __package__, __path__, skip={"batch_processor", "options", "registry", "usage"}
+)
 
 from .jina import JinaEmbeddingProvider
 from .bedrock import BedrockEmbeddingProvider
@@ -60,9 +66,13 @@ from .openai import OpenAIEmbeddingProvider
 from .cohere import CohereEmbeddingProvider
 
 
-def create_embedding_provider(provider_type: str, config: Mapping[str, ConfigValue]) -> EmbeddingProvider:
+def create_embedding_provider(
+    provider_type: str, config: Mapping[str, ConfigValue]
+) -> EmbeddingProvider:
     """Build an embedding provider from its stored config (camelCase keys, as saved by the web app)."""
-    return embedding_providers.create(provider_type, config)
+    provider = embedding_providers.create(provider_type, config)
+    provider.provider_type = provider_type
+    return provider
 
 
 __all__ = [

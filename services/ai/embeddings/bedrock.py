@@ -6,6 +6,7 @@ import json
 
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
+from .usage import EmbeddingUsage, record_embedding_usage
 from processing import Chunker
 from config import AWS_REGION
 from provider_registry import ProviderSpec
@@ -19,6 +20,7 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
     """Provider for AWS Bedrock Embeddings API (Amazon Titan)."""
 
     CHARS_PER_TOKEN = 3
+    provider_type = "bedrock"
 
     def __init__(self, model_id: str, region_name: str, max_model_len: int):
         self.model_id = model_id
@@ -46,14 +48,15 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
         Runs in executor to avoid blocking the event loop with synchronous boto3 calls.
         """
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None,  # Use default executor
-            self._generate_embeddings_with_bedrock,
-            text,
-            task,
-            chunk_size,
-            chunking_mode,
-        )
+        with record_embedding_usage(self.provider_type, self.model_id, task) as usage:
+            return await loop.run_in_executor(
+                None,  # Use default executor
+                self._generate_embeddings_with_bedrock,
+                text,
+                chunk_size,
+                chunking_mode,
+                usage,
+            )
 
     def get_model_name(self) -> str:
         """Get the name of the Bedrock model being used."""
@@ -62,9 +65,9 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
     def _generate_embeddings_with_bedrock(
         self,
         text: str,
-        task: str,
         chunk_size: int | None,
         chunking_mode: str,
+        usage: EmbeddingUsage,
     ) -> list[Chunk]:
         """Generate embeddings using AWS Bedrock with chunking support."""
 
@@ -72,7 +75,7 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
 
         try:
             if chunking_mode == "none":
-                embeddings = self.client.generate_embeddings([text])
+                embeddings = self.client.generate_embeddings([text], usage)
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             elif chunking_mode == "sentence":
@@ -85,13 +88,13 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
                 if chunk_texts:
-                    embeddings = self.client.generate_embeddings(chunk_texts)
+                    embeddings = self.client.generate_embeddings(chunk_texts, usage)
                     chunks = [
                         Chunk(span, embedding)
                         for span, embedding in zip(char_spans, embeddings)
                     ]
                 else:
-                    embeddings = self.client.generate_embeddings([text])
+                    embeddings = self.client.generate_embeddings([text], usage)
                     chunks = [Chunk((0, len(text)), embeddings[0])]
 
             elif chunking_mode == "fixed":
@@ -103,7 +106,7 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
 
                 chunk_texts = [text[start:end] for start, end in char_spans]
 
-                embeddings = self.client.generate_embeddings(chunk_texts)
+                embeddings = self.client.generate_embeddings(chunk_texts, usage)
                 chunks = [
                     Chunk(span, embedding)
                     for span, embedding in zip(char_spans, embeddings)
@@ -113,7 +116,7 @@ class BedrockEmbeddingProvider(EmbeddingProvider):
                 logger.warning(
                     f"Unsupported chunking mode: {chunking_mode}, using no chunking"
                 )
-                embeddings = self.client.generate_embeddings([text])
+                embeddings = self.client.generate_embeddings([text], usage)
                 chunks = [Chunk((0, len(text)), embeddings[0])]
 
             end_time = time.time()
@@ -150,7 +153,9 @@ class BedrockEmbeddingClient:
             self.client = boto3.client("bedrock-runtime")
             logger.info("Created Bedrock client with auto-detected region")
 
-    def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
+    def generate_embeddings(
+        self, texts: list[str], usage: EmbeddingUsage
+    ) -> list[list[float]]:
         """Generate embeddings for a list of texts."""
         if not texts:
             return []
@@ -170,6 +175,7 @@ class BedrockEmbeddingClient:
                     model_response = json.loads(response["body"].read())
                     embedding = model_response["embedding"]
                     all_embeddings.append(embedding)
+                    usage.add_request(model_response.get("inputTextTokenCount"))
 
                     if "inputTextTokenCount" in model_response:
                         logger.debug(
@@ -196,7 +202,10 @@ embedding_providers.register(
         provider_type="bedrock",
         label="AWS Bedrock",
         description="Embedding models via AWS Bedrock with IAM auth.",
-        fields=(model_field("amazon.titan-embed-text-v2:0", label="Model ID"), MAX_MODEL_LEN_FIELD),
+        fields=(
+            model_field("amazon.titan-embed-text-v2:0", label="Model ID"),
+            MAX_MODEL_LEN_FIELD,
+        ),
         setup_notice="Ensure the AI service has IAM permissions to invoke Bedrock embedding models.",
         order=50,
         factory=lambda config: BedrockEmbeddingProvider(
