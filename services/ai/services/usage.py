@@ -9,7 +9,9 @@ from enum import StrEnum
 
 from anthropic.types.message_stream_event import MessageStreamEvent
 
+from db.model_prices import ModelPricesRepository
 from db.usage_events import UsageEvent, UsageEventKind, UsageEventsRepository
+from pricing import CallTokens, price_call
 from utils.async_iterators import ClosableAsyncIterator, close_async_iterator
 
 logger = logging.getLogger(__name__)
@@ -52,6 +54,17 @@ async def _persist_usage(
     latency_ms: int | None,
 ) -> None:
     try:
+        cost = await price_call(
+            ctx.provider_type,
+            ctx.model_name,
+            CallTokens(
+                input_tokens=tokens.input_tokens,
+                output_tokens=tokens.output_tokens,
+                cache_read_tokens=tokens.cache_read_tokens,
+                cache_creation_tokens=tokens.cache_creation_tokens,
+            ),
+            repo=ModelPricesRepository(events_repo.pool),
+        )
         await events_repo.insert(
             UsageEvent(
                 kind=UsageEventKind.LLM,
@@ -68,6 +81,8 @@ async def _persist_usage(
                 cache_read_tokens=tokens.cache_read_tokens,
                 cache_creation_tokens=tokens.cache_creation_tokens,
                 latency_ms=latency_ms,
+                cost_cents=cost.cost_cents if cost else None,
+                price_id=cost.price_id if cost else None,
             )
         )
     except Exception:

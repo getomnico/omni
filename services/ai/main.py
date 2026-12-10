@@ -33,6 +33,7 @@ from services import (
     shutdown_providers,
     start_batch_processor,
 )
+from pricing import sync_builtin_prices
 from services.usage_rollup import run_usage_rollup
 from state import AppState
 from telemetry import init_telemetry
@@ -68,6 +69,7 @@ async def startup_event():
         await app.state.embedding_queue.start()
         await initialize_providers(app.state)
         await start_batch_processor(app.state)
+        await sync_builtin_prices()
         asyncio.create_task(run_usage_rollup())
 
         if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
