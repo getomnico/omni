@@ -551,7 +551,7 @@ async def _transform_steering_message(
 ) -> MessageParam:
     if transform is None:
         return cast(MessageParam, entry.message)
-    return await transform(entry.message)
+    return await transform(entry)
 
 
 def _user_message_text(message: MessageParam) -> str | None:

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from datetime import UTC, datetime
 
 import pytest
+from ulid import ULID
 
 from db import MessagesRepository
 from tests.helpers import GatedRecordingLLM, collect_sse_events
@@ -86,3 +89,66 @@ async def test_user_messages_carry_stored_send_times_across_turns(
     # The time is only added to the request, never stored.
     stored = await repo.get_active_path(chat_id)
     assert all("sent_at" not in str(row.message) for row in stored)
+
+
+@pytest.mark.asyncio
+async def test_steering_message_keeps_its_stored_time_on_the_next_turn(
+    seeded_chat, db_pool, redis_client, redis_keys, monkeypatch
+):
+    chat_id, _user_id, model_id = seeded_chat
+
+    # A clock far from the database's: if injection stamped "now" instead of
+    # the persisted row's created_at, the two turns would disagree.
+    class SkewedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return datetime(2020, 1, 1, 0, 0, tzinfo=UTC)
+
+    monkeypatch.setattr("routers.chat.datetime", SkewedDatetime)
+
+    llm = GatedRecordingLLM(
+        [("text", "Initial answer."), ("text", "Follow-up answer.")],
+        model_id,
+        inter_event_delay=0.05,
+    )
+    llm.hold(1, at="pre")
+    app = _build_chat_app(llm, redis_client, model_id)
+    steering_id = str(ULID())
+    async with _client(app) as client:
+        stream_task = asyncio.create_task(collect_sse_events(client, chat_id))
+        deadline = time.monotonic() + 5
+        while not llm.calls and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        response = await client.post(
+            f"/chat/{chat_id}/steering",
+            json={
+                "message_id": steering_id,
+                "message": {"role": "user", "content": "Use this correction."},
+            },
+        )
+        assert response.status_code == 202
+        deadline = time.monotonic() + 5
+        while len(llm.calls) < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert len(llm.calls) == 2, "Steering did not trigger a follow-up request"
+        llm.release(1)
+        await stream_task
+
+    repo = MessagesRepository()
+    stored = await repo.get_by_id_in_chat(chat_id, steering_id)
+    assert stored is not None
+    injected = llm.calls[1]["messages"][-1]
+
+    leaf = (await repo.get_active_path(chat_id))[-1]
+    await repo.create(
+        chat_id, {"role": "user", "content": "Thanks."}, parent_id=leaf.id
+    )
+    llm.responses = [("text", "Done.")]
+    async with _client(app) as client:
+        await collect_sse_events(client, chat_id)
+
+    next_turn = llm.calls[-1]["messages"]
+    assert injected in next_turn
+    assert _sent_at_labels([injected]) == [
+        stored.created_at.astimezone(UTC).strftime("%A, %B %d, %Y %H:%M UTC")
+    ]
