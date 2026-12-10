@@ -1,0 +1,10 @@
+# Custom image names and a pod annotation. ci/custom-images-test.sh checks
+# where they end up.
+migrator:
+  image: custom-migrator
+web:
+  image: custom-web
+  podAnnotations:
+    example.com/restarted-at: "1"
+ai:
+  image: custom-ai

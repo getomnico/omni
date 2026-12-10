@@ -41,6 +41,23 @@ app.kubernetes.io/component: {{ .component }}
 {{- printf "%s/%s:%s" .root.Values.image.registry .repository $tag -}}
 {{- end }}
 
+{{/*
+Image for one of the core services. Call with a dict: root, svc (the service's
+values), repository (the default image name). imageOverride is used as given;
+otherwise image replaces the name under image.registry.
+*/}}
+{{- define "omni.serviceImage" -}}
+{{- if .svc.imageOverride -}}
+{{- .svc.imageOverride -}}
+{{- else -}}
+{{- include "omni.image" (dict "root" .root "repository" (default .repository .svc.image)) -}}
+{{- end -}}
+{{- end }}
+
+{{- define "omni.migratorImage" -}}
+{{- include "omni.serviceImage" (dict "root" . "svc" .Values.migrator "repository" "omni-migrator") -}}
+{{- end }}
+
 {{/* In-cluster Service name for a component. Call with a dict: root, component. */}}
 {{- define "omni.svc" -}}
 {{- printf "%s-%s" (include "omni.fullname" .root) .component | trunc 63 | trimSuffix "-" -}}
@@ -229,7 +246,7 @@ the services start before the schema exists.
 */}}
 {{- define "omni.initContainer.waitForMigrations" -}}
 - name: wait-for-migrations
-  image: {{ include "omni.image" (dict "root" . "repository" "omni-migrator") }}
+  image: {{ include "omni.migratorImage" . }}
   imagePullPolicy: {{ .Values.image.pullPolicy }}
   command: ["bash", "-c"]
   args:
@@ -344,6 +361,9 @@ spec:
         {{- include "omni.selectorLabels" (dict "root" $root "component" .component) | nindent 8 }}
       annotations:
         checksum/secret: {{ include (print $root.Template.BasePath "/secret.yaml") $root | sha256sum }}
+        {{- with .svc.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       {{- include "omni.podBase" $root | nindent 6 }}
       enableServiceLinks: false

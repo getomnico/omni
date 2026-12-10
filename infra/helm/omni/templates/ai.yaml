@@ -81,4 +81,4 @@ spec:
       storage: {{ .Values.ai.persistence.size }}
 ---
 {{- end }}
-{{ include "omni.workload" (dict "root" . "component" "ai" "svc" .Values.ai "repository" "omni-ai" "env" (include "omni.ai.env" .) "waitForMigrations" true "volumes" (include "omni.ai.volumes" .) "volumeMounts" (include "omni.ai.volumeMounts" .) "strategy" "type: Recreate" "probeType" .Values.ai.probeType) }}
+{{ include "omni.workload" (dict "root" . "component" "ai" "svc" .Values.ai "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.ai "repository" "omni-ai")) "env" (include "omni.ai.env" .) "waitForMigrations" true "volumes" (include "omni.ai.volumes" .) "volumeMounts" (include "omni.ai.volumeMounts" .) "strategy" "type: Recreate" "probeType" .Values.ai.probeType) }}

@@ -75,11 +75,28 @@ helm install omni ./infra/helm/omni \
 
 For an external Redis, set `redis.enabled=false` and either `externalRedis.url` or `externalRedis.existingSecret` (with `externalRedis.urlKey`).
 
+## Custom images
+
+To run your own build of a service, give its image name under `image.registry`. `imageOverride` takes a full reference instead, which is handy for trying a test build of one service. This example also adds a pod annotation. Change its value to restart the service.
+
+```yaml
+web:
+  image: my-omni-web # <image.registry>/my-omni-web:<image.tag>
+  podAnnotations:
+    example.com/restarted-at: "2026-01-01"
+ai:
+  imageOverride: registry.example.com/omni-ai:test
+```
+
+`migrator`, `web`, `searcher`, `indexer`, `ai`, `connectorManager` and `sandbox` accept all three. The migrator image also runs the init containers that wait for the database and the migrations.
+
 ## Validation
 
 `values.schema.json` describes every value, so a misspelled or wrongly typed value fails `helm lint`, `helm template` and `helm install`. The `connectors` map accepts any entry name, and each entry has to follow the shared shape described in `values.yaml`.
 
 The `ci/` folder holds value files that CI lints and renders against Kubernetes schemas: external Postgres and Redis with existing Secrets, Ingress, and all optional features. When you add a value, add it to `values.schema.json` and to one of these files.
+
+`ci/custom-images-test.sh` renders the chart and checks that custom image names and pod annotations reach the right containers. It isn't part of CI; run it after changing how images are set. It needs helm.
 
 `ci/install-test.sh` installs the chart on a throwaway kind cluster with the published images at `appVersion`, waits for every pod to be Ready, checks `web` on `/health`, then runs `helm upgrade` and checks that the migrator ran again. It isn't part of CI; run it before changing templates. It needs docker, kind, kubectl and helm.
 
@@ -256,6 +273,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `externalRedis.url` | `""` | `REDIS_URL`, when `redis.enabled` is false |
 | `externalRedis.existingSecret` / `.urlKey` | `""` / `REDIS_URL` | Secret and key holding the URL |
 | `probes.*` | see `values.yaml` | Startup, readiness and liveness timings for all services |
+| `<service>.image` | `omni-<service>` | Image name under `image.registry`, for the core services and the migrator |
+| `<service>.imageOverride` | unset | Full image reference. Replaces `image`, `image.registry` and `image.tag` |
+| `<service>.podAnnotations` | `{}` | Pod annotations, for the core services and the migrator |
 | `migrator.resources` | 0.25 CPU, 256Mi limit | Requests and limits |
 | `web.port` | `3000` | Service and container port |
 | `web.bodySizeLimit` | `50M` | `BODY_SIZE_LIMIT` |

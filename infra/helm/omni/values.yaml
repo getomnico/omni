@@ -147,10 +147,24 @@ probes:
     timeoutSeconds: 5
     failureThreshold: 3
 
+# Each of migrator, web, searcher, indexer, ai, connectorManager and sandbox
+# also accepts:
+#   image          image name under image.registry, to run your own build of the
+#                  service, tagged image.tag. Defaults to omni-<service>, for
+#                  example omni-connector-manager.
+#   imageOverride  full image reference, such as
+#                  registry.example.com/omni-ai:test. Used as given, instead of
+#                  image, image.registry and image.tag.
+#   podAnnotations annotations added to the pods. Changing one restarts the
+#                  service, for example after you change a Secret it reads.
+# The migrator image also runs the init containers that wait for the database
+# and the migrations.
+
 # Runs the database migrations. Every release revision creates a new Job, so an
 # upgrade runs the migrations again. Services wait for them to finish before
 # they start.
 migrator:
+  podAnnotations: {}
   resources:
     requests:
       cpu: 50m
@@ -172,6 +186,7 @@ web:
       memory: 2Gi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 searcher:
   replicas: 1
@@ -185,6 +200,7 @@ searcher:
       memory: 512Mi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 indexer:
   replicas: 1
@@ -198,6 +214,7 @@ indexer:
       memory: 512Mi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 ai:
   replicas: 1
@@ -228,6 +245,7 @@ ai:
       memory: 1Gi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 connectorManager:
   replicas: 1
@@ -250,6 +268,7 @@ connectorManager:
       memory: 3Gi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 # Isolated code execution for the agent. It gets no database, Redis or
 # encryption settings, and runs with a read-only root filesystem.
@@ -276,6 +295,7 @@ sandbox:
       memory: 512Mi
   env: {}
   extraEnv: []
+  podAnnotations: {}
 
 # Docling converts PDFs and office files to text. Off by default.
 docling:

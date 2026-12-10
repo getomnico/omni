@@ -34,4 +34,4 @@
   value: {{ .Values.web.bodySizeLimit | quote }}
 {{ include "omni.env.extra" .Values.web }}
 {{- end }}
-{{ include "omni.workload" (dict "root" . "component" "web" "svc" .Values.web "repository" "omni-web" "env" (include "omni.web.env" .) "waitForMigrations" true) }}
+{{ include "omni.workload" (dict "root" . "component" "web" "svc" .Values.web "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.web "repository" "omni-web")) "env" (include "omni.web.env" .) "waitForMigrations" true) }}
