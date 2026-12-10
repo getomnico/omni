@@ -4,8 +4,16 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from openai.types.responses import ResponseUsage
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+)
 
+from db.usage_events import UsageEventsRepository
+from providers.azure_foundry import AzureFoundryProvider
 from providers.openai import OpenAIProvider
+from services.usage import UsageContext, UsagePurpose, UsageTracker
 
 pytestmark = pytest.mark.unit
 
@@ -188,3 +196,82 @@ async def test_stream_response_omits_max_output_tokens_when_not_given():
     [event async for event in provider.stream_response("hello")]
 
     assert "max_output_tokens" not in responses.params
+
+
+def _usage(input_tokens: int, cached_tokens: int) -> ResponseUsage:
+    return ResponseUsage(
+        input_tokens=input_tokens,
+        input_tokens_details=InputTokensDetails(cached_tokens=cached_tokens),
+        output_tokens=12,
+        output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
+        total_tokens=input_tokens + 12,
+    )
+
+
+class _UsageStream:
+    def __init__(self, event_type: str, usage: ResponseUsage):
+        self.event_type = event_type
+        self.usage = usage
+
+    def __aiter__(self):
+        return self._events()
+
+    async def _events(self):
+        yield SimpleNamespace(
+            type=self.event_type,
+            response=SimpleNamespace(usage=self.usage, incomplete_details=None),
+        )
+
+
+async def _tracked_usage(provider) -> tuple[int, int]:
+    tracker = UsageTracker(
+        UsageContext(
+            user_id=None,
+            model_id="model-1",
+            model_name="gpt-5.2",
+            provider_type="openai",
+            purpose=UsagePurpose.CHAT,
+        ),
+        events_repo=UsageEventsRepository(),
+    )
+    _ = [e async for e in tracker.wrap_stream(provider.stream_response("hi"))]
+    return tracker.input_tokens, tracker.cache_read_tokens
+
+
+@pytest.mark.parametrize("event_type", ["response.completed", "response.incomplete"])
+@pytest.mark.asyncio
+async def test_stream_usage_counts_cached_tokens_once(event_type):
+    provider, _ = _provider_with_fake_client(
+        "gpt-5.2", response=_UsageStream(event_type, _usage(8000, 7936))
+    )
+
+    assert await _tracked_usage(provider) == (64, 7936)
+
+
+@pytest.mark.asyncio
+async def test_generate_response_usage_counts_cached_tokens_once():
+    provider, _ = _provider_with_fake_client(
+        "gpt-5.2",
+        response=SimpleNamespace(
+            status="completed", usage=_usage(8000, 7936), output_text="ok"
+        ),
+    )
+
+    _, usage = await provider.generate_response("hi")
+
+    assert (usage.input_tokens, usage.cache_read_tokens) == (64, 7936)
+
+
+@pytest.mark.asyncio
+async def test_azure_foundry_gpt_usage_counts_cached_tokens_once():
+    provider = AzureFoundryProvider(
+        "https://example-resource.services.ai.azure.com", "gpt-5.2", api_key="k"
+    )
+    assert isinstance(provider._delegate, OpenAIProvider)
+    provider._delegate.client = SimpleNamespace(
+        responses=_FakeResponses(
+            response=_UsageStream("response.completed", _usage(8000, 7936))
+        )
+    )
+
+    assert await _tracked_usage(provider) == (64, 7936)
