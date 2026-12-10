@@ -6,13 +6,13 @@
 </script>
 
 <svelte:head>
-    <title>My usage - Settings</title>
+    <title>My Usage - Settings</title>
 </svelte:head>
 
 <div class="h-full overflow-y-auto p-6 py-8 pb-24">
     <div class="mx-auto max-w-screen-lg space-y-8">
         <div>
-            <h1 class="text-3xl font-bold tracking-tight">My usage</h1>
+            <h1 class="text-3xl font-bold tracking-tight">My Usage</h1>
             <p class="text-muted-foreground mt-2">
                 Tokens used by your chats and agent runs. Only you can see these numbers.
             </p>

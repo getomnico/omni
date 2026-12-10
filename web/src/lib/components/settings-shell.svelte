@@ -53,7 +53,7 @@
         ...(memoryEnabled
             ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memories', icon: Brain }]
             : []),
-        { id: 'my-usage', href: '/settings/usage', label: 'My usage', icon: ChartColumn },
+        { id: 'my-usage', href: '/settings/usage', label: 'My Usage', icon: ChartColumn },
     ])
 
     const coreAdminNavItems = $derived<AdminNavItem[]>([
@@ -73,7 +73,7 @@
         {
             id: 'llm',
             href: '/admin/settings/llm',
-            label: 'AI providers',
+            label: 'AI Providers',
             tabLabel: 'Models',
             icon: Cpu,
         },
