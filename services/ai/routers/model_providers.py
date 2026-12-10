@@ -135,6 +135,7 @@ def _is_openai_chat_model(model_id: str) -> bool:
             "dall-e",
             "embedding",
             "image",
+            "-live",
             "moderation",
             "realtime",
             "search",
@@ -230,7 +231,9 @@ async def _list_bedrock_models(
         model_id = summary.get("modelId")
         if not isinstance(model_id, str) or not model_id:
             continue
-        if not any(family in model_id.lower() for family in BedrockProvider.MODEL_FAMILIES):
+        if not any(
+            family in model_id.lower() for family in BedrockProvider.MODEL_FAMILIES
+        ):
             continue
         lifecycle = summary.get("modelLifecycle") or {}
         start_time = lifecycle.get("startOfLifeTime") or datetime.datetime.min
@@ -253,10 +256,14 @@ async def _list_provider_models(
     req: TestModelRequest,
     limit: int = DISCOVERED_MODELS_LIMIT,
 ) -> list[AvailableModel]:
-    if provider_type == ProviderType.ANTHROPIC and isinstance(provider, AnthropicProvider):
+    if provider_type == ProviderType.ANTHROPIC and isinstance(
+        provider, AnthropicProvider
+    ):
         return await _list_anthropic_models(provider, limit)
     if provider_type == ProviderType.OPENAI and isinstance(provider, OpenAIProvider):
-        return await _list_openai_sdk_models(provider.client, limit=limit, chat_only=True)
+        return await _list_openai_sdk_models(
+            provider.client, limit=limit, chat_only=True
+        )
     if provider_type == ProviderType.GEMINI and isinstance(provider, GeminiProvider):
         return await _list_gemini_models(provider, limit)
     if provider_type == ProviderType.OPENAI_COMPATIBLE and isinstance(
@@ -269,7 +276,9 @@ async def _list_provider_models(
         provider, AzureFoundryProvider
     ):
         return await _list_openai_sdk_models(provider._delegate.client, limit=limit)
-    if provider_type == ProviderType.VERTEX_AI and isinstance(provider, VertexAIProvider):
+    if provider_type == ProviderType.VERTEX_AI and isinstance(
+        provider, VertexAIProvider
+    ):
         return await _list_gemini_models(provider, limit)
     return []
 
