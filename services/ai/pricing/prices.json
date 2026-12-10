@@ -18,7 +18,11 @@
     {"provider_type": "anthropic", "model": "claude-sonnet-5-5*", "input_per_mtok": "2", "output_per_mtok": "10", "cache_read_per_mtok": "0.10", "cache_write_per_mtok": "2.50"},
     {"provider_type": "anthropic", "model": "claude-sonnet-5", "input_per_mtok": "2", "output_per_mtok": "10", "cache_read_per_mtok": "0.20", "cache_write_per_mtok": "2.50"},
     {"provider_type": "anthropic", "model": "claude-sonnet-4-6*", "input_per_mtok": "3", "output_per_mtok": "15", "cache_read_per_mtok": "0.30", "cache_write_per_mtok": "3.75"},
-    {"provider_type": "anthropic", "model": "claude-haiku-5-5*", "input_per_mtok": "0.10", "output_per_mtok": "0.50", "cache_read_per_mtok": "0.01", "cache_write_per_mtok": "0.125"},
+    {"provider_type": "anthropic", "model": "claude-sonnet-4-5", "input_per_mtok": "3", "output_per_mtok": "15", "cache_read_per_mtok": "0.30", "cache_write_per_mtok": "3.75"},
+    {"provider_type": "anthropic", "model": "claude-sonnet-4", "input_per_mtok": "3", "output_per_mtok": "15", "cache_read_per_mtok": "0.30", "cache_write_per_mtok": "3.75"},
+    {"provider_type": "anthropic", "model": "claude-opus-4-1", "input_per_mtok": "15", "output_per_mtok": "75", "cache_read_per_mtok": "1.50", "cache_write_per_mtok": "18.75"},
+    {"provider_type": "anthropic", "model": "claude-opus-4", "input_per_mtok": "15", "output_per_mtok": "75", "cache_read_per_mtok": "1.50", "cache_write_per_mtok": "18.75"},
+    {"provider_type": "anthropic", "model": "claude-haiku-5-5*", "input_per_mtok": "0.10", "output_per_mtok": "0.50", "cache_read_per_mtok": "0.01", "cache_write_per_mtok": "0.125", "note": "Prompts over 100,000 tokens cost five times more ($0.50 in, $2.50 out, $0.05 cache read, $0.625 cache write per MTok), so this row underprices them."},
     {"provider_type": "anthropic", "model": "claude-haiku-4-5*", "input_per_mtok": "1", "output_per_mtok": "5", "cache_read_per_mtok": "0.10", "cache_write_per_mtok": "1.25"},
 
     {"provider_type": "openai", "model": "gpt-6.2-astra", "input_per_mtok": "8", "output_per_mtok": "40", "cache_read_per_mtok": "0.40"},

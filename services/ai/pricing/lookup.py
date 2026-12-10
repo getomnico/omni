@@ -1,7 +1,9 @@
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from enum import IntEnum
 
 from db.model_prices import ModelPrice, PriceSource
 
@@ -25,10 +27,26 @@ class CallCost:
     price_id: str
 
 
-def _matches(pattern: str, model_name: str) -> bool:
+# Snapshot ids end in a date: gpt-5-2025-08-07, claude-opus-5-20260101.
+_DATE_SUFFIX = re.compile(r"-(\d{8}|\d{4}-\d{2}-\d{2})$")
+
+
+class _Match(IntEnum):
+    PREFIX = 0
+    DATED_EXACT = 1
+    EXACT = 2
+
+
+def _match_kind(pattern: str, model_name: str) -> _Match | None:
     if pattern.endswith("*"):
-        return model_name.startswith(pattern[:-1])
-    return pattern == model_name
+        return _Match.PREFIX if model_name.startswith(pattern[:-1]) else None
+    if pattern == model_name:
+        return _Match.EXACT
+    if model_name.startswith(pattern) and _DATE_SUFFIX.fullmatch(
+        model_name[len(pattern) :]
+    ):
+        return _Match.DATED_EXACT
+    return None
 
 
 def select_price(
@@ -38,26 +56,29 @@ def select_price(
 
     Only rows in effect at ``at`` count. Among those, an admin row beats a
     builtin one, an exact name beats a prefix, a longer prefix beats a shorter
-    one, and the newest row beats an older one.
+    one, and the newest row beats an older one. An exact name also matches the
+    same name with a trailing date, but never a different model.
     """
-    candidates = [
-        price
-        for price in prices
-        if price.effective_from <= at and _matches(price.model_pattern, model_name)
-    ]
+    candidates: list[tuple[ModelPrice, _Match]] = []
+    for price in prices:
+        if price.effective_from > at:
+            continue
+        kind = _match_kind(price.model_pattern, model_name)
+        if kind is not None:
+            candidates.append((price, kind))
     if not candidates:
         return None
 
-    def rank(price: ModelPrice) -> tuple[bool, bool, int, datetime]:
-        is_exact = not price.model_pattern.endswith("*")
+    def rank(candidate: tuple[ModelPrice, _Match]) -> tuple[bool, int, int, datetime]:
+        price, kind = candidate
         return (
             price.source == PriceSource.ADMIN,
-            is_exact,
+            kind,
             len(price.model_pattern),
             price.effective_from,
         )
 
-    return max(candidates, key=rank)
+    return max(candidates, key=rank)[0]
 
 
 def compute_cost_cents(price: ModelPrice, tokens: CallTokens) -> Decimal:

@@ -119,3 +119,29 @@ def test_price_file_parses_and_has_no_duplicate_entries():
     keys = [(e.provider_type, e.model) for e in price_file.prices]
     assert len(keys) == len(set(keys))
     assert all(p.provider_type in price_file.sources for p in price_file.prices)
+
+
+def test_dated_snapshot_gets_its_own_model_price_not_a_sibling():
+    prices = [make_price("gpt-5"), make_price("gpt-5-mini")]
+    assert select_price(prices, "gpt-5-2025-08-07", NOW).id == "gpt-5"
+    assert select_price(prices, "gpt-5-mini-2025-08-07", NOW).id == "gpt-5-mini"
+
+
+def test_dated_anthropic_id_gets_opus_5_not_opus_5_5():
+    prices = [make_price("claude-opus-5"), make_price("claude-opus-5-5*")]
+    assert select_price(prices, "claude-opus-5-20260101", NOW).id == "claude-opus-5"
+    assert (
+        select_price(prices, "claude-opus-5-5-20260101", NOW).id == "claude-opus-5-5*"
+    )
+    assert select_price(prices, "claude-opus-5-5", NOW).id == "claude-opus-5-5*"
+
+
+def test_a_different_suffix_is_not_a_date():
+    prices = [make_price("gpt-5")]
+    assert select_price(prices, "gpt-5-turbo", NOW) is None
+    assert select_price(prices, "gpt-5-2025", NOW) is None
+
+
+def test_exact_name_beats_the_same_name_with_a_date_pattern():
+    prices = [make_price("m"), make_price("m-2025-01-01")]
+    assert select_price(prices, "m-2025-01-01", NOW).id == "m-2025-01-01"

@@ -23,6 +23,7 @@ class PriceFileEntry(BaseModel):
     cache_read_per_mtok: Decimal | None = None
     cache_write_per_mtok: Decimal | None = None
     per_request: Decimal | None = None
+    note: str | None = None
 
 
 class PriceFile(BaseModel):
