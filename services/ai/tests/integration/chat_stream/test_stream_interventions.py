@@ -14,7 +14,7 @@ from db.tool_approvals import (
     ToolApprovalType,
 )
 from streaming.run import enqueue_steering_message, run_lock_key
-from tests.helpers import GatedRecordingLLM, collect_sse_events
+from tests.helpers import GatedRecordingLLM, collect_sse_events, user_text
 from tools import ToolResult
 from tools.omni_tool_result import OAuthRequiredPayload
 from tests.integration.chat_stream.support import (
@@ -94,7 +94,7 @@ class TestInterventionResume:
         assert any(event_type == "end_of_stream" for event_type, _, _ in events)
         assert len(llm.calls) == 1
         provider_messages = llm.calls[0]["messages"]
-        assert [message["content"] for message in provider_messages[-2:]] == [
+        assert [user_text(message) for message in provider_messages[-2:]] == [
             "first queued instruction",
             "second queued instruction",
         ]

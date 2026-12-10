@@ -12,6 +12,7 @@ import json
 import logging
 import pathlib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
@@ -66,7 +67,11 @@ from memory import (
     resolve_memory_mode,
     user_key,
 )
-from prompts import build_agent_chat_system_prompt, build_chat_system_prompt
+from prompts import (
+    build_agent_chat_system_prompt,
+    build_chat_system_prompt,
+    stamp_sent_at,
+)
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
@@ -92,6 +97,7 @@ from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
     SSE_HEADERS,
+    SteeringQueueEntry,
     _run_tasks_by_chat,
     cancel_key,
     clear_producer_task,
@@ -914,11 +920,25 @@ class StreamChatHandler:
             )
 
             messages: list[MessageParam] = [
-                cast(MessageParam, dict(msg.message)) for msg in chat_messages
+                stamp_sent_at(
+                    cast(MessageParam, dict(msg.message)),
+                    msg.created_at,
+                    user_configuration,
+                )
+                for msg in chat_messages
             ]
             needs_start = not messages or messages[-1].get("role") != "user"
             if auto_start and needs_start:
-                messages.append({"role": "user", "content": "Go."})
+                # "Go." is never stored, so the next turn's history doesn't
+                # contain it and can't match it anyway. Its time only tells
+                # the agent when the chat started.
+                messages.append(
+                    stamp_sent_at(
+                        {"role": "user", "content": "Go."},
+                        datetime.now(UTC),
+                        user_configuration,
+                    )
+                )
 
         else:
             # ---- Regular chat setup ----
@@ -942,7 +962,14 @@ class StreamChatHandler:
                     status_code=404, detail="No messages found for chat"
                 )
 
-            messages = [cast(MessageParam, dict(msg.message)) for msg in chat_messages]
+            messages = [
+                stamp_sent_at(
+                    cast(MessageParam, dict(msg.message)),
+                    msg.created_at,
+                    user_configuration,
+                )
+                for msg in chat_messages
+            ]
 
             loaded_toolsets = set()
 
@@ -1192,9 +1219,9 @@ class StreamChatHandler:
         )
 
         async def transform_steering_message(
-            raw_message: dict[str, object],
+            entry: SteeringQueueEntry,
         ) -> MessageParam:
-            transformed = [cast(MessageParam, raw_message)]
+            transformed = [cast(MessageParam, entry.message)]
             if storage is not None:
                 transformed = await expand_uploads(
                     transformed,
@@ -1217,7 +1244,15 @@ class StreamChatHandler:
                 raise ValueError(
                     "Steering message expansion returned an invalid message"
                 )
-            return transformed[0]
+            # The run persists a steering message before injecting it, and the
+            # next turn stamps it with that row's created_at. Using the same
+            # time here keeps the message identical across turns. Without Redis
+            # nothing is persisted, so the injection time is all there is.
+            stored = await messages_repo.get_by_id_in_chat(
+                chat_id, entry.client_message_id
+            )
+            sent_at = stored.created_at if stored is not None else datetime.now(UTC)
+            return stamp_sent_at(transformed[0], sent_at, user_configuration)
 
         # Compaction
         secondary_provider = await _resolve_secondary_provider(request.app.state)

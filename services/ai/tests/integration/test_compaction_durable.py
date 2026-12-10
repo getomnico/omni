@@ -32,7 +32,7 @@ from providers import ContextWindowInfo, LLMProvider, ProviderType, TokenUsage
 from routers import chat_router
 from services.compaction import ConversationCompactor
 from state import AppState
-from tests.helpers import create_test_user, text_response_events
+from tests.helpers import create_test_user, text_response_events, without_sent_at
 
 pytestmark = pytest.mark.integration
 
@@ -836,8 +836,8 @@ async def test_chat_stream_api_runs_compaction_before_provider_call(db_pool):
     assert len(target_provider.recorded_messages) == 1
     provider_messages = target_provider.recorded_messages[0]
     assert "api-chat-summary" in _summary_text(provider_messages[0])
-    assert [dict(msg) for msg in provider_messages[-3:]] == [
-        dict(msg) for msg in _rows_to_messages(rows[-3:])
+    assert [without_sent_at(dict(msg)) for msg in provider_messages[-3:]] == [
+        without_sent_at(dict(msg)) for msg in _rows_to_messages(rows[-3:])
     ]
 
     compaction_rows = await _compaction_rows(db_pool, "chat")
