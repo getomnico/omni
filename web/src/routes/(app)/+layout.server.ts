@@ -32,6 +32,5 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
         recentChats,
         recentChatsHasMore,
         agentsEnabled: env.AGENTS_ENABLED === 'true',
-        memoryEnabled: env.MEMORY_ENABLED === 'true',
     }
 }

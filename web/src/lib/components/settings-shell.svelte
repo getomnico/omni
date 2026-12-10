@@ -204,7 +204,7 @@
             {/each}
         </Sidebar.Content>
         <Sidebar.Footer>
-            <SidebarUserMenu {email} {isAdmin} {memoryEnabled} />
+            <SidebarUserMenu {email} {isAdmin} />
         </Sidebar.Footer>
     </Sidebar.Root>
 

@@ -462,10 +462,7 @@
             </SidebarGroup>
         </SidebarContent>
         <SidebarFooter>
-            <SidebarUserMenu
-                email={data.user.email}
-                isAdmin={data.user.role === 'admin'}
-                memoryEnabled={data.memoryEnabled} />
+            <SidebarUserMenu email={data.user.email} isAdmin={data.user.role === 'admin'} />
         </SidebarFooter>
         <SidebarRail />
     </Sidebar>
