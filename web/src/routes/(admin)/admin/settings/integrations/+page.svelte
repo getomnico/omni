@@ -427,6 +427,14 @@
                                                         {:else}
                                                             <span>Syncing...</span>
                                                         {/if}
+                                                    {:else if sync && normalizeStatus(sync.status) === 'failed'}
+                                                        <span
+                                                            class="text-destructive"
+                                                            title={sync.errorMessage}
+                                                            >Last sync failed: {formatDate(
+                                                                sync.completedAt ?? null,
+                                                                page.data.user?.configuration,
+                                                            )}</span>
                                                     {:else}
                                                         <span
                                                             >Last sync: {formatDate(
