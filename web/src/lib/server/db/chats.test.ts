@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { startTestDb, stopTestDb, createTestUser, createTestChat } from './test-setup'
 import {
@@ -298,22 +298,6 @@ describe('ChatRepository soft-delete', () => {
         expect(row.isDeleted).toBe(true)
     })
 
-    it('delete() preserves linked model_usage rows', async () => {
-        // Insert a model + model_usage row tied to this chat, then soft-delete.
-        const modelId = await createTestModel(db)
-        await db.execute(sql`
-            INSERT INTO model_usage (id, user_id, model_id, model_name, provider_type, purpose, chat_id, input_tokens, output_tokens)
-            VALUES (${ulid()}, ${userId}, ${modelId}, 'test-model', 'test', 'chat', ${chatId}, 10, 20)
-        `)
-
-        await chatRepo.delete(chatId)
-
-        const result = await db.execute(
-            sql`SELECT count(*)::int AS n FROM model_usage WHERE chat_id = ${chatId}`,
-        )
-        expect((result[0] as { n: number }).n).toBe(1)
-    })
-
     it('get() returns null for a soft-deleted chat', async () => {
         await chatRepo.delete(chatId)
         const chat = await chatRepo.get(chatId)
@@ -333,20 +317,3 @@ describe('ChatRepository soft-delete', () => {
         expect(await chatRepo.delete(chatId)).toBe(false)
     })
 })
-
-async function createTestModel(database: PostgresJsDatabase<typeof schema>): Promise<string> {
-    const providerId = ulid()
-    const modelId = ulid()
-    await database.insert(schema.modelProviders).values({
-        id: providerId,
-        name: 'test-provider',
-        providerType: 'anthropic',
-    })
-    await database.insert(schema.models).values({
-        id: modelId,
-        modelProviderId: providerId,
-        modelId: 'test-model',
-        displayName: 'test-model',
-    })
-    return modelId
-}

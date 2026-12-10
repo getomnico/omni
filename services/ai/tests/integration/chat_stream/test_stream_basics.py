@@ -38,7 +38,7 @@ class TestBaseline:
         consumer events have strictly increasing ``id:`` lines; no duplicate
         writes.
 
-        Also asserts the turn's token usage lands in ``model_usage`` —
+        Also asserts the turn's token usage lands in ``token_usage_events`` —
         regression: the agent loop stops consuming the provider stream at
         ``message_stop``, so ``UsageTracker.save()`` must run on generator
         close (``finally``), not on exhaustion.
@@ -86,19 +86,21 @@ class TestBaseline:
         while time.monotonic() < deadline:
             async with db_pool.acquire() as conn:
                 usage_row = await conn.fetchrow(
-                    "SELECT purpose, model_id, user_id, call_count, "
-                    "input_tokens, output_tokens FROM model_usage "
+                    "SELECT purpose, model_id, user_id, request_count, "
+                    "input_tokens, output_tokens FROM token_usage_events "
                     "WHERE chat_id = $1",
                     chat_id,
                 )
             if usage_row is not None:
                 break
             await asyncio.sleep(0.05)
-        assert usage_row is not None, "No model_usage row persisted for the chat turn"
+        assert (
+            usage_row is not None
+        ), "No token_usage_events row persisted for the chat turn"
         assert usage_row["purpose"] == "chat"
         assert usage_row["model_id"] == model_id
         assert usage_row["user_id"] == user_id
-        assert usage_row["call_count"] == 1
+        assert usage_row["request_count"] == 1
         assert usage_row["input_tokens"] == 10
         assert usage_row["output_tokens"] == 10
 

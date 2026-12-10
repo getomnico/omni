@@ -45,6 +45,7 @@ from .tool_approvals import (
     ToolApprovalType,
 )
 from .usage import UsageRepository, UsageSummary
+from .usage_events import UsageEvent, UsageEventKind, UsageEventsRepository
 from .users import UsersRepository
 from .web_fetch_providers import WebFetchProviderRecord, WebFetchProvidersRepository
 from .web_search_providers import WebSearchProviderRecord, WebSearchProvidersRepository
@@ -80,6 +81,9 @@ __all__ = [
     "Source",
     "UsageRepository",
     "UsageSummary",
+    "UsageEvent",
+    "UsageEventKind",
+    "UsageEventsRepository",
     "ConfigurationRepository",
     "CompactionsRepository",
     "ChatCompaction",

@@ -68,7 +68,7 @@ def _stream_factory(input_tokens: int, output_tokens: int):
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_wrap_stream_closes_upstream_on_early_close():
-    tracker = UsageTracker(repo=AsyncMock(), ctx=_ctx())
+    tracker = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
     closed = asyncio.Event()
 
     async def upstream():
@@ -106,7 +106,9 @@ async def test_wrap_stream_preserves_upstream_exception():
         yield  # Keep this an async generator.
 
     with pytest.raises(RuntimeError) as raised:
-        await anext(UsageTracker(repo=AsyncMock(), ctx=_ctx()).wrap_stream(upstream()))
+        await anext(
+            UsageTracker(ctx=_ctx(), events_repo=AsyncMock()).wrap_stream(upstream())
+        )
 
     assert raised.value is error
 
@@ -127,7 +129,11 @@ async def test_wrap_stream_preserves_iteration_error_when_close_also_fails(caplo
             raise RuntimeError("close failed")
 
     with pytest.raises(RuntimeError) as raised:
-        await anext(UsageTracker(repo=AsyncMock(), ctx=_ctx()).wrap_stream(BrokenStream()))
+        await anext(
+            UsageTracker(ctx=_ctx(), events_repo=AsyncMock()).wrap_stream(
+                BrokenStream()
+            )
+        )
 
     assert raised.value is iteration_error
     assert "Failed to close async stream after iteration failed" in caplog.text
@@ -136,7 +142,7 @@ async def test_wrap_stream_preserves_iteration_error_when_close_also_fails(caplo
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_wrap_stream_cancellation_preserves_usage_and_closes_upstream():
-    tracker = UsageTracker(repo=AsyncMock(), ctx=_ctx())
+    tracker = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
     closed = asyncio.Event()
 
     async def upstream():
@@ -173,7 +179,7 @@ async def test_wrap_stream_cancellation_preserves_usage_and_closes_upstream():
 async def test_wrap_stream_captures_input_tokens_from_message_delta():
     """Providers that report input_tokens only on the final message_delta
     must still end up in the tracker's input_tokens field."""
-    tracker = UsageTracker(repo=AsyncMock(), ctx=_ctx())
+    tracker = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
 
     await _drain(tracker.wrap_stream(_stream_factory(123, 45)()))
 
@@ -186,8 +192,8 @@ async def test_wrap_stream_captures_input_tokens_from_message_delta():
 async def test_concurrent_streams_do_not_clobber_each_other():
     """Two concurrent streams must each end up with their own token counts.
     Regression guard for the old provider.last_usage shared-field race."""
-    t1 = UsageTracker(repo=AsyncMock(), ctx=_ctx())
-    t2 = UsageTracker(repo=AsyncMock(), ctx=_ctx())
+    t1 = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
+    t2 = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
 
     await asyncio.gather(
         _drain(t1.wrap_stream(_stream_factory(100, 10)())),
@@ -212,7 +218,7 @@ async def test_azure_foundry_streams_propagate_input_tokens():
     provider._delegate = OpenAIProvider.__new__(OpenAIProvider)
     provider._delegate.stream_response = lambda **_: _stream_factory(500, 50)()
 
-    tracker = UsageTracker(repo=AsyncMock(), ctx=_ctx())
+    tracker = UsageTracker(ctx=_ctx(), events_repo=AsyncMock())
 
     await _drain(tracker.wrap_stream(provider.stream_response(prompt="hi")))
 

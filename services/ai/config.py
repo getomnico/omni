@@ -1,6 +1,7 @@
 import os
 import sys
 from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 def get_required_env(key: str) -> str:
@@ -84,6 +85,24 @@ MEMORY_PROVIDER: str = get_optional_env("MEMORY_PROVIDER", "mem0")
 MEM0_HISTORY_DB_PATH: str = get_optional_env(
     "MEM0_HISTORY_DB_PATH", "/tmp/mem0_history.db"
 )
+
+# Usage rollup: raw token_usage_events are added into hourly, daily and monthly
+# totals, then aged out. Days and months are counted in USAGE_TIMEZONE.
+USAGE_ROLLUP_INTERVAL_SECONDS = int(
+    get_optional_env("USAGE_ROLLUP_INTERVAL_SECONDS", "60")
+)
+USAGE_TIMEZONE = get_optional_env("USAGE_TIMEZONE", "UTC")
+try:
+    ZoneInfo(USAGE_TIMEZONE)
+except (ZoneInfoNotFoundError, ValueError):
+    print(
+        f"USAGE_TIMEZONE {USAGE_TIMEZONE!r} is not a known IANA time zone",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+USAGE_EVENTS_RETENTION_DAYS = int(get_optional_env("USAGE_EVENTS_RETENTION_DAYS", "7"))
+USAGE_HOURLY_RETENTION_DAYS = int(get_optional_env("USAGE_HOURLY_RETENTION_DAYS", "90"))
+USAGE_DAILY_RETENTION_DAYS = int(get_optional_env("USAGE_DAILY_RETENTION_DAYS", "730"))
 
 # Background agent scheduler
 AGENT_SCHEDULER_POLL_INTERVAL = int(

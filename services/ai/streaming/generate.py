@@ -30,7 +30,6 @@ from config import AGENT_MAX_ITERATIONS
 from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
-from db.usage import UsageRepository
 from memory import MemoryMode
 from providers import LLMProvider, ProviderError
 from services.citations import (
@@ -126,7 +125,6 @@ async def event_stream_with_context_retry(
     """
     for llm_attempt in range(2):
         tracker = UsageTracker(
-            UsageRepository(),
             UsageContext(
                 user_id=chat_user_id,
                 model_id=model_record_id or llm_provider.model_record_id,

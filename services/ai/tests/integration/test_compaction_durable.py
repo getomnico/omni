@@ -18,7 +18,13 @@ from ulid import ULID
 import db.connection
 import services.compaction as compaction_module
 from agents.executor import execute_claimed_agent
-from agents.models import Agent, AgentRun, AgentRunLog, AgentRunRetryPolicy, AgentRunTriggerType
+from agents.models import (
+    Agent,
+    AgentRun,
+    AgentRunLog,
+    AgentRunRetryPolicy,
+    AgentRunTriggerType,
+)
 from agents.repository import AgentRunRepository
 from db.compactions import CompactionsRepository
 from db.messages import MessagesRepository
@@ -150,7 +156,7 @@ async def _compaction_test_setup(db_pool, monkeypatch):
     monkeypatch.setattr(compaction_module, "COMPACTION_RECENT_MESSAGES_COUNT", 3)
     async with db_pool.acquire() as conn:
         await conn.execute("DELETE FROM compactions")
-        await conn.execute("DELETE FROM model_usage")
+        await conn.execute("DELETE FROM token_usage_events")
         await conn.execute("DELETE FROM agent_run_logs")
         await conn.execute("DELETE FROM agent_runs")
         await conn.execute("DELETE FROM agents")
@@ -225,16 +231,32 @@ def _app_state_with_providers(
 ) -> AppState:
     state = AppState()
     from provider_cache import ResolvedModel
+
     async def _resolve_for_model(model_id: str):
         if model_id == target_model_id:
-            return ResolvedModel(provider=target_provider, model_record_id=model_id, model_name=model_id)
+            return ResolvedModel(
+                provider=target_provider, model_record_id=model_id, model_name=model_id
+            )
         if model_id == summary_model_id:
-            return ResolvedModel(provider=summary_provider, model_record_id=model_id, model_name=model_id)
+            return ResolvedModel(
+                provider=summary_provider, model_record_id=model_id, model_name=model_id
+            )
         return None
+
     async def _resolve_default():
-        return ResolvedModel(provider=target_provider, model_record_id=target_model_id, model_name=target_model_id)
+        return ResolvedModel(
+            provider=target_provider,
+            model_record_id=target_model_id,
+            model_name=target_model_id,
+        )
+
     async def _resolve_secondary_or_default():
-        return ResolvedModel(provider=summary_provider, model_record_id=summary_model_id, model_name=summary_model_id)
+        return ResolvedModel(
+            provider=summary_provider,
+            model_record_id=summary_model_id,
+            model_name=summary_model_id,
+        )
+
     state.provider_cache.resolve_for_model = _resolve_for_model
     state.provider_cache.resolve_default = _resolve_default
     state.provider_cache.resolve_secondary_or_default = _resolve_secondary_or_default
@@ -297,7 +319,11 @@ async def _create_running_agent_run(
         lease_duration=timedelta(minutes=5),
         retry_policy=AgentRunRetryPolicy(
             max_attempts=3,
-            backoff_delays=(timedelta(seconds=0), timedelta(seconds=0), timedelta(seconds=0)),
+            backoff_delays=(
+                timedelta(seconds=0),
+                timedelta(seconds=0),
+                timedelta(seconds=0),
+            ),
         ),
     )
     assert claim is not None
@@ -305,7 +331,10 @@ async def _create_running_agent_run(
 
 
 def _long_message(role: str, label: str) -> MessageParam:
-    return cast(MessageParam, {"role": role, "content": f"{label} " + (f"{label}-payload " * 45)})
+    return cast(
+        MessageParam,
+        {"role": role, "content": f"{label} " + (f"{label}-payload " * 45)},
+    )
 
 
 def _rows_to_messages(rows: Sequence[Any]) -> list[MessageParam]:
@@ -325,7 +354,9 @@ async def _append_linear_chat_messages(
     rows = []
     for idx, label in enumerate(labels):
         role = "user" if idx % 2 == 0 else "assistant"
-        row = await repo.create(chat_id, _long_message(role, label), parent_id=parent_id)
+        row = await repo.create(
+            chat_id, _long_message(role, label), parent_id=parent_id
+        )
         rows.append(row)
         parent_id = row.id
     return rows
@@ -380,7 +411,9 @@ async def test_chat_compaction_only_applies_to_active_branch(db_pool):
     compactions_repo = CompactionsRepository(pool=db_pool)
 
     m1 = await messages_repo.create(chat_id, _long_message("user", "shared-01"))
-    m2 = await messages_repo.create(chat_id, _long_message("assistant", "shared-02"), parent_id=m1.id)
+    m2 = await messages_repo.create(
+        chat_id, _long_message("assistant", "shared-02"), parent_id=m1.id
+    )
 
     branch_a = [m1, m2]
     parent_id = m2.id
@@ -465,12 +498,21 @@ async def test_chat_revisit_reuses_durable_compaction_without_resummarizing(db_p
     )
 
     assert "durable-summary" in _summary_text(second.messages[0])
-    assert [dict(msg) for msg in second.messages[-3:]] == [dict(msg) for msg in _rows_to_messages(rows[-3:])]
+    assert [dict(msg) for msg in second.messages[-3:]] == [
+        dict(msg) for msg in _rows_to_messages(rows[-3:])
+    ]
     assert len(no_summary_provider.prompts) == 0
 
     async with db_pool.acquire() as conn:
-        assert await conn.fetchval("SELECT COUNT(*) FROM chat_messages WHERE chat_id = $1", chat_id) == len(rows)
-        assert await conn.fetchval("SELECT COUNT(*) FROM compactions WHERE target_type = 'chat'") == 1
+        assert await conn.fetchval(
+            "SELECT COUNT(*) FROM chat_messages WHERE chat_id = $1", chat_id
+        ) == len(rows)
+        assert (
+            await conn.fetchval(
+                "SELECT COUNT(*) FROM compactions WHERE target_type = 'chat'"
+            )
+            == 1
+        )
 
 
 @pytest.mark.asyncio
@@ -527,7 +569,9 @@ async def test_chat_rolling_recompaction_uses_previous_summary_plus_new_prefix(d
     assert "roll-13" not in second_prompt
     assert "roll-01" not in second_prompt
     assert "roll-02" not in second_prompt
-    assert [dict(msg) for msg in second.messages[-3:]] == [dict(msg) for msg in _rows_to_messages(all_rows[-3:])]
+    assert [dict(msg) for msg in second.messages[-3:]] == [
+        dict(msg) for msg in _rows_to_messages(all_rows[-3:])
+    ]
 
 
 @pytest.mark.asyncio
@@ -549,11 +593,15 @@ async def test_chat_compaction_preserves_recent_messages_as_raw(db_pool):
 
     assert "recent-summary" in _summary_text(prepared.messages[0])
     assert len(prepared.messages) >= 4
-    raw_suffix_text = "\n".join(str(message["content"]) for message in prepared.messages[1:])
+    raw_suffix_text = "\n".join(
+        str(message["content"]) for message in prepared.messages[1:]
+    )
     assert "recent-05" in raw_suffix_text
     assert "recent-07" in raw_suffix_text
     assert "recent-09" in raw_suffix_text
-    assert [dict(msg) for msg in prepared.messages[-3:]] == [dict(msg) for msg in _rows_to_messages(rows[-3:])]
+    assert [dict(msg) for msg in prepared.messages[-3:]] == [
+        dict(msg) for msg in _rows_to_messages(rows[-3:])
+    ]
 
 
 @pytest.mark.asyncio
@@ -570,17 +618,34 @@ async def test_chat_compaction_does_not_split_tool_use_tool_result_pair(db_pool)
         _long_message("user", "tool-user-02"),
         _long_message("assistant", "tool-assistant-02"),
         _long_message("user", "tool-user-03"),
-        cast(MessageParam, {
-            "role": "assistant",
-            "content": [
-                {"type": "text", "text": "I will call the tool."},
-                {"type": "tool_use", "id": "tool-1", "name": "search", "input": {"query": "omni"}},
-            ],
-        }),
-        cast(MessageParam, {
-            "role": "user",
-            "content": [{"type": "tool_result", "tool_use_id": "tool-1", "content": "tool result payload"}],
-        }),
+        cast(
+            MessageParam,
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "I will call the tool."},
+                    {
+                        "type": "tool_use",
+                        "id": "tool-1",
+                        "name": "search",
+                        "input": {"query": "omni"},
+                    },
+                ],
+            },
+        ),
+        cast(
+            MessageParam,
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "tool-1",
+                        "content": "tool result payload",
+                    }
+                ],
+            },
+        ),
         _long_message("assistant", "tool-followup"),
         _long_message("user", "tool-user-04"),
         _long_message("assistant", "tool-assistant-04"),
@@ -603,12 +668,18 @@ async def test_chat_compaction_does_not_split_tool_use_tool_result_pair(db_pool)
     recent = prepared.messages[1:]
     has_tool_use = any(
         isinstance(msg.get("content"), list)
-        and any(isinstance(block, dict) and block.get("type") == "tool_use" for block in msg["content"])
+        and any(
+            isinstance(block, dict) and block.get("type") == "tool_use"
+            for block in msg["content"]
+        )
         for msg in recent
     )
     has_tool_result = any(
         isinstance(msg.get("content"), list)
-        and any(isinstance(block, dict) and block.get("type") == "tool_result" for block in msg["content"])
+        and any(
+            isinstance(block, dict) and block.get("type") == "tool_result"
+            for block in msg["content"]
+        )
         for msg in recent
     )
     assert has_tool_result
@@ -622,11 +693,16 @@ async def test_agent_run_compaction_preserves_raw_logs(db_pool):
     run_repo = AgentRunRepository(pool=db_pool)
     compactions_repo = CompactionsRepository(pool=db_pool)
 
-    messages = [_long_message("user" if idx % 2 else "assistant", f"agent-{idx:02d}") for idx in range(1, 10)]
+    messages = [
+        _long_message("user" if idx % 2 else "assistant", f"agent-{idx:02d}")
+        for idx in range(1, 10)
+    ]
     await run_repo.append_run_log_messages(run_id, claim_token, messages)
     log_rows = await run_repo.list_run_logs(run_id)
 
-    compactor = ConversationCompactor(llm_provider=CannedSummaryProvider(["agent-summary"]))
+    compactor = ConversationCompactor(
+        llm_provider=CannedSummaryProvider(["agent-summary"])
+    )
     prepared = await compactor.prepare_agent_conversation(
         run_id=run_id,
         log_rows=log_rows,
@@ -639,7 +715,9 @@ async def test_agent_run_compaction_preserves_raw_logs(db_pool):
     )
 
     assert "agent-summary" in _summary_text(prepared.messages[0])
-    assert [dict(msg) for msg in prepared.messages[-3:]] == [dict(msg) for msg in _coalesce_log_rows(log_rows[-3:])]
+    assert [dict(msg) for msg in prepared.messages[-3:]] == [
+        dict(msg) for msg in _coalesce_log_rows(log_rows[-3:])
+    ]
 
     stored_logs = await run_repo.list_run_logs(run_id)
     assert len(stored_logs) == len(log_rows)
@@ -661,7 +739,10 @@ async def test_agent_rolling_recompaction_uses_previous_summary_plus_new_logs(db
     target_provider = RecordingTargetProvider(context_tokens=1_000)
     compactor = ConversationCompactor(llm_provider=summary_provider)
 
-    initial_messages = [_long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}") for idx in range(1, 9)]
+    initial_messages = [
+        _long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}")
+        for idx in range(1, 9)
+    ]
     await run_repo.append_run_log_messages(run_id, claim_token, initial_messages)
     initial_logs = await run_repo.list_run_logs(run_id)
 
@@ -678,7 +759,10 @@ async def test_agent_rolling_recompaction_uses_previous_summary_plus_new_logs(db
     c1 = first.latest_compaction
     assert c1 is not None
 
-    more_messages = [_long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}") for idx in range(9, 17)]
+    more_messages = [
+        _long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}")
+        for idx in range(9, 17)
+    ]
     await run_repo.append_run_log_messages(run_id, claim_token, more_messages)
     all_logs = await run_repo.list_run_logs(run_id)
 
@@ -705,7 +789,9 @@ async def test_agent_rolling_recompaction_uses_previous_summary_plus_new_logs(db
     assert "agent-roll-13" not in second_prompt
     assert "agent-roll-01" not in second_prompt
     assert len(await run_repo.list_run_logs(run_id)) == len(all_logs)
-    assert [dict(msg) for msg in second.messages[-3:]] == [dict(msg) for msg in _coalesce_log_rows(all_logs[-3:])]
+    assert [dict(msg) for msg in second.messages[-3:]] == [
+        dict(msg) for msg in _coalesce_log_rows(all_logs[-3:])
+    ]
 
 
 @pytest.mark.asyncio
@@ -732,7 +818,9 @@ async def test_chat_stream_api_runs_compaction_before_provider_call(db_pool):
         )
     )
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.get(f"/chat/{chat_id}/stream", timeout=30)
 
     assert response.status_code == 200
@@ -748,7 +836,9 @@ async def test_chat_stream_api_runs_compaction_before_provider_call(db_pool):
     assert len(target_provider.recorded_messages) == 1
     provider_messages = target_provider.recorded_messages[0]
     assert "api-chat-summary" in _summary_text(provider_messages[0])
-    assert [dict(msg) for msg in provider_messages[-3:]] == [dict(msg) for msg in _rows_to_messages(rows[-3:])]
+    assert [dict(msg) for msg in provider_messages[-3:]] == [
+        dict(msg) for msg in _rows_to_messages(rows[-3:])
+    ]
 
     compaction_rows = await _compaction_rows(db_pool, "chat")
     assert len(compaction_rows) == 1
@@ -773,21 +863,27 @@ async def test_chat_compaction_includes_expanded_mention_text(db_pool):
     rows = []
 
     # First user message with post-expand_mentions shape
-    mention_msg = cast(MessageParam, {
-        "role": "user",
-        "content": [
-            {"type": "text", "text": '[Mentioned document: "Q3 Report"]\n[_ref:doc_123]'},
-            {
-                "type": "document",
-                "source": {
+    mention_msg = cast(
+        MessageParam,
+        {
+            "role": "user",
+            "content": [
+                {
                     "type": "text",
-                    "media_type": "text/plain",
-                    "data": doc_content,
+                    "text": '[Mentioned document: "Q3 Report"]\n[_ref:doc_123]',
                 },
-                "title": "Q3 Report",
-            },
-        ],
-    })
+                {
+                    "type": "document",
+                    "source": {
+                        "type": "text",
+                        "media_type": "text/plain",
+                        "data": doc_content,
+                    },
+                    "title": "Q3 Report",
+                },
+            ],
+        },
+    )
     row = await messages_repo.create(chat_id, mention_msg, parent_id=parent_id)
     rows.append(row)
     parent_id = row.id
