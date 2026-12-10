@@ -4,18 +4,25 @@ import { serverExtensions } from './registry'
 
 const logger = createLogger('events')
 
-export type ActorType = 'user' | 'anonymous'
+export type ActorType = 'user' | 'anonymous' | 'system'
 
 export interface Actor {
     type: ActorType
     id: string | null
     email: string | null
+    /** Human-readable name of a `system` actor, such as "SCIM: Okta". Unset for other types. */
+    label?: string | null
 }
 
 export const anonymousActor: Actor = { type: 'anonymous', id: null, email: null }
 
 export function userActor(user: { id: string; email: string }): Actor {
     return { type: 'user', id: user.id, email: user.email }
+}
+
+/** An integration acting on its own, such as a SCIM connection, rather than a signed-in user. */
+export function systemActor(system: { id: string; label: string }): Actor {
+    return { type: 'system', id: system.id, email: null, label: system.label }
 }
 
 export interface EventContext {

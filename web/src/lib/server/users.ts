@@ -32,13 +32,19 @@ export class UserEmailTakenError extends Error {
 
 const POSTGRES_UNIQUE_VIOLATION = '23505'
 
-function isUniqueViolation(error: unknown): boolean {
+function hasUniqueViolationCode(error: unknown): boolean {
     return (
         typeof error === 'object' &&
         error !== null &&
         'code' in error &&
         error.code === POSTGRES_UNIQUE_VIOLATION
     )
+}
+
+// Drizzle wraps driver errors, so the Postgres code is on `cause` rather than the error itself.
+function isUniqueViolation(error: unknown): boolean {
+    if (hasUniqueViolationCode(error)) return true
+    return error instanceof Error && hasUniqueViolationCode(error.cause)
 }
 
 export interface CreateUserInput {

@@ -1,7 +1,17 @@
 import { json, type Handle } from '@sveltejs/kit'
-import { requestInfo, userActor, type AuthLoginEvent } from '$lib/server/extensions/events'
+import {
+    requestInfo,
+    systemActor,
+    userActor,
+    type AuthLoginEvent,
+} from '$lib/server/extensions/events'
 import type { ChatPageLoadContext, OmniServerExtension } from '$lib/server/extensions/types'
-import { setUserActive, UserNotFoundError } from '$lib/server/users'
+import {
+    createUser,
+    setUserActive,
+    UserEmailTakenError,
+    UserNotFoundError,
+} from '$lib/server/users'
 import type { ContractChatData } from './chat-data'
 
 const handle: Handle = async ({ event, resolve }) => {
@@ -36,6 +46,30 @@ const handle: Handle = async ({ event, resolve }) => {
         }
     }
 
+    if (pathname === '/api/extensions/contract/provision' && event.request.method === 'POST') {
+        if (event.locals.user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
+        try {
+            const created = await createUser({
+                email: 'provisioned@example.com',
+                role: 'user',
+                method: 'admin',
+                actor: systemActor({
+                    id: 'contract-connection',
+                    label: 'Contract: directory sync',
+                }),
+                request: requestInfo(event),
+            })
+            return json({ userId: created.id })
+        } catch (err) {
+            if (err instanceof UserEmailTakenError) {
+                return json({ error: 'Email taken' }, { status: 409 })
+            }
+            throw err
+        }
+    }
+
     return resolve(event)
 }
 
@@ -46,6 +80,7 @@ function onLogin(event: AuthLoginEvent) {
             reason: event.reason,
             attemptedEmail: event.attemptedEmail,
             actorType: event.actor.type,
+            actorLabel: event.actor.label,
             ip: event.ip,
         })
     }
