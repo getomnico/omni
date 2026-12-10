@@ -10,14 +10,14 @@ export interface Actor {
     type: ActorType
     id: string | null
     email: string | null
-    /** Human-readable name of a `system` actor, such as "SCIM: Okta". Null for other types. */
-    label: string | null
+    /** Human-readable name of a `system` actor, such as "SCIM: Okta". Unset for other types. */
+    label?: string | null
 }
 
-export const anonymousActor: Actor = { type: 'anonymous', id: null, email: null, label: null }
+export const anonymousActor: Actor = { type: 'anonymous', id: null, email: null }
 
 export function userActor(user: { id: string; email: string }): Actor {
-    return { type: 'user', id: user.id, email: user.email, label: null }
+    return { type: 'user', id: user.id, email: user.email }
 }
 
 /** An integration acting on its own, such as a SCIM connection, rather than a signed-in user. */

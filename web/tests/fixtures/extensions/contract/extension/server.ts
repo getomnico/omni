@@ -47,6 +47,9 @@ const handle: Handle = async ({ event, resolve }) => {
     }
 
     if (pathname === '/api/extensions/contract/provision' && event.request.method === 'POST') {
+        if (event.locals.user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
         try {
             const created = await createUser({
                 email: 'provisioned@example.com',

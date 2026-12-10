@@ -104,7 +104,7 @@ describe('createUser', () => {
         expect(emitEvent).toHaveBeenCalledWith(
             'user.created',
             expect.objectContaining({
-                actor: { type: 'user', id: created.id, email: 'self@example.com', label: null },
+                actor: { type: 'user', id: created.id, email: 'self@example.com' },
                 method: 'signup',
             }),
         )
