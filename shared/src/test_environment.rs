@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use redis::Client as RedisClient;
@@ -319,6 +320,8 @@ async fn resolve_ip_raw_localstack(
 /// Mock AI server for testing
 pub struct MockAIServer {
     pub base_url: String,
+    /// Request bodies received on `/prompt`, oldest first.
+    pub prompt_requests: Arc<Mutex<Vec<serde_json::Value>>>,
     _server_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -408,7 +411,15 @@ impl MockAIServer {
             (axum::http::StatusCode::OK, "OK")
         }
 
+        let prompt_requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded_prompts = Arc::clone(&prompt_requests);
+        let mock_prompt = move |Json(body): Json<serde_json::Value>| async move {
+            recorded_prompts.lock().unwrap().push(body);
+            "Mock AI response?"
+        };
+
         let app = Router::new()
+            .route("/prompt", post(mock_prompt))
             .route("/embeddings", post(mock_embeddings))
             .route("/rag", post(mock_rag))
             .route("/generate", post(mock_generate))
@@ -426,6 +437,7 @@ impl MockAIServer {
 
         Ok(Self {
             base_url: format!("http://127.0.0.1:{}", port),
+            prompt_requests,
             _server_handle: server_handle,
         })
     }

@@ -5,6 +5,7 @@ use dashmap::DashSet;
 use futures_util::StreamExt;
 use redis::AsyncCommands;
 use redis::Client as RedisClient;
+use shared::clients::ai::PromptPurpose;
 use shared::utils::safe_str_slice;
 use shared::{
     AIClient, DatabasePool, DocumentRepository, GroupRepository, ObjectStorage, SourceType,
@@ -85,6 +86,7 @@ impl SuggestedQuestionsGenerator {
 
     pub async fn get_suggested_questions(
         &self,
+        user_id: &str,
         user_email: &str,
     ) -> SearcherResult<SuggestedQuestionsResponse> {
         let mut redis = self.redis_client.get_multiplexed_async_connection().await?;
@@ -116,6 +118,7 @@ impl SuggestedQuestionsGenerator {
             user_email
         );
         tokio::spawn({
+            let user_id = user_id.to_string();
             let user_email = user_email.to_string();
             let in_flight = Arc::clone(&self.in_flight);
             let db_pool = self.db_pool.clone();
@@ -129,6 +132,7 @@ impl SuggestedQuestionsGenerator {
                         redis_client,
                         content_storage,
                         ai_client,
+                        &user_id,
                         &user_email,
                     )
                     .await
@@ -167,6 +171,7 @@ impl SuggestedQuestionsGenerator {
         redis_client: RedisClient,
         content_storage: Arc<dyn ObjectStorage>,
         ai_client: AIClient,
+        user_id: &str,
         user_email: &str,
     ) -> Result<usize> {
         let mut questions = Vec::new();
@@ -259,10 +264,15 @@ impl SuggestedQuestionsGenerator {
                         // Every third suggestion is a task instruction; the rest are questions.
                         let use_task_prompt = questions.len() % 3 == 2;
                         let result = if use_task_prompt {
-                            Self::generate_task_from_document(&ai_client, &doc.id, &content).await
+                            Self::generate_task_from_document(
+                                &ai_client, user_id, &doc.id, &content,
+                            )
+                            .await
                         } else {
-                            Self::generate_question_from_document(&ai_client, &doc.id, &content)
-                                .await
+                            Self::generate_question_from_document(
+                                &ai_client, user_id, &doc.id, &content,
+                            )
+                            .await
                         };
                         match result {
                             Ok(question) => {
@@ -373,6 +383,7 @@ impl SuggestedQuestionsGenerator {
 
     async fn generate_suggestion_from_document(
         ai_client: &AIClient,
+        user_id: &str,
         document_id: &str,
         content: &str,
         prompt_template: &str,
@@ -392,7 +403,7 @@ impl SuggestedQuestionsGenerator {
         let prompt = prompt_template.replace("{content}", excerpt);
 
         let mut stream = ai_client
-            .stream_prompt(&prompt)
+            .stream_prompt(&prompt, PromptPurpose::SuggestedQuestions, Some(user_id))
             .await
             .context("Failed to start AI stream")?;
 
@@ -440,11 +451,13 @@ impl SuggestedQuestionsGenerator {
 
     async fn generate_question_from_document(
         ai_client: &AIClient,
+        user_id: &str,
         document_id: &str,
         content: &str,
     ) -> Result<String> {
         Self::generate_suggestion_from_document(
             ai_client,
+            user_id,
             document_id,
             content,
             QUESTION_PROMPT_TEMPLATE,
@@ -455,11 +468,13 @@ impl SuggestedQuestionsGenerator {
 
     async fn generate_task_from_document(
         ai_client: &AIClient,
+        user_id: &str,
         document_id: &str,
         content: &str,
     ) -> Result<String> {
         Self::generate_suggestion_from_document(
             ai_client,
+            user_id,
             document_id,
             content,
             TASK_PROMPT_TEMPLATE,

@@ -22,7 +22,8 @@ class UsagePurpose(StrEnum):
     COMPACTION = "compaction"
     AGENT_RUN = "agent_run"
     AGENT_SUMMARY = "agent_summary"
-    PROMPT = "prompt"
+    SEARCH_SUMMARY = "search_summary"
+    SUGGESTED_QUESTIONS = "suggested_questions"
 
 
 @dataclass

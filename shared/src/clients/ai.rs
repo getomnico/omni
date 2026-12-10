@@ -31,6 +31,14 @@ pub struct TextEmbedding {
     pub model_name: Option<String>,   // name of the model used for embeddings
 }
 
+/// What a `/prompt` call is for, so the AI service can record its token usage.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptPurpose {
+    SearchSummary,
+    SuggestedQuestions,
+}
+
 #[derive(Serialize)]
 pub struct PromptRequest {
     pub prompt: String,
@@ -38,6 +46,8 @@ pub struct PromptRequest {
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub stream: Option<bool>,
+    pub purpose: PromptPurpose,
+    pub user_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -146,6 +156,8 @@ impl AIClient {
     pub async fn stream_prompt(
         &self,
         prompt: &str,
+        purpose: PromptPurpose,
+        user_id: Option<&str>,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<String>> + Send>>> {
         let request = PromptRequest {
             prompt: prompt.to_string(),
@@ -153,6 +165,8 @@ impl AIClient {
             temperature: Some(0.7),
             top_p: Some(0.9),
             stream: Some(true),
+            purpose,
+            user_id: user_id.map(str::to_string),
         };
 
         let response = self
