@@ -1,0 +1,225 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('$lib/server/db', () => ({ db: {} }))
+vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
+vi.mock('$lib/server/db/users', () => ({
+    userRepository: {
+        create: vi.fn(),
+        findById: vi.fn(),
+        update: vi.fn(),
+    },
+}))
+vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('$lib/server/extensions/events')>()),
+    emitEvent: vi.fn(),
+}))
+
+const { createUser, setUserActive, updateUserProfile, UserEmailTakenError, UserNotFoundError } =
+    await import('./users')
+const { emitEvent } = await import('$lib/server/extensions/events')
+const { invalidateUserSessions } = await import('$lib/server/auth')
+const { userRepository } = await import('$lib/server/db/users')
+
+const request = { ip: '10.0.0.1', userAgent: 'test-agent', requestId: 'req-1' }
+const directoryActor = { type: 'user' as const, id: 'admin-1', email: 'admin@example.com' }
+
+const existing = {
+    id: 'user-2',
+    email: 'member@example.com',
+    role: 'user',
+    isActive: true,
+}
+
+describe('createUser', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    it('lowercases the email, derives the domain and emits user.created with the given actor', async () => {
+        vi.mocked(userRepository.create).mockImplementation(async (data) => data as never)
+
+        const created = await createUser({
+            email: 'New.Hire@Example.com',
+            fullName: 'New Hire',
+            role: 'viewer',
+            method: 'admin',
+            authMethod: 'password',
+            passwordHash: 'hash',
+            mustChangePassword: true,
+            actor: directoryActor,
+            request,
+        })
+
+        expect(userRepository.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: created.id,
+                email: 'new.hire@example.com',
+                fullName: 'New Hire',
+                role: 'viewer',
+                authMethod: 'password',
+                domain: 'example.com',
+                isActive: true,
+                mustChangePassword: true,
+            }),
+        )
+        expect(emitEvent).toHaveBeenCalledWith('user.created', {
+            actor: directoryActor,
+            occurredAt: expect.any(Date),
+            ...request,
+            userId: created.id,
+            email: 'new.hire@example.com',
+            role: 'viewer',
+            method: 'admin',
+        })
+    })
+
+    it('makes the new user the actor when none is given', async () => {
+        vi.mocked(userRepository.create).mockImplementation(async (data) => data as never)
+
+        const created = await createUser({
+            email: 'self@example.com',
+            role: 'user',
+            method: 'signup',
+            request,
+        })
+
+        expect(emitEvent).toHaveBeenCalledWith(
+            'user.created',
+            expect.objectContaining({
+                actor: { type: 'user', id: created.id, email: 'self@example.com' },
+                method: 'signup',
+            }),
+        )
+    })
+
+    it('throws UserEmailTakenError and emits nothing when the email is in use', async () => {
+        vi.mocked(userRepository.create).mockRejectedValue({ code: '23505' })
+
+        await expect(
+            createUser({ email: 'dup@example.com', role: 'user', method: 'admin', request }),
+        ).rejects.toBeInstanceOf(UserEmailTakenError)
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
+    it('rethrows other database errors', async () => {
+        vi.mocked(userRepository.create).mockRejectedValue(new Error('connection lost'))
+
+        await expect(
+            createUser({ email: 'a@example.com', role: 'user', method: 'admin', request }),
+        ).rejects.toThrow('connection lost')
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+})
+
+describe('updateUserProfile', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    it('updates the name and email, keeps the domain in step and emits no event', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+        vi.mocked(userRepository.update).mockResolvedValue({ ...existing } as never)
+
+        await updateUserProfile({
+            userId: 'user-2',
+            fullName: 'Member Two',
+            email: 'Member@Other.com',
+        })
+
+        expect(userRepository.update).toHaveBeenCalledWith('user-2', {
+            fullName: 'Member Two',
+            email: 'member@other.com',
+            domain: 'other.com',
+            updatedAt: expect.any(Date),
+        })
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
+    it('leaves fields that are not passed alone', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+        vi.mocked(userRepository.update).mockResolvedValue({ ...existing } as never)
+
+        await updateUserProfile({ userId: 'user-2', fullName: null })
+
+        expect(userRepository.update).toHaveBeenCalledWith('user-2', {
+            fullName: null,
+            updatedAt: expect.any(Date),
+        })
+    })
+
+    it('throws UserNotFoundError for an unknown user', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(undefined as never)
+
+        await expect(updateUserProfile({ userId: 'nope', fullName: 'x' })).rejects.toBeInstanceOf(
+            UserNotFoundError,
+        )
+        expect(userRepository.update).not.toHaveBeenCalled()
+    })
+
+    it('throws UserEmailTakenError when the new email belongs to another user', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+        vi.mocked(userRepository.update).mockRejectedValue({ code: '23505' })
+
+        await expect(
+            updateUserProfile({ userId: 'user-2', email: 'taken@example.com' }),
+        ).rejects.toBeInstanceOf(UserEmailTakenError)
+    })
+})
+
+describe('setUserActive', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    it('deactivates the user, ends their sessions and emits user.activeChanged', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+        vi.mocked(userRepository.update).mockResolvedValue({
+            ...existing,
+            isActive: false,
+        } as never)
+
+        await setUserActive({ userId: 'user-2', isActive: false, actor: directoryActor, request })
+
+        expect(userRepository.update).toHaveBeenCalledWith('user-2', {
+            isActive: false,
+            updatedAt: expect.any(Date),
+        })
+        expect(invalidateUserSessions).toHaveBeenCalledWith('user-2')
+        expect(emitEvent).toHaveBeenCalledWith('user.activeChanged', {
+            actor: directoryActor,
+            occurredAt: expect.any(Date),
+            ...request,
+            userId: 'user-2',
+            email: 'member@example.com',
+            isActive: false,
+        })
+    })
+
+    it('reactivates without touching sessions', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue({
+            ...existing,
+            isActive: false,
+        } as never)
+        vi.mocked(userRepository.update).mockResolvedValue({ ...existing } as never)
+
+        await setUserActive({ userId: 'user-2', isActive: true, actor: directoryActor, request })
+
+        expect(invalidateUserSessions).not.toHaveBeenCalled()
+        expect(emitEvent).toHaveBeenCalledWith(
+            'user.activeChanged',
+            expect.objectContaining({ isActive: true }),
+        )
+    })
+
+    it('does nothing when the user already has that state, so a resent request is safe', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
+
+        await setUserActive({ userId: 'user-2', isActive: true, actor: directoryActor, request })
+
+        expect(userRepository.update).not.toHaveBeenCalled()
+        expect(invalidateUserSessions).not.toHaveBeenCalled()
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
+    it('throws UserNotFoundError for an unknown user', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(undefined as never)
+
+        await expect(
+            setUserActive({ userId: 'nope', isActive: false, actor: directoryActor, request }),
+        ).rejects.toBeInstanceOf(UserNotFoundError)
+    })
+})

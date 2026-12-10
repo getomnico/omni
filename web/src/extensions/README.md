@@ -15,3 +15,13 @@ The registries in `src/lib/extensions` and `src/lib/server/extensions` find thes
 ## Routes
 
 Core never creates a route group named `(extensions)`. A downstream build can use that name for its own pages, for example `src/routes/(admin)/admin/settings/(extensions)/usage/`.
+
+## Calling core from an extension
+
+Server code in an extension can import these functions from `$lib/server/users`. They are the same ones core's own routes use, so the same events fire.
+
+- `createUser({ email, fullName, role, method, authMethod, passwordHash, mustChangePassword, actor, request })` adds a user and emits `user.created`. It throws `UserEmailTakenError` if the email is in use. Without an `actor`, the new user is the actor.
+- `updateUserProfile({ userId, fullName, email })` changes a user's name and email. Fields you leave out are not touched. It emits no event. It throws `UserNotFoundError` or `UserEmailTakenError`.
+- `setUserActive({ userId, isActive, actor, request })` activates or deactivates a user and emits `user.activeChanged`. Deactivating also ends the user's sessions, and their API keys stop working. Setting the state a user already has does nothing and emits no event, so a repeated call is safe.
+
+`request` carries the ip, user agent and request ID for the event. Build it from the current request with `requestInfo(event)` from `$lib/server/extensions/events`.

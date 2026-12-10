@@ -26,16 +26,20 @@ export interface EventContext {
     requestId: string | null
 }
 
+export type RequestInfo = Pick<EventContext, 'ip' | 'userAgent' | 'requestId'>
+
 type RequestSource = Pick<RequestEvent, 'request' | 'getClientAddress' | 'locals'>
 
-export function requestContext(event: RequestSource, actor: Actor): EventContext {
+export function requestInfo(event: RequestSource): RequestInfo {
     return {
-        actor,
-        occurredAt: new Date(),
         ip: event.getClientAddress(),
         userAgent: event.request.headers.get('user-agent'),
         requestId: event.locals.requestId ?? null,
     }
+}
+
+export function requestContext(event: RequestSource, actor: Actor): EventContext {
+    return { actor, occurredAt: new Date(), ...requestInfo(event) }
 }
 
 export type LoginMethod = 'password' | 'google' | 'okta' | 'entra' | 'magic_link'

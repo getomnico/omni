@@ -1,0 +1,161 @@
+import { ulid } from 'ulid'
+import type * as table from '$lib/server/db/schema'
+import { userRepository } from '$lib/server/db/users'
+import { DomainService } from '$lib/server/domains'
+import { invalidateUserSessions } from '$lib/server/auth'
+import {
+    emitEvent,
+    userActor,
+    type Actor,
+    type RequestInfo,
+    type UserCreationMethod,
+} from '$lib/server/extensions/events'
+
+export type UserRole = 'admin' | 'user' | 'viewer'
+export type UserAuthMethod = 'password' | 'magic_link' | 'both'
+export type UserRecord = typeof table.user.$inferSelect
+
+export class UserNotFoundError extends Error {
+    constructor(userId: string) {
+        super(`User not found: ${userId}`)
+        this.name = 'UserNotFoundError'
+    }
+}
+
+export class UserEmailTakenError extends Error {
+    constructor(email: string) {
+        super(`A user with this email already exists: ${email}`)
+        this.name = 'UserEmailTakenError'
+    }
+}
+
+const POSTGRES_UNIQUE_VIOLATION = '23505'
+
+function isUniqueViolation(error: unknown): boolean {
+    return (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === POSTGRES_UNIQUE_VIOLATION
+    )
+}
+
+export interface CreateUserInput {
+    email: string
+    fullName?: string | null
+    role: UserRole
+    method: UserCreationMethod
+    authMethod?: UserAuthMethod
+    passwordHash?: string | null
+    mustChangePassword?: boolean
+    /** Who is creating the user. Defaults to the new user, for self sign-up and SSO. */
+    actor?: Actor
+    request: RequestInfo
+}
+
+/** Inserts a user and emits `user.created`. Throws `UserEmailTakenError` if the email is in use. */
+export async function createUser(input: CreateUserInput): Promise<UserRecord> {
+    const email = input.email.toLowerCase()
+    const id = ulid()
+
+    let created: UserRecord
+    try {
+        created = await userRepository.create({
+            id,
+            email,
+            fullName: input.fullName,
+            passwordHash: input.passwordHash,
+            role: input.role,
+            authMethod: input.authMethod,
+            domain: DomainService.extractDomainFromEmail(email),
+            isActive: true,
+            mustChangePassword: input.mustChangePassword,
+            createdAt: new Date(),
+        })
+    } catch (error) {
+        if (isUniqueViolation(error)) throw new UserEmailTakenError(email)
+        throw error
+    }
+
+    emitEvent('user.created', {
+        actor: input.actor ?? userActor({ id, email }),
+        occurredAt: new Date(),
+        ...input.request,
+        userId: id,
+        email,
+        role: input.role,
+        method: input.method,
+    })
+    return created
+}
+
+export interface UpdateUserProfileInput {
+    userId: string
+    fullName?: string | null
+    email?: string
+}
+
+/**
+ * Changes a user's name and email. Fields left undefined are not touched.
+ * Throws `UserNotFoundError` or `UserEmailTakenError`.
+ */
+export async function updateUserProfile(input: UpdateUserProfileInput): Promise<UserRecord> {
+    const existing = await userRepository.findById(input.userId)
+    if (!existing) throw new UserNotFoundError(input.userId)
+
+    const changes: Partial<typeof table.user.$inferInsert> = { updatedAt: new Date() }
+
+    if (input.fullName !== undefined) {
+        changes.fullName = input.fullName
+    }
+    if (input.email !== undefined) {
+        const email = input.email.toLowerCase()
+        changes.email = email
+        changes.domain = DomainService.extractDomainFromEmail(email)
+    }
+
+    try {
+        return await userRepository.update(input.userId, changes)
+    } catch (error) {
+        if (isUniqueViolation(error) && changes.email) throw new UserEmailTakenError(changes.email)
+        throw error
+    }
+}
+
+export interface SetUserActiveInput {
+    userId: string
+    isActive: boolean
+    actor: Actor
+    request: RequestInfo
+}
+
+/**
+ * Activates or deactivates a user and emits `user.activeChanged`. Deactivating also ends the
+ * user's sessions; their API keys stop working because key validation checks the user.
+ * Setting the state a user already has changes nothing and emits no event.
+ * Throws `UserNotFoundError`.
+ */
+export async function setUserActive(input: SetUserActiveInput): Promise<UserRecord> {
+    const existing = await userRepository.findById(input.userId)
+    if (!existing) throw new UserNotFoundError(input.userId)
+    if (existing.isActive === input.isActive) return existing
+
+    const updated = await userRepository.update(input.userId, {
+        isActive: input.isActive,
+        updatedAt: new Date(),
+    })
+
+    if (!input.isActive) {
+        await invalidateUserSessions(input.userId)
+    }
+
+    emitEvent('user.activeChanged', {
+        actor: input.actor,
+        occurredAt: new Date(),
+        ...input.request,
+        userId: existing.id,
+        email: existing.email,
+        isActive: input.isActive,
+    })
+    return updated
+}

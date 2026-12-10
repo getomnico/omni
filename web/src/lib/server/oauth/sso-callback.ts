@@ -9,6 +9,7 @@ import {
     anonymousActor,
     emitEvent,
     requestContext,
+    requestInfo,
     userActor,
     type LoginFailureReason,
 } from '$lib/server/extensions/events'
@@ -97,22 +98,18 @@ export async function handleSsoCallback(
         const profile = await service.fetchUserProfile(tokens.access_token)
 
         const { user, isNewUser, isLinkedAccount } =
-            await AccountLinkingService.authenticateOrCreateUser(provider, profile, tokens)
+            await AccountLinkingService.authenticateOrCreateUser(
+                provider,
+                profile,
+                tokens,
+                requestInfo(event),
+            )
 
         const token = generateSessionToken()
         const session = await createSession(token, user.id)
         setSessionTokenCookie(cookies, token, session.expiresAt)
 
         const actor = userActor(user)
-        if (isNewUser) {
-            emitEvent('user.created', {
-                ...requestContext(event, actor),
-                userId: user.id,
-                email: user.email,
-                role: user.role,
-                method: provider,
-            })
-        }
         emitEvent('auth.login', {
             ...requestContext(event, actor),
             method: provider,
