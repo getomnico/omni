@@ -1,7 +1,7 @@
 use crate::{
+    SourceType,
     db::error::DatabaseError,
     models::{AttributeFilter, DateFilter, Document},
-    SourceType,
 };
 use serde_json::Value as JsonValue;
 use sqlx::{FromRow, PgPool};
@@ -231,14 +231,20 @@ impl DocumentRepository {
         // `excluded_source_types` lets the caller drop whole source categories (e.g.
         // code repositories) that produce poor results. `excluded_document_ids` skips
         // documents the caller has already consumed, so repeated random draws don't
-        // return duplicates. An empty slice excludes nothing, since `ANY('{}')` never
-        // matches and `<> ALL('{}')` is always true.
+        // return duplicates.
+        // ParadeDB pushes the id exclusion down into the BM25 scan, where an empty
+        // list matches no rows, so the clause has to be left out entirely.
+        let id_exclusion = if excluded_document_ids.is_empty() {
+            ""
+        } else {
+            "AND d.id <> ALL($3)"
+        };
         let query = format!(
             r#"
             SELECT *
             FROM documents d
             WHERE d.content_id IS NOT NULL
-                AND d.id <> ALL($3)
+                {}
                 AND NOT EXISTS (
                     SELECT 1
                     FROM sources s
@@ -249,15 +255,16 @@ impl DocumentRepository {
             ORDER BY RANDOM()
             LIMIT $1
         "#,
-            permission_filter
+            id_exclusion, permission_filter
         );
 
-        let documents = sqlx::query_as::<_, Document>(&query)
+        let mut documents_query = sqlx::query_as::<_, Document>(&query)
             .bind(count as i32)
-            .bind(excluded_source_types)
-            .bind(excluded_document_ids)
-            .fetch_all(&self.pool)
-            .await?;
+            .bind(excluded_source_types);
+        if !excluded_document_ids.is_empty() {
+            documents_query = documents_query.bind(excluded_document_ids);
+        }
+        let documents = documents_query.fetch_all(&self.pool).await?;
 
         Ok(documents)
     }
