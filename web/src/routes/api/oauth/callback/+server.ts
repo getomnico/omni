@@ -691,7 +691,7 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
         await notifyOAuthCredentialReady(sourceId, user.id)
         const connectedSource = await getSourceById(sourceId)
         // Personal Drive is intentionally inactive until its owner chooses an
-        // explicit scope in My Integrations. Other services retain the old
+        // explicit scope on the personal Integrations page. Other services retain the old
         // immediate-sync behavior.
         if (
             connectedSource?.sourceType === SourceType.GOOGLE_DRIVE &&

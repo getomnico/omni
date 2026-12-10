@@ -112,7 +112,7 @@
     <div class="mx-auto max-w-screen-lg space-y-8">
         <div class="flex items-center justify-between">
             <div>
-                <h1 class="text-3xl font-bold tracking-tight">User Management</h1>
+                <h1 class="text-3xl font-bold tracking-tight">Users</h1>
                 <p class="text-muted-foreground mt-2">
                     Create and manage user accounts and permissions
                 </p>

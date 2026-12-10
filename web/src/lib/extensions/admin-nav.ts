@@ -27,3 +27,23 @@ export function buildAdminNav<T extends AdminNavItem>(
     }
     return result
 }
+
+export interface AdminNavEntry {
+    item: AdminNavItem
+    /** The item's own page first, then its children. Empty when it has no children. */
+    tabs: AdminNavItem[]
+}
+
+/** Turns the flat nav list into menu entries, with child items as tabs of their parent. */
+export function toAdminMenu(items: AdminNavItem[]): AdminNavEntry[] {
+    return items
+        .filter((item) => !item.parent)
+        .map((item) => {
+            const children = items.filter((child) => child.parent === item.id)
+            return { item, tabs: children.length ? [item, ...children] : [] }
+        })
+}
+
+export function isWithin(pathname: string, item: AdminNavItem): boolean {
+    return pathname === item.href || pathname.startsWith(`${item.href}/`)
+}

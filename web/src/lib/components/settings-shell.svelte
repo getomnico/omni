@@ -1,25 +1,26 @@
 <script lang="ts">
     import * as Sidebar from '$lib/components/ui/sidebar'
-    import * as Collapsible from '$lib/components/ui/collapsible'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
     import Button from '$lib/components/ui/button/button.svelte'
     import { extensions } from '$lib/extensions/registry'
-    import { buildAdminNav } from '$lib/extensions/admin-nav'
+    import {
+        buildAdminNav,
+        isWithin,
+        toAdminMenu,
+        type AdminNavEntry,
+    } from '$lib/extensions/admin-nav'
     import type { AdminNavItem } from '$lib/extensions/types'
     import { cn } from '$lib/utils'
     import { page } from '$app/state'
     import {
         ArrowLeft,
-        ArrowUpRight,
         Bot,
         Brain,
         Cable,
         ChartColumn,
-        ChevronRight,
         Cpu,
         FileText,
-        Globe,
         Mail,
         Plug,
         Shield,
@@ -46,27 +47,49 @@
         {
             id: 'my-integrations',
             href: '/settings/integrations',
-            label: 'My Integrations',
+            label: 'Integrations',
             icon: Plug,
         },
-        { id: 'my-usage', href: '/settings/usage', label: 'My Usage', icon: ChartColumn },
         ...(memoryEnabled
             ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memories', icon: Brain }]
             : []),
+        { id: 'my-usage', href: '/settings/usage', label: 'My usage', icon: ChartColumn },
     ])
 
     const coreAdminNavItems = $derived<AdminNavItem[]>([
         {
+            id: 'user-management',
+            href: '/admin/settings/user-management',
+            label: 'Users',
+            tabLabel: 'Members',
+            icon: Users,
+        },
+        {
             id: 'integrations',
             href: '/admin/settings/integrations',
-            label: 'Integrations',
+            label: 'Sources',
             icon: Cable,
         },
         {
-            id: 'user-management',
-            href: '/admin/settings/user-management',
-            label: 'User Management',
-            icon: Users,
+            id: 'llm',
+            href: '/admin/settings/llm',
+            label: 'AI providers',
+            tabLabel: 'Models',
+            icon: Cpu,
+        },
+        {
+            id: 'embeddings',
+            href: '/admin/settings/embeddings',
+            label: 'Embeddings',
+            icon: Cpu,
+            parent: 'llm',
+        },
+        {
+            id: 'web-search',
+            href: '/admin/settings/web-search',
+            label: 'Web search',
+            icon: Cpu,
+            parent: 'llm',
         },
         {
             id: 'authentication',
@@ -74,20 +97,7 @@
             label: 'Authentication',
             icon: Shield,
         },
-        { id: 'llm', href: '/admin/settings/llm', label: 'LLM Providers', icon: Cpu },
-        {
-            id: 'embeddings',
-            href: '/admin/settings/embeddings',
-            label: 'Embedding Providers',
-            icon: ArrowUpRight,
-        },
         { id: 'email', href: '/admin/settings/email', label: 'Email', icon: Mail },
-        {
-            id: 'web-search',
-            href: '/admin/settings/web-search',
-            label: 'Web Providers',
-            icon: Globe,
-        },
         ...(doclingEnabled
             ? [
                   {
@@ -106,32 +116,19 @@
             : []),
     ])
 
-    const adminNavItems = $derived(
-        buildAdminNav(
-            coreAdminNavItems,
-            extensions.filter((extension) => !extension.adminNavGroup),
-        ),
-    )
-
-    const adminNavGroups = extensions.flatMap((extension) =>
-        extension.adminNavGroup && extension.adminNav?.length
-            ? [
-                  {
-                      id: extension.id,
-                      ...extension.adminNavGroup,
-                      items: buildAdminNav([], [extension]),
-                  },
-              ]
-            : [],
-    )
-
-    const activeClass = 'bg-sidebar-accent text-sidebar-accent-foreground'
-    const isActive = (item: AdminNavItem) => page.url.pathname === item.href
+    const adminMenu = $derived(toAdminMenu(buildAdminNav(coreAdminNavItems, extensions)))
 
     const sections = $derived([
-        { label: 'Personal', items: personalNavItems, groups: [] },
-        ...(isAdmin ? [{ label: 'Admin', items: adminNavItems, groups: adminNavGroups }] : []),
+        { label: 'Personal', entries: toAdminMenu(personalNavItems) },
+        ...(isAdmin ? [{ label: 'Admin', entries: adminMenu }] : []),
     ])
+
+    const isActive = (entry: AdminNavEntry) =>
+        [entry.item, ...entry.tabs].some((item) => isWithin(page.url.pathname, item))
+
+    const activeTabs = $derived(
+        sections.flatMap((section) => section.entries).find(isActive)?.tabs ?? [],
+    )
 </script>
 
 <Sidebar.Provider>
@@ -152,51 +149,21 @@
                     <Sidebar.GroupLabel>{section.label}</Sidebar.GroupLabel>
                     <Sidebar.GroupContent>
                         <Sidebar.Menu>
-                            {#each section.items as item (item.id)}
+                            {#each section.entries as entry (entry.item.id)}
                                 <Sidebar.MenuItem>
-                                    <Sidebar.MenuButton class={cn(isActive(item) && activeClass)}>
+                                    <Sidebar.MenuButton
+                                        class={cn(
+                                            isActive(entry) &&
+                                                'bg-sidebar-accent text-sidebar-accent-foreground',
+                                        )}>
                                         {#snippet child({ props })}
-                                            <a href={item.href} {...props}>
-                                                <item.icon class="h-4 w-4" />
-                                                <span>{item.label}</span>
+                                            <a href={entry.item.href} {...props}>
+                                                <entry.item.icon class="h-4 w-4" />
+                                                <span>{entry.item.label}</span>
                                             </a>
                                         {/snippet}
                                     </Sidebar.MenuButton>
                                 </Sidebar.MenuItem>
-                            {/each}
-                            {#each section.groups as group (group.id)}
-                                <Collapsible.Root
-                                    open={group.items.some(isActive)}
-                                    class="group/collapsible">
-                                    <Sidebar.MenuItem>
-                                        <Collapsible.Trigger>
-                                            {#snippet child({ props })}
-                                                <Sidebar.MenuButton
-                                                    {...props}
-                                                    class="cursor-pointer">
-                                                    <group.icon class="h-4 w-4" />
-                                                    <span>{group.label}</span>
-                                                    <ChevronRight
-                                                        class="ml-auto h-4 w-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
-                                                </Sidebar.MenuButton>
-                                            {/snippet}
-                                        </Collapsible.Trigger>
-                                        <Collapsible.Content>
-                                            <Sidebar.MenuSub>
-                                                {#each group.items as item (item.id)}
-                                                    <Sidebar.MenuSubItem>
-                                                        <Sidebar.MenuSubButton
-                                                            href={item.href}
-                                                            isActive={isActive(item)}>
-                                                            <item.icon class="h-4 w-4" />
-                                                            <span>{item.label}</span>
-                                                        </Sidebar.MenuSubButton>
-                                                    </Sidebar.MenuSubItem>
-                                                {/each}
-                                            </Sidebar.MenuSub>
-                                        </Collapsible.Content>
-                                    </Sidebar.MenuItem>
-                                </Collapsible.Root>
                             {/each}
                         </Sidebar.Menu>
                     </Sidebar.GroupContent>
@@ -215,8 +182,28 @@
             <Sidebar.Trigger class="size-11 cursor-pointer" />
             <span class="ml-2 text-sm font-medium">{title}</span>
         </header>
-        <main class="min-h-0 min-w-0 flex-1 overflow-y-auto">
-            {@render children()}
+        <main class="flex min-h-0 min-w-0 flex-1 flex-col">
+            {#if activeTabs.length}
+                <nav class="flex shrink-0 gap-6 overflow-x-auto border-b px-6 pt-3">
+                    {#each activeTabs as tab (tab.id)}
+                        {@const current = isWithin(page.url.pathname, tab)}
+                        <a
+                            href={tab.href}
+                            aria-current={current ? 'page' : undefined}
+                            class={cn(
+                                '-mb-px border-b-2 pb-2 text-sm font-medium whitespace-nowrap',
+                                current
+                                    ? 'border-foreground text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground border-transparent',
+                            )}>
+                            {tab.tabLabel ?? tab.label}
+                        </a>
+                    {/each}
+                </nav>
+            {/if}
+            <div class="min-h-0 flex-1 overflow-y-auto">
+                {@render children()}
+            </div>
         </main>
     </div>
 </Sidebar.Provider>

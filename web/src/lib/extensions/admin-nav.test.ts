@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAdminNav } from './admin-nav'
+import { buildAdminNav, toAdminMenu } from './admin-nav'
 import type { AdminNavItem, OmniExtension } from './types'
 
 const icon = (() => {}) as any
@@ -39,5 +39,14 @@ describe('buildAdminNav', () => {
         const nav = buildAdminNav(core, extensions)
         expect(nav.map((i) => i.id)).toEqual(['a', 'b'])
         expect(nav[0].href).toBe('/a-new')
+    })
+})
+
+describe('toAdminMenu', () => {
+    it('shows child items as tabs of their parent instead of menu entries', () => {
+        const menu = toAdminMenu([...core, { id: 'c', href: '/c', label: 'C', icon, parent: 'a' }])
+        expect(menu.map((entry) => entry.item.id)).toEqual(['a', 'b'])
+        expect(menu[0].tabs.map((tab) => tab.id)).toEqual(['a', 'c'])
+        expect(menu[1].tabs).toEqual([])
     })
 })
