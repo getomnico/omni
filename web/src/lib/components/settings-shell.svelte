@@ -146,7 +146,9 @@
         <Sidebar.Content>
             {#each sections as section (section.label)}
                 <Sidebar.Group>
-                    <Sidebar.GroupLabel>{section.label}</Sidebar.GroupLabel>
+                    {#if sections.length > 1}
+                        <Sidebar.GroupLabel>{section.label}</Sidebar.GroupLabel>
+                    {/if}
                     <Sidebar.GroupContent>
                         <Sidebar.Menu>
                             {#each section.entries as entry (entry.item.id)}
