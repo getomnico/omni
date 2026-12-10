@@ -146,3 +146,34 @@ async def test_a_memory_goes_only_on_the_first_message_it_was_found_for(
     again = await recall_memories(chat_id, [first, second], provider, "k", redis_client)
     assert again == recalled
     assert memories.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_an_edited_message_gets_memories_its_old_version_had(
+    redis_client, redis_keys
+):
+    chat_id = "memories-edit-chat"
+    now = datetime.now(UTC)
+    original = ChatMessage(
+        id="m1",
+        chat_id=chat_id,
+        message_seq_num=1,
+        message={"role": "user", "content": "one"},
+        created_at=now,
+    )
+    edited = ChatMessage(
+        id="m1-edit",
+        chat_id=chat_id,
+        message_seq_num=2,
+        message={"role": "user", "content": "one, edited"},
+        created_at=now,
+    )
+    memories = _RepeatingMemories()
+    provider = cast(MemoryProvider, memories)
+
+    await recall_memories(chat_id, [original], provider, "k", redis_client)
+    # The edit is a sibling on a new branch, so the active path no longer
+    # holds the original.
+    recalled = await recall_memories(chat_id, [edited], provider, "k", redis_client)
+
+    assert recalled["m1-edit"] == ["Works in Pune", "New fact 2"]

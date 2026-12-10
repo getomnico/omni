@@ -88,8 +88,16 @@ async def recall_memories(
     )
     # The same memory is often found turn after turn. Each copy would cost
     # tokens on every later request, so a memory goes only on the first
-    # message it was found for.
-    seen = {memory for earlier in pinned.values() for memory in earlier}
+    # message it was found for. Only messages on the active path count: an
+    # edited or regenerated message leaves its old pin behind, but the model
+    # never sees it.
+    active_ids = {msg.id for msg in chat_messages}
+    seen = {
+        memory
+        for pinned_id, earlier in pinned.items()
+        if pinned_id in active_ids
+        for memory in earlier
+    }
     memories = [
         hit.record.text
         for hit in hits
