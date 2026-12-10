@@ -1334,7 +1334,8 @@ async fn test_cache_behavior() -> Result<()> {
 #[tokio::test]
 async fn test_typeahead_subsequence_match() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
-    let _doc_ids = fixture.seed_search_data().await?;
+    fixture.seed_mentionable_data().await?;
+    fixture.title_index.refresh().await?;
 
     // "q4 planning" should match "Q4 Planning Meeting" via normalized subsequence
     let (status, response) = fixture.typeahead("q4 planning", None).await?;
@@ -1366,7 +1367,8 @@ async fn test_typeahead_subsequence_match() -> Result<()> {
 #[tokio::test]
 async fn test_typeahead_special_chars_normalized() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
-    let _doc_ids = fixture.seed_search_data().await?;
+    fixture.seed_mentionable_data().await?;
+    fixture.title_index.refresh().await?;
 
     // "rest api" should match "REST API Endpoints"
     let (status, response) = fixture.typeahead("rest api", None).await?;
@@ -3121,8 +3123,8 @@ async fn test_typeahead_content_type_allowlist() -> Result<()> {
 
     // All 18 allowed docs must be found via a unique word in their title
     for (title, content_type) in &entries {
-        // Pick the first word of the title as query
-        let query = title.split_whitespace().next().unwrap();
+        // The whole title, because some first words are below the minimum query length
+        let query = *title;
         let (status, resp) = fixture.typeahead(query, Some(20)).await?;
         assert_eq!(
             status,
@@ -3137,7 +3139,7 @@ async fn test_typeahead_content_type_allowlist() -> Result<()> {
             .find(|result| result["title"].as_str() == Some(title))
             .unwrap_or_else(|| panic!("allowed type '{}' not found for query '{}'", title, query));
         assert_eq!(result["content_type"].as_str(), Some(*content_type));
-        assert_eq!(result["source_type"].as_str(), Some("google_drive"));
+        assert_eq!(result["source_type"].as_str(), Some("local_files"));
     }
 
     // Excluded docs must NOT appear

@@ -32,10 +32,10 @@ async fn drive_sync(
     let creds = fixture.sdk_client.get_credentials(source_id).await.unwrap();
     let state: Option<SlackConnectorState> = fixture
         .sdk_client
-        .get_connector_state(source_id)
+        .get_checkpoint(source_id)
         .await
         .unwrap()
-        .and_then(|v| serde_json::from_value(v).ok());
+        .map(|v| serde_json::from_value(v).unwrap());
 
     fixture
         .sdk_client

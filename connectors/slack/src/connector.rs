@@ -181,7 +181,7 @@ mod tests {
     use super::*;
     use omni_connector_sdk::SdkClient;
     use serde_json::json;
-    use shared::models::{AuthType, ServiceProvider, SourceScope, UserFilterMode};
+    use shared::models::{AuthType, IntegrationType, ServiceProvider, SourceScope, UserFilterMode};
     use time::OffsetDateTime;
 
     fn connector() -> SlackConnector {
@@ -196,7 +196,8 @@ mod tests {
         Source {
             id: "source-1".to_string(),
             name: "Slack".to_string(),
-            source_type: SourceType::Slack,
+            source_type: SourceType::Slack.to_string(),
+            integration_type: IntegrationType::Connector,
             config: json!({}),
             is_active: true,
             is_deleted: false,

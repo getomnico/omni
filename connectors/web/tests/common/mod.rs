@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use omni_connector_manager::{
     AppState as CMAppState, config::ConnectorManagerConfig, create_app as create_cm_app,
-    sync_manager::SyncManager as CMSyncManager,
+    remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager as CMSyncManager,
 };
 use omni_connector_sdk::{SdkClient, SyncContext};
 use omni_web_connector::config::WebSourceConfig;
@@ -83,6 +83,11 @@ impl WebConnectorTestFixture {
         let content_storage: Arc<dyn shared::ObjectStorage> =
             Arc::new(PostgresStorage::new(test_env.db_pool.pool().clone()));
 
+        let remote_mcp_gateway = Arc::new(RemoteMcpGateway::new(
+            test_env.db_pool.clone(),
+            redis_client.clone(),
+        )?);
+
         // Create connector-manager app state
         let cm_state = CMAppState {
             db_pool: test_env.db_pool.clone(),
@@ -92,6 +97,7 @@ impl WebConnectorTestFixture {
             )),
             config: cm_config,
             sync_manager: cm_sync_manager,
+            remote_mcp_gateway,
             content_storage,
         };
 
@@ -218,6 +224,7 @@ impl WebConnectorTestFixture {
             .await
             .map_err(|e| anyhow::anyhow!("{}", e))?;
         let config = WebSourceConfig::from_json(&source.config)?;
+        let source_type = source.native_source_type().map_err(anyhow::Error::msg)?;
         let prior_state = match source.checkpoint {
             Some(value) => Some(serde_json::from_value::<WebConnectorState>(value)?),
             None => None,
@@ -226,7 +233,7 @@ impl WebConnectorTestFixture {
             self.sdk_client.clone(),
             sync_run_id.to_string(),
             source_id.to_string(),
-            source.source_type,
+            source_type,
             SyncType::Full,
             Arc::new(AtomicBool::new(false)),
         );

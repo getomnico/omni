@@ -1,18 +1,18 @@
 use anyhow::Result;
 use axum::{
+    Router,
     body::Body,
     http::{Method, Request, StatusCode},
-    Router,
 };
 use omni_searcher::{
-    create_app, operator_registry::OperatorRegistry,
-    suggested_questions::SuggestedQuestionsGenerator, typeahead::TitleIndex, AppState,
+    AppState, create_app, operator_registry::OperatorRegistry,
+    suggested_questions::SuggestedQuestionsGenerator, typeahead::TitleIndex,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
 use shared::test_utils::create_test_documents_with_embeddings;
-use shared::{models::DocumentPermissions, AIClient, ObjectStorage, SearcherConfig};
+use shared::{AIClient, ObjectStorage, SearcherConfig, models::DocumentPermissions};
 use std::sync::Arc;
 use tower::ServiceExt;
 use ulid::Ulid;
@@ -114,33 +114,41 @@ impl SearcherTestFixture {
         }
 
         if let Some(email) = user_email {
+            self.ensure_user(email).await?;
             search_body["user_email"] = json!(email);
         }
 
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri("/search")
-            .header("content-type", "application/json")
-            .body(Body::from(search_body.to_string()))?;
+        self.search_with_body(search_body).await
+    }
 
-        let response = self.app.clone().oneshot(request).await?;
-        let status = response.status();
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
-        let body_str = String::from_utf8_lossy(&body);
+    /// Create a user with this email unless one exists, and return its id.
+    pub async fn ensure_user(&self, email: &str) -> Result<String> {
+        let pool = self.test_env.db_pool.pool();
+        sqlx::query(
+            r#"INSERT INTO users (id, email, password_hash, created_at, updated_at)
+               VALUES ($1, $2, 'hash', NOW(), NOW())
+               ON CONFLICT (email) DO NOTHING"#,
+        )
+        .bind(Ulid::new().to_string())
+        .bind(email)
+        .execute(pool)
+        .await?;
 
-        let json: Value = serde_json::from_slice(&body).map_err(|e| {
-            eprintln!(
-                "Failed to parse JSON response. Status: {}, Body: '{}'",
-                status, body_str
-            );
-            e
-        })?;
-
-        Ok((status, json))
+        let user_id = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(email)
+            .fetch_one(pool)
+            .await?;
+        Ok(user_id)
     }
 
     /// Helper method to make search requests with a raw JSON body
-    pub async fn search_with_body(&self, body: Value) -> Result<(StatusCode, Value)> {
+    pub async fn search_with_body(&self, mut body: Value) -> Result<(StatusCode, Value)> {
+        // The searcher rejects anonymous requests, so tests that aren't about
+        // permissions search with admin access.
+        if body.get("user_email").is_none() && body.get("user_id").is_none() {
+            body["admin_access"] = json!(true);
+        }
+
         let request = Request::builder()
             .method(Method::POST)
             .uri("/search")

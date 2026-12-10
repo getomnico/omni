@@ -24,6 +24,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info};
 
+/// Highest score first. Ties break on document id so the order, and therefore
+/// pagination, doesn't depend on `HashMap` iteration order.
+fn rank_order(a: &SearchResult, b: &SearchResult) -> Ordering {
+    b.score
+        .partial_cmp(&a.score)
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| a.document.id.cmp(&b.document.id))
+}
+
 pub struct SearchEngine {
     db_pool: DatabasePool,
     redis_client: RedisClient,
@@ -676,7 +685,7 @@ impl SearchEngine {
         }
 
         // Sort results by score in descending order
-        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
+        results.sort_by(rank_order);
 
         info!(
             "Semantic search completed in {}ms",
@@ -1197,7 +1206,7 @@ impl SearchEngine {
                 result
             })
             .collect();
-        final_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
+        final_results.sort_by(rank_order);
         self.populate_source_types(&mut final_results).await?;
         final_results = Self::deduplicate_ranked_results_by_external_id(final_results);
 
