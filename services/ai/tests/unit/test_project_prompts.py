@@ -41,7 +41,7 @@ def test_chat_prompt_orders_project_sections_before_memories():
         _sources(),
         project_instructions="Be terse.",
         project_context_lines=["Spec [_ref:01HYYYYYY]"],
-        memories=["User prefers email."],
+        memories_enabled=True,
     )
     instructions_at = prompt.index("# Project instructions")
     context_at = prompt.index("# Project context")
@@ -115,7 +115,7 @@ def test_stamp_sent_at_marks_only_messages_a_person_wrote():
         None,
     )
 
-    assert prompts.with_sent_times([user, assistant, tool_results]) == [
+    assert prompts.with_message_context([user, assistant, tool_results]) == [
         {
             "role": "user",
             "content": [
@@ -131,14 +131,14 @@ def test_stamp_sent_at_marks_only_messages_a_person_wrote():
     ]
 
 
-def test_with_sent_times_leaves_the_input_untouched():
+def test_with_message_context_leaves_the_input_untouched():
     message = prompts.stamp_sent_at(
         {"role": "user", "content": [{"type": "text", "text": "hi"}]},
         datetime(2026, 12, 9, 15, 2, tzinfo=UTC),
         UserConfiguration(timezone="Asia/Kolkata"),
     )
 
-    rendered = prompts.with_sent_times([message])
+    rendered = prompts.with_message_context([message])
 
     assert message["content"] == [{"type": "text", "text": "hi"}]
     assert list(rendered[0]["content"])[-1] == {

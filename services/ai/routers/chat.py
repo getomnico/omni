@@ -69,6 +69,7 @@ from memory import (
     user_key,
 )
 from prompts import (
+    attach_memories,
     build_agent_chat_system_prompt,
     build_chat_system_prompt,
     stamp_sent_at,
@@ -76,6 +77,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
+from services.chat_memories import recall_memories
 from services.compaction import ConversationCompactor
 from services.title_generation import generate_title_for_conversation
 from services.usage import UsageContext, UsagePurpose, UsageTracker, track_usage
@@ -806,7 +808,7 @@ class StreamChatHandler:
         # Shared state scoped to this request
         memory_provider = None
         effective_mode = MemoryMode.OFF
-        memories: list[str] = []
+        recalled_memories: dict[str, list[str]] = {}
         memory_write_key: str | None = None
         pending_interventions: list[ToolApproval] = []
 
@@ -868,7 +870,6 @@ class StreamChatHandler:
 
             memory_provider = request.app.state.memory_provider
             effective_mode = MemoryMode.OFF
-            memories = []
             if memory_provider is not None:
                 config_repo = ConfigurationRepository()
                 org_default = (
@@ -881,26 +882,14 @@ class StreamChatHandler:
                         user_configuration.memory_mode, org_default
                     )
                 memory_namespace = agent_key(agent.id)
-                if effective_mode >= MemoryMode.CHAT and chat_messages:
-                    last_user_text = ""
-                    for msg in reversed(chat_messages):
-                        m = msg.message
-                        if m.get("role") == "user":
-                            content = m.get("content", "")
-                            if isinstance(content, str):
-                                last_user_text = content
-                            elif isinstance(content, list):
-                                last_user_text = " ".join(
-                                    b.get("text", "")
-                                    for b in content
-                                    if isinstance(b, dict) and b.get("type") == "text"
-                                )
-                            break
-                    if last_user_text:
-                        hits = await memory_provider.search(
-                            query=last_user_text, key=memory_namespace, limit=5
-                        )
-                        memories = [h.record.text for h in hits if h.record.text]
+                if effective_mode >= MemoryMode.CHAT:
+                    recalled_memories = await recall_memories(
+                        chat_id,
+                        chat_messages,
+                        memory_provider,
+                        memory_namespace,
+                        redis_client,
+                    )
 
             system_prompt = build_agent_chat_system_prompt(
                 agent,
@@ -908,7 +897,7 @@ class StreamChatHandler:
                 active_sources,
                 user_name=user_name,
                 user_email=user_email,
-                memories=memories if memories else None,
+                memories_enabled=effective_mode >= MemoryMode.CHAT,
                 user_configuration=user_configuration,
                 include_web_search=getattr(
                     request.app.state, "web_search_provider", None
@@ -921,10 +910,14 @@ class StreamChatHandler:
             )
 
             messages: list[MessageParam] = [
-                stamp_sent_at(
-                    cast(MessageParam, dict(msg.message)),
-                    msg.created_at,
-                    user_configuration,
+                attach_memories(
+                    stamp_sent_at(
+                        cast(MessageParam, dict(msg.message)),
+                        msg.created_at,
+                        user_configuration,
+                    ),
+                    recalled_memories.get(msg.id, []),
+                    trusted=True,
                 )
                 for msg in chat_messages
             ]
@@ -1041,7 +1034,6 @@ class StreamChatHandler:
             ]
 
             memory_provider = request.app.state.memory_provider
-            memories = []
             effective_mode = MemoryMode.OFF
             if memory_provider is not None and chat.user_id:
                 memory_write_key = user_key(chat.user_id)
@@ -1054,27 +1046,21 @@ class StreamChatHandler:
                 )
                 effective_mode = resolve_memory_mode(user_memory_mode, org_default)
                 if effective_mode >= MemoryMode.CHAT:
-                    last_user_text = ""
-                    for msg in reversed(chat_messages):
-                        m = msg.message
-                        if m.get("role") == "user":
-                            content = m.get("content", "")
-                            if isinstance(content, str):
-                                last_user_text = content
-                            elif isinstance(content, list):
-                                last_user_text = " ".join(
-                                    b.get("text", "")
-                                    for b in content
-                                    if isinstance(b, dict) and b.get("type") == "text"
-                                )
-                            break
-                    if last_user_text:
-                        hits = await memory_provider.search(
-                            query=last_user_text,
-                            key=user_key(chat.user_id),
-                            limit=5,
+                    recalled_memories = await recall_memories(
+                        chat_id,
+                        chat_messages,
+                        memory_provider,
+                        user_key(chat.user_id),
+                        redis_client,
+                    )
+                    messages = [
+                        attach_memories(
+                            message,
+                            recalled_memories.get(msg.id, []),
+                            trusted=False,
                         )
-                        memories = [h.record.text for h in hits if h.record.text]
+                        for message, msg in zip(messages, chat_messages, strict=True)
+                    ]
 
             loaded_source_ids = _loaded_source_ids(
                 loaded_toolsets, build_result.connector_handler
@@ -1088,7 +1074,7 @@ class StreamChatHandler:
                 loaded_source_ids=loaded_source_ids,
                 user_name=user_name,
                 user_email=user_email,
-                memories=memories if memories else None,
+                memories_enabled=effective_mode >= MemoryMode.CHAT,
                 user_configuration=user_configuration,
                 include_web_search=getattr(
                     request.app.state, "web_search_provider", None
