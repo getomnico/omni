@@ -2,7 +2,7 @@
     import { goto } from '$app/navigation'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import * as Avatar from '$lib/components/ui/avatar'
-    import { LogOut, Settings, Plug, Brain, User } from '@lucide/svelte'
+    import { LogOut, Settings, Plug, Brain, User, ChartColumn } from '@lucide/svelte'
 
     interface Props {
         email: string
@@ -57,6 +57,10 @@
         <DropdownMenu.Item class="cursor-pointer" onclick={() => goto('/settings/integrations')}>
             <Plug class="h-4 w-4" />
             <span>My Integrations</span>
+        </DropdownMenu.Item>
+        <DropdownMenu.Item class="cursor-pointer" onclick={() => goto('/settings/usage')}>
+            <ChartColumn class="h-4 w-4" />
+            <span>Usage</span>
         </DropdownMenu.Item>
         {#if memoryEnabled}
             <DropdownMenu.Item class="cursor-pointer" onclick={() => goto('/settings/memory')}>
