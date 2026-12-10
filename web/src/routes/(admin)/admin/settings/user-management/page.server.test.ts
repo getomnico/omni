@@ -6,6 +6,7 @@ vi.mock('$lib/server/authHelpers', () => ({
     requireAdmin: vi.fn(() => ({ user: admin, session: {} })),
 }))
 vi.mock('$lib/server/db', () => ({ db: {} }))
+vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
 vi.mock('$lib/server/db/users', () => ({
     userRepository: {
         emailExists: vi.fn(async () => false),

@@ -22,6 +22,8 @@ export function generateSessionToken() {
     return token
 }
 
+const userSessionsKey = (userId: string) => `user-sessions:${userId}`
+
 export async function createSession(token: string, userId: string) {
     const sessionId = encodeHexLowerCase(sha256(new TextEncoder().encode(token)))
     const expiresAt = new Date(Date.now() + SESSION_DURATION_MS)
@@ -37,6 +39,10 @@ export async function createSession(token: string, userId: string) {
         Math.floor(SESSION_DURATION_MS / 1000),
         JSON.stringify(session),
     )
+
+    const indexKey = userSessionsKey(userId)
+    await redis.sAdd(indexKey, sessionId)
+    await redis.expire(indexKey, Math.floor(SESSION_DURATION_MS / 1000))
 
     return session
 }
@@ -76,6 +82,13 @@ export async function validateSessionToken(token: string) {
         return { session: null, user: null }
     }
 
+    // Sessions created before the per-user index existed cannot be listed, so an inactive
+    // user's leftover sessions are dropped here when they are next used.
+    if (!userResult.isActive) {
+        await redis.del(`session:${sessionId}`)
+        return { session: null, user: null }
+    }
+
     // Renew session if it's close to expiry (within 15 days)
     const renewSession = Date.now() >= session.expiresAt.getTime() - DAY_IN_MS * 15
     if (renewSession) {
@@ -85,6 +98,7 @@ export async function validateSessionToken(token: string) {
             Math.floor(SESSION_DURATION_MS / 1000),
             JSON.stringify(session),
         )
+        await redis.expire(userSessionsKey(session.userId), Math.floor(SESSION_DURATION_MS / 1000))
     }
 
     const userConfiguration = await getUserConfiguration(userResult.id)
@@ -101,6 +115,14 @@ export type SessionValidationResult = Awaited<ReturnType<typeof validateSessionT
 export async function invalidateSession(sessionId: string) {
     const redis = await getRedisClient()
     await redis.del(`session:${sessionId}`)
+}
+
+export async function invalidateUserSessions(userId: string) {
+    const redis = await getRedisClient()
+    const indexKey = userSessionsKey(userId)
+    const sessionIds = await redis.sMembers(indexKey)
+    const keys = [...sessionIds.map((id) => `session:${id}`), indexKey]
+    await redis.del(keys)
 }
 
 export function setSessionTokenCookie(cookies: any, token: string, expiresAt: Date) {

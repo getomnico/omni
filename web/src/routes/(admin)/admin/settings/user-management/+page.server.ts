@@ -1,13 +1,12 @@
 import { fail } from '@sveltejs/kit'
 import { eq, or, like, count } from 'drizzle-orm'
-import { ulid } from 'ulid'
 import { db } from '$lib/server/db'
 import * as table from '$lib/server/db/schema'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { hashPassword, generateSecurePassword } from '$lib/server/password-utils'
 import { userRepository } from '$lib/server/db/users'
-import { DomainService } from '$lib/server/domains'
-import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
+import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
+import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -72,27 +71,16 @@ export const actions: Actions = {
 
             const password = generateSecurePassword()
             const passwordHash = await hashPassword(password)
-            const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
-
-            const newUserId = ulid()
             const newUserEmail = email.toLowerCase()
-            await userRepository.create({
-                id: newUserId,
+            await createUser({
                 email: newUserEmail,
-                passwordHash,
-                role,
-                authMethod: 'password',
-                domain,
-                isActive: true,
-                mustChangePassword: true,
-                createdAt: new Date(),
-            })
-            emitEvent('user.created', {
-                ...requestContext(event, userActor(currentUser)),
-                userId: newUserId,
-                email: newUserEmail,
-                role,
+                role: role as UserRole,
                 method: 'admin',
+                authMethod: 'password',
+                passwordHash,
+                mustChangePassword: true,
+                actor: userActor(currentUser),
+                request: requestInfo(event),
             })
 
             return {
@@ -207,15 +195,14 @@ export const actions: Actions = {
                 }
             }
 
-            const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
-
             const updatedEmail = email.toLowerCase()
-            await userRepository.update(userId, {
+            await updateUserProfile({
+                userId,
                 email: updatedEmail,
-                role,
-                domain,
-                updatedAt: new Date(),
+                actor: userActor(currentUser),
+                request: requestInfo(event),
             })
+            await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
                 emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
@@ -312,12 +299,11 @@ export const actions: Actions = {
             }
 
             const isActive = !targetUser.isActive
-            await userRepository.update(userId, { isActive, updatedAt: new Date() })
-            emitEvent('user.activeChanged', {
-                ...requestContext(event, userActor(currentUser)),
+            await setUserActive({
                 userId,
-                email: targetUser.email,
                 isActive,
+                actor: userActor(currentUser),
+                request: requestInfo(event),
             })
 
             return {

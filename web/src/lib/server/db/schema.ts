@@ -4,6 +4,7 @@ import {
     text,
     timestamp,
     boolean,
+    varchar,
     jsonb,
     bigint,
     integer,
@@ -15,6 +16,7 @@ import type { ChatStreamError } from '$lib/types/message.js'
 export const user = pgTable('users', {
     id: text('id').primaryKey(),
     email: text('email').notNull().unique(),
+    fullName: varchar('full_name', { length: 255 }),
     passwordHash: text('password_hash'),
     role: text('role').notNull().default('user'),
     isActive: boolean('is_active').notNull().default(true),
