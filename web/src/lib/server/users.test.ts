@@ -99,6 +99,17 @@ describe('createUser', () => {
         expect(emitEvent).not.toHaveBeenCalled()
     })
 
+    it('recognises a unique violation that Drizzle wrapped, with the code on the cause', async () => {
+        vi.mocked(userRepository.create).mockRejectedValue(
+            new Error('Failed query', { cause: { code: '23505' } }),
+        )
+
+        await expect(
+            createUser({ email: 'dup@example.com', role: 'user', method: 'admin', request }),
+        ).rejects.toBeInstanceOf(UserEmailTakenError)
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
     it('rethrows other database errors', async () => {
         vi.mocked(userRepository.create).mockRejectedValue(new Error('connection lost'))
 
@@ -197,6 +208,23 @@ describe('updateUserProfile', () => {
     it('throws UserEmailTakenError and emits nothing when the email belongs to another user', async () => {
         vi.mocked(userRepository.findById).mockResolvedValue(named as never)
         vi.mocked(userRepository.update).mockRejectedValue({ code: '23505' })
+
+        await expect(
+            updateUserProfile({
+                userId: 'user-2',
+                email: 'taken@example.com',
+                actor: directoryActor,
+                request,
+            }),
+        ).rejects.toBeInstanceOf(UserEmailTakenError)
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
+    it('recognises a unique violation that Drizzle wrapped, with the code on the cause', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue(named as never)
+        vi.mocked(userRepository.update).mockRejectedValue(
+            new Error('Failed query', { cause: { code: '23505' } }),
+        )
 
         await expect(
             updateUserProfile({
