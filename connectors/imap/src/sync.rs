@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use omni_connector_sdk::SyncContext;
 use omni_connector_sdk::{ConnectorEvent, SyncType};
 use std::collections::{HashMap, HashSet};
@@ -290,7 +290,7 @@ impl SyncManager {
         let source_id = ctx.source_id();
         let mut session = ImapSession::connect(config, username, password)
             .await
-            .context("Failed to connect to IMAP server")?;
+            .map_err(|e| anyhow!("Failed to connect to IMAP server: {e:#}"))?;
 
         let folders = session
             .list_folders()

@@ -6,7 +6,6 @@
     import { Switch } from '$lib/components/ui/switch'
     import * as Card from '$lib/components/ui/card'
     import * as Alert from '$lib/components/ui/alert'
-    import * as Select from '$lib/components/ui/select'
     import { AlertCircle, Loader2, Mail, X } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
@@ -21,7 +20,6 @@
     let enabled = $state(data.source.isActive)
     let host = $state(cfg.host ?? '')
     let port = $state(cfg.port ?? 993)
-    let encryption = $state(cfg.encryption ?? 'tls')
 
     // ── Credentials ────────────────────────────────────────────────────────
     // principalEmail is the stored username (not sensitive).
@@ -58,7 +56,6 @@
     const origEnabled = data.source.isActive
     const origHost = cfg.host ?? ''
     const origPort = cfg.port ?? 993
-    const origEncryption = cfg.encryption ?? 'tls'
     const origUsername = data.principalEmail ?? ''
     const origAllowlist = Array.isArray(cfg.folder_allowlist) ? [...cfg.folder_allowlist] : []
     const origDenylist = Array.isArray(cfg.folder_denylist) ? [...cfg.folder_denylist] : []
@@ -72,7 +69,6 @@
             enabled !== origEnabled ||
             host !== origHost ||
             port !== origPort ||
-            encryption !== origEncryption ||
             username !== origUsername ||
             password !== '' ||
             JSON.stringify([...folderAllowlist].sort()) !==
@@ -232,27 +228,9 @@
                     </div>
                 </div>
 
-                <div class="space-y-1.5">
-                    <Label for="encryption">Encryption</Label>
-                    <Select.Root type="single" bind:value={encryption} name="encryption">
-                        <Select.Trigger id="encryption" class="w-full">
-                            {#if encryption === 'tls'}TLS / SSL (recommended){:else if encryption === 'starttls'}STARTTLS{:else}None
-                                (plaintext){/if}
-                        </Select.Trigger>
-                        <Select.Content>
-                            <Select.Item value="tls">TLS / SSL (recommended, port 993)</Select.Item>
-                            <Select.Item value="starttls">STARTTLS (port 143)</Select.Item>
-                            <Select.Item value="none">None — plaintext (port 143)</Select.Item>
-                        </Select.Content>
-                    </Select.Root>
-                    {#if encryption === 'none'}
-                        <p class="text-destructive text-xs">
-                            Warning: plaintext mode transmits your password without encryption.
-                        </p>
-                    {/if}
-                    <!-- Hidden input so the form value is always submitted -->
-                    <input type="hidden" name="encryption" value={encryption} />
-                </div>
+                <p class="text-muted-foreground text-xs">
+                    Omni connects over TLS, usually on port 993.
+                </p>
             </div>
 
             <!-- ── Credentials ─────────────────────────────────── -->
