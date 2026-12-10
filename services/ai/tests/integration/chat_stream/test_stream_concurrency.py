@@ -22,7 +22,7 @@ from streaming.run import (
     run_lock_key,
     steering_queue_key,
 )
-from tests.helpers import GatedRecordingLLM, collect_sse_events
+from tests.helpers import GatedRecordingLLM, collect_sse_events, user_text
 from tools import SearchResponse, SearchResult, ToolResult
 from tools.searcher_client import Document
 from tools.searcher_tool import SearcherTool
@@ -185,7 +185,7 @@ class TestChatSteering:
         ]
         assert len(steering_messages) == 1
         assert steering_messages[0].message["content"] == "Use this correction."
-        assert llm.calls[1]["messages"][-1]["content"] == "Use this correction."
+        assert user_text(llm.calls[1]["messages"][-1]) == "Use this correction."
 
     @pytest.mark.asyncio
     async def test_steering_follows_the_complete_tool_result_batch(
@@ -237,7 +237,7 @@ class TestChatSteering:
             await stream_task
 
         second_messages = llm.calls[1]["messages"]
-        assert second_messages[-1]["content"] == "Prioritize this."
+        assert user_text(second_messages[-1]) == "Prioritize this."
         assert any(
             block.get("type") == "tool_result"
             for block in second_messages[-2]["content"]

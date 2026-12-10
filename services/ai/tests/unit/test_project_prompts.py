@@ -2,6 +2,9 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
+import datetime_utils
 import prompts
 from db.models import UserConfiguration
 
@@ -54,21 +57,92 @@ def test_chat_prompt_empty_context_lines_renders_no_section():
     assert "Project context" not in prompt
 
 
-def test_chat_prompt_time_is_stable_within_the_hour():
-    early = datetime(2026, 12, 9, 15, 2, tzinfo=UTC)
-    late = datetime(2026, 12, 9, 15, 58, tzinfo=UTC)
+def _freeze(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return now.astimezone(tz) if tz else now
 
-    assert prompts._current_hour(None, early) == prompts._current_hour(None, late)
-    assert (
-        prompts._current_hour(None, early)
-        == "Wednesday, December 09, 2026, between 15:00 and 16:00 UTC"
+    monkeypatch.setattr(datetime_utils, "datetime", FrozenDatetime)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            datetime(2026, 12, 9, 15, 2, tzinfo=UTC),
+            datetime(2026, 12, 9, 15, 9, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 12, 9, 15, 58, tzinfo=UTC),
+            datetime(2026, 12, 9, 16, 3, tzinfo=UTC),
+        ),
+    ],
+    ids=["minutes-apart", "across-hour"],
+)
+def test_chat_system_prompt_is_identical_between_turns(monkeypatch, first, second):
+    _freeze(monkeypatch, first)
+    turn_one = prompts.build_chat_system_prompt(_sources())
+    _freeze(monkeypatch, second)
+    turn_two = prompts.build_chat_system_prompt(_sources())
+
+    assert turn_one == turn_two
+    assert "Today's date: Wednesday, December 09, 2026 (UTC)" in turn_one
+
+
+def test_chat_system_prompt_date_uses_user_timezone(monkeypatch):
+    _freeze(monkeypatch, datetime(2026, 12, 9, 20, 0, tzinfo=UTC))
+
+    prompt = prompts.build_chat_system_prompt(
+        _sources(), user_configuration=UserConfiguration(timezone="Asia/Kolkata")
     )
 
+    assert "Today's date: Thursday, December 10, 2026 (Asia/Kolkata)" in prompt
 
-def test_chat_prompt_time_uses_user_timezone():
-    now = datetime(2026, 12, 9, 15, 2, tzinfo=UTC)
 
-    assert (
-        prompts._current_hour(UserConfiguration(timezone="Asia/Kolkata"), now)
-        == "Wednesday, December 09, 2026, between 20:30 and 21:30 Asia/Kolkata"
+def test_stamp_sent_at_marks_only_messages_a_person_wrote():
+    sent_at = datetime(2026, 12, 9, 15, 2, tzinfo=UTC)
+    user = prompts.stamp_sent_at({"role": "user", "content": "hi"}, sent_at, None)
+    assistant = prompts.stamp_sent_at(
+        {"role": "assistant", "content": "hello"}, sent_at, None
     )
+    tool_results = prompts.stamp_sent_at(
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}],
+        },
+        sent_at,
+        None,
+    )
+
+    assert prompts.with_sent_times([user, assistant, tool_results]) == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hi"},
+                {
+                    "type": "text",
+                    "text": "<sent_at>Wednesday, December 09, 2026 15:02 UTC</sent_at>",
+                },
+            ],
+        },
+        assistant,
+        tool_results,
+    ]
+
+
+def test_with_sent_times_leaves_the_input_untouched():
+    message = prompts.stamp_sent_at(
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        datetime(2026, 12, 9, 15, 2, tzinfo=UTC),
+        UserConfiguration(timezone="Asia/Kolkata"),
+    )
+
+    rendered = prompts.with_sent_times([message])
+
+    assert message["content"] == [{"type": "text", "text": "hi"}]
+    assert list(rendered[0]["content"])[-1] == {
+        "type": "text",
+        "text": "<sent_at>Wednesday, December 09, 2026 20:32 Asia/Kolkata</sent_at>",
+    }
+    assert prompts.SENT_AT_KEY not in rendered[0]

@@ -31,6 +31,7 @@ from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
 from memory import MemoryMode
+from prompts import with_sent_times
 from providers import LLMProvider, ProviderError
 from services.citations import (
     CITATION_INSTRUCTION,
@@ -134,14 +135,14 @@ async def event_stream_with_context_retry(
                 chat_id=chat_id,
             ),
         )
-        provider_messages = conversation_messages
+        provider_messages = with_sent_times(conversation_messages)
         provider_system_prompt = system_prompt
         citable_index: dict[int, CitableRef] = {}
         if not llm_provider.supports_citations:
-            citable_index = CitationProcessor.build_citable_index(conversation_messages)
+            citable_index = CitationProcessor.build_citable_index(provider_messages)
             if citable_index:
                 provider_messages = CitationProcessor.prepare_messages(
-                    conversation_messages, citable_index
+                    provider_messages, citable_index
                 )
                 provider_system_prompt = (system_prompt or "") + CITATION_INSTRUCTION
 

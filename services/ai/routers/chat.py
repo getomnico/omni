@@ -12,6 +12,7 @@ import json
 import logging
 import pathlib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import httpx
@@ -66,7 +67,11 @@ from memory import (
     resolve_memory_mode,
     user_key,
 )
-from prompts import build_agent_chat_system_prompt, build_chat_system_prompt
+from prompts import (
+    build_agent_chat_system_prompt,
+    build_chat_system_prompt,
+    stamp_sent_at,
+)
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
@@ -914,11 +919,22 @@ class StreamChatHandler:
             )
 
             messages: list[MessageParam] = [
-                cast(MessageParam, dict(msg.message)) for msg in chat_messages
+                stamp_sent_at(
+                    cast(MessageParam, dict(msg.message)),
+                    msg.created_at,
+                    user_configuration,
+                )
+                for msg in chat_messages
             ]
             needs_start = not messages or messages[-1].get("role") != "user"
             if auto_start and needs_start:
-                messages.append({"role": "user", "content": "Go."})
+                messages.append(
+                    stamp_sent_at(
+                        {"role": "user", "content": "Go."},
+                        datetime.now(UTC),
+                        user_configuration,
+                    )
+                )
 
         else:
             # ---- Regular chat setup ----
@@ -942,7 +958,14 @@ class StreamChatHandler:
                     status_code=404, detail="No messages found for chat"
                 )
 
-            messages = [cast(MessageParam, dict(msg.message)) for msg in chat_messages]
+            messages = [
+                stamp_sent_at(
+                    cast(MessageParam, dict(msg.message)),
+                    msg.created_at,
+                    user_configuration,
+                )
+                for msg in chat_messages
+            ]
 
             loaded_toolsets = set()
 
@@ -1217,7 +1240,7 @@ class StreamChatHandler:
                 raise ValueError(
                     "Steering message expansion returned an invalid message"
                 )
-            return transformed[0]
+            return stamp_sent_at(transformed[0], datetime.now(UTC), user_configuration)
 
         # Compaction
         secondary_provider = await _resolve_secondary_provider(request.app.state)
