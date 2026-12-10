@@ -3,22 +3,113 @@
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
     import Button from '$lib/components/ui/button/button.svelte'
+    import { extensions } from '$lib/extensions/registry'
+    import { buildAdminNav } from '$lib/extensions/admin-nav'
     import type { AdminNavItem } from '$lib/extensions/types'
     import { cn } from '$lib/utils'
     import { page } from '$app/state'
-    import { ArrowLeft } from '@lucide/svelte'
+    import {
+        ArrowLeft,
+        ArrowUpRight,
+        Bot,
+        Brain,
+        Cable,
+        ChartColumn,
+        Cpu,
+        FileText,
+        Globe,
+        Mail,
+        Plug,
+        Shield,
+        User,
+        Users,
+    } from '@lucide/svelte'
     import type { Snippet } from 'svelte'
 
     interface Props {
         title: string
-        navItems: AdminNavItem[]
         email: string
         isAdmin: boolean
         memoryEnabled: boolean
+        doclingEnabled: boolean
+        agentsEnabled: boolean
         children: Snippet
     }
 
-    let { title, navItems, email, isAdmin, memoryEnabled, children }: Props = $props()
+    let { title, email, isAdmin, memoryEnabled, doclingEnabled, agentsEnabled, children }: Props =
+        $props()
+
+    const personalNavItems = $derived<AdminNavItem[]>([
+        { id: 'profile', href: '/settings/profile', label: 'Profile', icon: User },
+        {
+            id: 'my-integrations',
+            href: '/settings/integrations',
+            label: 'My Integrations',
+            icon: Plug,
+        },
+        { id: 'my-usage', href: '/settings/usage', label: 'My Usage', icon: ChartColumn },
+        ...(memoryEnabled
+            ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memories', icon: Brain }]
+            : []),
+    ])
+
+    const coreAdminNavItems = $derived<AdminNavItem[]>([
+        {
+            id: 'integrations',
+            href: '/admin/settings/integrations',
+            label: 'Integrations',
+            icon: Cable,
+        },
+        {
+            id: 'user-management',
+            href: '/admin/settings/user-management',
+            label: 'User Management',
+            icon: Users,
+        },
+        {
+            id: 'authentication',
+            href: '/admin/settings/authentication',
+            label: 'Authentication',
+            icon: Shield,
+        },
+        { id: 'llm', href: '/admin/settings/llm', label: 'LLM Providers', icon: Cpu },
+        {
+            id: 'embeddings',
+            href: '/admin/settings/embeddings',
+            label: 'Embedding Providers',
+            icon: ArrowUpRight,
+        },
+        { id: 'email', href: '/admin/settings/email', label: 'Email', icon: Mail },
+        {
+            id: 'web-search',
+            href: '/admin/settings/web-search',
+            label: 'Web Providers',
+            icon: Globe,
+        },
+        ...(doclingEnabled
+            ? [
+                  {
+                      id: 'document-conversion',
+                      href: '/admin/settings/document-conversion',
+                      label: 'Document Conversion',
+                      icon: FileText,
+                  },
+              ]
+            : []),
+        ...(memoryEnabled
+            ? [{ id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain }]
+            : []),
+        ...(agentsEnabled
+            ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org Agents', icon: Bot }]
+            : []),
+    ])
+
+    const sections = $derived([
+        { label: 'Personal', items: personalNavItems },
+        ...(isAdmin
+            ? [{ label: 'Admin', items: buildAdminNav(coreAdminNavItems, extensions) }]
+            : []),
+    ])
 </script>
 
 <Sidebar.Provider>
@@ -34,29 +125,31 @@
             </Button>
         </Sidebar.Header>
         <Sidebar.Content>
-            <Sidebar.Group>
-                <Sidebar.GroupLabel>Account</Sidebar.GroupLabel>
-                <Sidebar.GroupContent>
-                    <Sidebar.Menu>
-                        {#each navItems as item (item.id)}
-                            <Sidebar.MenuItem>
-                                <Sidebar.MenuButton
-                                    class={cn(
-                                        page.url.pathname === item.href &&
-                                            'bg-sidebar-accent text-sidebar-accent-foreground',
-                                    )}>
-                                    {#snippet child({ props })}
-                                        <a href={item.href} {...props}>
-                                            <item.icon class="h-4 w-4" />
-                                            <span>{item.label}</span>
-                                        </a>
-                                    {/snippet}
-                                </Sidebar.MenuButton>
-                            </Sidebar.MenuItem>
-                        {/each}
-                    </Sidebar.Menu>
-                </Sidebar.GroupContent>
-            </Sidebar.Group>
+            {#each sections as section (section.label)}
+                <Sidebar.Group>
+                    <Sidebar.GroupLabel>{section.label}</Sidebar.GroupLabel>
+                    <Sidebar.GroupContent>
+                        <Sidebar.Menu>
+                            {#each section.items as item (item.id)}
+                                <Sidebar.MenuItem>
+                                    <Sidebar.MenuButton
+                                        class={cn(
+                                            page.url.pathname === item.href &&
+                                                'bg-sidebar-accent text-sidebar-accent-foreground',
+                                        )}>
+                                        {#snippet child({ props })}
+                                            <a href={item.href} {...props}>
+                                                <item.icon class="h-4 w-4" />
+                                                <span>{item.label}</span>
+                                            </a>
+                                        {/snippet}
+                                    </Sidebar.MenuButton>
+                                </Sidebar.MenuItem>
+                            {/each}
+                        </Sidebar.Menu>
+                    </Sidebar.GroupContent>
+                </Sidebar.Group>
+            {/each}
         </Sidebar.Content>
         <Sidebar.Footer>
             <SidebarUserMenu {email} {isAdmin} {memoryEnabled} />

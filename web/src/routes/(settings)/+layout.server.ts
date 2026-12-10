@@ -13,6 +13,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 
     return {
         user: locals.user,
+        agentsEnabled: env.AGENTS_ENABLED === 'true',
         memoryEnabled: env.MEMORY_ENABLED === 'true',
+        doclingEnabled: env.DOCLING_ENABLED === 'true',
     }
 }
