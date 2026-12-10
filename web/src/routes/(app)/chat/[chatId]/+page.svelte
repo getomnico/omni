@@ -316,6 +316,12 @@
     }
 
     function streamErrorDetail(error: ChatStreamError): string | null {
+        if (error.usageDenied) {
+            const resetsAt = error.usageDenied.resetsAt
+            return resetsAt
+                ? `Resets ${new Date(resetsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+                : null
+        }
         const detailParts = [
             error.provider,
             error.model,

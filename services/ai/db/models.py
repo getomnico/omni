@@ -292,7 +292,9 @@ class UserConfiguration:
         )
         memory_mode = MemoryMode.parse(raw_memory_mode)
         if raw_memory_mode and memory_mode is None:
-            raise ValueError(f"Invalid user memory_mode configuration: {raw_memory_mode}")
+            raise ValueError(
+                f"Invalid user memory_mode configuration: {raw_memory_mode}"
+            )
 
         return cls(memory_mode=memory_mode, timezone=timezone)
 
@@ -575,9 +577,7 @@ class Source:
         )
 
 
-def filter_sources_for_user(
-    sources: list[Source], user_id: str | None
-) -> list[Source]:
+def filter_sources_for_user(sources: list[Source], user_id: str | None) -> list[Source]:
     return [source for source in sources if source.is_visible_to_user(user_id)]
 
 
@@ -586,6 +586,14 @@ class ChatErrorKind(str, Enum):
 
     OUTPUT_LIMIT = "output_limit"
     ITERATION_LIMIT = "iteration_limit"
+
+
+class UsageDeniedDetail(TypedDict):
+    """Why an extension's usage gate refused the model call that ended a turn."""
+
+    reason: str
+    scope: str
+    resetsAt: str | None
 
 
 class ChatMessageError(TypedDict):
@@ -601,6 +609,7 @@ class ChatMessageError(TypedDict):
     model: NotRequired[str]
     statusCode: NotRequired[int | None]
     kind: NotRequired[ChatErrorKind]
+    usageDenied: NotRequired[UsageDeniedDetail]
 
 
 @dataclass

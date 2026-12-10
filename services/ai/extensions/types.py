@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from services.usage import UsageContext
+    from state import AppState
+
+
+@dataclass(frozen=True)
+class Allow:
+    pass
+
+
+@dataclass(frozen=True)
+class Deny:
+    reason: str
+    scope: str
+    resets_at: datetime | None = None
+
+
+GateDecision = Allow | Deny
+
+
+@dataclass(frozen=True)
+class UsageAttribution:
+    team_id: str | None
+
+
+class UsageGate(Protocol):
+    async def check(self, ctx: UsageContext) -> GateDecision: ...
+
+
+class UsageEnricher(Protocol):
+    async def enrich(self, ctx: UsageContext) -> UsageAttribution: ...
+
+
+class AiExtension:
+    """Base class for omni-ai extensions registered under the
+    ``omni_ai.extensions`` entry point group."""
+
+    id: str
+    gate: UsageGate | None = None
+    enricher: UsageEnricher | None = None
+
+    async def startup(self, app_state: AppState) -> None:
+        return None
+
+    async def shutdown(self) -> None:
+        return None
