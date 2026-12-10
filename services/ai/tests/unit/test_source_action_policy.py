@@ -121,10 +121,18 @@ async def test_no_sync_source_action_origins_are_generic_and_consistent():
         await handler._ensure_initialized()
 
     by_source = {
-        source.id: {action.action_name for action in handler.actions.values() if action.source_id == source.id}
+        source.id: {
+            action.action_name
+            for action in handler.actions.values()
+            if action.source_id == source.id
+        }
         for source in (unrestricted, restricted)
     }
-    assert by_source[unrestricted.id] == {"run_soql_query", "get_username", "mcp_lookup"}
+    assert by_source[unrestricted.id] == {
+        "run_soql_query",
+        "get_username",
+        "mcp_lookup",
+    }
     assert by_source[restricted.id] == {"mcp_lookup"}
 
 
@@ -164,15 +172,23 @@ async def test_source_capabilities_are_bound_to_their_exact_source():
         await handler._ensure_initialized()
 
     by_source = {
-        source_id: {action.action_name for action in handler.actions.values() if action.source_id == source_id}
+        source_id: {
+            action.action_name
+            for action in handler.actions.values()
+            if action.source_id == source_id
+        }
         for source_id in (first.id, second.id)
     }
     assert by_source[first.id] == {"legacy", "shared", "one_only"}
     assert by_source[second.id] == {"legacy", "shared"}
-    assert next(
-        action for action in handler.actions.values()
-        if action.source_id == first.id and action.action_name == "shared"
-    ).origin == "mcp"
+    assert (
+        next(
+            action
+            for action in handler.actions.values()
+            if action.source_id == first.id and action.action_name == "shared"
+        ).origin
+        == "mcp"
+    )
 
 
 def test_malformed_action_origin_policy_fails_closed():
@@ -221,7 +237,9 @@ async def test_salesforce_manager_412_becomes_reconnect_payload(flow: str):
     assert result.oauth_required.source_id == "source-1"
     assert result.oauth_required.source_type == "salesforce"
     assert result.oauth_required.provider == "salesforce"
-    assert result.oauth_required.oauth_start_url == "/api/oauth/start?source_id=source-1"
+    assert (
+        result.oauth_required.oauth_start_url == "/api/oauth/start?source_id=source-1"
+    )
 
 
 @pytest.mark.asyncio
@@ -296,9 +314,7 @@ async def test_explicitly_unhealthy_connector_hides_actions_and_search_operators
         "source_type": "crm",
         "healthy": False,
         "manifest": {
-            "actions": [
-                {"name": "list_records", "origin": "native", "mode": "read"}
-            ],
+            "actions": [{"name": "list_records", "origin": "native", "mode": "read"}],
             "search_operators": [
                 {
                     "operator": "team",
@@ -335,9 +351,7 @@ async def test_connector_actions_and_toolsets_hide_foreign_personal_sources():
         "source_type": "crm",
         "healthy": True,
         "manifest": {
-            "actions": [
-                {"name": "list_records", "origin": "native", "mode": "read"}
-            ]
+            "actions": [{"name": "list_records", "origin": "native", "mode": "read"}]
         },
     }
 
@@ -369,3 +383,42 @@ async def test_connector_actions_and_toolsets_hide_foreign_personal_sources():
 
 async def _noop() -> None:
     return None
+
+
+@pytest.mark.asyncio
+async def test_connector_tools_keep_one_order_whatever_the_catalog_order():
+    sources = [
+        Source(
+            id=source_type,
+            source_type=source_type,
+            name=source_type,
+            is_active=True,
+            is_deleted=False,
+            config={},
+            scope="org",
+        )
+        for source_type in ("crm", "wiki")
+    ]
+    manifests = [
+        {
+            "source_type": source_type,
+            "manifest": {"actions": [{"name": "lookup", "mode": "read"}]},
+        }
+        for source_type in ("crm", "wiki")
+    ]
+
+    async def tool_names(catalog: list[dict[str, object]]) -> list[str]:
+        handler = ConnectorToolHandler(
+            connector_manager_url="http://cm.test",
+            user_id="user-1",
+            prefetched_sources=sources,
+        )
+        with respx.mock(assert_all_called=True) as mock:
+            mock.get("http://cm.test/connectors").mock(
+                return_value=Response(200, json=catalog)
+            )
+            await handler._ensure_initialized()
+        return [tool["name"] for tool in handler.get_tools()]
+
+    assert await tool_names(manifests) == await tool_names(manifests[::-1])
+    assert await tool_names(manifests) == ["crm__lookup", "wiki__lookup"]

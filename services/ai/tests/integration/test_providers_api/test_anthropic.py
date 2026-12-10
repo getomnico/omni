@@ -240,3 +240,10 @@ class TestAnthropicMaxTokens:
         await scenarios.check_uncapped_completes(
             AnthropicProvider(api_key=API_KEY, model=MODEL), "Anthropic"
         )
+
+
+class TestAnthropicPromptCache:
+    async def test_prompt_cache_across_turns(self) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            AnthropicProvider(api_key=API_KEY, model=MODEL), "Anthropic", max_tokens=64
+        )

@@ -43,7 +43,9 @@ def connector_catalog_from_payload(payload: object) -> ConnectorCatalog:
         if not isinstance(item, Mapping) or any(
             not isinstance(key, str) for key in item
         ):
-            raise TypeError("connector-manager /connectors response contains a non-object item")
+            raise TypeError(
+                "connector-manager /connectors response contains a non-object item"
+            )
         catalog.append(dict(item))
     return catalog
 
@@ -188,7 +190,13 @@ class ConnectorToolHandler:
                     f"{self._connector_manager_url}/connectors"
                 )
                 connectors_resp.raise_for_status()
-                connectors = connector_catalog_from_payload(connectors_resp.json())
+                # connector-manager lists manifests in Redis SCAN order, which can
+                # change between requests. A fixed order keeps the tool list, and
+                # so the provider's prompt cache, the same across turns.
+                connectors = sorted(
+                    connector_catalog_from_payload(connectors_resp.json()),
+                    key=lambda c: (str(c.get("source_type")), str(c.get("url"))),
+                )
 
                 # Use pre-fetched sources if available, otherwise fetch from connector-manager
                 if self._prefetched_sources is not None:
@@ -268,10 +276,10 @@ class ConnectorToolHandler:
                     ),
                     None,
                 )
-                source_actions = list(source_group.get("actions", [])) if source_group else []
-                source_action_names = {
-                    action.get("name") for action in source_actions
-                }
+                source_actions = (
+                    list(source_group.get("actions", [])) if source_group else []
+                )
+                source_action_names = {action.get("name") for action in source_actions}
                 # Legacy actions remain available during migration, but a
                 # source-specific definition wins for the same source/name.
                 source_actions.extend(
@@ -311,8 +319,7 @@ class ConnectorToolHandler:
                             supports_user_oauth=(
                                 bool(manifest.get("oauth"))
                                 and not action_def.get("admin_only", False)
-                                and action_def.get("credential_scope", "user")
-                                != "org"
+                                and action_def.get("credential_scope", "user") != "org"
                             ),
                         )
                     )

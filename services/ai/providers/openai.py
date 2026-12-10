@@ -4,6 +4,7 @@ OpenAI Provider — streams responses and normalizes them to Anthropic MessageSt
 Uses the OpenAI Responses API (client.responses.create).
 """
 
+import hashlib
 import json
 import logging
 from collections.abc import AsyncGenerator
@@ -88,6 +89,7 @@ class OpenAIProvider(LLMProvider):
     """Provider for OpenAI API (GPT-4, etc.) using the Responses API."""
 
     provider_type: ClassVar[ProviderType] = ProviderType.OPENAI
+    sends_prompt_cache_key: bool = True
 
     def __init__(self, api_key: str, model: str):
         self.api_key = api_key
@@ -112,19 +114,26 @@ class OpenAIProvider(LLMProvider):
             input_items = self._convert_messages(
                 messages or [{"role": "user", "content": prompt}]
             )
+            # A developer message keeps the system prompt in the cached prefix.
+            # On newer models, top-level `instructions` is placed after the
+            # input and is never cached.
+            if system_prompt:
+                input_items.insert(0, {"role": "developer", "content": system_prompt})
 
             request_params: dict[str, Any] = {
                 "model": active_model,
                 "input": input_items,
                 "stream": True,
             }
+            # OpenAI routes requests with the same key to the same cache
+            # machines. Without one, identical prefixes often miss the cache.
+            if system_prompt and self.sends_prompt_cache_key:
+                digest = hashlib.sha256(system_prompt.encode()).hexdigest()
+                request_params["prompt_cache_key"] = f"omni-{digest[:32]}"
             if max_tokens is not None:
                 request_params["max_output_tokens"] = _effective_max_output_tokens(
                     active_model, max_tokens
                 )
-
-            if system_prompt:
-                request_params["instructions"] = system_prompt
 
             if tools:
                 request_params["tools"] = _convert_tools_to_openai(tools)
@@ -288,7 +297,8 @@ class OpenAIProvider(LLMProvider):
                     )
                     stop_reason = (
                         "max_tokens"
-                        if getattr(incomplete_details, "reason", None) == "max_output_tokens"
+                        if getattr(incomplete_details, "reason", None)
+                        == "max_output_tokens"
                         else "end_turn"
                     )
                     if resp_usage:
@@ -334,7 +344,9 @@ class OpenAIProvider(LLMProvider):
                     )
 
                 elif event_type == "error":
-                    raise RuntimeError(getattr(event, "message", "Unknown stream error"))
+                    raise RuntimeError(
+                        getattr(event, "message", "Unknown stream error")
+                    )
 
             yield RawMessageStopEvent(type="message_stop")
 

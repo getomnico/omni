@@ -43,6 +43,11 @@ class TestVertexClaude:
     async def test_uncapped_completes(self, provider: VertexAIProvider) -> None:
         await scenarios.check_uncapped_completes(provider, "Vertex.claude")
 
+    async def test_prompt_cache_across_turns(self, provider: VertexAIProvider) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            provider, "Vertex.claude", max_tokens=64
+        )
+
 
 class TestVertexGemini:
     @pytest.fixture
@@ -69,3 +74,8 @@ class TestVertexGemini:
 
     async def test_uncapped_completes(self, provider: VertexAIProvider) -> None:
         await scenarios.check_uncapped_completes(provider, "Vertex.gemini")
+
+    async def test_prompt_cache_across_turns(self, provider: VertexAIProvider) -> None:
+        await scenarios.check_prompt_cache_across_turns(
+            provider, "Vertex.gemini", max_tokens=512
+        )

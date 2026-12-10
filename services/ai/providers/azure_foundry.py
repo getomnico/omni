@@ -64,6 +64,8 @@ class AzureFoundryProvider(LLMProvider):
             client = self._build_openai_client(api_key)
             self._delegate = OpenAIProvider(api_key="unused", model=model)
             self._delegate.client = client
+            # Not verified against Azure's Responses API, so leave it out.
+            self._delegate.sends_prompt_cache_key = False
 
         logger.info(
             f"Initialized AzureFoundryProvider for model '{model}' "
