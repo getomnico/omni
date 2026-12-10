@@ -288,6 +288,28 @@ jobs:
       dockerfile: web/Dockerfile
     secrets: inherit
 
+  # Type-checks and builds the web app with the contract test extension installed,
+  # so a change that breaks the extension API fails here.
+  extension-contract:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.is-tag != 'true' && needs.detect-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+      - name: Check and build with the contract extension
+        working-directory: web
+        run: scripts/check-extension-contract.sh
+
   build-searcher:
     needs: detect-changes
     if: needs.detect-changes.outputs.is-tag != 'true' && needs.detect-changes.outputs.searcher == 'true'

@@ -109,6 +109,7 @@ class ConversationCompactor:
         model_name: str | None = None,
         redis_client: Any | None = None,
         on_usage: Callable[[TokenUsage], None] | None = None,
+        before_call: Callable[[], Awaitable[None]] | None = None,
     ):
         self.llm_provider = llm_provider
         # Wire model name passed per-call so a cached client shared across model
@@ -118,6 +119,7 @@ class ConversationCompactor:
         # as compaction source of truth.
         self.redis = redis_client
         self._on_usage = on_usage
+        self._before_call = before_call
 
     def estimate_tokens(self, messages: list[MessageParam]) -> int:
         """Estimate token count using character heuristic (~4 chars/token).
@@ -507,6 +509,8 @@ Summary:"""
         )
 
         if estimated_input_tokens <= budget.usable_input_tokens:
+            if self._before_call:
+                await self._before_call()
             summary, usage = await self.llm_provider.generate_response(
                 prompt=prompt,
                 max_tokens=COMPACTION_SUMMARY_MAX_TOKENS,
@@ -568,6 +572,8 @@ Summary:"""
         rolling_previous = previous_summary
         for chunk in chunks:
             prompt = self._summary_prompt(chunk, rolling_previous)
+            if self._before_call:
+                await self._before_call()
             summary, usage = await self.llm_provider.generate_response(
                 prompt=prompt,
                 max_tokens=COMPACTION_SUMMARY_MAX_TOKENS,

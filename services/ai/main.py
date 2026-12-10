@@ -12,6 +12,7 @@ from config import (
     MEMORY_PROVIDER,
     PORT,
 )
+from extensions import start_extensions, stop_extensions
 from logger import setup_logging
 from memory.providers import build_memory_provider
 from routers import (
@@ -67,6 +68,7 @@ async def startup_event():
         app.state.embedding_queue = EmbeddingQueueService(app.state)
         await app.state.embedding_queue.start()
         await initialize_providers(app.state)
+        await start_extensions(app.state)
         await start_batch_processor(app.state)
         asyncio.create_task(run_usage_rollup())
 
@@ -106,6 +108,7 @@ async def shutdown_event():
     if hasattr(app.state, "embedding_queue"):
         await app.state.embedding_queue.stop()
     await shutdown_providers(app.state)
+    await stop_extensions(app.state)
 
 
 if __name__ == "__main__":

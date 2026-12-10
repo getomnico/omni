@@ -659,3 +659,35 @@ class GatedRecordingLLM:
         return ContextWindowInfo(
             tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
         )
+
+
+def without_sent_at(message: dict[str, Any]) -> dict[str, Any]:
+    """A provider-bound message as the chat history stores it.
+
+    Drops the ``<sent_at>`` block added at request time and writes string
+    content as a single text block, so stored and sent messages compare equal.
+    """
+    content = message["content"]
+    blocks = (
+        [{"type": "text", "text": content}] if isinstance(content, str) else content
+    )
+    return {
+        "role": message["role"],
+        "content": [
+            block
+            for block in blocks
+            if not (
+                block.get("type") == "text"
+                and str(block.get("text", "")).startswith("<sent_at>")
+            )
+        ],
+    }
+
+
+def user_text(message: dict[str, Any]) -> str:
+    """The text a person wrote in a provider-bound user message."""
+    return "".join(
+        block["text"]
+        for block in without_sent_at(message)["content"]
+        if block.get("type") == "text"
+    )

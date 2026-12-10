@@ -30,7 +30,9 @@ from config import AGENT_MAX_ITERATIONS
 from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
+from extensions import enforce_usage_gates
 from memory import MemoryMode
+from prompts import with_sent_times
 from providers import LLMProvider, ProviderError
 from services.citations import (
     CITATION_INSTRUCTION,
@@ -124,24 +126,24 @@ async def event_stream_with_context_retry(
     replaces the full history with a compacted version.
     """
     for llm_attempt in range(2):
-        tracker = UsageTracker(
-            UsageContext(
-                user_id=chat_user_id,
-                model_id=model_record_id or llm_provider.model_record_id,
-                model_name=model_name or llm_provider.model_name,
-                provider_type=llm_provider.provider_type,
-                purpose=UsagePurpose.CHAT,
-                chat_id=chat_id,
-            ),
+        usage_ctx = UsageContext(
+            user_id=chat_user_id,
+            model_id=model_record_id or llm_provider.model_record_id,
+            model_name=model_name or llm_provider.model_name,
+            provider_type=llm_provider.provider_type,
+            purpose=UsagePurpose.CHAT,
+            chat_id=chat_id,
         )
-        provider_messages = conversation_messages
+        await enforce_usage_gates(usage_ctx)
+        tracker = UsageTracker(usage_ctx)
+        provider_messages = with_sent_times(conversation_messages)
         provider_system_prompt = system_prompt
         citable_index: dict[int, CitableRef] = {}
         if not llm_provider.supports_citations:
-            citable_index = CitationProcessor.build_citable_index(conversation_messages)
+            citable_index = CitationProcessor.build_citable_index(provider_messages)
             if citable_index:
                 provider_messages = CitationProcessor.prepare_messages(
-                    conversation_messages, citable_index
+                    provider_messages, citable_index
                 )
                 provider_system_prompt = (system_prompt or "") + CITATION_INSTRUCTION
 
@@ -550,7 +552,7 @@ async def _transform_steering_message(
 ) -> MessageParam:
     if transform is None:
         return cast(MessageParam, entry.message)
-    return await transform(entry.message)
+    return await transform(entry)
 
 
 def _user_message_text(message: MessageParam) -> str | None:
