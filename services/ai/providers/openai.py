@@ -4,6 +4,7 @@ OpenAI Provider — streams responses and normalizes them to Anthropic MessageSt
 Uses the OpenAI Responses API (client.responses.create).
 """
 
+import hashlib
 import json
 import logging
 from collections.abc import AsyncGenerator
@@ -88,6 +89,7 @@ class OpenAIProvider(LLMProvider):
     """Provider for OpenAI API (GPT-4, etc.) using the Responses API."""
 
     provider_type: ClassVar[ProviderType] = ProviderType.OPENAI
+    sends_prompt_cache_key: bool = True
 
     def __init__(self, api_key: str, model: str):
         self.api_key = api_key
@@ -123,6 +125,11 @@ class OpenAIProvider(LLMProvider):
                 "input": input_items,
                 "stream": True,
             }
+            # OpenAI routes requests with the same key to the same cache
+            # machines. Without one, identical prefixes often miss the cache.
+            if system_prompt and self.sends_prompt_cache_key:
+                digest = hashlib.sha256(system_prompt.encode()).hexdigest()
+                request_params["prompt_cache_key"] = f"omni-{digest[:32]}"
             if max_tokens is not None:
                 request_params["max_output_tokens"] = _effective_max_output_tokens(
                     active_model, max_tokens

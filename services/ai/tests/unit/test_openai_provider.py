@@ -124,6 +124,23 @@ async def test_stream_response_sends_system_prompt_as_first_input_item():
     assert "instructions" not in responses.params
     assert responses.params["input"][0] == {"role": "developer", "content": "Be brief."}
     assert responses.params["input"][1] == {"role": "user", "content": "hi"}
+    assert responses.params["prompt_cache_key"].startswith("omni-")
+
+
+@pytest.mark.asyncio
+async def test_stream_response_cache_key_follows_system_prompt():
+    keys = []
+    for system_prompt in ("Be brief.", "Be brief.", "Be thorough."):
+        provider, responses = _provider_with_fake_client(
+            "gpt-5.2", response=_FakeStream()
+        )
+        _ = [
+            e async for e in provider.stream_response("hi", system_prompt=system_prompt)
+        ]
+        keys.append(responses.params["prompt_cache_key"])
+
+    assert keys[0] == keys[1]
+    assert keys[0] != keys[2]
 
 
 @pytest.mark.asyncio
