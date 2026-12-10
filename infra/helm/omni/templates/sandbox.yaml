@@ -44,5 +44,5 @@ spec:
       storage: {{ .Values.sandbox.scratch.persistence.size }}
 ---
 {{- end }}
-{{ include "omni.workload" (dict "root" . "component" "sandbox" "svc" .Values.sandbox "repository" "omni-sandbox" "env" (include "omni.sandbox.env" .) "waitForMigrations" false "volumes" (include "omni.sandbox.volumes" .) "volumeMounts" (include "omni.sandbox.volumeMounts" .) "podSecurityContext" (printf "fsGroup: %d" (int .Values.sandbox.fsGroup)) "securityContext" "allowPrivilegeEscalation: false\nreadOnlyRootFilesystem: true" "strategy" "type: Recreate" "readOnlyRoot" true "runAsUser" .Values.sandbox.fsGroup) }}
+{{ include "omni.workload" (dict "root" . "component" "sandbox" "svc" .Values.sandbox "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.sandbox "repository" "omni-sandbox")) "env" (include "omni.sandbox.env" .) "waitForMigrations" false "volumes" (include "omni.sandbox.volumes" .) "volumeMounts" (include "omni.sandbox.volumeMounts" .) "podSecurityContext" (printf "fsGroup: %d" (int .Values.sandbox.fsGroup)) "securityContext" "allowPrivilegeEscalation: false\nreadOnlyRootFilesystem: true" "strategy" "type: Recreate" "readOnlyRoot" true "runAsUser" .Values.sandbox.fsGroup) }}
 {{- end }}

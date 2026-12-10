@@ -12,4 +12,4 @@
   value: {{ .Values.config.semanticSearchTimeoutMs | quote }}
 {{ include "omni.env.extra" .Values.searcher }}
 {{- end }}
-{{ include "omni.workload" (dict "root" . "component" "searcher" "svc" .Values.searcher "repository" "omni-searcher" "env" (include "omni.searcher.env" .) "waitForMigrations" true "readOnlyRoot" true) }}
+{{ include "omni.workload" (dict "root" . "component" "searcher" "svc" .Values.searcher "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.searcher "repository" "omni-searcher")) "env" (include "omni.searcher.env" .) "waitForMigrations" true "readOnlyRoot" true) }}

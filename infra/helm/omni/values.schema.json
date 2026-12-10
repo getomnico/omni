@@ -144,6 +144,12 @@
         }
       },
       "additionalProperties": false
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   },
   "properties": {
@@ -454,6 +460,15 @@
       "properties": {
         "resources": {
           "$ref": "#/$defs/resources"
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -481,6 +496,15 @@
         },
         "bodySizeLimit": {
           "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -505,6 +529,15 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -529,6 +562,15 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -599,6 +641,15 @@
             }
           },
           "additionalProperties": false
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -659,6 +710,15 @@
         "staleSyncTimeoutMinutes": {
           "type": "integer",
           "minimum": 0
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false
@@ -718,6 +778,15 @@
             }
           },
           "additionalProperties": false
+        },
+        "image": {
+          "type": "string"
+        },
+        "imageOverride": {
+          "type": "string"
+        },
+        "podAnnotations": {
+          "$ref": "#/$defs/podAnnotations"
         }
       },
       "additionalProperties": false

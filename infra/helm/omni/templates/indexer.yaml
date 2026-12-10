@@ -11,4 +11,4 @@
   value: {{ include "omni.url.ai" . | quote }}
 {{ include "omni.env.extra" .Values.indexer }}
 {{- end }}
-{{ include "omni.workload" (dict "root" . "component" "indexer" "svc" .Values.indexer "repository" "omni-indexer" "env" (include "omni.indexer.env" .) "waitForMigrations" true "readOnlyRoot" true) }}
+{{ include "omni.workload" (dict "root" . "component" "indexer" "svc" .Values.indexer "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.indexer "repository" "omni-indexer")) "env" (include "omni.indexer.env" .) "waitForMigrations" true "readOnlyRoot" true) }}
