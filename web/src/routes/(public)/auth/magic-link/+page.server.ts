@@ -3,11 +3,17 @@ import { MagicLinkService } from '$lib/server/magicLinks'
 import { DomainService } from '$lib/server/domains'
 import { createUserSession } from '$lib/server/auth'
 import { db } from '$lib/server/db'
-import { user, magicLinks } from '$lib/server/db/schema'
-import { createId } from '@paralleldrive/cuid2'
+import { magicLinks } from '$lib/server/db/schema'
 import { eq } from 'drizzle-orm'
 import { createHash } from 'crypto'
-import { anonymousActor, emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
+import {
+    anonymousActor,
+    emitEvent,
+    requestContext,
+    requestInfo,
+    userActor,
+} from '$lib/server/extensions/events'
+import { createUser } from '$lib/server/users'
 import type { PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
@@ -88,27 +94,15 @@ export const load: PageServerLoad = async (event) => {
         }
 
         // Auto-register the user
-        const userId = createId()
-        const newUser = {
-            id: userId,
+        const newUser = await createUser({
             email,
-            role: 'user' as const,
-            authMethod: 'magic_link' as const,
-            domain,
-            isActive: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        }
-
-        await db.insert(user).values(newUser)
-        const actor = userActor({ id: userId, email })
-        emitEvent('user.created', {
-            ...requestContext(event, actor),
-            userId,
-            email,
-            role: newUser.role,
+            role: 'user',
             method: 'magic_link',
+            authMethod: 'magic_link',
+            request: requestInfo(event),
         })
+        const userId = newUser.id
+        const actor = userActor(newUser)
 
         // Create session for the new user
         const sessionResult = await createUserSession(userId)

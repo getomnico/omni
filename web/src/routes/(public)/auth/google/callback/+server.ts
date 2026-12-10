@@ -8,6 +8,7 @@ import {
     anonymousActor,
     emitEvent,
     requestContext,
+    requestInfo,
     userActor,
     type LoginFailureReason,
 } from '$lib/server/extensions/events'
@@ -70,7 +71,12 @@ export const GET: RequestHandler = async (event) => {
 
         // Authenticate or create user account
         const { user, isNewUser, isLinkedAccount } =
-            await AccountLinkingService.authenticateOrCreateUser('google', profile, tokens)
+            await AccountLinkingService.authenticateOrCreateUser(
+                'google',
+                profile,
+                tokens,
+                requestInfo(event),
+            )
 
         // Create session for the user
         const token = generateSessionToken()
@@ -80,15 +86,6 @@ export const GET: RequestHandler = async (event) => {
         setSessionTokenCookie(cookies, token, session.expiresAt)
 
         const actor = userActor(user)
-        if (isNewUser) {
-            emitEvent('user.created', {
-                ...requestContext(event, actor),
-                userId: user.id,
-                email: user.email,
-                role: user.role,
-                method: 'google',
-            })
-        }
         emitEvent('auth.login', {
             ...requestContext(event, actor),
             method: 'google',

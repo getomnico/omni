@@ -1,17 +1,42 @@
 import { json, type Handle } from '@sveltejs/kit'
-import type { AuthLoginEvent } from '$lib/server/extensions/events'
+import { requestInfo, userActor, type AuthLoginEvent } from '$lib/server/extensions/events'
 import type { ChatPageLoadContext, OmniServerExtension } from '$lib/server/extensions/types'
+import { setUserActive, UserNotFoundError } from '$lib/server/users'
 import type { ContractChatData } from './chat-data'
 
 const handle: Handle = async ({ event, resolve }) => {
-    if (event.url.pathname !== '/api/extensions/contract/whoami') {
-        return resolve(event)
+    const { pathname } = event.url
+    if (pathname === '/api/extensions/contract/whoami') {
+        const user = event.locals.user
+        if (!user) {
+            return json({ error: 'Unauthorized' }, { status: 401 })
+        }
+        return json({ userId: user.id, requestId: event.locals.requestId })
     }
-    const user = event.locals.user
-    if (!user) {
-        return json({ error: 'Unauthorized' }, { status: 401 })
+
+    const deactivate = pathname.match(/^\/api\/extensions\/contract\/users\/([^/]+)\/deactivate$/)
+    if (deactivate && event.request.method === 'POST') {
+        const user = event.locals.user
+        if (user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
+        try {
+            const updated = await setUserActive({
+                userId: deactivate[1],
+                isActive: false,
+                actor: userActor(user),
+                request: requestInfo(event),
+            })
+            return json({ userId: updated.id, isActive: updated.isActive })
+        } catch (err) {
+            if (err instanceof UserNotFoundError) {
+                return json({ error: 'User not found' }, { status: 404 })
+            }
+            throw err
+        }
     }
-    return json({ userId: user.id, requestId: event.locals.requestId })
+
+    return resolve(event)
 }
 
 function onLogin(event: AuthLoginEvent) {

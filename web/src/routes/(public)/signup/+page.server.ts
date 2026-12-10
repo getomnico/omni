@@ -1,12 +1,12 @@
 import { fail, redirect } from '@sveltejs/kit'
 import { hash } from '@node-rs/argon2'
-import { ulid } from 'ulid'
 import { generateSessionToken, createSession, setSessionTokenCookie } from '$lib/server/auth.js'
 import { DomainService } from '$lib/server/domains.js'
 import { userRepository } from '$lib/server/db/users'
+import { createUser } from '$lib/server/users'
 import { SystemFlags } from '$lib/server/system-flags'
 import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
-import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
+import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -116,19 +116,15 @@ export const actions: Actions = {
             const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
 
             // Create user
-            const newUserId = ulid()
-            const newUserEmail = email.toLowerCase()
-            const role = isFirstUser ? 'admin' : 'user'
-            await userRepository.create({
-                id: newUserId,
-                email: newUserEmail,
+            const newUser = await createUser({
+                email,
                 passwordHash,
-                role,
+                role: isFirstUser ? 'admin' : 'user',
+                method: 'signup',
                 authMethod: 'password',
-                domain,
-                isActive: true,
-                createdAt: new Date(),
+                request: requestInfo(event),
             })
+            const newUserId = newUser.id
 
             // If this is the first user (admin), auto-approve their domain and mark system as initialized
             if (isFirstUser && domain) {
@@ -141,16 +137,8 @@ export const actions: Actions = {
             const session = await createSession(sessionToken, newUserId)
             setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
 
-            const actor = userActor({ id: newUserId, email: newUserEmail })
-            emitEvent('user.created', {
-                ...requestContext(event, actor),
-                userId: newUserId,
-                email: newUserEmail,
-                role,
-                method: 'signup',
-            })
             emitEvent('auth.login', {
-                ...requestContext(event, actor),
+                ...requestContext(event, userActor(newUser)),
                 method: 'password',
                 success: true,
                 userId: newUserId,

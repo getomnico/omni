@@ -56,6 +56,7 @@ extension_errors="$(
         -e "\"$route_group/" \
         -e '"src/lib/extensions/' \
         -e '"src/lib/server/extensions/' \
+        -e '"src/lib/server/users.ts"' \
         -e '"vite.extensions.ts"' \
         -e '"vite.config.ts"' \
         || true

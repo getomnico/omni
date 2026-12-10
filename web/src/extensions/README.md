@@ -16,6 +16,16 @@ The registries in `src/lib/extensions` and `src/lib/server/extensions` find thes
 
 Core never creates a route group named `(extensions)`. A downstream build can use that name for its own pages, for example `src/routes/(admin)/admin/settings/(extensions)/usage/`.
 
+## Calling core from an extension
+
+Server code in an extension can import these functions from `$lib/server/users`. They are the same ones core's own routes use, so the same events fire.
+
+- `createUser({ email, fullName, role, method, authMethod, passwordHash, mustChangePassword, actor, request })` adds a user and emits `user.created`. It throws `UserEmailTakenError` if the email is in use. Without an `actor`, the new user is the actor.
+- `updateUserProfile({ userId, fullName, email, actor, request })` changes a user's name and email and emits `user.profileChanged` with the old and new email and the list of fields that changed. Fields you leave out are not touched. If nothing changes, it writes nothing and emits no event. It throws `UserNotFoundError` or `UserEmailTakenError`.
+- `setUserActive({ userId, isActive, actor, request })` activates or deactivates a user and emits `user.activeChanged`. Deactivating also ends the user's sessions, and their API keys stop working. Setting the state a user already has does nothing and emits no event, so a repeated call is safe.
+
+`request` carries the ip, user agent and request ID for the event. Build it from the current request with `requestInfo(event)` from `$lib/server/extensions/events`.
+
 ## Extension points
 
 These are the places an extension can hook into core:
@@ -29,9 +39,10 @@ These are the places an extension can hook into core:
 | Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                    |
 | Pages in the `(extensions)` group | SvelteKit routes                                           |
 | Vite config                       | `web/vite.extensions.ts`                                   |
+| User functions                    | `createUser`, `updateUserProfile`, `setUserActive`         |
 
-The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts` and `src/lib/server/extensions/events.ts`.
+The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts` and `src/lib/server/users.ts`.
 
-Changing any of these types in a way that can break an existing extension is a breaking change. Removing or renaming a field, making a field required, or changing its type all count. A breaking change needs a release note.
+Changing any of these types in a way that can break an existing extension is a breaking change. Removing or renaming a field or function, making a field required, or changing its type all count. A breaking change needs a release note.
 
 CI installs the extension in `tests/fixtures/extensions/contract/`, which uses every extension point, and type-checks and builds the app with it. If you add an extension point, use it in that extension too. To run the check locally, run `scripts/check-extension-contract.sh` from `web/`.

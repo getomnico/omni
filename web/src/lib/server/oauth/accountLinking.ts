@@ -1,9 +1,10 @@
 import { db } from '../db'
 import { sql } from 'drizzle-orm'
-import { ulid } from 'ulid'
 import { UserOAuthCredentialsService } from './userCredentials'
 import { isEmailFromApprovedDomain } from '../domains'
 import type { OAuthProfile, OAuthTokens } from './types'
+import { createUser, updateUserProfile as saveUserProfile } from '../users'
+import { userActor, type RequestInfo } from '../extensions/events'
 import { logger } from '../logger'
 
 export interface User {
@@ -15,6 +16,8 @@ export interface User {
     updated_at: Date
 }
 
+export type OAuthSignInProvider = 'google' | 'okta' | 'entra'
+
 export interface OAuthAuthResult {
     user: User
     isNewUser: boolean
@@ -23,9 +26,10 @@ export interface OAuthAuthResult {
 
 export class AccountLinkingService {
     static async authenticateOrCreateUser(
-        provider: string,
+        provider: OAuthSignInProvider,
         profile: OAuthProfile,
         tokens: OAuthTokens,
+        request: RequestInfo,
     ): Promise<OAuthAuthResult> {
         // First, check if this OAuth account is already linked to a user
         logger.info(`Checking for existing OAuth credential for provider: ${provider}`)
@@ -69,7 +73,7 @@ export class AccountLinkingService {
 
             // Update user profile with OAuth data if needed
             logger.info(`Updating user profile for user: ${existingUser.id}`)
-            await this.updateUserProfile(existingUser, profile)
+            await this.updateUserProfile(existingUser, profile, request)
 
             return {
                 user: existingUser,
@@ -91,7 +95,7 @@ export class AccountLinkingService {
 
         // Create new user with OAuth account
         logger.info(`Creating new user from OAuth profile: ${JSON.stringify(profile)}`)
-        const newUser = await this.createUserFromOAuth(profile)
+        const newUser = await this.createUserFromOAuth(provider, profile, request)
 
         // Save OAuth credentials for the new user
         logger.info(`Saving OAuth credentials for new user: ${newUser.id}`)
@@ -173,8 +177,11 @@ export class AccountLinkingService {
         }
     }
 
-    private static async createUserFromOAuth(profile: OAuthProfile): Promise<User> {
-        const id = ulid()
+    private static async createUserFromOAuth(
+        provider: OAuthSignInProvider,
+        profile: OAuthProfile,
+        request: RequestInfo,
+    ): Promise<User> {
         const name =
             profile.name ||
             `${profile.given_name || ''} ${profile.family_name || ''}`.trim() ||
@@ -185,25 +192,34 @@ export class AccountLinkingService {
         const userCount = parseInt((firstUserResult[0] as any).count)
         const role = userCount === 0 ? 'admin' : 'user'
 
-        await db.execute(sql`
-            INSERT INTO users (id, email, full_name, role, password_hash)
-            VALUES (${id}, ${profile.email}, ${name}, ${role}, '')
-        `)
+        const created = await createUser({
+            email: profile.email,
+            fullName: name,
+            role,
+            method: provider,
+            passwordHash: '',
+            request,
+        })
 
-        return this.getUserById(id)
+        return this.getUserById(created.id)
     }
 
-    private static async updateUserProfile(user: User, profile: OAuthProfile): Promise<void> {
+    private static async updateUserProfile(
+        user: User,
+        profile: OAuthProfile,
+        request: RequestInfo,
+    ): Promise<void> {
         // Update name if the OAuth profile has a more complete name
         const oauthName =
             profile.name || `${profile.given_name || ''} ${profile.family_name || ''}`.trim()
 
         if (oauthName && oauthName !== user.name && oauthName !== user.email) {
-            await db.execute(sql`
-                UPDATE users 
-                SET full_name = ${oauthName}, updated_at = NOW()
-                WHERE id = ${user.id}
-            `)
+            await saveUserProfile({
+                userId: user.id,
+                fullName: oauthName,
+                actor: userActor(user),
+                request,
+            })
         }
     }
 }
