@@ -4,6 +4,7 @@ import { redirect } from '@sveltejs/kit'
 import * as auth from '$lib/server/auth.js'
 import { validateApiKey } from '$lib/server/apiKeys.js'
 import { rateLimit } from '$lib/server/rateLimit.js'
+import { recordUserActivity } from '$lib/server/userActivity.js'
 import { Logger } from '$lib/server/logger.js'
 import { initTelemetry, extractTraceContext, getRequestId } from '$lib/server/telemetry.js'
 import { serverExtensions } from '$lib/server/extensions/registry'
@@ -31,6 +32,7 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 
         const result = await validateApiKey(apiKeyValue)
         if (result) {
+            recordUserActivity(result.user.id)
             event.locals.user = result.user
             event.locals.session = null
             event.locals.apiKeyAllowedSources = result.allowedSources
@@ -60,6 +62,9 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 
     const { session, user } = await auth.validateSessionToken(sessionToken)
 
+    if (session && user) {
+        recordUserActivity(user.id)
+    }
     if (session) {
         auth.setSessionTokenCookie(event.cookies, sessionToken, session.expiresAt)
     } else {

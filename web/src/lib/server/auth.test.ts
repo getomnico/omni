@@ -26,6 +26,9 @@ vi.mock('$lib/server/redis', () => ({
 vi.mock('$lib/server/db', () => ({
     db: { select: () => ({ from: () => ({ where: async () => userRows }) }) },
 }))
+vi.mock('./db/users.js', () => ({
+    userRepository: { recordLogin: async () => {} },
+}))
 vi.mock('./db/userConfiguration.js', () => ({
     getUserConfiguration: async () => ({ memoryMode: null }),
 }))

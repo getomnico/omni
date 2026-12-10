@@ -8,6 +8,7 @@ import { getRedisClient } from '$lib/server/redis'
 import { getConfig } from '$lib/server/config'
 import { createLogger } from './logger.js'
 import { getUserConfiguration } from './db/userConfiguration.js'
+import { userRepository } from './db/users.js'
 
 const config = getConfig()
 const logger = createLogger('auth')
@@ -43,6 +44,8 @@ export async function createSession(token: string, userId: string) {
     const indexKey = userSessionsKey(userId)
     await redis.sAdd(indexKey, sessionId)
     await redis.expire(indexKey, Math.floor(SESSION_DURATION_MS / 1000))
+
+    await userRepository.recordLogin(userId, new Date())
 
     return session
 }
