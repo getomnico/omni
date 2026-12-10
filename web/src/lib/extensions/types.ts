@@ -41,5 +41,7 @@ export type OmniExtensionSlots = {
 export interface OmniExtension {
     id: string
     adminNav?: AdminNavItem[]
+    /** Lists this extension's `adminNav` items under one expandable entry. */
+    adminNavGroup?: { label: string; icon: Component<any> }
     slots?: OmniExtensionSlots
 }

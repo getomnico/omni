@@ -1,5 +1,6 @@
 <script lang="ts">
     import * as Sidebar from '$lib/components/ui/sidebar'
+    import * as Collapsible from '$lib/components/ui/collapsible'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
     import Button from '$lib/components/ui/button/button.svelte'
@@ -15,6 +16,7 @@
         Brain,
         Cable,
         ChartColumn,
+        ChevronRight,
         Cpu,
         FileText,
         Globe,
@@ -104,11 +106,31 @@
             : []),
     ])
 
+    const adminNavItems = $derived(
+        buildAdminNav(
+            coreAdminNavItems,
+            extensions.filter((extension) => !extension.adminNavGroup),
+        ),
+    )
+
+    const adminNavGroups = extensions.flatMap((extension) =>
+        extension.adminNavGroup && extension.adminNav?.length
+            ? [
+                  {
+                      id: extension.id,
+                      ...extension.adminNavGroup,
+                      items: buildAdminNav([], [extension]),
+                  },
+              ]
+            : [],
+    )
+
+    const activeClass = 'bg-sidebar-accent text-sidebar-accent-foreground'
+    const isActive = (item: AdminNavItem) => page.url.pathname === item.href
+
     const sections = $derived([
-        { label: 'Personal', items: personalNavItems },
-        ...(isAdmin
-            ? [{ label: 'Admin', items: buildAdminNav(coreAdminNavItems, extensions) }]
-            : []),
+        { label: 'Personal', items: personalNavItems, groups: [] },
+        ...(isAdmin ? [{ label: 'Admin', items: adminNavItems, groups: adminNavGroups }] : []),
     ])
 </script>
 
@@ -132,11 +154,7 @@
                         <Sidebar.Menu>
                             {#each section.items as item (item.id)}
                                 <Sidebar.MenuItem>
-                                    <Sidebar.MenuButton
-                                        class={cn(
-                                            page.url.pathname === item.href &&
-                                                'bg-sidebar-accent text-sidebar-accent-foreground',
-                                        )}>
+                                    <Sidebar.MenuButton class={cn(isActive(item) && activeClass)}>
                                         {#snippet child({ props })}
                                             <a href={item.href} {...props}>
                                                 <item.icon class="h-4 w-4" />
@@ -145,6 +163,40 @@
                                         {/snippet}
                                     </Sidebar.MenuButton>
                                 </Sidebar.MenuItem>
+                            {/each}
+                            {#each section.groups as group (group.id)}
+                                <Collapsible.Root
+                                    open={group.items.some(isActive)}
+                                    class="group/collapsible">
+                                    <Sidebar.MenuItem>
+                                        <Collapsible.Trigger>
+                                            {#snippet child({ props })}
+                                                <Sidebar.MenuButton
+                                                    {...props}
+                                                    class="cursor-pointer">
+                                                    <group.icon class="h-4 w-4" />
+                                                    <span>{group.label}</span>
+                                                    <ChevronRight
+                                                        class="ml-auto h-4 w-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                                                </Sidebar.MenuButton>
+                                            {/snippet}
+                                        </Collapsible.Trigger>
+                                        <Collapsible.Content>
+                                            <Sidebar.MenuSub>
+                                                {#each group.items as item (item.id)}
+                                                    <Sidebar.MenuSubItem>
+                                                        <Sidebar.MenuSubButton
+                                                            href={item.href}
+                                                            isActive={isActive(item)}>
+                                                            <item.icon class="h-4 w-4" />
+                                                            <span>{item.label}</span>
+                                                        </Sidebar.MenuSubButton>
+                                                    </Sidebar.MenuSubItem>
+                                                {/each}
+                                            </Sidebar.MenuSub>
+                                        </Collapsible.Content>
+                                    </Sidebar.MenuItem>
+                                </Collapsible.Root>
                             {/each}
                         </Sidebar.Menu>
                     </Sidebar.GroupContent>
