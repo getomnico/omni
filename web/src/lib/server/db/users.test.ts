@@ -44,4 +44,16 @@ describe('UserRepository activity', () => {
         expect(found?.lastLoginAt).toEqual(at)
         expect(found?.lastActiveAt).toEqual(at)
     })
+
+    it('leaves updatedAt alone when recording activity or a login', async () => {
+        const userId = await createTestUser(db)
+        const before = (await repo.findById(userId))!.updatedAt
+
+        await repo.recordActivity(userId, new Date(), 5 * MINUTE)
+        await repo.recordLogin(userId, new Date())
+        expect((await repo.findById(userId))?.updatedAt).toEqual(before)
+
+        await repo.update(userId, { fullName: 'Renamed' })
+        expect((await repo.findById(userId))!.updatedAt.getTime()).toBeGreaterThan(before.getTime())
+    })
 })
