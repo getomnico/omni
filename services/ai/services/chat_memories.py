@@ -17,8 +17,9 @@ from redis.asyncio import Redis
 from db.models import ChatMessage
 from memory import MemoryProvider
 
-# Longer than any provider keeps a prompt cache, so a message's memories stay
-# the same for as long as its cached copy can still be read.
+# Omni doesn't ask any provider for extended cache retention, so prompt caches
+# last well under this. The TTL renews with every new message; after 24 idle
+# hours older messages lose their memory blocks once and then stay stable.
 PINNED_MEMORIES_TTL = 24 * 60 * 60
 MEMORY_SEARCH_LIMIT = 5
 
@@ -53,8 +54,9 @@ async def recall_memories(
 ) -> dict[str, list[str]]:
     """Memories for each user message of the chat, by message ID.
 
-    Only the newest user message is searched for, and only once: its result is
-    pinned with those of earlier messages. Without Redis nothing is pinned, so
+    Only the newest user message is searched for, and only once: its result,
+    less any memory an earlier message already has, is pinned with those of
+    earlier messages. Without Redis nothing is pinned, so
     only the newest message gets memories.
     """
     pinned: dict[str, list[str]] = {}
@@ -84,7 +86,15 @@ async def recall_memories(
     hits = await memory_provider.search(
         query=query, key=memory_key, limit=MEMORY_SEARCH_LIMIT
     )
-    memories = [hit.record.text for hit in hits if hit.record.text]
+    # The same memory is often found turn after turn. Each copy would cost
+    # tokens on every later request, so a memory goes only on the first
+    # message it was found for.
+    seen = {memory for earlier in pinned.values() for memory in earlier}
+    memories = [
+        hit.record.text
+        for hit in hits
+        if hit.record.text and hit.record.text not in seen
+    ]
     pinned[message_id] = memories
     if redis_client is not None:
         # Pinned even when empty, so the message never gains memories later.

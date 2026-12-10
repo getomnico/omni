@@ -3,10 +3,15 @@ stay the same from turn to turn."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import cast
+
 import pytest
 
 from db import MessagesRepository
-from memory import MemoryMode, MemoryRecord, MemorySearchHit
+from db.models import ChatMessage
+from memory import MemoryMode, MemoryProvider, MemoryRecord, MemorySearchHit
+from services.chat_memories import recall_memories
 from tests.helpers import GatedRecordingLLM, collect_sse_events, user_text
 from tests.integration.chat_stream.support import _build_chat_app, _client
 
@@ -82,3 +87,62 @@ async def test_memories_keep_the_prompt_and_history_the_same_across_turns(
     stored = await repo.get_active_path(chat_id)
     assert not any("Memory" in str(row.message) for row in stored)
     assert not any("Memory" in str(turn) for turn in memories.added)
+
+
+class _RepeatingMemories:
+    """Finds the same standing memory every time, plus one new one."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def search(
+        self, query: str, key: str, limit: int = 5
+    ) -> list[MemorySearchHit]:
+        self.calls += 1
+        texts = ["Works in Pune", f"New fact {self.calls}"]
+        return [
+            MemorySearchHit(record=MemoryRecord(id=t, text=t, key=key), score=1.0)
+            for t in texts
+        ]
+
+    async def add(self, messages: list[dict], key: str) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_a_memory_goes_only_on_the_first_message_it_was_found_for(
+    redis_client, redis_keys
+):
+    chat_id = "memories-dedupe-chat"
+    now = datetime.now(UTC)
+    first = ChatMessage(
+        id="m1",
+        chat_id=chat_id,
+        message_seq_num=1,
+        message={"role": "user", "content": "one"},
+        created_at=now,
+    )
+    second = ChatMessage(
+        id="m2",
+        chat_id=chat_id,
+        message_seq_num=2,
+        message={"role": "user", "content": "two"},
+        created_at=now,
+    )
+    memories = _RepeatingMemories()
+    # Only search is used; the fake doesn't implement the rest of the protocol.
+    provider = cast(MemoryProvider, memories)
+
+    await recall_memories(chat_id, [first], provider, "k", redis_client)
+    recalled = await recall_memories(
+        chat_id, [first, second], provider, "k", redis_client
+    )
+
+    assert recalled == {
+        "m1": ["Works in Pune", "New fact 1"],
+        "m2": ["New fact 2"],
+    }
+    # What was pinned is the filtered list, so a later turn reads the same.
+    again = await recall_memories(chat_id, [first, second], provider, "k", redis_client)
+    assert again == recalled
+    assert memories.calls == 2
