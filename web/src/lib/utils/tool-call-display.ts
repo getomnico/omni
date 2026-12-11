@@ -1,5 +1,32 @@
 import type { MessageContent, TextMessageContent, ToolMessageContent } from '$lib/types/message'
 
+const TOOL_INPUT_KEYS: Record<string, string> = {
+    search: 'query',
+    search_documents: 'query',
+    web_search: 'query',
+    fetch_web_page: 'url',
+    read_document: 'name',
+    write_file: 'path',
+    edit_file: 'path',
+    read_file: 'path',
+    run_bash: 'command',
+    run_python: 'code',
+    present_artifact: 'title',
+    search_people: 'query',
+    search_chats: 'query',
+    read_chat: 'chat_id',
+    tool_search: 'query',
+    load_tool: 'tool_name',
+    skill_search: 'query',
+    load_skill: 'skill',
+    send_email: 'subject',
+}
+
+/** The input field that best describes a call. Connector actions have none. */
+export function toolInputKey(toolName: string): string | null {
+    return TOOL_INPUT_KEYS[toolName] ?? (toolName.includes('__') ? null : 'query')
+}
+
 export type ToolCallDisplayGroup = {
     key: string
     toolName: string
