@@ -16,10 +16,17 @@ import routers.chat as chat_module
 from db import MessagesRepository
 from db.models import Source
 from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
-from streaming.run import cancel_key
+from db.tool_approvals import (
+    ToolApproval,
+    ToolApprovalsRepository,
+    ToolApprovalStatus,
+    ToolApprovalType,
+)
+from streaming.generate import active_path_tool_call_ids
+from streaming.run import cancel_key, enqueue_steering_message, run_lock_key
 from subagents.models import SubagentRun, SubagentStatus
 from subagents.repository import INTERRUPTED_ERROR, SubagentRunsRepository
-from subagents.runner import NEEDS_USER_ERROR
+from subagents.results import INTERRUPTED_BY_USER_ERROR
 from tests.fake_extensions import loaded_extensions
 from tests.helpers import collect_sse_events, text_response_events, tool_call_events
 from tests.integration.chat_stream.support import (
@@ -28,6 +35,7 @@ from tests.integration.chat_stream.support import (
     _client,
 )
 from tools import ToolRegistry, ToolResult
+from tools.omni_tool_result import OAuthRequiredPayload
 
 pytestmark = pytest.mark.integration
 
@@ -158,6 +166,50 @@ class FakeSearchHandler:
         )
 
 
+class FakeDriveUploadHandler:
+    """An action that needs a connection until `connected` is set."""
+
+    tool_name = "google_drive__upload"
+
+    def __init__(self) -> None:
+        self.connected = False
+        self.executions: list[dict] = []
+
+    def get_tools(self):
+        return [
+            {
+                "name": self.tool_name,
+                "description": "Upload a file to Drive",
+                "input_schema": {"type": "object", "properties": {}},
+            }
+        ]
+
+    def can_handle(self, tool_name: str) -> bool:
+        return tool_name == self.tool_name
+
+    def requires_approval(self, tool_name: str) -> bool:
+        return False
+
+    async def check_oauth_required(self, _tool_name, _tool_input, _context):
+        if self.connected:
+            return None
+        return OAuthRequiredPayload(
+            source_id="source-1",
+            source_type="google_drive",
+            provider="google",
+            oauth_start_url="/api/oauth/start?source_id=source-1",
+        )
+
+    async def execute(self, tool_name: str, tool_input: dict, _context) -> ToolResult:
+        self.executions.append(tool_input)
+        return ToolResult(content=[{"type": "text", "text": "uploaded"}])
+
+
+@pytest.fixture
+def drive_handler() -> FakeDriveUploadHandler:
+    return FakeDriveUploadHandler()
+
+
 @pytest.fixture
 def action_handler() -> ScriptedActionHandler:
     return ScriptedActionHandler(
@@ -167,7 +219,7 @@ def action_handler() -> ScriptedActionHandler:
 
 
 @pytest.fixture
-def fresh_registries(monkeypatch, action_handler):
+def fresh_registries(monkeypatch, action_handler, drive_handler):
     """Each registry build gets its own registry, as the real one does, so the
     chat's `delegate` handler never leaks into a sub-agent."""
 
@@ -176,9 +228,10 @@ def fresh_registries(monkeypatch, action_handler):
         registry = ToolRegistry()
         registry.register(search_handler)
         registry.register(action_handler)
+        registry.register(drive_handler)
         return chat_module.RegistryResult(
             registry=registry,
-            always_on_handlers=[search_handler, action_handler],
+            always_on_handlers=[search_handler, action_handler, drive_handler],
             connector_handler=None,
             toolsets=[],
             sources=[
@@ -232,6 +285,46 @@ async def runs_by_title(chat_id: str) -> dict[str, SubagentRun]:
 
 def tool_names(call: dict[str, Any]) -> list[str]:
     return [tool["name"] for tool in call["tools"]]
+
+
+def end_reason(events) -> str:
+    kind, data, _ = events[-1]
+    assert kind == "end_of_stream"
+    return json.loads(data)["reason"]
+
+
+async def has_delegate_result(chat_id: str) -> bool:
+    try:
+        await delegate_result(chat_id)
+    except AssertionError:
+        return False
+    return True
+
+
+async def run_approvals(run: SubagentRun) -> list[ToolApproval]:
+    return await ToolApprovalsRepository().list_for_run(run.id, set(ToolApprovalStatus))
+
+
+def send_and_look_up(main_after: list[Step]) -> dict[str, list[Step]]:
+    """A `delegate` call where one sub-agent sends an email, which needs
+    approval, and the other only searches."""
+    return {
+        MAIN: [
+            delegate(
+                {"title": "Send", "instructions": "Send the email"},
+                {"title": "Look up", "instructions": "Look it up"},
+            ),
+            *main_after,
+        ],
+        "Send the email": [
+            tool("gmail__send_email", {"to": "pat@example.com"}, "toolu_send"),
+            text("Sent it."),
+        ],
+        "Look it up": [
+            search("acme", "toolu_a1"),
+            text("Acme renews in March."),
+        ],
+    }
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")
@@ -461,33 +554,6 @@ class TestDelegate:
         runs = await runs_by_title(chat_id)
         assert runs["Search only"].allowed_tools == ["search"]
 
-    async def test_actions_that_need_approval_are_not_run(
-        self, seeded_chat, redis_client, action_handler
-    ):
-        chat_id, _user_id, model_id = seeded_chat
-        llm = ScriptedLLM(
-            model_id,
-            {
-                MAIN: [
-                    delegate({"title": "Send", "instructions": "Send the email"}),
-                    text("Done."),
-                ],
-                "Send the email": [
-                    tool("gmail__send_email", {}, "toolu_send"),
-                    text("Sending needs approval."),
-                ],
-            },
-        )
-
-        await run_chat(llm, redis_client, model_id, chat_id)
-
-        calls = llm.calls_for("Send the email")
-        assert "gmail__send_email" in tool_names(calls[0])
-        tool_result = calls[1]["messages"][-1]["content"][0]
-        assert tool_result["is_error"] is True
-        assert tool_result["content"][0]["text"] == NEEDS_USER_ERROR
-        assert action_handler.executions == []
-
     async def test_one_failing_subagent_does_not_fail_the_others(
         self, seeded_chat, redis_client
     ):
@@ -612,6 +678,276 @@ class TestDelegate:
         assert {run.status for run in runs.values()} == {SubagentStatus.STOPPED}
         assert "stopped by the user" in result_text(await delegate_result(chat_id))
         assert len(llm.calls_for(MAIN)) == 1
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestApprovalsInSubagents:
+    async def _pause_on_send(self, llm, redis_client, model_id, chat_id):
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+        assert end_reason(events) == "approval_required"
+        runs = await runs_by_title(chat_id)
+        assert runs["Send"].status == SubagentStatus.WAITING_FOR_APPROVAL
+        assert runs["Look up"].status == SubagentStatus.COMPLETED
+        assert not await has_delegate_result(chat_id)
+        [approval] = await run_approvals(runs["Send"])
+        return events, runs, approval
+
+    async def test_paused_subagent_continues_after_approval(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, send_and_look_up([text("All done.")]))
+
+        events, runs, approval = await self._pause_on_send(
+            llm, redis_client, model_id, chat_id
+        )
+
+        [card] = events_of(events, "approval_required")
+        assert card["tool_call_id"] == DELEGATE_ID
+        assert card["tool_name"] == "gmail__send_email"
+        assert card["agent_run_id"] == runs["Send"].id
+        assert card["subagent_title"] == "Send"
+        assert card["approvals"][0]["approval_id"] == approval.id
+        assert [event["run_id"] for event in events_of(events, "subagent_waiting")] == [
+            runs["Send"].id
+        ]
+        assert approval.status == ToolApprovalStatus.PENDING
+        assert approval.tool_call_id == "toolu_send"
+        assert approval.chat_tool_call_id == DELEGATE_ID
+        assert action_handler.executions == []
+        # A reload finds the approval through the chat's own `delegate` call.
+        active_ids = await active_path_tool_call_ids(MessagesRepository(), chat_id)
+        assert [
+            pending.id
+            for pending in await ToolApprovalsRepository().list_for_chat(
+                chat_id=chat_id,
+                statuses={ToolApprovalStatus.PENDING},
+                active_tool_call_ids=active_ids,
+            )
+        ] == [approval.id]
+
+        await ToolApprovalsRepository().update_status(
+            approval.id, ToolApprovalStatus.APPROVED, user_id
+        )
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert action_handler.executions == [{"to": "pat@example.com"}]
+        assert len(llm.calls_for("Look it up")) == 2
+        send_calls = llm.calls_for("Send the email")
+        assert len(send_calls) == 2
+        assert send_calls[1]["messages"][-1]["content"][0]["content"] == [
+            {"type": "text", "text": "sent"}
+        ]
+        assert [
+            (event["title"], event["resumed"])
+            for event in events_of(events, "subagent_started")
+        ] == [("Send", True)]
+        result = await delegate_result(chat_id)
+        assert result["is_error"] is False
+        assert "Sent it." in result_text(result)
+        assert "Acme renews in March." in result_text(result)
+        assert len(llm.calls_for(MAIN)) == 2
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
+        assert [message["role"] for message in runs["Send"].transcript] == [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+        ]
+        [approval] = await run_approvals(runs["Send"])
+        assert approval.status == ToolApprovalStatus.COMPLETED
+
+    async def test_denied_action_is_not_run(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        scripts = send_and_look_up([text("The email wasn't sent.")])
+        scripts["Send the email"][1] = text("The user denied sending it.")
+        llm = ScriptedLLM(model_id, scripts)
+        _events, _runs, approval = await self._pause_on_send(
+            llm, redis_client, model_id, chat_id
+        )
+
+        await ToolApprovalsRepository().update_status(
+            approval.id, ToolApprovalStatus.DENIED, user_id
+        )
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert action_handler.executions == []
+        denial = llm.calls_for("Send the email")[1]["messages"][-1]["content"][0]
+        assert denial["is_error"] is True
+        assert "denied" in denial["content"][0]["text"]
+        result_body = result_text(await delegate_result(chat_id))
+        assert "The user denied sending it." in result_body
+        assert "Acme renews in March." in result_body
+
+    async def test_paused_subagent_continues_after_connecting(
+        self, seeded_chat, redis_client, drive_handler
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Upload", "instructions": "Upload the file"}),
+                    text("Uploaded."),
+                ],
+                "Upload the file": [
+                    tool("google_drive__upload", {}, "toolu_upload"),
+                    text("The file is in Drive."),
+                ],
+            },
+        )
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "oauth_required"
+        [card] = events_of(events, "oauth_required")
+        assert card["tool_call_id"] == DELEGATE_ID
+        assert card["subagent_title"] == "Upload"
+        assert card["source_id"] == "source-1"
+        runs = await runs_by_title(chat_id)
+        assert runs["Upload"].status == SubagentStatus.WAITING_FOR_APPROVAL
+        [oauth] = await run_approvals(runs["Upload"])
+        assert oauth.approval_type == ToolApprovalType.OAUTH
+        assert drive_handler.executions == []
+
+        drive_handler.connected = True
+        await ToolApprovalsRepository().update_status(
+            oauth.id, ToolApprovalStatus.APPROVED, user_id
+        )
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert drive_handler.executions == [{}]
+        assert "The file is in Drive." in result_text(await delegate_result(chat_id))
+        runs = await runs_by_title(chat_id)
+        assert runs["Upload"].status == SubagentStatus.COMPLETED
+        [oauth] = await run_approvals(runs["Upload"])
+        assert oauth.status == ToolApprovalStatus.COMPLETED
+
+    async def test_steering_while_paused_interrupts_the_paused_subagent(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, send_and_look_up([text("Okay, skipping it.")]))
+        _events, _runs, approval = await self._pause_on_send(
+            llm, redis_client, model_id, chat_id
+        )
+
+        await redis_client.set(run_lock_key(chat_id), "open")
+        assert (
+            await enqueue_steering_message(
+                redis_client,
+                chat_id,
+                str(ULID()),
+                {"role": "user", "content": "Don't send it after all"},
+            )
+            == "accepted"
+        )
+        await redis_client.delete(run_lock_key(chat_id))
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert action_handler.executions == []
+        result_body = result_text(await delegate_result(chat_id))
+        assert "Acme renews in March." in result_body
+        assert INTERRUPTED_BY_USER_ERROR in result_body
+        runs = await runs_by_title(chat_id)
+        assert runs["Send"].status == SubagentStatus.STOPPED
+        assert runs["Send"].error == INTERRUPTED_BY_USER_ERROR
+        assert runs["Look up"].status == SubagentStatus.COMPLETED
+        [approval] = await run_approvals(runs["Send"])
+        assert approval.status == ToolApprovalStatus.EXPIRED
+        assert len(llm.calls_for("Send the email")) == 1
+        final_messages = llm.calls_for(MAIN)[-1]["messages"]
+        assert "Don't send it after all" in json.dumps(final_messages[-1])
+
+    async def test_new_message_while_paused_interrupts_the_paused_subagent(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, send_and_look_up([text("Sure.")]))
+        _events, _runs, _approval = await self._pause_on_send(
+            llm, redis_client, model_id, chat_id
+        )
+        messages_repo = MessagesRepository()
+        active_path = await messages_repo.get_active_path(chat_id)
+        await messages_repo.create(
+            chat_id,
+            {"role": "user", "content": "Never mind, something else"},
+            parent_id=active_path[-1].id,
+        )
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert action_handler.executions == []
+        runs = await runs_by_title(chat_id)
+        assert runs["Send"].status == SubagentStatus.STOPPED
+        [approval] = await run_approvals(runs["Send"])
+        assert approval.status == ToolApprovalStatus.EXPIRED
+
+    async def test_stop_ends_a_paused_subagent(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, send_and_look_up([text("never")]))
+        llm.hold = {"Look it up": asyncio.Event()}
+        app = _build_chat_app(llm, redis_client, model_id)
+        approvals_repo = ToolApprovalsRepository()
+        async with _client(app) as client:
+            stream = asyncio.create_task(collect_sse_events(client, chat_id))
+            for _ in range(100):
+                if await approvals_repo.list_for_chat(
+                    chat_id=chat_id, statuses={ToolApprovalStatus.PENDING}
+                ):
+                    break
+                await asyncio.sleep(0.1)
+            await redis_client.set(cancel_key(chat_id), "1", ex=30)
+            events = await asyncio.wait_for(stream, timeout=10)
+
+        assert events[-1][0] == "end_of_stream"
+        assert events_of(events, "approval_required") == []
+        assert action_handler.executions == []
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.STOPPED}
+        assert "stopped by the user" in result_text(await delegate_result(chat_id))
+        [approval] = await run_approvals(runs["Send"])
+        assert approval.status == ToolApprovalStatus.EXPIRED
+
+    async def test_approval_after_a_restart_continues_from_stored_state(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        before = ScriptedLLM(model_id, send_and_look_up([text("never")]))
+        _events, _runs, approval = await self._pause_on_send(
+            before, redis_client, model_id, chat_id
+        )
+        await ToolApprovalsRepository().update_status(
+            approval.id, ToolApprovalStatus.APPROVED, user_id
+        )
+
+        # A new process: nothing from the first run is in memory.
+        after = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [text("All done.")],
+                "Send the email": [text("Sent it.")],
+                "Look it up": [text("must not run again")],
+            },
+        )
+        events = await run_chat(after, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        assert action_handler.executions == [{"to": "pat@example.com"}]
+        assert after.calls_for("Look it up") == []
+        result_body = result_text(await delegate_result(chat_id))
+        assert "Sent it." in result_body
+        assert "Acme renews in March." in result_body
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")

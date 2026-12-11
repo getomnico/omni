@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { db } from '$lib/server/db/index.js'
 import { ChatRepository } from '$lib/server/db/chats.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers.js'
-import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
+import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models.js'
 import { ProjectAttachmentRepository, ProjectRepository } from '$lib/server/db/projects.js'
 
 export const load: PageServerLoad = async ({ locals, params }) => {
@@ -72,6 +72,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
         project,
         chats,
         models,
+        autoAvailable: isAutoAvailable(aiModels),
         attachments: attachments.map((attachment) => ({
             id: attachment.id,
             attachmentType: attachment.attachmentType,

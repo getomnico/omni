@@ -27,6 +27,7 @@
         X,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
+    import { MODEL_TIERS, MODEL_TIER_LABELS, type ModelTier } from '$lib/model-selection'
     import type { PageData } from './$types'
     import anthropicIcon from '$lib/images/icons/anthropic.svg'
     import openaiIcon from '$lib/images/icons/openai.svg'
@@ -63,6 +64,9 @@
         modelId: string
         displayName: string
         role: ModelRole
+        /** Typed by hand rather than picked from the provider's list. */
+        isCustom: boolean
+        tier: ModelTier | null
     }
 
     interface ProviderMeta {
@@ -148,6 +152,8 @@
         modelId: '',
         displayName: '',
         role: 'unassigned',
+        isCustom: false,
+        tier: null,
     }
 
     let providerPickerOpen = $state(false)
@@ -167,6 +173,36 @@
     let modelSearch = $state('')
     let availableModels = $state<{ modelId: string; displayName: string }[]>([])
     let modelsLoading = $state(false)
+    /** The custom model the tier list was found not to rate, as `ratingKey`. */
+    let unratedModelKey = $state<string | null>(null)
+    let ratingKey = $derived(
+        modelFormState.isCustom
+            ? JSON.stringify([modelFormState.modelId, modelFormState.displayName.trim()])
+            : null,
+    )
+    let needsTier = $derived(ratingKey !== null && unratedModelKey === ratingKey)
+
+    // The display name counts too: on Azure the ID is whatever the deployment was named.
+    $effect(() => {
+        const key = ratingKey
+        if (!modelDialogOpen || key === null) return
+        const timer = setTimeout(() => void checkModelRating(key), 300)
+        return () => clearTimeout(timer)
+    })
+
+    async function checkModelRating(key: string) {
+        const [modelId, displayName] = JSON.parse(key) as [string, string]
+        const formData = new FormData()
+        formData.set('modelId', modelId)
+        formData.set('displayName', displayName)
+        const response = await fetch('?/checkModelRating', {
+            method: 'POST',
+            body: formData,
+            headers: { 'x-sveltekit-action': 'true' },
+        })
+        const result = deserialize<{ rated: boolean }, { error: string }>(await response.text())
+        if (result.type === 'success' && result.data?.rated === false) unratedModelKey = key
+    }
 
     let selectedModel = $state<(typeof data.providers)[number]['models'][number] | null>(null)
     let selectedProvider = $state<(typeof data.providers)[number] | null>(null)
@@ -228,6 +264,10 @@
         return 'unassigned'
     }
 
+    function tierLabel(tier: ModelTier | null): string {
+        return tier ? MODEL_TIER_LABELS[tier] : 'Not rated'
+    }
+
     function roleLabel(role: ModelRole): string {
         return roleOptions.find((option) => option.value === role)?.label ?? 'Unassigned'
     }
@@ -276,6 +316,7 @@
 
     function openAddModelDialog(providerId: string) {
         modelFormState = { ...emptyModelForm, providerId }
+        unratedModelKey = null
         modelDialogOpen = true
         void loadAvailableModels(providerId)
     }
@@ -306,6 +347,7 @@
 
     function applyModelChoice(model: { modelId: string; displayName: string }) {
         modelFormState.modelId = model.modelId
+        modelFormState.isCustom = false
         if (!modelFormState.displayName.trim()) modelFormState.displayName = model.displayName
         modelPickerOpen = false
     }
@@ -446,6 +488,12 @@
                                             <span
                                                 class="min-w-0 flex-1 truncate text-sm font-medium"
                                                 >{model.displayName}</span>
+                                            {#if model.routing}
+                                                <span
+                                                    class="text-muted-foreground shrink-0 rounded-full border px-2 py-0.5 text-xs">
+                                                    {tierLabel(model.routing.routingTier)}
+                                                </span>
+                                            {/if}
                                             {#if role !== 'unassigned'}
                                                 <span
                                                     class={`inline-flex shrink-0 items-center gap-1.5 text-xs ${role === 'default' ? 'text-amber-700 dark:text-amber-400' : 'text-blue-700 dark:text-blue-400'}`}>
@@ -825,8 +873,15 @@
                             {/each}
                         </div>
                     </RadioGroup.Root>
+                    {#if selectedModel.routing}
+                        <div
+                            class="text-muted-foreground mt-6 flex items-center justify-between text-sm">
+                            <span>Tier</span>
+                            <span>{tierLabel(selectedModel.routing.routingTier)}</span>
+                        </div>
+                    {/if}
                     <div
-                        class="text-muted-foreground mt-6 flex items-center justify-between text-sm">
+                        class={`text-muted-foreground flex items-center justify-between text-sm ${selectedModel.routing ? 'mt-3' : 'mt-6'}`}>
                         <span>Image input</span>
                         {#if data.visionByModelId?.[selectedModel.id]}
                             <span
@@ -960,6 +1015,7 @@
                                         class="w-full cursor-pointer justify-start"
                                         onclick={() => {
                                             modelFormState.modelId = modelSearch.trim()
+                                            modelFormState.isCustom = true
                                             modelPickerOpen = false
                                         }}>Use custom model ID</Button>
                                 </div>{/if}</Command.Root>
@@ -978,6 +1034,30 @@
                     placeholder="e.g., Claude Sonnet 4.5"
                     required />
             </div>
+            {#if needsTier}
+                <div class="space-y-2">
+                    <Label for="model-tier">Tier *</Label>
+                    <input type="hidden" name="tier" value={modelFormState.tier} />
+                    <Select.Root
+                        type="single"
+                        value={modelFormState.tier ?? undefined}
+                        onValueChange={(value) => (modelFormState.tier = value as ModelTier)}>
+                        <Select.Trigger id="model-tier" class="w-full cursor-pointer"
+                            >{modelFormState.tier
+                                ? MODEL_TIER_LABELS[modelFormState.tier]
+                                : 'Select a tier…'}</Select.Trigger>
+                        <Select.Content>
+                            {#each MODEL_TIERS as tier (tier)}
+                                <Select.Item value={tier} class="cursor-pointer"
+                                    >{MODEL_TIER_LABELS[tier]}</Select.Item>
+                            {/each}
+                        </Select.Content>
+                    </Select.Root>
+                    <p class="text-muted-foreground text-xs">
+                        Omni doesn't know this model. Auto uses the tier to decide when to pick it.
+                    </p>
+                </div>
+            {/if}
             <div class="space-y-2">
                 <Label for="model-role">Role</Label><input
                     type="hidden"
@@ -1002,7 +1082,9 @@
                     onclick={() => (modelDialogOpen = false)}>Cancel</Button
                 ><Button
                     type="submit"
-                    disabled={isModelSubmitting || !modelFormState.modelId.trim()}
+                    disabled={isModelSubmitting ||
+                        !modelFormState.modelId.trim() ||
+                        (needsTier && !modelFormState.tier)}
                     class="cursor-pointer"
                     >{#if isModelSubmitting}<Loader2
                             class="mr-2 h-4 w-4 animate-spin" />Adding...{:else}Add model{/if}</Button

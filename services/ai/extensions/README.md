@@ -2,8 +2,9 @@
 
 An extension is a Python package installed next to omni-ai that can:
 
-- **gate** model calls: allow or refuse a call before it is made, and
-- **enrich** usage records: add a team id to each row of the `token_usage_events` ledger.
+- **gate** model calls: allow or refuse a call before it is made,
+- **enrich** usage records: add a team id to each row of the `token_usage_events` ledger, and
+- **route** Auto chats: choose the tier of model for a chat's first message.
 
 With no extension installed, omni-ai behaves exactly as before and makes no extra database or Redis calls.
 
@@ -60,7 +61,7 @@ class MyExtension(AIExtension):
         ...
 ```
 
-`gate`, `enricher`, `startup` and `shutdown` are all optional.
+`gate`, `enricher`, `router`, `startup` and `shutdown` are all optional.
 
 ### `UsageContext`
 
@@ -68,7 +69,7 @@ class MyExtension(AIExtension):
 | --- | --- |
 | `user_id` | User the call is made for. `None` for org-wide agents and `/prompt`. |
 | `model_id`, `model_name`, `provider_type` | The model record, wire model name and provider. |
-| `purpose` | `chat`, `title_generation`, `compaction`, `agent_run`, `agent_summary` or `prompt`. |
+| `purpose` | `chat`, `title_generation`, `compaction`, `model_routing`, `agent_run`, `agent_summary` or `prompt`, among others. |
 | `chat_id`, `agent_id`, `agent_run_id` | Set when the call belongs to a chat or an agent run. |
 
 ### Usage gate
@@ -89,3 +90,39 @@ A gate that raises, takes longer than 200 ms, or returns anything other than `Al
 ### Usage enricher
 
 `enrich(ctx)` runs when a ledger row is written, after the model call, off the request path. The first non-null `team_id` from the installed enrichers is stored on the row. An enricher that raises or returns anything other than `UsageAttribution` is logged and skipped.
+
+### Model router
+
+A chat created with Auto has no model until its first message is streamed. omni-ai then asks a router which tier the message needs (`fast`, `balanced` or `frontier`), picks a configured model of that tier, and keeps it for the rest of the chat. By default the router asks the workspace's secondary model a few yes/no questions about the message.
+
+An extension can replace that router:
+
+```python
+from extensions import AIExtension
+from routing import ModelTier, RoutingInput, TierDecision
+
+
+class MyRouter:
+    name = "my-router"
+
+    async def route(self, routing_input: RoutingInput) -> TierDecision:
+        if routing_input.has_image or routing_input.approx_input_tokens > 20_000:
+            return TierDecision(tier=ModelTier.FRONTIER)
+        return TierDecision(tier=ModelTier.BALANCED)
+
+
+class MyExtension(AIExtension):
+    id = "my-extension"
+    router = MyRouter()
+```
+
+`RoutingInput` holds the first message (cut to 2,000 characters), a token estimate for the whole message, a summary of each attachment (content type, token estimate, whether it is an image), the number of mentioned documents and whether the chat is in a project. It never holds attachment contents.
+
+The core still runs around your router:
+
+- If it raises or takes longer than 1.5 s, the chat gets a Balanced model.
+- Images only go to models that can see them, and models whose context is too small for the input are skipped.
+- If the workspace has no model in the tier, the next tier up is used, then the next one down.
+- The decision is logged with your router's `name`.
+
+Only one router is used: the first one, in extension load order. Calls your router makes to a model are not recorded in the usage ledger unless you record them.

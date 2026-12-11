@@ -418,6 +418,11 @@ class Chat:
     agent_id: str | None = None
     project_id: str | None = None
 
+    @property
+    def needs_routing(self) -> bool:
+        """A chat created without a model gets one from its first message."""
+        return self.model_id is None and self.agent_id is None
+
     @classmethod
     def from_row(cls, row: dict) -> "Chat":
         """Create Chat from database row"""

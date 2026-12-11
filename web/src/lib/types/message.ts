@@ -49,6 +49,8 @@ export type OAuthRequired = {
     providerConfigured: boolean
     oauthStartUrl: string
     status: OAuthRequiredStatus
+    // Set when a sub-agent asked for the connection.
+    subagentTitle?: string | null
 }
 
 export type ToolCallStatus = 'running' | 'completed' | 'failed'
@@ -94,6 +96,9 @@ export type ApprovalRequiredItem = {
     tool_call_id: string
     source_id?: string | null
     source_type?: string | null
+    // Set when a sub-agent asked; tool_call_id is then its `delegate` call.
+    agent_run_id?: string | null
+    subagent_title?: string | null
 }
 
 export type ApprovalRequiredEvent = ApprovalRequiredItem & {
@@ -110,6 +115,8 @@ export type OAuthRequiredAIEvent = {
     source_type: string
     provider: string
     oauth_start_url: string
+    agent_run_id?: string | null
+    subagent_title?: string | null
 }
 
 export type OAuthRequiredEvent = OAuthRequiredAIEvent & {

@@ -288,6 +288,8 @@ export const toolApprovals = pgTable('tool_approvals', {
     sourceType: text('source_type'),
     provider: text('provider'),
     oauthStartUrl: text('oauth_start_url'),
+    // Set when a sub-agent asked for the approval.
+    agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),
@@ -371,6 +373,15 @@ export const agentRuns = pgTable('agent_runs', {
     maxAttempts: integer('max_attempts').notNull().default(3),
     summary: text('summary'),
     errorMessage: text('error_message'),
+    // Sub-agent runs: the chat and the `delegate` tool call that started them.
+    chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
+    toolCallId: text('tool_call_id'),
+    taskIndex: integer('task_index'),
+    title: text('title'),
+    modelId: text('model_id'),
+    modelName: text('model_name'),
+    inputTokens: bigint('input_tokens', { mode: 'number' }).notNull().default(0),
+    outputTokens: bigint('output_tokens', { mode: 'number' }).notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 

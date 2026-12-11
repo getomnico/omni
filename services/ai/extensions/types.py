@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from routing.types import ModelRouter
     from services.usage import UsageContext
     from state import AppState
 
@@ -44,6 +45,7 @@ class AIExtension:
     id: str
     gate: UsageGate | None = None
     enricher: UsageEnricher | None = None
+    router: ModelRouter | None = None
 
     async def startup(self, app_state: AppState) -> None:
         return None

@@ -64,6 +64,7 @@ from streaming.run import (
     is_run_cancelled,
     steering_queue_key,
 )
+from subagents.results import interrupted_delegate_result
 from tools import (
     ConnectorToolHandler,
     ToolContext,
@@ -538,6 +539,48 @@ def synthetic_superseded_tool_result(
     )
 
 
+def _is_delegated(approval: ToolApproval, agent_run_id: str | None) -> bool:
+    """Whether a sub-agent started by one of this loop's tool calls asked for
+    the approval, rather than this loop itself."""
+    return approval.agent_run_id is not None and approval.agent_run_id != agent_run_id
+
+
+async def _superseded_results(
+    tool_calls: list[ToolUseBlockParam],
+    blocked: list[ToolApproval],
+    answered_ids: set[str],
+    *,
+    chat_id: str,
+    agent_run_id: str | None,
+    resolved_by: str,
+) -> list[ToolResultBlockParam]:
+    """Results for blocked tool calls the user moved past with a new message.
+    A `delegate` call still returns its finished sub-agents' reports."""
+    blocked_ids = {
+        approval.chat_tool_call_id
+        for approval in blocked
+        if approval.chat_tool_call_id is not None
+    }
+    delegated_ids = {
+        approval.chat_tool_call_id
+        for approval in blocked
+        if _is_delegated(approval, agent_run_id)
+    }
+    results: list[ToolResultBlockParam] = []
+    for tool_call in tool_calls:
+        if tool_call["id"] not in blocked_ids or tool_call["id"] in answered_ids:
+            continue
+        if tool_call["id"] in delegated_ids:
+            results.append(
+                await interrupted_delegate_result(
+                    chat_id, tool_call["id"], resolved_by=resolved_by
+                )
+            )
+        else:
+            results.append(synthetic_superseded_tool_result(tool_call))
+    return results
+
+
 async def _queued_steering_messages(
     redis_client, chat_id: str
 ) -> list[SteeringQueueEntry]:
@@ -579,8 +622,9 @@ def _user_message_text(message: MessageParam) -> str | None:
 
 
 def oauth_event_from_approval(approval: ToolApproval) -> OAuthRequiredEvent:
+    chat_tool_call_id = approval.chat_tool_call_id
     if (
-        approval.tool_call_id is None
+        chat_tool_call_id is None
         or approval.source_id is None
         or approval.source_type is None
         or approval.provider is None
@@ -589,12 +633,14 @@ def oauth_event_from_approval(approval: ToolApproval) -> OAuthRequiredEvent:
         raise ValueError(f"OAuth approval {approval.id} is missing required metadata")
     return oauth_event(
         approval.id,
-        approval.tool_call_id,
+        chat_tool_call_id,
         approval.tool_name,
         approval.source_id,
         approval.source_type,
         approval.provider,
         approval.oauth_start_url,
+        approval.agent_run_id,
+        approval.subagent_title,
     )
 
 
@@ -674,7 +720,7 @@ async def prepare_and_stream_chat(
     pending_interventions: list[ToolApproval] | None = None,
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
     continue_compaction = asyncio.Event()
     prepare_task: asyncio.Task | None = None
@@ -862,20 +908,46 @@ async def stream_generator(
         content_blocks: list[TextBlockParam | ToolUseBlockParam] = []
         content_blocks_finalized = False
 
+        own_interventions = [
+            approval
+            for approval in pending_interventions or []
+            if not _is_delegated(approval, agent_run_id)
+        ]
         approval_interventions_by_tool_call_id = {
             approval.tool_call_id: approval
-            for approval in pending_interventions or []
+            for approval in own_interventions
             if approval.tool_call_id is not None
             and approval.approval_type == ToolApprovalType.APPROVAL
         }
         oauth_interventions_by_tool_call_id = {
             approval.tool_call_id: approval
-            for approval in pending_interventions or []
+            for approval in own_interventions
             if approval.tool_call_id is not None
             and approval.approval_type == ToolApprovalType.OAUTH
         }
         unanswered_calls = unanswered_tool_calls(conversation_messages)
         unanswered_ids = {tool_call["id"] for tool_call in unanswered_calls}
+
+        # Approvals that sub-agents asked for, by the `delegate` call that
+        # started them. That call waits until the user has answered at least
+        # one of them; running it again then continues the sub-agents.
+        delegated_by_tool_call_id: dict[str, list[ToolApproval]] = {}
+        for approval in pending_interventions or []:
+            if (
+                _is_delegated(approval, agent_run_id)
+                and approval.chat_tool_call_id in unanswered_ids
+            ):
+                delegated_by_tool_call_id.setdefault(
+                    cast(str, approval.chat_tool_call_id), []
+                ).append(approval)
+        blocked_delegated = [
+            approval
+            for approvals in delegated_by_tool_call_id.values()
+            if all(
+                approval.status == ToolApprovalStatus.PENDING for approval in approvals
+            )
+            for approval in approvals
+        ]
 
         approved_oauth_keys = {
             (approval.source_id, approval.source_type, approval.provider)
@@ -894,6 +966,15 @@ async def stream_generator(
             ),
             None,
         )
+        if blocked_oauth is None:
+            blocked_oauth = next(
+                (
+                    approval
+                    for approval in blocked_delegated
+                    if approval.approval_type == ToolApprovalType.OAUTH
+                ),
+                None,
+            )
         blocked_intervention_queue = await _queued_steering_messages(
             steering_redis, chat_id
         )
@@ -921,6 +1002,10 @@ async def stream_generator(
             for tool_call_id, approval in approval_interventions_by_tool_call_id.items()
             if tool_call_id in unanswered_ids
             and approval.status == ToolApprovalStatus.PENDING
+        ] + [
+            approval
+            for approval in blocked_delegated
+            if approval.approval_type == ToolApprovalType.APPROVAL
         ]
         if blocked_approvals and blocked_intervention_queued is None:
             if await _close_without_steering(steering_redis, chat_id):
@@ -944,16 +1029,24 @@ async def stream_generator(
         ):
             if approvals_repo is None:
                 raise ValueError("Tool approvals repository is required")
-            blocked_ids = {
-                approval.tool_call_id
-                for approval in [*blocked_approvals, blocked_oauth]
-                if approval is not None and approval.tool_call_id is not None
-            }
-            superseded_results = [
-                synthetic_superseded_tool_result(call)
-                for call in unanswered_calls
-                if call["id"] in blocked_ids
+            blocked = [
+                approval
+                for approval in [*blocked_approvals, blocked_oauth, *blocked_delegated]
+                if approval is not None
             ]
+            blocked_ids = {
+                approval.chat_tool_call_id
+                for approval in blocked
+                if approval.chat_tool_call_id is not None
+            }
+            superseded_results = await _superseded_results(
+                unanswered_calls,
+                blocked,
+                set(),
+                chat_id=chat_id,
+                agent_run_id=agent_run_id,
+                resolved_by=chat_user_id,
+            )
             conversation_messages = strip_synthetic_interrupted_results(
                 conversation_messages, blocked_ids
             )
@@ -986,8 +1079,10 @@ async def stream_generator(
             unanswered_calls = unanswered_tool_calls(conversation_messages)
             unanswered_ids = {tool_call["id"] for tool_call in unanswered_calls}
 
-        intervention_tool_call_ids = set(approval_interventions_by_tool_call_id) | set(
-            oauth_interventions_by_tool_call_id
+        intervention_tool_call_ids = (
+            set(approval_interventions_by_tool_call_id)
+            | set(oauth_interventions_by_tool_call_id)
+            | set(delegated_by_tool_call_id)
         )
         resumable_batch_ids = resumable_batch_ids_for_interventions(
             conversation_messages, intervention_tool_call_ids
@@ -1454,6 +1549,7 @@ async def stream_generator(
                         source_type=payload.source_type,
                         provider=payload.provider,
                         oauth_start_url=payload.oauth_start_url,
+                        agent_run_id=agent_run_id,
                     )
                     oauth_interventions_by_tool_call_id[tool_call["id"]] = (
                         oauth_intervention
@@ -1518,6 +1614,7 @@ async def stream_generator(
                         approval_type=ToolApprovalType.APPROVAL,
                         source_id=tool_input.get("source_id"),
                         source_type=tool_input.get("source_type"),
+                        agent_run_id=agent_run_id,
                     )
                     approval_interventions_by_tool_call_id[tool_call["id"]] = approval
                 if approval.status == ToolApprovalStatus.PENDING:
@@ -1570,6 +1667,13 @@ async def stream_generator(
                         yield item
                 if result is None:
                     raise RuntimeError(f"Tool {tool_call['name']} returned no result")
+                if result.pending_approvals:
+                    for pending in result.pending_approvals:
+                        if pending.approval_type == ToolApprovalType.OAUTH:
+                            oauth_required.append(pending)
+                        else:
+                            approval_required.append(pending)
+                    continue
                 if result.oauth_required is not None:
                     payload = result.oauth_required
                     oauth_intervention = oauth_interventions_by_tool_call_id.get(
@@ -1587,6 +1691,7 @@ async def stream_generator(
                             source_type=payload.source_type,
                             provider=payload.provider,
                             oauth_start_url=payload.oauth_start_url,
+                            agent_run_id=agent_run_id,
                         )
                         oauth_interventions_by_tool_call_id[tool_call["id"]] = (
                             oauth_intervention
@@ -1656,17 +1761,14 @@ async def stream_generator(
                     for message in conversation_messages
                     for result_id in tool_result_ids(message)
                 }
-                blocked_ids = {
-                    intervention.tool_call_id
-                    for intervention in blocked_for_intervention
-                    if intervention.tool_call_id is not None
-                }
-                superseded_results = [
-                    synthetic_superseded_tool_result(tool_call)
-                    for tool_call in tool_calls
-                    if tool_call["id"] in blocked_ids
-                    and tool_call["id"] not in answered_ids
-                ]
+                superseded_results = await _superseded_results(
+                    tool_calls,
+                    blocked_for_intervention,
+                    answered_ids,
+                    chat_id=chat_id,
+                    agent_run_id=agent_run_id,
+                    resolved_by=chat_user_id,
+                )
                 if superseded_results:
                     superseded_message: MessageParam = {
                         "role": "user",

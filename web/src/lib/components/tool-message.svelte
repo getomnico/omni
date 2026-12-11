@@ -21,7 +21,11 @@
     import { ToolApprovalStatus } from '$lib/types/message'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import { cn } from '$lib/utils'
-    import { isToolCallComplete, isToolCallFailed } from '$lib/utils/tool-call-display'
+    import {
+        isToolCallComplete,
+        isToolCallFailed,
+        toolInputKey as inputKeyForTool,
+    } from '$lib/utils/tool-call-display'
     import {
         getIconFromSearchResult,
         getSourceIconPath,
@@ -74,28 +78,6 @@
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
     }
 
-    const ToolInputKey: Record<string, string> = {
-        search: 'query',
-        search_documents: 'query',
-        web_search: 'query',
-        fetch_web_page: 'url',
-        read_document: 'name',
-        write_file: 'path',
-        edit_file: 'path',
-        read_file: 'path',
-        run_bash: 'command',
-        run_python: 'code',
-        present_artifact: 'title',
-        search_people: 'query',
-        search_chats: 'query',
-        read_chat: 'chat_id',
-        tool_search: 'query',
-        load_tool: 'tool_name',
-        skill_search: 'query',
-        load_skill: 'skill',
-        send_email: 'subject',
-    }
-
     const ToolApprovalColors: Record<ToolApprovalStatus, string> = {
         [ToolApprovalStatus.Pending]: 'text-warning-foreground',
         [ToolApprovalStatus.Approved]: 'text-success-foreground',
@@ -121,7 +103,13 @@
     let isComplete = $derived(messages.every(isToolCallComplete))
     let hasError = $derived(messages.some(isToolCallFailed))
     let needsAuth = $derived(messages.some((message) => Boolean(message.oauthRequired)))
-    let isRunning = $derived(isStreaming && !needsAuth && !hasError && !isComplete)
+    let needsApproval = $derived(
+        !isComplete &&
+            messages.some((message) => message.approval?.status === ToolApprovalStatus.Pending),
+    )
+    let isRunning = $derived(
+        isStreaming && !needsAuth && !needsApproval && !hasError && !isComplete,
+    )
     let isSearch = $derived(
         toolName === 'search' || toolName === 'search_documents' || toolName === 'web_search',
     )
@@ -137,7 +125,7 @@
     let connectorDisplayName = $derived(
         isConnectorAction ? toolName.replace('__', ' > ') : toolName,
     )
-    let toolInputKey = $derived(ToolInputKey[toolName] || (isConnectorAction ? null : 'query'))
+    let toolInputKey = $derived(inputKeyForTool(toolName))
 
     function inputRecord(message: ToolMessageContent): Record<string, unknown> {
         const input: unknown = message.toolUse.input
@@ -196,11 +184,13 @@
     let statusIndicator = $derived(
         needsAuth
             ? 'Needs auth'
-            : hasError
-              ? 'Failed'
-              : isComplete
-                ? ToolIndicators[toolName]?.loaded || 'Completed'
-                : ToolIndicators[toolName]?.loading || 'Running',
+            : needsApproval
+              ? 'Needs approval'
+              : hasError
+                ? 'Failed'
+                : isComplete
+                  ? ToolIndicators[toolName]?.loaded || 'Completed'
+                  : ToolIndicators[toolName]?.loading || 'Running',
     )
 
     let summary = $derived.by(() => {

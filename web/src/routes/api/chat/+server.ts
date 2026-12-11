@@ -1,7 +1,15 @@
 import { json } from '@sveltejs/kit'
+import { z } from 'zod'
 import type { RequestHandler } from './$types.js'
+import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
 import { chatRepository } from '$lib/server/db/chats'
 import { ProjectRepository } from '$lib/server/db/projects.js'
+
+const createChatSchema = z.object({
+    modelId: z.string().nullish(),
+    projectId: z.string().nullish(),
+    modelSelection: z.enum(['manual', 'auto']).default('manual'),
+})
 
 export const POST: RequestHandler = async ({ request, locals }) => {
     const logger = locals.logger.child('chat')
@@ -13,14 +21,27 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     const userId = locals.user.id
 
-    let modelId: string | undefined
-    let projectId: string | undefined
+    let rawBody: unknown = {}
     try {
-        const body = await request.json()
-        modelId = body.modelId || undefined
-        projectId = body.projectId || undefined
+        rawBody = await request.json()
     } catch {
-        // No body or invalid JSON is fine — modelId/projectId stay undefined
+        // No body or invalid JSON is fine: the chat gets the defaults.
+    }
+    const parsed = createChatSchema.safeParse(rawBody)
+    if (!parsed.success) {
+        return json({ error: 'Invalid request', details: parsed.error.issues }, { status: 400 })
+    }
+    const modelId = parsed.data.modelId || undefined
+    const projectId = parsed.data.projectId || undefined
+    const { modelSelection } = parsed.data
+
+    if (modelSelection === 'auto') {
+        if (modelId) {
+            return json({ error: 'An Auto chat picks its own model' }, { status: 400 })
+        }
+        if (!isAutoAvailable(await fetchAIModels())) {
+            return json({ error: 'Auto needs models from at least two tiers' }, { status: 400 })
+        }
     }
 
     if (projectId) {
@@ -30,9 +51,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         }
     }
 
-    logger.debug('Creating new chat', { userId, modelId, projectId })
+    logger.debug('Creating new chat', { userId, modelId, projectId, modelSelection })
 
     try {
+        // An Auto chat is stored without a model; omni-ai picks one on its first message.
         const chat = await chatRepository.create(userId, undefined, modelId, undefined, projectId)
 
         logger.info('Chat created successfully', {

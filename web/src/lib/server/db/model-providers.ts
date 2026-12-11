@@ -5,6 +5,7 @@ import { modelProviders, models } from './schema'
 import type { ModelProvider, Model } from './schema'
 import { ulid } from 'ulid'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
+import type { ModelTier } from '$lib/model-selection'
 
 export const MODEL_PROVIDER_TYPES = [
     'openai_compatible',
@@ -42,6 +43,8 @@ export interface CreateModelInput {
     displayName: string
     isDefault?: boolean
     isSecondary?: boolean
+    /** The admin's choice for a model the shipped tier list doesn't rate. */
+    tier?: ModelTier | null
 }
 
 export type ModelRole = 'default' | 'secondary' | 'unassigned'
@@ -189,6 +192,7 @@ export async function createModel(input: CreateModelInput): Promise<Model> {
                 displayName: input.displayName,
                 isDefault,
                 isSecondary,
+                tier: input.tier,
             })
             .returning()
 

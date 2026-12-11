@@ -6,15 +6,18 @@
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
+    import { newChatModelFields } from '$lib/model-selection'
     import type { MentionedDocument } from '$lib/types/message'
 
     let {
         projectId,
         models,
+        autoAvailable,
         disabled = false,
     }: {
         projectId: string
         models: ModelOption[]
+        autoAvailable: boolean
         disabled?: boolean
     } = $props()
 
@@ -30,7 +33,7 @@
     let submitting = $state(false)
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
-    let selectedModelId = $state<string | null>(resolvePreferredModelId(models))
+    let selectedModelId = $state<string | null>(resolvePreferredModelId(models, autoAvailable))
     const canSubmit = $derived(
         !disabled &&
             !submitting &&
@@ -69,7 +72,7 @@
                 const response = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ projectId, modelId: selectedModelId }),
+                    body: JSON.stringify({ projectId, ...newChatModelFields(selectedModelId) }),
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
@@ -139,6 +142,7 @@
         onFilesDropped={attachFiles}
         {attachments}
         {models}
+        {autoAvailable}
         {selectedModelId}
         {canSubmit}
         disabled={disabled || submitting || messageSent}

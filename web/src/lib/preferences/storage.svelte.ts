@@ -1,5 +1,6 @@
 import { browser } from '$app/environment'
 import type { ModelOption } from '$lib/components/user-input.svelte'
+import { AUTO_MODEL_ID } from '$lib/model-selection'
 import {
     DEFAULT_PREFERENCES,
     STORAGE_KEY,
@@ -94,13 +95,19 @@ export function setPreferredModelId(modelId: string | null): void {
 
 /**
  * Resolve the model a new chat should start with: the user's saved preference
- * when it is still available, otherwise the configured default, otherwise the
- * first available model. Returns null when no models are configured.
+ * when it is still available, otherwise Auto, otherwise the configured default,
+ * otherwise the first available model. Returns null when no models are configured.
  */
-export function resolvePreferredModelId(models: ModelOption[]): string | null {
+export function resolvePreferredModelId(
+    models: ModelOption[],
+    autoAvailable: boolean,
+): string | null {
     const preferredModelId = getPreferredModelId()
     if (preferredModelId && models.some((model) => model.id === preferredModelId)) {
         return preferredModelId
+    }
+    if (autoAvailable) {
+        return AUTO_MODEL_ID
     }
     return models.find((model) => model.isDefault)?.id ?? models[0]?.id ?? null
 }

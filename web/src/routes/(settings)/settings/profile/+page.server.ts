@@ -2,6 +2,7 @@ import { env } from '$env/dynamic/private'
 import { fail, redirect } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from './$types'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
+import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
 import { userRepository } from '$lib/server/db/users'
 import {
     DEFAULT_TIMEZONE,
@@ -14,8 +15,9 @@ export const load: PageServerLoad = async ({ locals }) => {
         throw redirect(302, '/login')
     }
 
-    const [allModels, dbUser] = await Promise.all([
+    const [allModels, aiModels, dbUser] = await Promise.all([
         listAllActiveModels(),
+        fetchAIModels(),
         userRepository.findById(locals.user.id),
     ])
 
@@ -31,6 +33,7 @@ export const load: PageServerLoad = async ({ locals }) => {
             providerType: model.providerType,
             isDefault: model.isDefault,
         })),
+        autoAvailable: isAutoAvailable(aiModels),
     }
 }
 

@@ -19,7 +19,9 @@ import {
     type ModelProviderType,
     type ModelRole,
 } from '$lib/server/db/model-providers'
-import { fetchAIModels, modelRouting } from '$lib/server/ai-models'
+import { fetchAIModels, isModelRated, modelRouting } from '$lib/server/ai-models'
+import { MODEL_TIERS } from '$lib/model-selection'
+import { z } from 'zod'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
 import type {
@@ -262,6 +264,8 @@ export const actions: Actions = {
         if (!providerId) return fail(400, { error: 'Provider ID is required' })
         if (!modelId) return fail(400, { error: 'Model ID is required' })
         if (!displayName) return fail(400, { error: 'Display name is required' })
+        const tier = z.enum(MODEL_TIERS).nullable().safeParse(formData.get('tier'))
+        if (!tier.success) return fail(400, { error: 'Invalid model tier' })
 
         try {
             await createModel({
@@ -270,6 +274,7 @@ export const actions: Actions = {
                 displayName,
                 isDefault: role === 'default',
                 isSecondary: role === 'secondary',
+                tier: tier.data,
             })
             await reloadAIProviders()
             return { success: true, message: 'Model added' }
@@ -309,6 +314,22 @@ export const actions: Actions = {
         } catch (err) {
             console.error('Failed to set default model:', err)
             return fail(500, { error: 'Failed to set default model' })
+        }
+    },
+
+    checkModelRating: async ({ request, locals }) => {
+        requireAdmin(locals)
+
+        const formData = await request.formData()
+        const modelId = (formData.get('modelId') as string)?.trim()
+        const displayName = (formData.get('displayName') as string)?.trim()
+        if (!modelId) return fail(400, { error: 'Model ID is required' })
+
+        try {
+            return { rated: await isModelRated(modelId, displayName || modelId) }
+        } catch (err) {
+            logger.warn('Failed to check model rating', { err })
+            return fail(502, { error: 'Could not check the model tier' })
         }
     },
 
