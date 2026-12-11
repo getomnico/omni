@@ -21,7 +21,9 @@
     }
 </script>
 
-<div class="mt-3 rounded-[10px] border px-3.5 py-3" data-testid="subagent-approval">
+<div
+    class="dark:bg-card mt-3 rounded-[10px] border bg-white px-3.5 py-3 shadow-xs"
+    data-testid="subagent-approval">
     <div class="space-y-3">
         {#each approvals as approval (approval.approval_id)}
             {@const details = compactApproval(approval.tool_input)}
@@ -52,7 +54,7 @@
         <Button
             size="sm"
             variant="outline"
-            class="cursor-pointer text-[13px]"
+            class="cursor-pointer bg-transparent text-[13px]"
             onclick={() => onDecide('denied')}>
             {approvals.length > 1 ? 'Deny all' : 'Deny'}
         </Button>
