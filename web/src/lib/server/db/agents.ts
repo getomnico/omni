@@ -222,7 +222,7 @@ export async function listActiveRunsForAgents(agentIds: string[]) {
 
     const byAgent = new Map<string, typeof agentRuns.$inferSelect>()
     for (const run of runs) {
-        if (!byAgent.has(run.agentId)) byAgent.set(run.agentId, run)
+        if (run.agentId !== null && !byAgent.has(run.agentId)) byAgent.set(run.agentId, run)
     }
     return byAgent
 }

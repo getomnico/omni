@@ -13,7 +13,7 @@ DELEGATE_TOOL_NAME = "delegate"
 class SubagentStatus(StrEnum):
     RUNNING = "running"
     WAITING_FOR_APPROVAL = "waiting_for_approval"
-    DONE = "done"
+    COMPLETED = "completed"
     PARTIAL = "partial"
     FAILED = "failed"
     STOPPED = "stopped"

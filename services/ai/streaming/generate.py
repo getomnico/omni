@@ -122,7 +122,7 @@ async def event_stream_with_context_retry(
     model_name: str | None = None,
     model_context_window_tokens: int | None = None,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
-    subagent_run_id: str | None = None,
+    agent_run_id: str | None = None,
 ) -> AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]:
     """Stream events from the LLM provider with one automatic compaction retry
     on context-overflow errors.
@@ -138,7 +138,7 @@ async def event_stream_with_context_retry(
             provider_type=llm_provider.provider_type,
             purpose=usage_purpose,
             chat_id=chat_id,
-            subagent_run_id=subagent_run_id,
+            agent_run_id=agent_run_id,
         )
         await enforce_usage_gates(usage_ctx)
         tracker = UsageTracker(usage_ctx)
@@ -844,7 +844,7 @@ async def stream_generator(
     max_iterations: int | None = None,
     accept_steering: bool = True,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
-    subagent_run_id: str | None = None,
+    agent_run_id: str | None = None,
 ) -> AsyncIterator[str]:
     """Core agent loop: yields SSE event strings.
 
@@ -1121,7 +1121,7 @@ async def stream_generator(
                     model_name=model_name,
                     model_context_window_tokens=model_context_window_tokens,
                     usage_purpose=usage_purpose,
-                    subagent_run_id=subagent_run_id,
+                    agent_run_id=agent_run_id,
                 )
                 active_stream = stream
 

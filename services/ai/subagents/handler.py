@@ -383,7 +383,7 @@ def _error(message: str) -> ToolResult:
 
 
 _STATUS_LABELS = {
-    SubagentStatus.DONE: "done",
+    SubagentStatus.COMPLETED: "done",
     SubagentStatus.PARTIAL: "partial: stopped early, the report may be incomplete",
     SubagentStatus.FAILED: "failed",
     SubagentStatus.STOPPED: "stopped by the user",

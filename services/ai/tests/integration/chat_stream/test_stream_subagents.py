@@ -280,7 +280,7 @@ class TestDelegate:
             "globex",
         }
         finished = events_of(events, "subagent_finished")
-        assert {event["status"] for event in finished} == {"done"}
+        assert {event["status"] for event in finished} == {"completed"}
 
         result = await delegate_result(chat_id)
         assert result["is_error"] is False
@@ -311,7 +311,7 @@ class TestDelegate:
             and message.message["role"] == "assistant"
         )
         for run in runs.values():
-            assert run.status == SubagentStatus.DONE
+            assert run.status == SubagentStatus.COMPLETED
             assert run.message_id == delegate_message.id
             assert run.model_id == model_id
             assert run.input_tokens > 0
@@ -323,12 +323,27 @@ class TestDelegate:
                 "assistant",
             ]
 
+        # Sub-agents live in agent_runs, outside the background agents queue.
+        async with db_pool.acquire() as conn:
+            stored = await conn.fetch(
+                "SELECT trigger_type, agent_id, claim_token, lease_expires_at "
+                "FROM agent_runs "
+                "WHERE chat_id = $1",
+                chat_id,
+            )
+        assert len(stored) == 2
+        for row in stored:
+            assert row["trigger_type"] == "subagent"
+            assert row["agent_id"] is None
+            assert row["claim_token"] is None
+            assert row["lease_expires_at"] is None
+
         run_ids = {run.id for run in runs.values()}
         rows = []
         for _ in range(50):
             async with db_pool.acquire() as conn:
                 rows = await conn.fetch(
-                    "SELECT purpose, user_id, subagent_run_id FROM token_usage_events "
+                    "SELECT purpose, user_id, agent_run_id FROM token_usage_events "
                     "WHERE chat_id = $1 AND purpose = 'subagent'",
                     chat_id,
                 )
@@ -336,7 +351,7 @@ class TestDelegate:
                 break
             await asyncio.sleep(0.1)
         assert len(rows) == 4
-        assert {row["subagent_run_id"] for row in rows} == run_ids
+        assert {row["agent_run_id"].strip() for row in rows} == run_ids
         assert {row["user_id"] for row in rows} == {user_id}
 
     async def test_model_choice_falls_back_to_the_chat_model(
@@ -502,7 +517,7 @@ class TestDelegate:
         assert "provider exploded" in result_text(result)
         runs = await runs_by_title(chat_id)
         assert runs["Broken"].status == SubagentStatus.FAILED
-        assert runs["Fine"].status == SubagentStatus.DONE
+        assert runs["Fine"].status == SubagentStatus.COMPLETED
 
     async def test_result_is_an_error_only_when_every_subagent_failed(
         self, seeded_chat, redis_client
@@ -741,7 +756,7 @@ class TestLimits:
 
         assert llm.max_in_flight == 1
         runs = await runs_by_title(chat_id)
-        assert {run.status for run in runs.values()} == {SubagentStatus.DONE}
+        assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
 
     async def test_long_reports_are_truncated(
         self, seeded_chat, redis_client, monkeypatch
@@ -793,7 +808,7 @@ class TestRunsRepository:
         )
         async with db_pool.acquire() as conn:
             await conn.execute(
-                "UPDATE subagent_runs SET started_at = $2 WHERE id = $1",
+                "UPDATE agent_runs SET started_at = $2 WHERE id = $1",
                 stale.id,
                 datetime.now(UTC) - timedelta(hours=1),
             )

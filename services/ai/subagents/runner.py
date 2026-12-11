@@ -242,7 +242,7 @@ class SubagentRunner:
         error = state.error
         if status is None:
             if state.completed and report is not None:
-                status = SubagentStatus.DONE
+                status = SubagentStatus.COMPLETED
             else:
                 status = SubagentStatus.FAILED
                 error = "The sub-agent finished without writing a report."
@@ -301,7 +301,7 @@ class SubagentRunner:
             max_iterations=SUBAGENT_MAX_ITERATIONS,
             accept_steering=False,
             usage_purpose=UsagePurpose.SUBAGENT,
-            subagent_run_id=self.run.id,
+            agent_run_id=self.run.id,
         )
         try:
             async for frame in frames:

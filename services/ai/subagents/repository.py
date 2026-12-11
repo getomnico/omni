@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import cast
 
 from anthropic.types import MessageParam
-from asyncpg import Pool
+from asyncpg import Connection, Pool
 from ulid import ULID
 
 from config import SUBAGENT_TIMEOUT_SECONDS
@@ -18,10 +18,23 @@ from subagents.models import SubagentRun, SubagentStatus
 STALE_RUN_AFTER = timedelta(seconds=SUBAGENT_TIMEOUT_SECONDS + 60)
 INTERRUPTED_ERROR = "The sub-agent was interrupted before it finished."
 
+SUBAGENT_TRIGGER = "subagent"
+
+# Sub-agent runs reuse the agent_runs columns for the report (summary), the
+# error (error_message) and the end time (completed_at).
 _COLUMNS = """
-    id, chat_id, message_id, tool_call_id, task_index, title, instructions,
-    model_id, model_name, allowed_tools, status, transcript, report, error,
-    input_tokens, output_tokens, started_at, finished_at
+    r.id, r.chat_id, r.message_id, r.tool_call_id, r.task_index, r.title,
+    r.instructions, r.model_id, r.model_name, r.allowed_tools, r.status,
+    r.summary, r.error_message, r.input_tokens, r.output_tokens, r.started_at,
+    r.completed_at,
+    COALESCE(
+        (
+            SELECT jsonb_agg(l.message ORDER BY l.message_seq_num)
+            FROM agent_run_logs l
+            WHERE l.run_id = r.id
+        ),
+        '[]'::jsonb
+    ) AS transcript
 """
 
 
@@ -36,7 +49,7 @@ def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
     if isinstance(transcript, str):
         transcript = json.loads(transcript)
     if not isinstance(transcript, list):
-        raise ValueError(f"subagent_runs.transcript of {row['id']} is not a list")
+        raise ValueError(f"transcript of agent run {row['id']} is not a list")
     allowed_tools = row["allowed_tools"]
     return SubagentRun(
         id=cast(str, _strip(row["id"])),
@@ -53,12 +66,39 @@ def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
         ),
         status=SubagentStatus(cast(str, row["status"])),
         transcript=cast(list[MessageParam], transcript),
-        report=cast(str | None, row["report"]),
-        error=cast(str | None, row["error"]),
+        report=cast(str | None, row["summary"]),
+        error=cast(str | None, row["error_message"]),
         input_tokens=cast(int, row["input_tokens"]),
         output_tokens=cast(int, row["output_tokens"]),
         started_at=row["started_at"],  # type: ignore[arg-type]
-        finished_at=row["finished_at"],  # type: ignore[arg-type]
+        finished_at=row["completed_at"],  # type: ignore[arg-type]
+    )
+
+
+async def _append_logs(
+    conn: Connection, run_id: str, transcript: list[MessageParam]
+) -> None:
+    """Write the transcript messages not yet in agent_run_logs. The transcript
+    only grows, so the stored rows are always a prefix of it."""
+    stored = cast(
+        int,
+        await conn.fetchval(
+            "SELECT COUNT(*) FROM agent_run_logs WHERE run_id = $1", run_id
+        ),
+    )
+    new_messages = transcript[stored:]
+    if not new_messages:
+        return
+    await conn.executemany(
+        """
+        INSERT INTO agent_run_logs (id, run_id, message_seq_num, message)
+        VALUES ($1, $2, $3, $4::jsonb)
+        ON CONFLICT (run_id, message_seq_num) DO NOTHING
+        """,
+        [
+            (str(ULID()), run_id, stored + offset, json.dumps(message))
+            for offset, message in enumerate(new_messages)
+        ],
     )
 
 
@@ -88,12 +128,13 @@ class SubagentRunsRepository:
         its tool call id."""
         pool = await self._get_pool()
         query = f"""
-            INSERT INTO subagent_runs (
-                id, chat_id, message_id, tool_call_id, task_index, title,
-                instructions, model_id, model_name, allowed_tools
+            INSERT INTO agent_runs AS r (
+                id, trigger_type, status, started_at, chat_id, message_id,
+                tool_call_id, task_index, title, instructions, model_id,
+                model_name, allowed_tools
             )
             VALUES (
-                $1, $2,
+                $1, $10, $11, NOW(), $2,
                 (
                     SELECT m.id FROM chat_messages m
                     WHERE m.chat_id = $2
@@ -120,6 +161,8 @@ class SubagentRunsRepository:
                 model_id,
                 model_name,
                 allowed_tools,
+                SUBAGENT_TRIGGER,
+                SubagentStatus.RUNNING.value,
             )
         return _run_from_row(dict(row))
 
@@ -132,15 +175,15 @@ class SubagentRunsRepository:
         output_tokens: int,
     ) -> None:
         pool = await self._get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
+            await _append_logs(conn, run_id, transcript)
             await conn.execute(
                 """
-                UPDATE subagent_runs
-                SET transcript = $2::jsonb, input_tokens = $3, output_tokens = $4
+                UPDATE agent_runs
+                SET input_tokens = $2, output_tokens = $3
                 WHERE id = $1
                 """,
                 run_id,
-                json.dumps(transcript),
                 input_tokens,
                 output_tokens,
             )
@@ -157,17 +200,17 @@ class SubagentRunsRepository:
         output_tokens: int,
     ) -> None:
         pool = await self._get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
+            await _append_logs(conn, run_id, transcript)
             await conn.execute(
                 """
-                UPDATE subagent_runs
-                SET status = $2, transcript = $3::jsonb, report = $4, error = $5,
-                    input_tokens = $6, output_tokens = $7, finished_at = NOW()
-                WHERE id = $1 AND finished_at IS NULL
+                UPDATE agent_runs
+                SET status = $2, summary = $3, error_message = $4,
+                    input_tokens = $5, output_tokens = $6, completed_at = NOW()
+                WHERE id = $1 AND completed_at IS NULL
                 """,
                 run_id,
                 status.value,
-                json.dumps(transcript),
                 report,
                 error,
                 input_tokens,
@@ -179,8 +222,8 @@ class SubagentRunsRepository:
         async with pool.acquire() as conn:
             await conn.execute(
                 """
-                UPDATE subagent_runs
-                SET status = $2, error = $3, finished_at = NOW()
+                UPDATE agent_runs
+                SET status = $2, error_message = $3, completed_at = NOW()
                 WHERE chat_id = $1 AND status = $4 AND started_at < NOW() - $5::interval
                 """,
                 chat_id,
@@ -191,9 +234,9 @@ class SubagentRunsRepository:
             )
             rows = await conn.fetch(
                 f"""
-                SELECT {_COLUMNS} FROM subagent_runs
-                WHERE chat_id = $1
-                ORDER BY started_at, task_index
+                SELECT {_COLUMNS} FROM agent_runs r
+                WHERE r.chat_id = $1
+                ORDER BY r.started_at, r.task_index
                 """,
                 chat_id,
             )
@@ -210,7 +253,7 @@ class SubagentRunsRepository:
             count = await conn.fetchval(
                 """
                 SELECT COUNT(DISTINCT r.tool_call_id)
-                FROM subagent_runs r
+                FROM agent_runs r
                 WHERE r.chat_id = $1
                   AND r.started_at >= COALESCE((
                       SELECT MAX(m.created_at) FROM chat_messages m
