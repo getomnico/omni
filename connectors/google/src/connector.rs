@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
+    AccessMode, ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
     ConnectorSkillDefinition, OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod,
     SearchOperator, ServiceCredential, ServiceProvider, Source, SourceType, SyncContext,
     SyncRequestValidationError, SyncType,
@@ -1257,8 +1257,12 @@ impl Connector for GoogleConnector {
         Some("Connect to Google Drive, Docs, Gmail, Google Chat, and more".to_string())
     }
 
-    fn domain_wide_delegation(&self) -> bool {
-        self.domain_wide_delegation
+    fn access_modes(&self) -> Vec<AccessMode> {
+        if self.domain_wide_delegation {
+            vec![AccessMode::OrgWide, AccessMode::PerUser]
+        } else {
+            vec![AccessMode::PerUser]
+        }
     }
 
     fn source_types(&self) -> Vec<SourceType> {

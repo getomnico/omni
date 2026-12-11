@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit'
 import { getConfig } from '$lib/server/config'
-import { SourceType } from '$lib/types'
+import { AccessMode, SourceType } from '$lib/types'
 
 const GOOGLE_SOURCE_TYPES: ReadonlySet<string> = new Set([
     SourceType.GOOGLE_DRIVE,
@@ -13,7 +13,7 @@ const DWD_DISABLED_MESSAGE =
 
 interface ConnectorDwdInfo {
     source_type: string
-    manifest?: { domain_wide_delegation?: boolean }
+    manifest?: { access_modes?: AccessMode[] }
 }
 
 export function isGoogleSourceType(sourceType: string): boolean {
@@ -22,10 +22,14 @@ export function isGoogleSourceType(sourceType: string): boolean {
 
 export function isGoogleDwdEnabled(connectors: ConnectorDwdInfo[]): boolean {
     return !connectors.some(
-        (connector) =>
-            isGoogleSourceType(connector.source_type) &&
-            connector.manifest?.domain_wide_delegation === false,
+        (connector) => isGoogleSourceType(connector.source_type) && !offersOrgWideAccess(connector),
     )
+}
+
+function offersOrgWideAccess(connector: ConnectorDwdInfo): boolean {
+    const modes = connector.manifest?.access_modes
+    // No listed modes means the connector doesn't restrict them.
+    return !modes?.length || modes.includes(AccessMode.ORG_WIDE)
 }
 
 export async function requireGoogleDwd(): Promise<void> {

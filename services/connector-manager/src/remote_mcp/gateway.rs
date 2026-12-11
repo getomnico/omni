@@ -957,7 +957,7 @@ pub fn build_manifest(
                 })
             })
         }),
-        domain_wide_delegation: true,
+        access_modes: vec![],
     }
 }
 

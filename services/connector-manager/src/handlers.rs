@@ -4656,7 +4656,7 @@ mod tests {
             skills: Vec::new(),
             source_capabilities: Vec::new(),
             oauth: None,
-            domain_wide_delegation: true,
+            access_modes: vec![],
         }
     }
 

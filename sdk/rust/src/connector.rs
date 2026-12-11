@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 use shared::models::{
-    ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
+    AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
     OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
     ServiceCredential, Source, SourceType, SyncType,
 };
@@ -117,10 +117,10 @@ pub trait Connector: Send + Sync + 'static {
         None
     }
 
-    /// Whether this deployment allows domain-wide delegation. Connectors that
-    /// let operators turn it off override this.
-    fn domain_wide_delegation(&self) -> bool {
-        true
+    /// Ways this deployment lets users grant access to data. Override on
+    /// connectors that let operators restrict them; empty means unrestricted.
+    fn access_modes(&self) -> Vec<AccessMode> {
+        vec![]
     }
 
     /// Recognize terminal authentication failures surfaced by the MCP server
@@ -216,7 +216,7 @@ pub trait Connector: Send + Sync + 'static {
             oauth: self
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
-            domain_wide_delegation: self.domain_wide_delegation(),
+            access_modes: self.access_modes(),
         }
     }
 }

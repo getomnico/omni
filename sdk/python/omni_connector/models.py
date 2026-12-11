@@ -18,6 +18,11 @@ class UserFilterMode(str, Enum):
     BLACKLIST = "blacklist"
 
 
+class AccessMode(str, Enum):
+    ORG_WIDE = "org_wide"
+    PER_USER = "per_user"
+
+
 class EventType(str, Enum):
     DOCUMENT_CREATED = "document_created"
     DOCUMENT_UPDATED = "document_updated"
@@ -424,7 +429,8 @@ class ConnectorManifest(BaseModel):
     skills: list[ConnectorSkillDefinition] = Field(default_factory=list)
     source_capabilities: list[ConnectorSourceCapabilities] = Field(default_factory=list)
     oauth: OAuthManifestConfig | None = None
-    domain_wide_delegation: bool = True
+    # Ways this deployment lets users grant access to data. Empty means unrestricted.
+    access_modes: list[AccessMode] = Field(default_factory=list)
 
 
 class ManifestSourceContext(BaseModel):
