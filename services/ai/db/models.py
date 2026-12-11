@@ -3,13 +3,14 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from crypto import decrypt_config
 from memory import MemoryMode
 from routing.tiers import ModelTier
+from routing.types import RoutingDecision
 
 logger = logging.getLogger(__name__)
 
@@ -407,6 +408,11 @@ class ProjectAttachment:
         }
 
 
+class ModelSelection(StrEnum):
+    MANUAL = "manual"
+    AUTO = "auto"
+
+
 @dataclass
 class Chat:
     id: str
@@ -417,6 +423,18 @@ class Chat:
     updated_at: datetime
     agent_id: str | None = None
     project_id: str | None = None
+    model_selection: ModelSelection = ModelSelection.MANUAL
+    routing_decision: RoutingDecision | None = None
+
+    @property
+    def needs_routing(self) -> bool:
+        # A stored decision means the chat was routed once already. If its
+        # model was removed since, the chat fails like a manual one would.
+        return (
+            self.model_selection == ModelSelection.AUTO
+            and self.model_id is None
+            and self.routing_decision is None
+        )
 
     @classmethod
     def from_row(cls, row: dict) -> "Chat":
@@ -424,6 +442,7 @@ class Chat:
         model_id = row.get("model_id")
         if model_id:
             model_id = model_id.strip()
+        routing_decision = row["routing_decision"]
         return cls(
             id=row["id"],
             user_id=row["user_id"],
@@ -433,6 +452,12 @@ class Chat:
             updated_at=row["updated_at"],
             agent_id=row.get("agent_id"),
             project_id=row.get("project_id"),
+            model_selection=ModelSelection(row["model_selection"]),
+            routing_decision=(
+                RoutingDecision.model_validate_json(routing_decision)
+                if routing_decision is not None
+                else None
+            ),
         )
 
     def to_dict(self) -> dict:

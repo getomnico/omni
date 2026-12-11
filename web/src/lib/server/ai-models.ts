@@ -34,3 +34,11 @@ export function modelRouting(aiModels: Map<string, AIModel>, id: string): ModelR
     const { routingTier, tierListVersion } = model
     return { routingTier, tierListVersion }
 }
+
+/** Auto needs rated models in at least two tiers, or there is nothing to choose between. */
+export function isAutoAvailable(aiModels: Map<string, AIModel>): boolean {
+    const tiers = new Set(
+        [...aiModels.values()].map((m) => m.routingTier).filter((t) => t !== null),
+    )
+    return tiers.size >= 2
+}

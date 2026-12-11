@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import pathlib
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -33,6 +34,7 @@ from attachments import expand_mentions, expand_uploads
 from config import (
     AGENT_MAX_ITERATIONS,
     CONNECTOR_MANAGER_URL,
+    MODEL_ROUTING_SHADOW_MODE,
     SANDBOX_URL,
 )
 from db import (
@@ -49,6 +51,7 @@ from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
 from db.models import (
     Chat,
+    ModelSelection,
     ProjectAttachmentType,
     Source,
     UserConfiguration,
@@ -80,6 +83,12 @@ from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
 from services.chat_memories import recall_memories
 from services.compaction import ConversationCompactor
+from services.model_routing import (
+    NoModelConfiguredError,
+    NothingToRouteError,
+    route_chat,
+    start_shadow_routing,
+)
 from services.title_generation import generate_title_for_conversation
 from services.usage import UsageContext, UsagePurpose, UsageTracker, track_usage
 from state import AppState
@@ -96,6 +105,7 @@ from streaming.persist import (
     EndOfStreamReason,
     end_of_stream,
     persist_and_transform,
+    sse_event,
 )
 from streaming.run import (
     _CANCEL_TTL,
@@ -169,6 +179,51 @@ async def _resolve_llm_provider(state: AppState, chat: Chat) -> ResolvedModel:
             detail="This chat's model is no longer available. Please select a new model.",
         )
     return resolved
+
+
+async def _route_auto_chat(state: AppState, chat: Chat) -> Chat:
+    chat_messages = await MessagesRepository().get_active_path(chat.id)
+    try:
+        routed = await route_chat(state.provider_cache, chat, chat_messages)
+    except NothingToRouteError:
+        raise HTTPException(status_code=404, detail="No messages found for chat")
+    except NoModelConfiguredError:
+        raise HTTPException(
+            status_code=503, detail="No models configured — cannot proceed"
+        )
+    if routed is None:
+        raise HTTPException(status_code=404, detail="Chat thread not found")
+    return routed
+
+
+async def _model_selected_event(chat: Chat) -> str:
+    """Sent at the start of every run of an Auto chat, so the UI can name the model."""
+    if chat.model_id is None:
+        raise ValueError(f"Auto chat {chat.id} has no model")
+    record = await ModelsRepository().get(chat.model_id)
+    if record is None:
+        raise ValueError(f"Model {chat.model_id} of chat {chat.id} not found")
+    return sse_event(
+        "model_selected",
+        {
+            "modelId": record.id,
+            "displayName": record.display_name,
+            "tier": (
+                chat.routing_decision.model_tier if chat.routing_decision else None
+            ),
+        },
+    )
+
+
+async def _with_leading_event(
+    event: str, gen: AsyncGenerator[str, None]
+) -> AsyncGenerator[str, None]:
+    try:
+        yield event
+        async for item in gen:
+            yield item
+    finally:
+        await gen.aclose()
 
 
 async def _resolve_secondary_provider(state: AppState) -> ResolvedModel:
@@ -826,6 +881,9 @@ class StreamChatHandler:
         if not chat:
             raise HTTPException(status_code=404, detail="Chat thread not found")
 
+        if chat.needs_routing:
+            chat = await _route_auto_chat(request.app.state, chat)
+
         llm_provider = await _resolve_llm_provider(request.app.state, chat)
         redis_client = request.app.state.redis_client
 
@@ -1013,6 +1071,15 @@ class StreamChatHandler:
             if not chat_messages:
                 raise HTTPException(
                     status_code=404, detail="No messages found for chat"
+                )
+
+            if (
+                MODEL_ROUTING_SHADOW_MODE
+                and chat.model_selection == ModelSelection.MANUAL
+                and len(chat_messages) == 1
+            ):
+                start_shadow_routing(
+                    request.app.state.provider_cache, chat, chat_messages[0]
                 )
 
             messages = [
@@ -1378,6 +1445,8 @@ class StreamChatHandler:
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
         )
+        if chat.model_selection == ModelSelection.AUTO:
+            gen = _with_leading_event(await _model_selected_event(chat), gen)
 
         if redis_client is None:
             return StreamingResponse(

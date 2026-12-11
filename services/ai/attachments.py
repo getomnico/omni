@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 INLINE_TEXT_THRESHOLD = 32_000  # characters
 
 # Media types accepted inline by the model APIs (Anthropic's image allowlist).
-_IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 # Raw bytes; base64 inflates by 4/3 and providers cap request size (Anthropic: 5MB).
 MAX_INLINE_IMAGE_BYTES = 3_500_000
 
@@ -58,7 +58,7 @@ _TEXT_EXTRAS = {
 }
 
 
-def _is_textual(content_type: str) -> bool:
+def is_textual_content_type(content_type: str) -> bool:
     ct = (content_type or "").lower()
     return ct.startswith(_TEXT_PREFIXES) or ct in _TEXT_EXTRAS
 
@@ -131,12 +131,16 @@ async def _expand_omni_upload(
 
     upload = await uploads_repo.get(upload_id)
     if not upload:
-        expanded: list[ContentBlockParam] = [_text_block(f"[upload {upload_id} not found]")]
+        expanded: list[ContentBlockParam] = [
+            _text_block(f"[upload {upload_id} not found]")
+        ]
         cache[upload_id] = expanded
         return expanded
 
     if user_id is not None and upload.user_id != user_id:
-        expanded: list[ContentBlockParam] = [_text_block(f"[upload {upload_id} not found]")]
+        expanded: list[ContentBlockParam] = [
+            _text_block(f"[upload {upload_id} not found]")
+        ]
         cache[upload_id] = expanded
         return expanded
 
@@ -144,7 +148,7 @@ async def _expand_omni_upload(
 
     if (
         supports_vision
-        and upload.content_type in _IMAGE_MEDIA_TYPES
+        and upload.content_type in IMAGE_MEDIA_TYPES
         and len(content) <= MAX_INLINE_IMAGE_BYTES
     ):
         expanded: list[ContentBlockParam] = [
@@ -163,20 +167,24 @@ async def _expand_omni_upload(
         cache[upload_id] = expanded
         return expanded
 
-    if _is_textual(upload.content_type):
+    if is_textual_content_type(upload.content_type):
         try:
             text = content.decode("utf-8")
         except UnicodeDecodeError:
             text = None
 
         if text is not None and len(text) <= INLINE_TEXT_THRESHOLD:
-            expanded = [_text_block(f'<file name="{upload.filename}">\n{text}\n</file>')]
+            expanded = [
+                _text_block(f'<file name="{upload.filename}">\n{text}\n</file>')
+            ]
             cache[upload_id] = expanded
             return expanded
 
     if not sandbox_url:
         reason = (
-            "is too large to inline" if supports_vision else "cannot be shown to this model"
+            "is too large to inline"
+            if supports_vision
+            else "cannot be shown to this model"
         )
         expanded = [
             _text_block(
@@ -203,7 +211,7 @@ async def _expand_omni_upload(
     return expanded
 
 
-def _as_omni_upload(block: ContentBlockParam) -> OmniUploadBlock | None:
+def as_omni_upload(block: ContentBlockParam) -> OmniUploadBlock | None:
     """Narrow `block` to OmniUploadBlock when it carries an omni_upload source."""
     if block["type"] != "document" and block["type"] != "image":
         return None
@@ -267,7 +275,7 @@ async def _expand_omni_mention(
     return _expanded_mention_blocks(title, document_id, raw_content)
 
 
-def _as_omni_mention(
+def as_omni_mention(
     block: ContentBlockParam,
 ) -> OmniMentionBlock | None:
     """Narrow `block` to OmniMentionBlock when it carries a valid omni_mention
@@ -322,7 +330,7 @@ async def expand_mentions(
     for msg in messages:
         # Only expand mentions in user messages. Assistant messages carry
         # mention references only via tool_use input params, not as top-level
-        # content blocks, so they should never match _as_omni_mention. Guard
+        # content blocks, so they should never match as_omni_mention. Guard
         # here to stay safe against accidental expansion.
         if msg["role"] != "user":
             # Sanitize any omni_mention blocks found outside user role.
@@ -333,7 +341,9 @@ async def expand_mentions(
                 changed = False
                 for block in content:
                     if _has_mention_source(block):
-                        new_blocks.append(_text_block("[Invalid document mention omitted]"))
+                        new_blocks.append(
+                            _text_block("[Invalid document mention omitted]")
+                        )
                         changed = True
                     else:
                         new_blocks.append(block)
@@ -352,7 +362,7 @@ async def expand_mentions(
         new_blocks: list[ContentBlockParam] = []
         changed = False
         for block in content:
-            mention_block = _as_omni_mention(block)
+            mention_block = as_omni_mention(block)
             if mention_block is not None:
                 new_blocks.extend(
                     await _expand_omni_mention(
@@ -409,7 +419,7 @@ async def expand_uploads(
         new_blocks: list[ContentBlockParam] = []
         changed = False
         for block in content:
-            upload_block = _as_omni_upload(block)
+            upload_block = as_omni_upload(block)
             if upload_block is None:
                 new_blocks.append(block)
                 continue
