@@ -5,7 +5,7 @@ import { logger } from '$lib/server/logger'
 const aiModelSchema = z.object({
     id: z.string(),
     supportsVision: z.boolean(),
-    routingTier: z.enum(['low', 'medium', 'high']).nullable(),
+    routingTier: z.enum(['fast', 'balanced', 'frontier']).nullable(),
     tierListVersion: z.number().int(),
 })
 

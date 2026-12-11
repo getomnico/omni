@@ -22,9 +22,9 @@ _DATE_SUFFIX = re.compile(r"(@[\w-]+|-\d{8}|-\d{4}-\d{2}-\d{2})$")
 
 
 class ModelTier(StrEnum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
+    FAST = "fast"
+    BALANCED = "balanced"
+    FRONTIER = "frontier"
 
 
 class TierEntry(BaseModel):
@@ -69,11 +69,11 @@ class TierList(BaseModel):
         """Which entries of a provider's catalog of (id, display name) to set up first.
 
         Returns up to three indices: the best model of each tier, topped up in catalog
-        order. The first one becomes the workspace default, so medium leads.
+        order. The first one becomes the workspace default, so balanced leads.
         """
         entries = [self.match(model_id, name) for model_id, name in catalog]
         picked: list[int] = []
-        for tier in (ModelTier.MEDIUM, ModelTier.HIGH, ModelTier.LOW):
+        for tier in (ModelTier.BALANCED, ModelTier.FRONTIER, ModelTier.FAST):
             scored = [
                 (e.score, i) for i, e in enumerate(entries) if e and e.tier == tier
             ]

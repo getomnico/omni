@@ -46,13 +46,13 @@ async def test_models_api_reports_tier_and_list_version(db_pool, monkeypatch):
 
     try:
         models = await fetch_models()
-        assert models[listed_id]["routingTier"] == "low"
+        assert models[listed_id]["routingTier"] == "fast"
         assert models[listed_id]["tierListVersion"] == load_tier_list().version
         assert models[unrated_id]["routingTier"] is None
 
         async with db_pool.acquire() as conn:
             await conn.execute(
-                "UPDATE models SET tier = 'high' WHERE model_provider_id = $1",
+                "UPDATE models SET tier = 'frontier' WHERE model_provider_id = $1",
                 provider_id,
             )
             with pytest.raises(asyncpg.CheckViolationError):
@@ -61,8 +61,8 @@ async def test_models_api_reports_tier_and_list_version(db_pool, monkeypatch):
                 )
 
         models = await fetch_models()
-        assert models[unrated_id]["routingTier"] == "high"
-        assert models[listed_id]["routingTier"] == "low"
+        assert models[unrated_id]["routingTier"] == "frontier"
+        assert models[listed_id]["routingTier"] == "fast"
     finally:
         async with db_pool.acquire() as conn:
             await conn.execute("DELETE FROM model_providers WHERE id = $1", provider_id)

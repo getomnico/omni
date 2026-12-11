@@ -36,42 +36,42 @@ def test_normalize_model_id(model_id: str, normalized: str):
     "model_id,tier",
     [
         # Anthropic
-        ("claude-opus-5-5", ModelTier.HIGH),
-        ("claude-sonnet-5-5", ModelTier.MEDIUM),
-        ("claude-haiku-4-5-20251001", ModelTier.LOW),
+        ("claude-opus-5-5", ModelTier.FRONTIER),
+        ("claude-sonnet-5-5", ModelTier.BALANCED),
+        ("claude-haiku-4-5-20251001", ModelTier.FAST),
         # Bedrock
-        ("us.anthropic.claude-haiku-4-5-20251001-v1:0", ModelTier.LOW),
-        ("eu.anthropic.claude-sonnet-4-5-20250929-v1:0", ModelTier.MEDIUM),
-        ("us.meta.llama3-1-8b-instruct-v1:0", ModelTier.LOW),
-        ("us.amazon.nova-pro-v1:0", ModelTier.MEDIUM),
-        ("deepseek.r1-v1:0", ModelTier.HIGH),
+        ("us.anthropic.claude-haiku-4-5-20251001-v1:0", ModelTier.FAST),
+        ("eu.anthropic.claude-sonnet-4-5-20250929-v1:0", ModelTier.BALANCED),
+        ("us.meta.llama3-1-8b-instruct-v1:0", ModelTier.FAST),
+        ("us.amazon.nova-pro-v1:0", ModelTier.BALANCED),
+        ("deepseek.r1-v1:0", ModelTier.FRONTIER),
         # Vertex AI
-        ("claude-opus-4-1@20250805", ModelTier.HIGH),
-        ("claude-haiku-4-5@20251001", ModelTier.LOW),
+        ("claude-opus-4-1@20250805", ModelTier.FRONTIER),
+        ("claude-haiku-4-5@20251001", ModelTier.FAST),
         # OpenAI
-        ("gpt-6.2-astra", ModelTier.HIGH),
-        ("gpt-6.1-terra", ModelTier.MEDIUM),
-        ("gpt-6-luna", ModelTier.LOW),
-        ("gpt-5-mini-2025-08-07", ModelTier.LOW),
-        ("gpt-5.4-mini", ModelTier.LOW),
-        ("gpt-5.6-terra", ModelTier.MEDIUM),
-        ("gpt-4o-2024-08-06", ModelTier.MEDIUM),
-        ("o3-mini", ModelTier.LOW),
+        ("gpt-6.2-astra", ModelTier.FRONTIER),
+        ("gpt-6.1-terra", ModelTier.BALANCED),
+        ("gpt-6-luna", ModelTier.FAST),
+        ("gpt-5-mini-2025-08-07", ModelTier.FAST),
+        ("gpt-5.4-mini", ModelTier.FAST),
+        ("gpt-5.6-terra", ModelTier.BALANCED),
+        ("gpt-4o-2024-08-06", ModelTier.BALANCED),
+        ("o3-mini", ModelTier.FAST),
         # Gemini
-        ("gemini-4-carbon", ModelTier.HIGH),
-        ("models/gemini-3.8-flash", ModelTier.MEDIUM),
-        ("gemini-2.5-flash-lite-preview-09-2025", ModelTier.LOW),
+        ("gemini-4-carbon", ModelTier.FRONTIER),
+        ("models/gemini-3.8-flash", ModelTier.BALANCED),
+        ("gemini-2.5-flash-lite-preview-09-2025", ModelTier.FAST),
         # Open models by size
-        ("qwen3:8b", ModelTier.LOW),
-        ("qwen3-32b", ModelTier.MEDIUM),
-        ("Qwen/Qwen3-235B-A22B-Instruct-2507", ModelTier.HIGH),
-        ("llama3.3:70b", ModelTier.MEDIUM),
-        ("mistral:7b", ModelTier.LOW),
-        ("gpt-oss:20b", ModelTier.LOW),
-        ("openai/gpt-oss-120b", ModelTier.MEDIUM),
-        ("deepseek-r1:8b", ModelTier.LOW),
-        ("deepseek-r1-distill-llama-70b", ModelTier.MEDIUM),
-        ("deepseek-r1", ModelTier.HIGH),
+        ("qwen3:8b", ModelTier.FAST),
+        ("qwen3-32b", ModelTier.BALANCED),
+        ("Qwen/Qwen3-235B-A22B-Instruct-2507", ModelTier.FRONTIER),
+        ("llama3.3:70b", ModelTier.BALANCED),
+        ("mistral:7b", ModelTier.FAST),
+        ("gpt-oss:20b", ModelTier.FAST),
+        ("openai/gpt-oss-120b", ModelTier.BALANCED),
+        ("deepseek-r1:8b", ModelTier.FAST),
+        ("deepseek-r1-distill-llama-70b", ModelTier.BALANCED),
+        ("deepseek-r1", ModelTier.FRONTIER),
     ],
 )
 def test_resolves_real_model_ids(model_id: str, tier: ModelTier):
@@ -90,7 +90,7 @@ def test_provider_variants_resolve_to_the_same_entry():
 @pytest.mark.parametrize(
     "catalog,picked",
     [
-        # The best of each tier, medium first, whatever order the provider lists them in.
+        # The best of each tier, balanced first, whatever order the provider lists them in.
         (
             [
                 "claude-haiku-4-5",
@@ -119,7 +119,7 @@ def test_pick_starter_models(catalog: list[str], picked: list[str]):
 def test_display_name_is_used_when_the_id_does_not_match():
     entry = load_tier_list().match("prod-chat-deployment", "Claude Sonnet 5")
     assert entry is not None
-    assert entry.tier == ModelTier.MEDIUM
+    assert entry.tier == ModelTier.BALANCED
 
 
 @pytest.mark.parametrize("model_id", ["acme-support-ft", "qwen3:latest", "llama3.2"])
@@ -129,9 +129,14 @@ def test_unknown_model_is_unrated(model_id: str):
 
 def test_user_tier_only_applies_to_models_the_list_does_not_know():
     tiers = load_tier_list()
-    assert tiers.tier_for("in-house", "In house", ModelTier.HIGH) == ModelTier.HIGH
+    assert (
+        tiers.tier_for("in-house", "In house", ModelTier.FRONTIER) == ModelTier.FRONTIER
+    )
     assert tiers.tier_for("in-house", "In house", None) is None
-    assert tiers.tier_for("claude-haiku-4-5", "Haiku", ModelTier.HIGH) == ModelTier.LOW
+    assert (
+        tiers.tier_for("claude-haiku-4-5", "Haiku", ModelTier.FRONTIER)
+        == ModelTier.FAST
+    )
 
 
 def test_patterns_are_unique_and_already_normalized():
