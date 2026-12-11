@@ -91,7 +91,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15-intel
+          - os: macos-15
             target: x86_64-apple-darwin
             asset-name: omni-macos-x86_64
           - os: macos-15
