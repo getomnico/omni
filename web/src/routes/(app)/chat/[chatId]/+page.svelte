@@ -59,6 +59,8 @@
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
+    import SubagentApprovalCard from '$lib/components/subagent-approval-card.svelte'
+    import { approvalActionLabel, approvalInputDisplayFields } from '$lib/utils/approval-display'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
@@ -482,68 +484,12 @@
     }
 
     let pendingApproval = $state<ApprovalRequiredEvent | null>(pendingApprovalFromData())
-
-    type ApprovalInputDisplayField = {
-        label: string
-        value: string
-    }
-
-    function humanizeApprovalToken(value: string): string {
-        return value
-            .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-            .replace(/[_-]+/g, ' ')
-            .replace(/\b\w/g, (match) => match.toUpperCase())
-            .replace(/\bId\b/g, 'ID')
-            .trim()
-    }
-
-    function approvalActionLabel(toolName: string): string {
-        const actionName = toolName.split('__').slice(1).join('__') || toolName
-        return humanizeApprovalToken(actionName).toLowerCase()
-    }
-
-    function isApprovalRecord(value: unknown): value is Record<string, unknown> {
-        return typeof value === 'object' && value !== null && !Array.isArray(value)
-    }
-
-    function formatApprovalDisplayValue(value: unknown): string {
-        if (value === null || value === undefined) return 'Not provided'
-        if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-        if (typeof value === 'number') return String(value)
-        if (typeof value === 'string') return value || 'Not provided'
-        if (Array.isArray(value)) {
-            if (value.length === 0) return 'None'
-            if (value.every((item) => ['string', 'number', 'boolean'].includes(typeof item))) {
-                return value.map(formatApprovalDisplayValue).join(', ')
-            }
-            return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
-        }
-        if (isApprovalRecord(value)) {
-            const entries = Object.entries(value).filter(
-                ([, entryValue]) => entryValue !== undefined,
-            )
-            if (entries.length === 0) return 'None'
-            return entries
-                .slice(0, 4)
-                .map(
-                    ([key, entryValue]) =>
-                        `${humanizeApprovalToken(key)}: ${formatApprovalDisplayValue(entryValue)}`,
-                )
-                .join(' · ')
-        }
-        return String(value)
-    }
-
-    function approvalInputDisplayFields(
-        input: Record<string, unknown>,
-    ): ApprovalInputDisplayField[] {
-        return Object.entries(input)
-            .filter(([, value]) => value !== undefined)
-            .map(([key, value]) => ({
-                label: humanizeApprovalToken(key),
-                value: formatApprovalDisplayValue(value),
-            }))
-    }
+    // Set when every pending approval came from a sub-agent; those get the compact card.
+    let subagentApprovals = $derived.by(() => {
+        if (!pendingApproval) return null
+        const items = pendingApproval.approvals ?? [pendingApproval]
+        return items.every((approval) => approval.subagent_title) ? items : null
+    })
 
     function formatApprovalTechnicalDetails(input: Record<string, unknown>): string {
         try {
@@ -3215,7 +3161,11 @@
                                     </Alert.Root>
                                 </div>
                             {/if}
-                            {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
+                            {#if subagentApprovals && !oauthBlockerActive && i === processedMessages.length - 1}
+                                <SubagentApprovalCard
+                                    approvals={subagentApprovals}
+                                    onDecide={handleApproval} />
+                            {:else if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
                                 {@const connectorName = pendingApproval.tool_name.split('__')[0]}
                                 {@const actionName = pendingApproval.tool_name
                                     .split('__')

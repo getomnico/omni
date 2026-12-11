@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import { sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { startTestDb, stopTestDb, createTestUser, createTestChat } from './test-setup'
 import { SubagentRunRepository } from './subagent-runs'
@@ -40,14 +41,14 @@ describe('SubagentRunRepository', () => {
         const waiting = run(1, 'waiting_for_approval')
         // `instructions` is required by the table but unused by the web app.
         for (const row of [waiting, done]) {
-            await db.$client`
+            await db.execute(sql`
                 INSERT INTO agent_runs (id, trigger_type, status, started_at, completed_at,
                     chat_id, tool_call_id, task_index, title, instructions, model_name,
                     summary, input_tokens, output_tokens)
                 VALUES (${row.id}, ${row.triggerType}, ${row.status}, ${row.startedAt.toISOString()},
                     ${row.completedAt?.toISOString() ?? null}, ${row.chatId}, ${row.toolCallId}, ${row.taskIndex},
                     ${row.title}, 'Do it', ${row.modelName}, ${row.summary},
-                    ${row.inputTokens}, ${row.outputTokens})`
+                    ${row.inputTokens}, ${row.outputTokens})`)
         }
         const pausedAt = new Date('2026-01-01T10:00:30Z')
         const log = (runId: string, seq: number, message: schema.AgentRunLog['message']) => ({
