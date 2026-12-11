@@ -127,6 +127,13 @@ def test_unknown_model_is_unrated(model_id: str):
     assert load_tier_list().match(model_id, model_id) is None
 
 
+def test_user_tier_only_applies_to_models_the_list_does_not_know():
+    tiers = load_tier_list()
+    assert tiers.tier_for("in-house", "In house", ModelTier.HIGH) == ModelTier.HIGH
+    assert tiers.tier_for("in-house", "In house", None) is None
+    assert tiers.tier_for("claude-haiku-4-5", "Haiku", ModelTier.HIGH) == ModelTier.LOW
+
+
 def test_patterns_are_unique_and_already_normalized():
     patterns = [p for entry in load_tier_list().models for p in entry.patterns]
     assert len(patterns) == len(set(patterns))

@@ -44,7 +44,6 @@ async def list_models(request: Request) -> list[ActiveModel]:
     result = []
     for r in records:
         resolved = await cache.resolve_for_model(r.id)
-        entry = tier_list.match(r.model_id, r.display_name)
         result.append(
             ActiveModel(
                 id=r.id,
@@ -53,7 +52,7 @@ async def list_models(request: Request) -> list[ActiveModel]:
                 providerType=r.provider_type,
                 isDefault=r.is_default,
                 supportsVision=bool(resolved.supports_vision) if resolved else False,
-                routingTier=entry.tier if entry else None,
+                routingTier=tier_list.tier_for(r.model_id, r.display_name, r.tier),
                 tierListVersion=tier_list.version,
             )
         )

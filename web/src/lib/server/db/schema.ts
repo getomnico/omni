@@ -181,6 +181,7 @@ export const models = pgTable('models', {
     isDefault: boolean('is_default').notNull().default(false),
     isSecondary: boolean('is_secondary').notNull().default(false),
     isDeleted: boolean('is_deleted').notNull().default(false),
+    tier: text('tier', { enum: ['low', 'medium', 'high'] }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })

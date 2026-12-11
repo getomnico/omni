@@ -137,6 +137,7 @@ export async function listAllActiveModels(): Promise<
             isDefault: models.isDefault,
             isSecondary: models.isSecondary,
             isDeleted: models.isDeleted,
+            tier: models.tier,
             createdAt: models.createdAt,
             updatedAt: models.updatedAt,
             providerType: modelProviders.providerType,

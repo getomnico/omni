@@ -1,3 +1,4 @@
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -48,6 +49,20 @@ async def test_models_api_reports_tier_and_list_version(db_pool, monkeypatch):
         assert models[listed_id]["routingTier"] == "low"
         assert models[listed_id]["tierListVersion"] == load_tier_list().version
         assert models[unrated_id]["routingTier"] is None
+
+        async with db_pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE models SET tier = 'high' WHERE model_provider_id = $1",
+                provider_id,
+            )
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "UPDATE models SET tier = 'huge' WHERE id = $1", unrated_id
+                )
+
+        models = await fetch_models()
+        assert models[unrated_id]["routingTier"] == "high"
+        assert models[listed_id]["routingTier"] == "low"
     finally:
         async with db_pool.acquire() as conn:
             await conn.execute("DELETE FROM model_providers WHERE id = $1", provider_id)

@@ -14,6 +14,7 @@ class _Record:
     display_name = "DeepSeek Vision"
     provider_type = "openai_compatible"
     is_default = True
+    tier = None
 
 
 class _FakeRepo:

@@ -58,6 +58,13 @@ class TierList(BaseModel):
                 return max(matches, key=lambda m: m[0])[1]
         return None
 
+    def tier_for(
+        self, model_id: str, display_name: str, user_tier: ModelTier | None
+    ) -> ModelTier | None:
+        """The list's tier, or the user's for a model the list doesn't know."""
+        entry = self.match(model_id, display_name)
+        return entry.tier if entry else user_tier
+
     def pick_starter_models(self, catalog: list[tuple[str, str]]) -> list[int]:
         """Which entries of a provider's catalog of (id, display name) to set up first.
 
