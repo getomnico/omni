@@ -3,7 +3,6 @@
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
-    import * as Select from '$lib/components/ui/select'
     import { AuthType, ServiceProvider, SourceType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -19,7 +18,6 @@
     let sourceName = $state('IMAP Mail')
     let host = $state('')
     let port = $state(993)
-    let encryption = $state('tls')
     let username = $state('')
     let password = $state('')
 
@@ -64,7 +62,7 @@
                 display_name: sourceName.trim() || undefined,
                 host: host.trim(),
                 port: Number(port),
-                encryption,
+                encryption: 'tls',
                 folder_allowlist: parseCommaSeparated(folderAllowlistRaw),
                 folder_denylist: parseCommaSeparated(folderDenylistRaw),
                 max_message_size: maxMessageSizeMb > 0 ? maxMessageSizeMb * 1024 * 1024 : 0,
@@ -131,7 +129,6 @@
         sourceName = 'IMAP Mail'
         host = ''
         port = 993
-        encryption = 'tls'
         username = ''
         password = ''
         folderAllowlistRaw = ''
@@ -192,26 +189,9 @@
                 </div>
             </div>
 
-            <!-- Encryption -->
-            <div class="space-y-1.5">
-                <Label for="imap-encryption">Encryption</Label>
-                <Select.Root type="single" bind:value={encryption}>
-                    <Select.Trigger id="imap-encryption" class="w-full" disabled={isSubmitting}>
-                        {#if encryption === 'tls'}TLS / SSL (recommended){:else if encryption === 'starttls'}STARTTLS{:else}None
-                            (plaintext){/if}
-                    </Select.Trigger>
-                    <Select.Content>
-                        <Select.Item value="tls">TLS / SSL (recommended, port 993)</Select.Item>
-                        <Select.Item value="starttls">STARTTLS (port 143)</Select.Item>
-                        <Select.Item value="none">None — plaintext (port 143)</Select.Item>
-                    </Select.Content>
-                </Select.Root>
-                {#if encryption === 'none'}
-                    <p class="text-destructive text-xs">
-                        Warning: plaintext mode sends your password without encryption.
-                    </p>
-                {/if}
-            </div>
+            <p class="text-muted-foreground text-xs">
+                Omni connects over TLS, usually on port 993.
+            </p>
 
             <!-- Credentials -->
             <div class="space-y-1.5">

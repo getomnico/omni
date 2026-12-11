@@ -132,8 +132,7 @@ export interface ImapSourceConfig {
     display_name?: string
     host: string
     port: number
-    /** "tls" | "starttls" | "none" */
-    encryption: string
+    encryption: 'tls'
     folder_allowlist: string[]
     folder_denylist: string[]
     /** 0 = unlimited */

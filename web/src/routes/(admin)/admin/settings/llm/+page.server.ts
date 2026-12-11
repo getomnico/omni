@@ -128,7 +128,10 @@ async function listAvailableProviderModels(
     providerType: ModelProviderType,
     config: ModelProviderConfig,
 ) {
-    return rankDiscoveredModels(providerType, await fetchProviderModels(providerType, config))
+    // The full catalog, because the preferred models are often older than the
+    // few newest ones the shortlist endpoint returns.
+    const models = await fetchProviderModels(providerType, config, { catalog: true })
+    return rankDiscoveredModels(providerType, models)
 }
 
 async function fetchVisionByModelId(): Promise<Record<string, boolean>> {

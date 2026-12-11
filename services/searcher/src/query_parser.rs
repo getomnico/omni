@@ -118,9 +118,9 @@ async fn extract_operators(
                 result.person_filters.push(value);
             }
             "in" => {
-                if let Some(source) = resolve_source_alias(&value) {
-                    result.source_types.push(source);
-                }
+                result
+                    .source_types
+                    .extend_from_slice(resolve_source_alias(&value));
             }
             "type" => {
                 apply_type_filter(&value, &mut result.content_types);
@@ -298,8 +298,9 @@ async fn extract_natural_patterns(
     let in_re = Regex::new(r"(?i)\bin\s+(\w+)\b").unwrap();
     if let Some(cap) = in_re.captures(&remaining) {
         let value = cap[1].to_string();
-        if let Some(source) = resolve_source_alias(&value) {
-            result.source_types.push(source);
+        let sources = resolve_source_alias(&value);
+        if !sources.is_empty() {
+            result.source_types.extend_from_slice(sources);
             remaining = remaining.replacen(cap.get(0).unwrap().as_str(), "", 1);
         }
     }
@@ -317,8 +318,9 @@ fn extract_source_word(query: &str, result: &mut ParsedQuery) -> String {
         return trimmed.to_string();
     }
     for (i, word) in words.iter().enumerate() {
-        if let Some(source) = resolve_source_alias(word) {
-            result.boosted_source_types.push(source);
+        let sources = resolve_source_alias(word);
+        if !sources.is_empty() {
+            result.boosted_source_types.extend_from_slice(sources);
             let remaining: Vec<&str> = words
                 .iter()
                 .enumerate()
@@ -331,30 +333,35 @@ fn extract_source_word(query: &str, result: &mut ParsedQuery) -> String {
     trimmed.to_string()
 }
 
-fn resolve_source_alias(alias: &str) -> Option<SourceType> {
+fn resolve_source_alias(alias: &str) -> &'static [SourceType] {
     match alias.to_lowercase().as_str() {
-        "drive" | "gdrive" | "google_drive" => Some(SourceType::GoogleDrive),
-        "gmail" | "email" | "mail" => Some(SourceType::Gmail),
-        "google_chat" | "gchat" | "chat" => Some(SourceType::GoogleChat),
-        "google_ads" | "googleads" | "ads" => Some(SourceType::GoogleAds),
-        "slack" => Some(SourceType::Slack),
-        "confluence" | "wiki" => Some(SourceType::Confluence),
-        "jira" => Some(SourceType::Jira),
-        "github" | "gh" => Some(SourceType::Github),
-        "notion" => Some(SourceType::Notion),
-        "onedrive" | "one_drive" => Some(SourceType::OneDrive),
-        "sharepoint" | "share_point" => Some(SourceType::SharePoint),
-        "outlook" => Some(SourceType::Outlook),
-        "hubspot" => Some(SourceType::Hubspot),
-        "fireflies" => Some(SourceType::Fireflies),
-        "clickup" | "click_up" => Some(SourceType::Clickup),
-        "paperless" | "paperless_ngx" => Some(SourceType::PaperlessNgx),
-        "web" | "website" => Some(SourceType::Web),
-        "darwinbox" => Some(SourceType::Darwinbox),
-        "salesforce" | "sf" => Some(SourceType::Salesforce),
-        "snowflake" | "sfdata" => Some(SourceType::Snowflake),
-        "zendesk" => Some(SourceType::Zendesk),
-        _ => None,
+        "drive" | "gdrive" | "google_drive" => &[SourceType::GoogleDrive],
+        "gmail" => &[SourceType::Gmail],
+        "email" | "mail" => &[SourceType::Gmail, SourceType::Outlook, SourceType::Imap],
+        "imap" => &[SourceType::Imap],
+        "nextcloud" => &[SourceType::Nextcloud],
+        "ms_teams" | "msteams" => &[SourceType::MsTeams],
+        "outlook_calendar" => &[SourceType::OutlookCalendar],
+        "google_chat" | "gchat" | "chat" => &[SourceType::GoogleChat],
+        "google_ads" | "googleads" | "ads" => &[SourceType::GoogleAds],
+        "slack" => &[SourceType::Slack],
+        "confluence" | "wiki" => &[SourceType::Confluence],
+        "jira" => &[SourceType::Jira],
+        "github" | "gh" => &[SourceType::Github],
+        "notion" => &[SourceType::Notion],
+        "onedrive" | "one_drive" => &[SourceType::OneDrive],
+        "sharepoint" | "share_point" => &[SourceType::SharePoint],
+        "outlook" => &[SourceType::Outlook],
+        "hubspot" => &[SourceType::Hubspot],
+        "fireflies" => &[SourceType::Fireflies],
+        "clickup" | "click_up" => &[SourceType::Clickup],
+        "paperless" | "paperless_ngx" => &[SourceType::PaperlessNgx],
+        "web" | "website" => &[SourceType::Web],
+        "darwinbox" => &[SourceType::Darwinbox],
+        "salesforce" | "sf" => &[SourceType::Salesforce],
+        "snowflake" | "sfdata" => &[SourceType::Snowflake],
+        "zendesk" => &[SourceType::Zendesk],
+        _ => &[],
     }
 }
 
@@ -618,11 +625,30 @@ mod tests {
     }
 
     #[test]
-    fn test_in_operator_gmail_aliases() {
-        for alias in &["gmail", "email", "mail"] {
+    fn test_in_operator_gmail() {
+        let parsed = test_parse("in:gmail invoice");
+        assert_eq!(parsed.source_types, vec![SourceType::Gmail]);
+    }
+
+    #[test]
+    fn test_in_operator_email_covers_every_mail_source() {
+        for alias in &["email", "mail"] {
             let parsed = test_parse(&format!("in:{} invoice", alias));
-            assert_eq!(parsed.source_types, vec![SourceType::Gmail]);
+            assert_eq!(
+                parsed.source_types,
+                vec![SourceType::Gmail, SourceType::Outlook, SourceType::Imap]
+            );
         }
+    }
+
+    #[test]
+    fn test_in_operator_combines_gmail_and_imap() {
+        let parsed = test_parse("in:gmail in:imap invoice");
+        assert_eq!(parsed.cleaned_query, "invoice");
+        assert_eq!(
+            parsed.source_types,
+            vec![SourceType::Gmail, SourceType::Imap]
+        );
     }
 
     #[test]
@@ -924,8 +950,7 @@ mod tests {
             ("gdrive", SourceType::GoogleDrive),
             ("google_drive", SourceType::GoogleDrive),
             ("gmail", SourceType::Gmail),
-            ("email", SourceType::Gmail),
-            ("mail", SourceType::Gmail),
+            ("imap", SourceType::Imap),
             ("google_ads", SourceType::GoogleAds),
             ("googleads", SourceType::GoogleAds),
             ("ads", SourceType::GoogleAds),
@@ -952,7 +977,7 @@ mod tests {
         for (alias, expected) in cases {
             assert_eq!(
                 resolve_source_alias(alias),
-                Some(expected),
+                [expected],
                 "Failed for alias: {}",
                 alias
             );
@@ -961,7 +986,7 @@ mod tests {
 
     #[test]
     fn test_unknown_source_alias() {
-        assert_eq!(resolve_source_alias("unknown"), None);
+        assert!(resolve_source_alias("unknown").is_empty());
     }
 
     #[test]
