@@ -368,7 +368,6 @@ services:
       - "${GOOGLE_CONNECTOR_PORT}"
     environment:
       <<: [*redis-config, *otel-config]
-      MAX_SYNCED_USERS: ${MAX_SYNCED_USERS:-}
       RUST_LOG: ${RUST_LOG}
       PORT: ${GOOGLE_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -812,7 +811,6 @@ services:
       - "${MICROSOFT_CONNECTOR_PORT}"
     environment:
       <<: *otel-config
-      MAX_SYNCED_USERS: ${MAX_SYNCED_USERS:-}
       PORT: ${MICROSOFT_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: microsoft-connector
@@ -885,7 +883,6 @@ services:
       - "${WEB_PORT}"
     environment:
       <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config]
-      MAX_SYNCED_USERS: ${MAX_SYNCED_USERS:-}
       SEARCHER_URL: ${SEARCHER_URL}
       INDEXER_URL: ${INDEXER_URL}
       AI_SERVICE_URL: ${AI_SERVICE_URL}

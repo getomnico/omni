@@ -1,5 +1,4 @@
 import { error, redirect } from '@sveltejs/kit'
-import { getMaxSyncedUsers } from '$lib/server/limits'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById, type UserFilterMode } from '$lib/server/db/sources'
@@ -28,7 +27,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
     }
 
     return {
-        maxSyncedUsers: getMaxSyncedUsers(),
         source,
     }
 }
@@ -57,16 +55,6 @@ export const actions: Actions = {
             userFilterMode === 'whitelist' ? (formData.getAll('userWhitelist') as string[]) : null
         const userBlacklist =
             userFilterMode === 'blacklist' ? (formData.getAll('userBlacklist') as string[]) : null
-
-        const maxSyncedUsers = getMaxSyncedUsers()
-        if (maxSyncedUsers && isActive) {
-            if (userFilterMode !== 'whitelist' || !userWhitelist || userWhitelist.length === 0) {
-                throw error(400, `Pick the users whose data is synced (up to ${maxSyncedUsers})`)
-            }
-            if (userWhitelist.length > maxSyncedUsers) {
-                throw error(400, `Your plan syncs up to ${maxSyncedUsers} users`)
-            }
-        }
 
         if (
             isActive &&

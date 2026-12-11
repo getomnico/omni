@@ -32,9 +32,7 @@
     let saValidating = $state(false)
 
     let enabled = $state(data.source.isActive)
-    let userFilterMode = $state(
-        data.maxSyncedUsers ? 'whitelist' : data.source.userFilterMode || 'all',
-    )
+    let userFilterMode = $state(data.source.userFilterMode || 'all')
     let selectedUsers = $state<string[]>([])
 
     let serviceAccountJson = $state('')
@@ -186,9 +184,6 @@
 
         if (enabled && userFilterMode === 'whitelist' && selectedUsers.length === 0) {
             formErrors = [...formErrors, 'Whitelist mode requires at least one user']
-        }
-        if (data.maxSyncedUsers && enabled && selectedUsers.length > data.maxSyncedUsers) {
-            formErrors = [...formErrors, `Your plan syncs up to ${data.maxSyncedUsers} users`]
         }
 
         if (!principalEmail.trim()) {
@@ -495,19 +490,17 @@
                             bind:value={userFilterMode}
                             name="userFilterMode"
                             disabled={!enabled}>
-                            {#if !data.maxSyncedUsers}
-                                <div class="flex items-start space-x-3">
-                                    <RadioGroup.Item value="all" id="all" />
-                                    <Label for="all" class="cursor-pointer">
-                                        <div>
-                                            <div class="text-sm font-medium">All Users</div>
-                                            <div class="text-muted-foreground text-xs">
-                                                Index Drive files for all Google Workspace users
-                                            </div>
+                            <div class="flex items-start space-x-3">
+                                <RadioGroup.Item value="all" id="all" />
+                                <Label for="all" class="cursor-pointer">
+                                    <div>
+                                        <div class="text-sm font-medium">All Users</div>
+                                        <div class="text-muted-foreground text-xs">
+                                            Index Drive files for all Google Workspace users
                                         </div>
-                                    </Label>
-                                </div>
-                            {/if}
+                                    </div>
+                                </Label>
+                            </div>
 
                             <div class="flex items-start space-x-3">
                                 <RadioGroup.Item value="whitelist" id="whitelist" />
@@ -521,26 +514,18 @@
                                 </Label>
                             </div>
 
-                            {#if !data.maxSyncedUsers}
-                                <div class="flex items-start space-x-3">
-                                    <RadioGroup.Item value="blacklist" id="blacklist" />
-                                    <Label for="blacklist" class="cursor-pointer">
-                                        <div>
-                                            <div class="text-sm font-medium">Exclude Users</div>
-                                            <div class="text-muted-foreground text-xs">
-                                                Index all users except selected ones
-                                            </div>
+                            <div class="flex items-start space-x-3">
+                                <RadioGroup.Item value="blacklist" id="blacklist" />
+                                <Label for="blacklist" class="cursor-pointer">
+                                    <div>
+                                        <div class="text-sm font-medium">Exclude Users</div>
+                                        <div class="text-muted-foreground text-xs">
+                                            Index all users except selected ones
                                         </div>
-                                    </Label>
-                                </div>
-                            {/if}
+                                    </div>
+                                </Label>
+                            </div>
                         </RadioGroup.Root>
-                        {#if data.maxSyncedUsers}
-                            <p class="text-muted-foreground text-xs">
-                                Your plan syncs data for up to {data.maxSyncedUsers} users. Pick them
-                                below.
-                            </p>
-                        {/if}
 
                         {#if enabled && userFilterMode !== 'all'}
                             <div class="space-y-3 border-t pt-4">

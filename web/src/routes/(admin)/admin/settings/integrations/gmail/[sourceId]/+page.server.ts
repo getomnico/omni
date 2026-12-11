@@ -1,5 +1,4 @@
 import { error, redirect } from '@sveltejs/kit'
-import { getMaxSyncedUsers } from '$lib/server/limits'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { updateSourceById, type UserFilterMode } from '$lib/server/db/sources'
@@ -38,7 +37,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
     )
 
     return {
-        maxSyncedUsers: getMaxSyncedUsers(),
         source,
         authType: (creds?.authType as AuthType | undefined) ?? null,
         hasStoredKey: Boolean(creds),
@@ -80,16 +78,6 @@ export const actions: Actions = {
 
         const existingCreds = await serviceCredentialsRepository.getOrgCredsBySourceId(source.id)
         const isJwt = existingCreds?.authType === AuthType.JWT
-
-        const maxSyncedUsers = getMaxSyncedUsers()
-        if (maxSyncedUsers && isActive && isJwt) {
-            if (userFilterMode !== 'whitelist' || !userWhitelist || userWhitelist.length === 0) {
-                throw error(400, `Pick the users whose data is synced (up to ${maxSyncedUsers})`)
-            }
-            if (userWhitelist.length > maxSyncedUsers) {
-                throw error(400, `Your plan syncs up to ${maxSyncedUsers} users`)
-            }
-        }
 
         try {
             if (isJwt) {

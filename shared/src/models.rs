@@ -128,18 +128,6 @@ impl Source {
     }
 
     pub fn should_index_user(&self, user_email: &str) -> bool {
-        // With a limit set, only the first N whitelisted users are synced.
-        // Sources not in whitelist mode sync no users until an admin picks some.
-        if let Some(limit) = max_synced_users() {
-            if self.user_filter_mode != UserFilterMode::Whitelist {
-                return false;
-            }
-            return self
-                .get_user_whitelist()
-                .iter()
-                .take(limit)
-                .any(|u| u == user_email);
-        }
         match self.user_filter_mode {
             UserFilterMode::All => true,
             UserFilterMode::Whitelist => {
@@ -1861,13 +1849,4 @@ mod tests {
         assert_eq!(deleted.source_id(), "src-2");
         assert_eq!(deleted.document_id(), "doc-2");
     }
-}
-
-/// Most users whose data a single source syncs, from `MAX_SYNCED_USERS`.
-/// Unset, empty, zero or invalid means no limit.
-pub fn max_synced_users() -> Option<usize> {
-    std::env::var("MAX_SYNCED_USERS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
 }

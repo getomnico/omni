@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 import time
 from typing import Any
 
@@ -20,18 +19,6 @@ from .models import (
 from .storage import ContentStorage
 
 logger = logging.getLogger(__name__)
-
-
-def _max_synced_users() -> int | None:
-    """Most users whose data a source syncs, from MAX_SYNCED_USERS.
-
-    Unset, empty, zero or invalid means no limit.
-    """
-    try:
-        n = int(os.environ.get("MAX_SYNCED_USERS", "").strip())
-    except ValueError:
-        return None
-    return n if n > 0 else None
 
 
 def _thresholds_for(sync_mode: SyncMode) -> tuple[int, float | None]:
@@ -83,10 +70,7 @@ class SyncContext:
         self._documents_scanned = documents_scanned
         self._content_storage = ContentStorage(sdk_client, sync_run_id)
         self._user_filter_mode = user_filter_mode
-        self._user_whitelist_order = list(
-            dict.fromkeys(e.lower() for e in (user_whitelist or []))
-        )
-        self._user_whitelist = set(self._user_whitelist_order)
+        self._user_whitelist = {e.lower() for e in (user_whitelist or [])}
         self._user_blacklist = {e.lower() for e in (user_blacklist or [])}
         self._sync_mode = sync_mode
         self._is_resume = is_resume
@@ -138,13 +122,6 @@ class SyncContext:
 
     def should_index_user(self, user_email: str) -> bool:
         """Check if a user should be indexed based on filter settings."""
-        limit = _max_synced_users()
-        if limit is not None:
-            # Only the first N whitelisted users are synced; any other mode
-            # syncs no users until an admin picks some.
-            if self._user_filter_mode != UserFilterMode.WHITELIST:
-                return False
-            return user_email.lower() in self._user_whitelist_order[:limit]
         if self._user_filter_mode == UserFilterMode.ALL:
             return True
         email = user_email.lower()
