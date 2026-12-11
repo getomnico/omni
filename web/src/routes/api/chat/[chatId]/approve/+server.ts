@@ -66,7 +66,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 
         const approvals = []
         for (const id of ids) {
-            const approval = await toolApprovalRepository.get(id)
+            const approval = await toolApprovalRepository.getWithContext(id)
             if (!approval) {
                 return json({ error: `Approval ${id} not found` }, { status: 404 })
             }
@@ -78,7 +78,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 
         const { toolCallIds, parentMessageIdsByToolCallId } = await activeToolCallContext(chatId)
         const staleApproval = approvals.find(
-            (approval) => approval.toolCallId === null || !toolCallIds.has(approval.toolCallId),
+            (approval) =>
+                approval.chatToolCallId === null || !toolCallIds.has(approval.chatToolCallId),
         )
         if (staleApproval) {
             return json(
@@ -87,10 +88,16 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             )
         }
 
+        // A sub-agent's denial is applied inside the sub-agent when its
+        // `delegate` call runs again, so only the chat's own calls get a
+        // denial result here.
+        const chatApprovals = approvals.filter((approval) => approval.agentRunId === null)
+        const hasSubagentApprovals = chatApprovals.length < approvals.length
+
         let denialMessageId: string | null = null
-        if (decision === 'denied') {
+        if (decision === 'denied' && chatApprovals.length > 0) {
             const parentMessageIds = new Set(
-                approvals.map((approval) =>
+                chatApprovals.map((approval) =>
                     approval.toolCallId
                         ? parentMessageIdsByToolCallId.get(approval.toolCallId)
                         : undefined,
@@ -104,7 +111,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
                 )
             }
 
-            const denialResults: ToolResultBlockParam[] = approvals.map((approval) => ({
+            const denialResults: ToolResultBlockParam[] = chatApprovals.map((approval) => ({
                 type: 'tool_result',
                 tool_use_id: approval.toolCallId!,
                 content: [
@@ -146,6 +153,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             approvalId: ids[0],
             approvalIds: resolvedApprovals.map((approval) => approval.id),
             denialMessageId,
+            // Sub-agents continue after a denial too, so the chat resumes.
+            resume: decision === 'approved' || hasSubagentApprovals,
         })
     } catch (error) {
         logger.error('Error processing tool approval', error, { chatId })

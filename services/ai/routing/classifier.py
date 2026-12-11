@@ -8,10 +8,11 @@ from pydantic import ValidationError
 
 from providers import LLMProvider, TokenUsage
 
-from .rules import SHORT_OPENER_WORDS
 from .tiers import ModelTier
 from .types import RoutingFlags, RoutingInput, TierDecision
 
+# Below this the opener says too little about where the chat is going.
+SHORT_OPENER_WORDS = 4
 # Reasoning models spend part of this before they answer.
 CLASSIFIER_MAX_TOKENS = 512
 

@@ -62,8 +62,8 @@ class TierDecision:
 class ModelRouter(Protocol):
     """Picks a tier for the first message of an Auto chat.
 
-    The caller applies a timeout, falls back to rules when this raises, and
-    turns the tier into a model, so a router only has to judge the message.
+    The caller applies a timeout, uses Balanced when this raises, and turns
+    the tier into a model, so a router only has to judge the message.
     """
 
     name: str
@@ -84,7 +84,7 @@ class FallbackReason(StrEnum):
 
 
 class RoutingDecision(BaseModel):
-    """Stored in ``chats.routing_decision`` when an Auto chat gets its model."""
+    """How an Auto chat got its model. Logged, not stored."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -97,7 +97,3 @@ class RoutingDecision(BaseModel):
     model_id: str
     model_tier: ModelTier | None
     tier_list_version: int
-
-    @property
-    def fallback_used(self) -> bool:
-        return bool(self.fallbacks)

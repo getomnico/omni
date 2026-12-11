@@ -17,8 +17,6 @@ from typing import cast
 from anthropic.types import (
     ContentBlockParam,
     MessageParam,
-    SearchResultBlockParam,
-    TextBlockParam,
     ToolParam,
     ToolResultBlockParam,
     ToolUseBlockParam,
@@ -30,7 +28,11 @@ from config import (
     SUBAGENT_TIMEOUT_SECONDS,
 )
 from db.models import ChatErrorKind
-from db.tool_approvals import ToolApprovalsRepository
+from db.tool_approvals import (
+    ToolApproval,
+    ToolApprovalsRepository,
+    ToolApprovalStatus,
+)
 from provider_cache import ResolvedModel
 from services.compaction import ConversationCompactor
 from services.usage import UsagePurpose
@@ -44,6 +46,7 @@ from subagents.models import (
     SubagentStatus,
 )
 from subagents.repository import SubagentRunsRepository
+from subagents.results import cited_results, latest_text
 from tools import (
     ConnectorToolHandler,
     ToolContext,
@@ -55,15 +58,8 @@ from tools.turn_builder import build_turn_tools
 
 logger = logging.getLogger(__name__)
 
-MAX_CITED_RESULTS = 20
 _SUMMARY_CHARS = 160
 _SUMMARY_INPUT_KEYS = ("query", "q", "url", "document_id", "path", "tool_name", "name")
-
-NEEDS_USER_ERROR = (
-    "This action needs the user's approval or a new connection, which can't "
-    "happen inside a sub-agent yet. It was not run. Mention it in your report "
-    "so the main assistant can do it with the user."
-)
 
 StepEmitter = Callable[[dict[str, object]], None]
 
@@ -115,9 +111,9 @@ class _SubagentToolList:
 
 
 class _SubagentToolRegistry(ToolRegistry):
-    """The sub-agent's tools as the loop runs them. Tools that need the user's
-    approval or a new connection return an error, because a sub-agent can't
-    stop and wait for the user yet."""
+    """The sub-agent's tools as the loop runs them: only the ones offered to
+    it. Approvals and connections go through the loop as in a chat, which
+    pauses the sub-agent until the user answers."""
 
     def __init__(
         self, toolset: SubagentToolset, allowed_tools: set[str] | None
@@ -126,29 +122,29 @@ class _SubagentToolRegistry(ToolRegistry):
         self._toolset = toolset
         self._allowed_tools = allowed_tools
 
+    def _available(self, tool_name: str) -> bool:
+        return tool_name in {
+            tool["name"] for tool in self._toolset.turn_tools(self._allowed_tools)
+        }
+
     def requires_approval(self, tool_name: str) -> bool:
-        return False
+        return self._available(tool_name) and self._toolset.registry.requires_approval(
+            tool_name
+        )
 
     async def check_oauth_required(self, tool_name, tool_input, context):
-        return None
+        if not self._available(tool_name):
+            return None
+        return await self._toolset.registry.check_oauth_required(
+            tool_name, tool_input, context
+        )
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
     ) -> ToolResult:
-        available = {
-            tool["name"] for tool in self._toolset.turn_tools(self._allowed_tools)
-        }
-        if tool_name not in available:
+        if not self._available(tool_name):
             return _error_result(f"Tool {tool_name} is not available to you.")
-        inner = self._toolset.registry
-        if inner.requires_approval(tool_name):
-            return _error_result(NEEDS_USER_ERROR)
-        if await inner.check_oauth_required(tool_name, tool_input, context):
-            return _error_result(NEEDS_USER_ERROR)
-        result = await inner.execute(tool_name, tool_input, context)
-        if result.oauth_required is not None:
-            return _error_result(NEEDS_USER_ERROR)
-        return result
+        return await self._toolset.registry.execute(tool_name, tool_input, context)
 
 
 @dataclass
@@ -160,19 +156,21 @@ class _CallTokens:
 @dataclass
 class _RunState:
     transcript: list[MessageParam]
+    base_input_tokens: int = 0
+    base_output_tokens: int = 0
     calls: list[_CallTokens] = field(default_factory=list)
-    search_results: dict[str, SearchResultBlockParam] = field(default_factory=dict)
     completed: bool = False
+    paused: bool = False
     status: SubagentStatus | None = None
     error: str | None = None
 
     @property
     def input_tokens(self) -> int:
-        return sum(call.input_tokens for call in self.calls)
+        return self.base_input_tokens + sum(call.input_tokens for call in self.calls)
 
     @property
     def output_tokens(self) -> int:
-        return sum(call.output_tokens for call in self.calls)
+        return self.base_output_tokens + sum(call.output_tokens for call in self.calls)
 
 
 class SubagentRunner:
@@ -191,6 +189,7 @@ class SubagentRunner:
         compactor: ConversationCompactor,
         approvals_repo: ToolApprovalsRepository,
         redis_client: object | None,
+        pending_interventions: list[ToolApproval] | None = None,
     ) -> None:
         self.run = run
         self.model = model
@@ -204,10 +203,16 @@ class SubagentRunner:
         self.compactor = compactor
         self.approvals_repo = approvals_repo
         self.redis_client = redis_client
+        self.pending_interventions = pending_interventions
 
     async def execute(self) -> SubagentOutcome:
+        """Run the sub-agent, or continue a paused one from its stored
+        transcript with the user's decisions in ``pending_interventions``."""
         state = _RunState(
-            transcript=[{"role": "user", "content": self.run.instructions}]
+            transcript=list(self.run.transcript)
+            or [{"role": "user", "content": self.run.instructions}],
+            base_input_tokens=self.run.input_tokens,
+            base_output_tokens=self.run.output_tokens,
         )
         try:
             async with asyncio.timeout(SUBAGENT_TIMEOUT_SECONDS):
@@ -235,8 +240,10 @@ class SubagentRunner:
         ):
             state.status = SubagentStatus.STOPPED
             state.error = "Stopped by the user."
+        if state.status is None and state.paused:
+            return await self._pause(state)
         report = _truncate_words(
-            _latest_text(state.transcript), SUBAGENT_MAX_REPORT_WORDS
+            latest_text(state.transcript), SUBAGENT_MAX_REPORT_WORDS
         )
         status = state.status
         error = state.error
@@ -265,7 +272,31 @@ class SubagentRunner:
             status=status,
             report=report,
             error=error,
-            cited_results=_cited_results(state),
+            cited_results=cited_results(state.transcript),
+            pending_approvals=[],
+        )
+
+    async def _pause(self, state: _RunState) -> SubagentOutcome:
+        await asyncio.shield(
+            self.runs_repo.pause(
+                self.run.id,
+                transcript=state.transcript,
+                input_tokens=state.input_tokens,
+                output_tokens=state.output_tokens,
+            )
+        )
+        pending = await self.approvals_repo.list_for_run(
+            self.run.id, {ToolApprovalStatus.PENDING}
+        )
+        return SubagentOutcome(
+            run_id=self.run.id,
+            title=self.run.title,
+            model_name=self.model.model_name,
+            status=SubagentStatus.WAITING_FOR_APPROVAL,
+            report=None,
+            error=None,
+            cited_results=[],
+            pending_approvals=pending,
         )
 
     async def _run_loop(self, state: _RunState) -> None:
@@ -295,6 +326,7 @@ class SubagentRunner:
             summarizer_context_window_tokens=summarizer_context.tokens,
             model_context_window_tokens=model_context.tokens,
             approvals_repo=self.approvals_repo,
+            pending_interventions=self.pending_interventions,
             original_user_query=self.run.instructions,
             model_record_id=self.model.model_record_id,
             model_name=self.model.model_name,
@@ -319,7 +351,7 @@ class SubagentRunner:
             if message["role"] == "assistant":
                 self._emit_tool_calls(message)
             else:
-                self._record_tool_results(state, message)
+                self._emit_tool_results(state, message)
                 await self.runs_repo.save_progress(
                     self.run.id,
                     transcript=state.transcript,
@@ -349,6 +381,10 @@ class SubagentRunner:
         elif event_type == "end_of_stream":
             reason = json.loads(sse_event_data(frame)).get("reason")
             state.completed = reason == EndOfStreamReason.COMPLETED.value
+            state.paused = reason in (
+                EndOfStreamReason.APPROVAL_REQUIRED.value,
+                EndOfStreamReason.OAUTH_REQUIRED.value,
+            )
 
     def _emit_tool_calls(self, message: MessageParam) -> None:
         content = message["content"]
@@ -368,7 +404,7 @@ class SubagentRunner:
                 }
             )
 
-    def _record_tool_results(self, state: _RunState, message: MessageParam) -> None:
+    def _emit_tool_results(self, state: _RunState, message: MessageParam) -> None:
         content = message["content"]
         if isinstance(content, str):
             return
@@ -377,12 +413,6 @@ class SubagentRunner:
             if block["type"] != "tool_result":
                 continue
             result = cast(ToolResultBlockParam, block)
-            for item in _result_blocks(result):
-                if item.get("type") == "search_result":
-                    search_result = cast(SearchResultBlockParam, item)
-                    state.search_results.setdefault(
-                        search_result["source"], search_result
-                    )
             self.emit_step(
                 {
                     "kind": "tool_result",
@@ -431,52 +461,6 @@ def _result_blocks(result: ToolResultBlockParam) -> list[dict]:
     if content is None or isinstance(content, str):
         return []
     return [cast(dict, block) for block in content]
-
-
-def _report_message(transcript: list[MessageParam]) -> MessageParam | None:
-    for message in reversed(transcript):
-        content = message["content"]
-        if message["role"] != "assistant" or isinstance(content, str):
-            continue
-        if _joined_text(cast(list[ContentBlockParam], content)) is not None:
-            return message
-    return None
-
-
-def _latest_text(transcript: list[MessageParam]) -> str | None:
-    message = _report_message(transcript)
-    if message is None:
-        return None
-    return _joined_text(cast(list[ContentBlockParam], message["content"]))
-
-
-def _cited_results(state: _RunState) -> list[SearchResultBlockParam]:
-    """Search results the report cites, in the order it first cites them."""
-    message = _report_message(state.transcript)
-    if message is None:
-        return []
-    cited_sources: list[str] = []
-    for block in cast(list[ContentBlockParam], message["content"]):
-        if block["type"] != "text":
-            continue
-        for citation in cast(TextBlockParam, block).get("citations") or []:
-            if citation["type"] != "search_result_location":
-                continue
-            source = citation["source"]
-            if source in state.search_results and source not in cited_sources:
-                cited_sources.append(source)
-    return [state.search_results[source] for source in cited_sources][
-        :MAX_CITED_RESULTS
-    ]
-
-
-def _joined_text(blocks: list[ContentBlockParam]) -> str | None:
-    text = "".join(
-        cast(TextBlockParam, block)["text"]
-        for block in blocks
-        if block["type"] == "text"
-    ).strip()
-    return text or None
 
 
 def _truncate_words(text: str | None, max_words: int) -> str | None:

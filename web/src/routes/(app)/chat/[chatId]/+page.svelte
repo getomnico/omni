@@ -110,15 +110,12 @@
 
     // An Auto chat has no model until its first run, which announces it on the stream.
     let streamedModel = $state<{ chatId: string; displayName: string } | null>(null)
-    let modelName = $derived(
-        streamedModel?.chatId === data.chat.id ? streamedModel.displayName : data.modelDisplayName,
-    )
     let modelLabel = $derived(
-        data.chat.modelSelection !== 'auto'
-            ? modelName
-            : modelName
-              ? `Auto · ${modelName}`
-              : 'Auto',
+        streamedModel?.chatId === data.chat.id
+            ? streamedModel.displayName
+            : data.chat.modelId === null && data.chat.agentId === null
+              ? 'Auto'
+              : data.modelDisplayName,
     )
 
     let chatProject = $derived(
@@ -477,9 +474,11 @@
             approval_id: approval.id,
             tool_name: approval.toolName,
             tool_input: approval.toolInput as Record<string, unknown>,
-            tool_call_id: approval.toolCallId ?? '',
+            tool_call_id: approval.chatToolCallId ?? '',
             source_id: approval.sourceId,
             source_type: approval.sourceType,
+            agent_run_id: approval.agentRunId,
+            subagent_title: approval.subagentTitle,
         }))
 
         return {
@@ -1326,7 +1325,7 @@
                                 toolMsgContent.oauthRequired = oauthRequiredFromEvent(liveOAuth)
                             } else if (
                                 data.pendingOAuth &&
-                                data.pendingOAuth.toolCallId === block.id &&
+                                data.pendingOAuth.chatToolCallId === block.id &&
                                 data.pendingOAuth.sourceId &&
                                 data.pendingOAuth.sourceType &&
                                 data.pendingOAuth.provider &&
@@ -1387,7 +1386,7 @@
                                 ) {
                                     const live = oauthEventByToolCallId[toolUseId]
                                     const persistedApprovalId =
-                                        data.pendingOAuth?.toolCallId === toolUseId
+                                        data.pendingOAuth?.chatToolCallId === toolUseId
                                             ? data.pendingOAuth.id
                                             : null
                                     const approvalId = live?.approval_id ?? persistedApprovalId
@@ -2350,8 +2349,13 @@
                 return
             }
 
-            const responseBody = (await response.json()) as { denialMessageId?: string | null }
-            const approvalItems = pendingApproval.approvals ?? [pendingApproval]
+            const responseBody = (await response.json()) as {
+                denialMessageId?: string | null
+                resume?: boolean
+            }
+            const approvalItems = (pendingApproval.approvals ?? [pendingApproval]).filter(
+                (approval) => !approval.agent_run_id,
+            )
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {
@@ -2396,7 +2400,7 @@
             pendingApproval = null
             console.log('Cleared pending tool approval', { decision, approvalId, approvalIds })
 
-            if (decision === 'approved') {
+            if (responseBody.resume) {
                 console.log('Resuming stream after approval', {
                     approvalId,
                     approvalIds,
@@ -3254,7 +3258,9 @@
                                             <div class="space-y-1">
                                                 <div class="text-sm font-medium">
                                                     {#if approvalItems.length === 1}
-                                                        Omni wants to {approvalActionLabel(
+                                                        {pendingApproval.subagent_title
+                                                            ? `${pendingApproval.subagent_title} (sub-agent)`
+                                                            : 'Omni'} wants to {approvalActionLabel(
                                                             pendingApproval.tool_name,
                                                         )}.
                                                     {:else}
@@ -3276,7 +3282,9 @@
                                                         <div>
                                                             • {approvalActionLabel(
                                                                 approval.tool_name,
-                                                            )}
+                                                            )}{approval.subagent_title
+                                                                ? ` (${approval.subagent_title} sub-agent)`
+                                                                : ''}
                                                         </div>
                                                     {/each}
                                                 </div>

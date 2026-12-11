@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import dataclass
 
@@ -13,7 +14,7 @@ from ulid import ULID
 
 import routers.chat as chat_module
 from db import ChatsRepository, MessagesRepository, UsersRepository
-from db.models import Chat, ModelSelection
+from db.models import Chat
 from extensions import AIExtension
 from extensions.registry import set_active_extensions
 from provider_cache import ResolvedModel
@@ -23,7 +24,13 @@ from providers import (
     TokenUsage,
 )
 from routers import chat_router
-from routing import FallbackReason, ModelTier, RoutingInput, TierDecision
+from routing import (
+    FallbackReason,
+    ModelTier,
+    RoutingDecision,
+    RoutingInput,
+    TierDecision,
+)
 from state import AppState
 from tests.helpers import GatedRecordingLLM, collect_sse_events
 from tests.integration.chat_stream.support import _client
@@ -215,9 +222,7 @@ def _build_app(
 
 
 async def _auto_chat(ws: Workspace, content: str | list[dict]) -> str:
-    chat = await ChatsRepository().create(
-        user_id=ws.user_id, model_selection=ModelSelection.AUTO
-    )
+    chat = await ChatsRepository().create(user_id=ws.user_id)
     await MessagesRepository().create(chat.id, {"role": "user", "content": content})
     return chat.id
 
@@ -226,6 +231,21 @@ async def _chat(chat_id: str) -> Chat:
     chat = await ChatsRepository().get(chat_id)
     assert chat is not None
     return chat
+
+
+@pytest.fixture
+def decisions(caplog):
+    """How each chat was routed, read from the log line route_chat writes."""
+    caplog.set_level(logging.INFO, logger="services.model_routing")
+
+    def read(chat_id: str) -> list[RoutingDecision]:
+        return [
+            RoutingDecision.model_validate_json(r.args[1])
+            for r in caplog.records
+            if r.msg == "Routed chat %s: %s" and r.args[0] == chat_id
+        ]
+
+    return read
 
 
 def _selected(events) -> list[dict]:
@@ -255,7 +275,7 @@ async def _routing_usage_rows(db_pool, chat_id: str, expected: int) -> list:
 class TestAutoRouting:
     @pytest.mark.asyncio
     async def test_routes_once_and_later_turns_keep_the_model(
-        self, workspace, db_pool, redis_client, redis_keys, no_extensions
+        self, workspace, db_pool, redis_client, redis_keys, no_extensions, decisions
     ):
         ws = workspace
         chat_id = await _auto_chat(ws, HARD_MESSAGE)
@@ -267,13 +287,12 @@ class TestAutoRouting:
             first = await collect_sse_events(client, chat_id)
         assert _terminal(first) == "end_of_stream"
         assert _selected(first) == [
-            {"modelId": ws.frontier, "displayName": "Claude Opus", "tier": "frontier"}
+            {"modelId": ws.frontier, "displayName": "Claude Opus"}
         ]
 
         chat = await _chat(chat_id)
-        decision = chat.routing_decision
+        [decision] = decisions(chat_id)
         assert chat.model_id == ws.frontier
-        assert decision is not None
         assert decision.router == "classifier"
         assert decision.tier == ModelTier.FRONTIER
         assert decision.model_tier == ModelTier.FRONTIER
@@ -298,11 +317,12 @@ class TestAutoRouting:
         assert _terminal(second) == "end_of_stream"
         assert len(classifier.prompts) == 1
         assert [c["model"] for c in llm.calls] == [ws.frontier, ws.frontier]
-        assert (await _chat(chat_id)).routing_decision == decision
+        assert _selected(second) == []
+        assert len(decisions(chat_id)) == 1
 
     @pytest.mark.asyncio
     async def test_reconnect_during_routing_does_not_route_twice(
-        self, workspace, redis_client, redis_keys, no_extensions, monkeypatch
+        self, workspace, redis_client, redis_keys, no_extensions, monkeypatch, decisions
     ):
         ws = workspace
         monkeypatch.setattr("routing.engine.ROUTER_TIMEOUT_SECONDS", 10)
@@ -320,9 +340,7 @@ class TestAutoRouting:
             first = asyncio.create_task(collect_sse_events(client, chat_id))
             await asyncio.wait_for(classifier.started.wait(), timeout=5)
             reconnect = await collect_sse_events(client, chat_id)
-            chat = await _chat(chat_id)
-            decision = chat.routing_decision
-            assert chat.model_id == ws.fast
+            assert (await _chat(chat_id)).model_id == ws.fast
             gate.set()
             first_events = await first
 
@@ -331,9 +349,9 @@ class TestAutoRouting:
         assert len(classifier.prompts) == 2
         assert {c["model"] for c in llm.calls} == {ws.fast}
 
-        chat = await _chat(chat_id)
-        assert chat.model_id == ws.fast
-        assert chat.routing_decision == decision
+        assert (await _chat(chat_id)).model_id == ws.fast
+        # Only the request that won the update logs a decision.
+        assert [d.model_id for d in decisions(chat_id)] == [ws.fast]
 
         async with _client(app) as client:
             await collect_sse_events(client, chat_id)
@@ -341,7 +359,7 @@ class TestAutoRouting:
 
     @pytest.mark.asyncio
     async def test_image_never_goes_to_a_model_without_vision(
-        self, workspace, db_pool, redis_client, redis_keys, no_extensions
+        self, workspace, db_pool, redis_client, redis_keys, no_extensions, decisions
     ):
         ws = workspace
         content_id, upload_id = str(ULID()), str(ULID())
@@ -380,10 +398,10 @@ class TestAutoRouting:
             assert _terminal(events) == "end_of_stream"
             chat = await _chat(chat_id)
             assert chat.model_id == ws.frontier
-            assert chat.routing_decision is not None
-            assert chat.routing_decision.tier == ModelTier.FAST
-            assert chat.routing_decision.model_tier == ModelTier.FRONTIER
-            assert FallbackReason.TIER_EMPTY in chat.routing_decision.fallbacks
+            [decision] = decisions(chat_id)
+            assert decision.tier == ModelTier.FAST
+            assert decision.model_tier == ModelTier.FRONTIER
+            assert FallbackReason.TIER_EMPTY in decision.fallbacks
             assert "image/png" in classifier.prompts[0]
         finally:
             async with db_pool.acquire() as conn:
@@ -393,14 +411,14 @@ class TestAutoRouting:
                 )
 
     @pytest.mark.asyncio
-    async def test_dead_secondary_model_falls_back_to_rules_in_time(
-        self, workspace, redis_client, redis_keys, no_extensions, monkeypatch
+    async def test_dead_secondary_model_falls_back_to_balanced_in_time(
+        self, workspace, redis_client, redis_keys, no_extensions, monkeypatch, decisions
     ):
         ws = workspace
         monkeypatch.setattr("routing.engine.ROUTER_TIMEOUT_SECONDS", 0.3)
         chat_id = await _auto_chat(ws, LOOKUP_MESSAGE)
         classifier = DeadClassifier()
-        llm = GatedRecordingLLM([("text", "Here it is.")], ws.fast)
+        llm = GatedRecordingLLM([("text", "Here it is.")], ws.balanced)
         app = _build_app(ws, llm, classifier, redis_client)
 
         started = time.monotonic()
@@ -410,21 +428,20 @@ class TestAutoRouting:
         assert _terminal(events) == "end_of_stream"
 
         chat = await _chat(chat_id)
-        decision = chat.routing_decision
-        assert decision is not None
-        assert decision.router == "rules"
+        [decision] = decisions(chat_id)
+        assert decision.router == "default"
         assert decision.fallbacks == [FallbackReason.ROUTER_TIMEOUT]
-        assert decision.tier == ModelTier.FAST
-        assert chat.model_id == ws.fast
+        assert decision.tier == ModelTier.BALANCED
+        assert chat.model_id == ws.balanced
         assert 300 <= decision.latency_ms < 2000
 
     @pytest.mark.asyncio
-    async def test_unparseable_classifier_reply_falls_back_to_rules(
-        self, workspace, redis_client, redis_keys, no_extensions
+    async def test_unparseable_classifier_reply_falls_back_to_balanced(
+        self, workspace, redis_client, redis_keys, no_extensions, decisions
     ):
         ws = workspace
         classifier = FakeClassifier(["I think this needs the big model."])
-        chat_id = await _auto_chat(ws, "hello")
+        chat_id = await _auto_chat(ws, LOOKUP_MESSAGE)
         llm = GatedRecordingLLM([("text", "Hi!")], ws.balanced)
         app = _build_app(ws, llm, classifier, redis_client)
 
@@ -432,16 +449,14 @@ class TestAutoRouting:
             events = await collect_sse_events(client, chat_id)
         assert _terminal(events) == "end_of_stream"
 
-        chat = await _chat(chat_id)
-        assert chat.routing_decision is not None
-        assert chat.routing_decision.router == "rules"
-        assert chat.routing_decision.fallbacks == [FallbackReason.ROUTER_ERROR]
-        # Greetings say too little, so they go to Balanced.
-        assert chat.model_id == ws.balanced
+        [decision] = decisions(chat_id)
+        assert decision.router == "default"
+        assert decision.fallbacks == [FallbackReason.ROUTER_ERROR]
+        assert (await _chat(chat_id)).model_id == ws.balanced
 
     @pytest.mark.asyncio
     async def test_extension_router_replaces_the_classifier(
-        self, workspace, redis_client, redis_keys, no_extensions
+        self, workspace, redis_client, redis_keys, no_extensions, decisions
     ):
         ws = workspace
 
@@ -467,8 +482,7 @@ class TestAutoRouting:
         chat = await _chat(chat_id)
         assert classifier.prompts == []
         assert chat.model_id == ws.frontier
-        assert chat.routing_decision is not None
-        assert chat.routing_decision.router == "always-frontier"
+        assert [d.router for d in decisions(chat_id)] == ["always-frontier"]
 
 
 class TestManualChats:
@@ -497,7 +511,4 @@ class TestManualChats:
             await asyncio.wait_for(classifier.started.wait(), timeout=5)
         assert len(classifier.prompts) == (1 if shadow else 0)
 
-        stored = await _chat(chat.id)
-        assert stored.model_selection == ModelSelection.MANUAL
-        assert stored.model_id == ws.fast
-        assert stored.routing_decision is None
+        assert (await _chat(chat.id)).model_id == ws.fast

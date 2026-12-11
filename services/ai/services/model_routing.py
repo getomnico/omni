@@ -186,7 +186,7 @@ async def _route_first_message(
 async def route_chat(
     provider_cache: ProviderCache, chat: Chat, chat_messages: list[ChatMessage]
 ) -> Chat | None:
-    """Give an Auto chat its model, and return the chat as stored afterwards."""
+    """Give a chat created without a model its model, and return the chat as stored."""
     first_user_message = next(
         (m for m in chat_messages if m.message["role"] == "user"), None
     )
@@ -218,7 +218,7 @@ async def route_chat(
         tier_list_version=tier_list.version,
     )
     chats_repo = ChatsRepository()
-    if await chats_repo.set_routed_model(chat.id, model_id, decision):
+    if await chats_repo.set_routed_model(chat.id, model_id):
         logger.info("Routed chat %s: %s", chat.id, decision.model_dump_json())
     else:
         logger.info("Chat %s was routed by another request", chat.id)

@@ -8,7 +8,6 @@ from routing import (
     RoutingInput,
 )
 from routing.classifier import ClassifierResponseError, parse_flags, tier_for_flags
-from routing.rules import rule_tier
 from routing.selection import (
     LARGE_INPUT_TOKENS,
     RoutableModel,
@@ -102,30 +101,6 @@ class TestClassifierFlags:
     def test_one_heavy_flag_is_balanced(self):
         flags = _flags(simple_lookup=True, code_or_analysis=True)
         assert tier_for_flags(flags, _input(LOOKUP)) == ModelTier.BALANCED
-
-
-class TestRules:
-    @pytest.mark.parametrize(
-        ("message", "tier"),
-        [
-            ("hello", ModelTier.BALANCED),
-            (LOOKUP, ModelTier.FAST),
-            (
-                "Draft a friendly reply to the vendor about the late invoice",
-                ModelTier.BALANCED,
-            ),
-            (
-                "Debug this SQL and compare the trade-offs of both index designs",
-                ModelTier.FRONTIER,
-            ),
-        ],
-    )
-    def test_tiers(self, message, tier):
-        assert rule_tier(_input(message)) == tier
-
-    def test_lookup_with_attachments_is_not_fast(self):
-        attachment = AttachmentSummary("text/csv", 500, is_image=False)
-        assert rule_tier(_input(LOOKUP, attachments=[attachment])) == ModelTier.BALANCED
 
 
 class TestSelection:

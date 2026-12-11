@@ -147,14 +147,14 @@ export const load = async ({ params, locals, fetch, depends }) => {
     )
     const pendingApprovals = allPendingApprovals.filter(
         (approval) =>
-            approval.toolCallId !== null &&
-            activePathToolCallIds.has(approval.toolCallId) &&
+            approval.chatToolCallId !== null &&
+            activePathToolCallIds.has(approval.chatToolCallId) &&
             (approval.sourceId === null || visibleSourceIds.has(approval.sourceId)),
     )
     const activeOAuth = resumableOAuth.filter(
         (approval) =>
-            approval.toolCallId !== null &&
-            activePathToolCallIds.has(approval.toolCallId) &&
+            approval.chatToolCallId !== null &&
+            activePathToolCallIds.has(approval.chatToolCallId) &&
             approval.sourceId !== null &&
             visibleSourceIds.has(approval.sourceId),
     )

@@ -8,8 +8,6 @@ import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
 
-export type ModelSelection = Chat['modelSelection']
-
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
 export function continuationMessageId(terminalMessageId: string): string {
@@ -110,7 +108,6 @@ export class ChatRepository {
         modelId?: string,
         agentId?: string,
         projectId?: string,
-        modelSelection: ModelSelection = 'manual',
     ): Promise<Chat> {
         const chatId = ulid()
         const [newChat] = await this.db
@@ -122,7 +119,6 @@ export class ChatRepository {
                 modelId: modelId || null,
                 agentId: agentId || null,
                 projectId: projectId || null,
-                modelSelection,
             })
             .returning()
 
