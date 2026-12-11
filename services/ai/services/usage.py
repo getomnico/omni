@@ -26,6 +26,7 @@ class UsagePurpose(StrEnum):
     SUGGESTED_QUESTIONS = "suggested_questions"
     EMBEDDING_INDEX = "embedding_index"
     EMBEDDING_QUERY = "embedding_query"
+    SUBAGENT = "subagent"
 
 
 @dataclass

@@ -20,7 +20,7 @@ from extensions import (
     start_extensions,
     stop_extensions,
 )
-from services.usage import UsageContext
+from services.usage import UsageContext, UsagePurpose
 from state import AppState
 
 DENY_REASON = "You've reached your usage limit for today."
@@ -56,6 +56,14 @@ class _SlowGate:
         return Deny(reason=DENY_REASON, scope=DENY_SCOPE)
 
 
+class _DenySubagentsGate:
+    async def check(self, ctx: UsageContext) -> GateDecision:
+        gate_calls.append(ctx)
+        if ctx.purpose == UsagePurpose.SUBAGENT:
+            return Deny(reason=DENY_REASON, scope=DENY_SCOPE)
+        return Allow()
+
+
 class _TeamEnricher:
     async def enrich(self, ctx: UsageContext) -> UsageAttribution:
         return UsageAttribution(team_id=TEAM_ID)
@@ -84,6 +92,11 @@ class RaisingGateExtension(AIExtension):
 class SlowGateExtension(AIExtension):
     id = "slow-gate"
     gate = _SlowGate()
+
+
+class SubagentDenyingExtension(AIExtension):
+    id = "subagent-denying"
+    gate = _DenySubagentsGate()
 
 
 class TeamEnricherExtension(AIExtension):
