@@ -554,6 +554,32 @@ class TestDelegate:
         runs = await runs_by_title(chat_id)
         assert runs["Search only"].allowed_tools == ["search"]
 
+    async def test_empty_tools_list_allows_every_tool(self, seeded_chat, redis_client):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {
+                            "title": "Any tool",
+                            "instructions": "Use anything",
+                            "tools": [],
+                        }
+                    ),
+                    text("Done."),
+                ],
+                "Use anything": [text("Found it.")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        [call] = llm.calls_for("Use anything")
+        assert "search" in tool_names(call)
+        runs = await runs_by_title(chat_id)
+        assert runs["Any tool"].allowed_tools is None
+
     async def test_one_failing_subagent_does_not_fail_the_others(
         self, seeded_chat, redis_client
     ):
