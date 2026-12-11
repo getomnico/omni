@@ -135,6 +135,8 @@ class OAuthRequiredEvent(TypedDict):
     source_type: str
     provider: str
     oauth_start_url: str
+    agent_run_id: str | None
+    subagent_title: str | None
 
 
 class ApprovalRequiredEventItem(TypedDict):
@@ -144,6 +146,8 @@ class ApprovalRequiredEventItem(TypedDict):
     tool_call_id: str | None
     source_id: str | None
     source_type: str | None
+    agent_run_id: str | None
+    subagent_title: str | None
 
 
 class ApprovalRequiredEvent(ApprovalRequiredEventItem):
@@ -228,6 +232,8 @@ def oauth_event(
     source_type: str,
     provider: str,
     oauth_start_url: str,
+    agent_run_id: str | None,
+    subagent_title: str | None,
 ) -> OAuthRequiredEvent:
     return {
         "approval_id": approval_id,
@@ -237,6 +243,8 @@ def oauth_event(
         "source_type": source_type,
         "provider": provider,
         "oauth_start_url": oauth_start_url,
+        "agent_run_id": agent_run_id,
+        "subagent_title": subagent_title,
     }
 
 
@@ -244,27 +252,25 @@ def approval_required_event(
     approvals: list[ToolApproval],
     tool_use_blocks_fn,  # callable: list[MessageParam] -> list[ToolUseBlockParam]
 ) -> ApprovalRequiredEvent:
-    """Build an ``ApprovalRequiredEvent`` from a list of pending approvals."""
-    first = approvals[0]
-    event: ApprovalRequiredEvent = {
-        "approval_id": first.id,
-        "tool_name": first.tool_name,
-        "tool_input": first.tool_input,
-        "tool_call_id": first.tool_call_id,
-        "source_id": first.source_id,
-        "source_type": first.source_type,
-        "approvals": [
-            {
-                "approval_id": approval.id,
-                "tool_name": approval.tool_name,
-                "tool_input": approval.tool_input,
-                "tool_call_id": approval.tool_call_id,
-                "source_id": approval.source_id,
-                "source_type": approval.source_type,
-            }
-            for approval in approvals
-        ],
-    }
+    """Build an ``ApprovalRequiredEvent`` from a list of pending approvals.
+
+    Each item's ``tool_call_id`` is the call in the chat's own conversation:
+    for a sub-agent's approval, that is its ``delegate`` call.
+    """
+    items: list[ApprovalRequiredEventItem] = [
+        {
+            "approval_id": approval.id,
+            "tool_name": approval.tool_name,
+            "tool_input": approval.tool_input,
+            "tool_call_id": approval.chat_tool_call_id,
+            "source_id": approval.source_id,
+            "source_type": approval.source_type,
+            "agent_run_id": approval.agent_run_id,
+            "subagent_title": approval.subagent_title,
+        }
+        for approval in approvals
+    ]
+    event: ApprovalRequiredEvent = {**items[0], "approvals": items}
     return event
 
 

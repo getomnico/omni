@@ -217,6 +217,77 @@ class SubagentRunsRepository:
                 output_tokens,
             )
 
+    async def pause(
+        self,
+        run_id: str,
+        *,
+        transcript: list[MessageParam],
+        input_tokens: int,
+        output_tokens: int,
+    ) -> None:
+        """Save a run that stopped to wait for the user's approval or a new
+        connection. Running its `delegate` call again continues it."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            await _append_logs(conn, run_id, transcript)
+            await conn.execute(
+                """
+                UPDATE agent_runs
+                SET status = $2, input_tokens = $3, output_tokens = $4
+                WHERE id = $1 AND completed_at IS NULL
+                """,
+                run_id,
+                SubagentStatus.WAITING_FOR_APPROVAL.value,
+                input_tokens,
+                output_tokens,
+            )
+
+    async def resume(self, run_id: str) -> None:
+        """Mark a paused run as running again. The heartbeat restarts the
+        stale-run clock, which would otherwise count from its first start."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE agent_runs
+                SET status = $2, heartbeat_at = NOW()
+                WHERE id = $1 AND status = $3
+                """,
+                run_id,
+                SubagentStatus.RUNNING.value,
+                SubagentStatus.WAITING_FOR_APPROVAL.value,
+            )
+
+    async def list_for_delegate(
+        self, chat_id: str, tool_call_id: str
+    ) -> list[SubagentRun]:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT {_COLUMNS} FROM agent_runs r
+                WHERE r.chat_id = $1 AND r.tool_call_id = $2
+                ORDER BY r.task_index
+                """,
+                chat_id,
+                tool_call_id,
+            )
+        return [_run_from_row(dict(row)) for row in rows]
+
+    async def waiting_delegate_calls(self, chat_id: str) -> set[str]:
+        """`delegate` calls in the chat with a sub-agent waiting for the user."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT DISTINCT tool_call_id FROM agent_runs
+                WHERE chat_id = $1 AND status = $2
+                """,
+                chat_id,
+                SubagentStatus.WAITING_FOR_APPROVAL.value,
+            )
+        return {cast(str, row["tool_call_id"]) for row in rows}
+
     async def list_for_chat(self, chat_id: str) -> list[SubagentRun]:
         pool = await self._get_pool()
         async with pool.acquire() as conn:
@@ -224,7 +295,8 @@ class SubagentRunsRepository:
                 """
                 UPDATE agent_runs
                 SET status = $2, error_message = $3, completed_at = NOW()
-                WHERE chat_id = $1 AND status = $4 AND started_at < NOW() - $5::interval
+                WHERE chat_id = $1 AND status = $4
+                  AND COALESCE(heartbeat_at, started_at) < NOW() - $5::interval
                 """,
                 chat_id,
                 SubagentStatus.FAILED.value,

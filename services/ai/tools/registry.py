@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 from anthropic.types import ToolParam
 
 from db.models import UserConfiguration
+from db.tool_approvals import ToolApproval
 from tools.omni_tool_result import OAuthRequiredPayload
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,10 @@ class ToolResult:
     # and emit an oauth_required SSE frame; `content` carries the encoded
     # envelope so the persisted message rehydrates the same UI on refresh.
     oauth_required: OAuthRequiredPayload | None = None
+    # Set when the tool paused on approvals or connections it asked for on its
+    # own (a sub-agent's, for `delegate`). The call stays unanswered and the
+    # loop stops for the user; running the tool again picks up from there.
+    pending_approvals: list[ToolApproval] | None = None
 
 
 @runtime_checkable

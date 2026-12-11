@@ -119,6 +119,7 @@ from subagents.handler import (
     DelegateToolHandler,
 )
 from subagents.repository import SubagentRunsRepository
+from subagents.results import end_interrupted_delegate
 from subagents.runner import SubagentToolset
 from tools import (
     ChatHistoryToolHandler,
@@ -1149,9 +1150,9 @@ class StreamChatHandler:
 
         # ---- Common setup (repair, compaction, etc.) ----
         intervention_tool_call_ids = {
-            approval.tool_call_id
+            approval.chat_tool_call_id
             for approval in pending_interventions
-            if approval.tool_call_id is not None
+            if approval.chat_tool_call_id is not None
         }
         preserved_batch_ids = resumable_batch_ids_for_interventions(
             messages, intervention_tool_call_ids
@@ -1163,14 +1164,23 @@ class StreamChatHandler:
             kept_interventions = [
                 approval
                 for approval in pending_interventions
-                if approval.tool_call_id in preserved_batch_ids
+                if approval.chat_tool_call_id in preserved_batch_ids
             ]
             for approval in pending_interventions:
-                if approval.tool_call_id not in preserved_batch_ids:
+                if approval.chat_tool_call_id not in preserved_batch_ids:
                     await approvals_repo.update_status(
                         approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
                     )
             pending_interventions = kept_interventions
+        # Sub-agents still waiting on a `delegate` call the chat has moved
+        # past will never be resumed, so end them now.
+        for tool_call_id in (
+            await SubagentRunsRepository().waiting_delegate_calls(chat_id)
+            - preserved_batch_ids
+        ):
+            await end_interrupted_delegate(
+                chat_id, tool_call_id, resolved_by=chat.user_id
+            )
 
         messages, repaired_tool_calls = repair_interrupted_tool_calls(
             messages, preserve_tool_call_ids=preserved_batch_ids

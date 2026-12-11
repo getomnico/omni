@@ -1,7 +1,8 @@
 import { eq, and, asc, desc, inArray } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { db } from './index'
-import { toolApprovals } from './schema'
+import { agentRuns, toolApprovals } from './schema'
 import type { ToolApproval } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
@@ -13,6 +14,13 @@ type CreateToolApprovalOptions = {
     sourceType?: string | null
     provider?: string | null
     oauthStartUrl?: string | null
+}
+
+export type ChatToolApproval = ToolApproval & {
+    // The tool call in the chat's own conversation that waits on this approval.
+    // For a sub-agent's approval, that is the `delegate` call that started it.
+    chatToolCallId: string | null
+    subagentTitle: string | null
 }
 
 export class ToolApprovalRepository {
@@ -66,6 +74,29 @@ export class ToolApprovalRepository {
         }
 
         return existingApproval
+    }
+
+    private async selectWithContext(where: SQL | undefined): Promise<ChatToolApproval[]> {
+        const rows = await this.db
+            .select({
+                approval: toolApprovals,
+                delegateToolCallId: agentRuns.toolCallId,
+                subagentTitle: agentRuns.title,
+            })
+            .from(toolApprovals)
+            .leftJoin(agentRuns, eq(agentRuns.id, toolApprovals.agentRunId))
+            .where(where)
+            .orderBy(asc(toolApprovals.createdAt))
+        return rows.map(({ approval, delegateToolCallId, subagentTitle }) => ({
+            ...approval,
+            chatToolCallId: approval.agentRunId === null ? approval.toolCallId : delegateToolCallId,
+            subagentTitle,
+        }))
+    }
+
+    async getWithContext(approvalId: string): Promise<ChatToolApproval | null> {
+        const [approval] = await this.selectWithContext(eq(toolApprovals.id, approvalId))
+        return approval ?? null
     }
 
     async get(approvalId: string): Promise<ToolApproval | null> {
@@ -189,7 +220,7 @@ export class ToolApprovalRepository {
     async getPendingForChatAll(
         chatId: string,
         approvalType?: 'approval' | 'oauth',
-    ): Promise<ToolApproval[]> {
+    ): Promise<ChatToolApproval[]> {
         return this.getForChatAll(chatId, ['pending'], approvalType)
     }
 
@@ -197,17 +228,12 @@ export class ToolApprovalRepository {
         chatId: string,
         statuses: Array<'pending' | 'approved' | 'denied' | 'completed' | 'expired'>,
         approvalType?: 'approval' | 'oauth',
-    ): Promise<ToolApproval[]> {
+    ): Promise<ChatToolApproval[]> {
         const filters = [eq(toolApprovals.chatId, chatId), inArray(toolApprovals.status, statuses)]
         if (approvalType) {
             filters.push(eq(toolApprovals.approvalType, approvalType))
         }
-
-        return this.db
-            .select()
-            .from(toolApprovals)
-            .where(and(...filters))
-            .orderBy(asc(toolApprovals.createdAt))
+        return this.selectWithContext(and(...filters))
     }
 }
 
