@@ -7,6 +7,8 @@ from enum import StrEnum
 from anthropic.types import MessageParam, SearchResultBlockParam
 from pydantic import BaseModel, Field, field_validator
 
+from db.tool_approvals import ToolApproval
+
 DELEGATE_TOOL_NAME = "delegate"
 
 
@@ -71,3 +73,5 @@ class SubagentOutcome:
     report: str | None
     error: str | None
     cited_results: list[SearchResultBlockParam]
+    # What a paused sub-agent waits on; empty once it has ended.
+    pending_approvals: list[ToolApproval]

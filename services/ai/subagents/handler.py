@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from anthropic.types import SearchResultBlockParam, TextBlockParam, ToolParam
+from anthropic.types import ToolParam
 from pydantic import ValidationError
 
 import streaming.run as run_state
@@ -19,7 +19,11 @@ from config import (
 )
 from db.model_providers import ModelRecord
 from db.models import Source, UserConfiguration
-from db.tool_approvals import ToolApprovalsRepository
+from db.tool_approvals import (
+    ToolApproval,
+    ToolApprovalsRepository,
+    ToolApprovalStatus,
+)
 from prompts import build_subagent_system_prompt
 from provider_cache import ResolvedModel
 from services.compaction import ConversationCompactor
@@ -31,7 +35,13 @@ from subagents.models import (
     SubagentRun,
     SubagentStatus,
 )
-from subagents.repository import SubagentRunsRepository
+from subagents.repository import INTERRUPTED_ERROR, SubagentRunsRepository
+from subagents.results import (
+    ACTIVE_APPROVAL_STATUSES,
+    delegate_result_content,
+    outcome_from_run,
+    stop_waiting_run,
+)
 from subagents.runner import SubagentRunner, SubagentToolset
 from tools import ToolContext, ToolProgressEvent, ToolProgressSink, ToolResult
 from tools.connector_handler import ToolsetSummary
@@ -67,12 +77,16 @@ class DelegateDependencies:
     approvals_repo: ToolApprovalsRepository
 
 
+STOPPED_BY_USER_ERROR = "Stopped by the user."
+
+
 @dataclass
 class _PlannedTask:
-    task: DelegateTask
     model: ResolvedModel
     allowed_tools: set[str] | None
     run: SubagentRun
+    # Set when continuing a paused run: its approvals, with the user's answers.
+    interventions: list[ToolApproval] | None = None
 
 
 def _tool_description(
@@ -97,8 +111,8 @@ def _tool_description(
         "Each sub-agent returns a written report and the search results it cited, "
         "which you can cite like your own. A sub-agent can fail or return a partial "
         "report; then decide whether to retry it, do the work yourself, or tell "
-        "the user. Sub-agents can't run actions that need the user's approval or a "
-        "new connection.\n\n"
+        "the user. When a sub-agent needs the user's approval or a new connection, "
+        "the user is asked as for your own actions.\n\n"
         "Pick a model for a task with `model`. Leave it out to use this chat's "
         f"model. Enabled models:\n{models}\n\n"
         "Use `tools` to limit a sub-agent to the tool names you list. Leave it out "
@@ -166,6 +180,12 @@ class DelegateToolHandler:
     ) -> ToolResult:
         if context.tool_call_id is None:
             raise ValueError("delegate needs the id of its tool call")
+        emit = context.emit_progress or (lambda _event: None)
+        stored = await self.deps.runs_repo.list_for_delegate(
+            self.deps.chat_id, context.tool_call_id
+        )
+        if stored:
+            return await self._resume(stored, context, emit)
         try:
             parsed = DelegateInput.model_validate(tool_input)
         except ValidationError as error:
@@ -186,28 +206,127 @@ class DelegateToolHandler:
                 "which is the limit. Do the remaining work yourself."
             )
 
-        emit = context.emit_progress or (lambda _event: None)
         planned = [
             await self._plan(index, task, context.tool_call_id)
             for index, task in enumerate(parsed.tasks)
         ]
         for item in planned:
-            emit(
-                ToolProgressEvent(
-                    "subagent_started",
-                    {
-                        "tool_call_id": item.run.tool_call_id,
-                        "run_id": item.run.id,
-                        "task_index": item.run.task_index,
-                        "title": item.run.title,
-                        "model_id": item.model.model_record_id,
-                        "model_name": item.model.model_name,
-                    },
+            _emit_started(emit, item)
+        outcomes = await self._run_all(planned, context, emit)
+        return await self._result(outcomes)
+
+    async def _resume(
+        self,
+        stored: list[SubagentRun],
+        context: ToolContext,
+        emit: ToolProgressSink,
+    ) -> ToolResult:
+        """Run a `delegate` call again after its sub-agents paused for the
+        user. Finished sub-agents return their saved reports; paused ones the
+        user has answered continue from their transcripts."""
+        outcomes: dict[str, SubagentOutcome] = {}
+        to_continue: list[_PlannedTask] = []
+        for run in stored:
+            if run.status == SubagentStatus.RUNNING:
+                await self.deps.runs_repo.finish(
+                    run.id,
+                    status=SubagentStatus.FAILED,
+                    transcript=run.transcript,
+                    report=None,
+                    error=INTERRUPTED_ERROR,
+                    input_tokens=run.input_tokens,
+                    output_tokens=run.output_tokens,
+                )
+                run.status = SubagentStatus.FAILED
+                run.error = INTERRUPTED_ERROR
+            if run.status != SubagentStatus.WAITING_FOR_APPROVAL:
+                outcomes[run.id] = outcome_from_run(run)
+                continue
+            interventions = await self.deps.approvals_repo.list_for_run(
+                run.id, ACTIVE_APPROVAL_STATUSES
+            )
+            if not interventions:
+                outcomes[run.id] = await self._stop_waiting(run, INTERRUPTED_ERROR)
+                continue
+            if all(
+                approval.status == ToolApprovalStatus.PENDING
+                for approval in interventions
+            ):
+                outcomes[run.id] = SubagentOutcome(
+                    run_id=run.id,
+                    title=run.title,
+                    model_name=run.model_name or self.deps.chat_model.model_name,
+                    status=SubagentStatus.WAITING_FOR_APPROVAL,
+                    report=None,
+                    error=None,
+                    cited_results=[],
+                    pending_approvals=interventions,
+                )
+                continue
+            await self.deps.runs_repo.resume(run.id)
+            to_continue.append(
+                _PlannedTask(
+                    model=await self._run_model(run),
+                    allowed_tools=(
+                        set(run.allowed_tools)
+                        if run.allowed_tools is not None
+                        else None
+                    ),
+                    run=run,
+                    interventions=interventions,
                 )
             )
 
-        outcomes = await self._run_all(planned, context, emit)
-        return _result(outcomes)
+        for item in to_continue:
+            _emit_started(emit, item)
+        for outcome in await self._run_all(to_continue, context, emit):
+            outcomes[outcome.run_id] = outcome
+        return await self._result([outcomes[run.id] for run in stored])
+
+    async def _run_model(self, run: SubagentRun) -> ResolvedModel:
+        if run.model_id is not None and run.model_id in self._enabled_model_ids:
+            resolved = await self.deps.resolve_model(run.model_id)
+            if resolved is not None:
+                return resolved
+        return self.deps.chat_model
+
+    async def _stop_waiting(self, run: SubagentRun, error: str) -> SubagentOutcome:
+        return await stop_waiting_run(
+            run,
+            error,
+            runs_repo=self.deps.runs_repo,
+            approvals_repo=self.deps.approvals_repo,
+            resolved_by=self.deps.chat_user_id,
+        )
+
+    async def _result(self, outcomes: list[SubagentOutcome]) -> ToolResult:
+        """The tool result, or the approvals the call now waits on. Stop ends
+        paused sub-agents too, since nothing will resume them."""
+        redis_client = self.deps.redis_client
+        if redis_client is not None and await run_state.is_run_cancelled(
+            redis_client, self.deps.chat_id
+        ):
+            stored = {
+                run.id: run
+                for run in await self.deps.runs_repo.list_for_chat(self.deps.chat_id)
+            }
+            outcomes = [
+                (
+                    await self._stop_waiting(
+                        stored[outcome.run_id], STOPPED_BY_USER_ERROR
+                    )
+                    if outcome.status == SubagentStatus.WAITING_FOR_APPROVAL
+                    else outcome
+                )
+                for outcome in outcomes
+            ]
+        pending = [
+            approval for outcome in outcomes for approval in outcome.pending_approvals
+        ]
+        if pending:
+            return ToolResult(content=[], pending_approvals=pending)
+        content, is_error = delegate_result_content(outcomes)
+        return ToolResult(content=list(content), is_error=is_error)
 
     async def _plan(
         self, index: int, task: DelegateTask, tool_call_id: str
@@ -232,9 +351,7 @@ class DelegateToolHandler:
             model_name=model.model_name,
             allowed_tools=sorted(allowed_tools) if allowed_tools is not None else None,
         )
-        return _PlannedTask(
-            task=task, model=model, allowed_tools=allowed_tools, run=run
-        )
+        return _PlannedTask(model=model, allowed_tools=allowed_tools, run=run)
 
     async def _run_all(
         self,
@@ -294,7 +411,7 @@ class DelegateToolHandler:
             if task is not None:
                 task.uncancel()
             outcome = await self._finish_without_running(
-                item, SubagentStatus.STOPPED, "Stopped by the user."
+                item, SubagentStatus.STOPPED, STOPPED_BY_USER_ERROR
             )
         except Exception as error:
             logger.exception("Could not start sub-agent %s", run.id)
@@ -302,6 +419,20 @@ class DelegateToolHandler:
                 item, SubagentStatus.FAILED, f"Could not start: {error}"
             )
 
+        if outcome.status == SubagentStatus.WAITING_FOR_APPROVAL:
+            emit(
+                ToolProgressEvent(
+                    "subagent_waiting",
+                    {
+                        "tool_call_id": run.tool_call_id,
+                        "run_id": run.id,
+                        "approval_ids": [
+                            approval.id for approval in outcome.pending_approvals
+                        ],
+                    },
+                )
+            )
+            return outcome
         emit(
             ToolProgressEvent(
                 "subagent_finished",
@@ -353,6 +484,7 @@ class DelegateToolHandler:
             compactor=deps.compactor,
             approvals_repo=deps.approvals_repo,
             redis_client=deps.redis_client,
+            pending_interventions=item.interventions,
         )
 
     async def _finish_without_running(
@@ -361,11 +493,11 @@ class DelegateToolHandler:
         await self.deps.runs_repo.finish(
             item.run.id,
             status=status,
-            transcript=[],
+            transcript=item.run.transcript,
             report=None,
             error=error,
-            input_tokens=0,
-            output_tokens=0,
+            input_tokens=item.run.input_tokens,
+            output_tokens=item.run.output_tokens,
         )
         return SubagentOutcome(
             run_id=item.run.id,
@@ -375,43 +507,26 @@ class DelegateToolHandler:
             report=None,
             error=error,
             cited_results=[],
+            pending_approvals=[],
         )
+
+
+def _emit_started(emit: ToolProgressSink, item: _PlannedTask) -> None:
+    emit(
+        ToolProgressEvent(
+            "subagent_started",
+            {
+                "tool_call_id": item.run.tool_call_id,
+                "run_id": item.run.id,
+                "task_index": item.run.task_index,
+                "title": item.run.title,
+                "model_id": item.model.model_record_id,
+                "model_name": item.model.model_name,
+                "resumed": item.interventions is not None,
+            },
+        )
+    )
 
 
 def _error(message: str) -> ToolResult:
     return ToolResult(content=[{"type": "text", "text": message}], is_error=True)
-
-
-_STATUS_LABELS = {
-    SubagentStatus.COMPLETED: "done",
-    SubagentStatus.PARTIAL: "partial: stopped early, the report may be incomplete",
-    SubagentStatus.FAILED: "failed",
-    SubagentStatus.STOPPED: "stopped by the user",
-    SubagentStatus.WAITING_FOR_APPROVAL: "waiting for approval",
-    SubagentStatus.RUNNING: "running",
-}
-
-
-def _result(outcomes: list[SubagentOutcome]) -> ToolResult:
-    content: list[TextBlockParam | SearchResultBlockParam] = [
-        TextBlockParam(
-            type="text",
-            text=(
-                f"Reports from {len(outcomes)} sub-agent(s). The search results "
-                "each one cited follow its report; cite them like your own."
-            ),
-        )
-    ]
-    for index, outcome in enumerate(outcomes, start=1):
-        lines = [
-            f"## Sub-agent {index}: {outcome.title}",
-            f"Status: {_STATUS_LABELS[outcome.status]} (model: {outcome.model_name})",
-        ]
-        if outcome.error:
-            lines.append(f"Problem: {outcome.error}")
-        lines.append("")
-        lines.append(outcome.report or "No report.")
-        content.append(TextBlockParam(type="text", text="\n".join(lines)))
-        content.extend(outcome.cited_results)
-    all_failed = all(outcome.status == SubagentStatus.FAILED for outcome in outcomes)
-    return ToolResult(content=list(content), is_error=all_failed)
