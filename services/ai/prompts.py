@@ -717,3 +717,40 @@ def build_agent_chat_system_prompt(
         prompt += AGENT_MEMORY_SECTION
 
     return prompt
+
+
+SUBAGENT_SECTION = """
+
+# Working as a sub-agent
+The assistant in the user's chat handed you one task. You can't see that chat and nobody will answer questions, so use your best judgment and finish the task with the tools you have.
+- Put any files you create in the sandbox folder `{workspace_dir}`.
+- Actions that need the user's approval or a new connection can't run here. If the task needs one, say so in your report instead of retrying.
+- When you're done, reply with your report and call no more tools. The report goes to the assistant, not to the user. Lead with what you found, include specific facts, names, dates and links, cite your sources, and say what you couldn't find or do. Keep it under {max_words} words."""
+
+
+def build_subagent_system_prompt(
+    sources: list,
+    *,
+    toolsets: list[ToolsetSummary] | None,
+    user_name: str | None,
+    user_email: str | None,
+    user_configuration: UserConfiguration | None,
+    include_web_search: bool,
+    include_fetch_web_page: bool,
+    workspace_dir: str,
+    max_words: int,
+) -> str:
+    """The chat prompt without memory or project context, plus the rules of
+    working as a sub-agent."""
+    base_prompt = build_chat_system_prompt(
+        sources,
+        toolsets=toolsets,
+        user_name=user_name,
+        user_email=user_email,
+        user_configuration=user_configuration,
+        include_web_search=include_web_search,
+        include_fetch_web_page=include_fetch_web_page,
+    )
+    return base_prompt + SUBAGENT_SECTION.format(
+        workspace_dir=workspace_dir, max_words=max_words
+    )

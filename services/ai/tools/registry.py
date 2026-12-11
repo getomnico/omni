@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -12,6 +13,17 @@ from db.models import UserConfiguration
 from tools.omni_tool_result import OAuthRequiredPayload
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ToolProgressEvent:
+    """A progress update a long-running tool streams to the client while it runs."""
+
+    event_type: str
+    data: dict[str, object]
+
+
+ToolProgressSink = Callable[[ToolProgressEvent], None]
 
 
 @dataclass
@@ -25,6 +37,10 @@ class ToolContext:
     user_configuration: UserConfiguration | None = None
     original_user_query: str | None = None
     skip_permission_check: bool = False
+    # Set per call by the agent loop.
+    tool_call_id: str | None = None
+    emit_progress: ToolProgressSink | None = None
+
 
 @dataclass
 class ToolResult:

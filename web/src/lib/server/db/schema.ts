@@ -359,9 +359,7 @@ export const agents = pgTable('agents', {
 
 export const agentRuns = pgTable('agent_runs', {
     id: text('id').primaryKey(),
-    agentId: text('agent_id')
-        .notNull()
-        .references(() => agents.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').references(() => agents.id, { onDelete: 'cascade' }),
     status: text('status').notNull().default('pending'),
     triggerType: text('trigger_type').notNull().default('manual'),
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),

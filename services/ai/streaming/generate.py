@@ -7,6 +7,7 @@ content helpers that the agent loop uses to inspect/repair conversation history.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
@@ -67,7 +68,9 @@ from tools import (
     ConnectorToolHandler,
     ToolContext,
     ToolHandler,
+    ToolProgressEvent,
     ToolRegistry,
+    ToolResult,
 )
 from tools.turn_builder import build_turn_tools
 
@@ -118,6 +121,8 @@ async def event_stream_with_context_retry(
     model_record_id: str | None = None,
     model_name: str | None = None,
     model_context_window_tokens: int | None = None,
+    usage_purpose: UsagePurpose = UsagePurpose.CHAT,
+    agent_run_id: str | None = None,
 ) -> AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]:
     """Stream events from the LLM provider with one automatic compaction retry
     on context-overflow errors.
@@ -131,8 +136,9 @@ async def event_stream_with_context_retry(
             model_id=model_record_id or llm_provider.model_record_id,
             model_name=model_name or llm_provider.model_name,
             provider_type=llm_provider.provider_type,
-            purpose=UsagePurpose.CHAT,
+            purpose=usage_purpose,
             chat_id=chat_id,
+            agent_run_id=agent_run_id,
         )
         await enforce_usage_gates(usage_ctx)
         tracker = UsageTracker(usage_ctx)
@@ -488,7 +494,7 @@ def drop_empty_assistant_messages(
     return kept
 
 
-def _copy_provider_extras(src: object, dst: dict, keys: tuple[str, ...]) -> None:
+def copy_provider_extras(src: object, dst: dict, keys: tuple[str, ...]) -> None:
     """Copy provider-declared sidecar fields off a Pydantic content_block
     instance onto its persisted TypedDict block."""
     for key in keys:
@@ -590,6 +596,46 @@ def oauth_event_from_approval(approval: ToolApproval) -> OAuthRequiredEvent:
         approval.provider,
         approval.oauth_start_url,
     )
+
+
+async def execute_tool_with_progress(
+    registry: ToolRegistry,
+    tool_call: ToolUseBlockParam,
+    context: ToolContext,
+) -> AsyncIterator[str | ToolResult]:
+    """Run one tool call, yielding the SSE frames of any progress it reports
+    while it runs, then its result.
+
+    Long-running tools such as ``delegate`` would otherwise leave the client
+    with no events for minutes.
+    """
+    queue: asyncio.Queue[ToolProgressEvent] = asyncio.Queue()
+    call_context = dataclasses.replace(
+        context, tool_call_id=tool_call["id"], emit_progress=queue.put_nowait
+    )
+    task = asyncio.create_task(
+        registry.execute(
+            tool_call["name"], cast(dict, tool_call["input"]), call_context
+        )
+    )
+    try:
+        while not task.done():
+            getter = asyncio.create_task(queue.get())
+            await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+            if not getter.done():
+                getter.cancel()
+                await asyncio.gather(getter, return_exceptions=True)
+            if getter.done() and not getter.cancelled():
+                event = getter.result()
+                yield sse_event(event.event_type, event.data)
+        while not queue.empty():
+            event = queue.get_nowait()
+            yield sse_event(event.event_type, event.data)
+        yield task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 # ---------------------------------------------------------------------------
@@ -795,13 +841,18 @@ async def stream_generator(
     model_record_id: str | None = None,
     model_name: str | None = None,
     transform_steering_message=None,
+    max_iterations: int | None = None,
+    accept_steering: bool = True,
+    usage_purpose: UsagePurpose = UsagePurpose.CHAT,
+    agent_run_id: str | None = None,
 ) -> AsyncIterator[str]:
     """Core agent loop: yields SSE event strings.
 
-    This is the extracted, module-level version of the generator that was
-    formerly defined inside ``stream_chat``.  All closure-captured locals are
-    now explicit parameters.
+    Chats and their sub-agents both run on this loop. A sub-agent shares its
+    chat's cancel flag but never takes the chat's steering messages or closes
+    the chat's run, so it passes ``accept_steering=False``.
     """
+    steering_redis = redis_client if accept_steering else None
     active_stream: (
         AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]
         | None
@@ -844,13 +895,13 @@ async def stream_generator(
             None,
         )
         blocked_intervention_queue = await _queued_steering_messages(
-            redis_client, chat_id
+            steering_redis, chat_id
         )
         blocked_intervention_queued = (
             blocked_intervention_queue[0] if blocked_intervention_queue else None
         )
         if blocked_oauth is not None and blocked_intervention_queued is None:
-            if await _close_without_steering(redis_client, chat_id):
+            if await _close_without_steering(steering_redis, chat_id):
                 yield sse_event(
                     "oauth_required", oauth_event_from_approval(blocked_oauth)
                 )
@@ -859,7 +910,7 @@ async def stream_generator(
                 )
                 return
             blocked_intervention_queue = await _queued_steering_messages(
-                redis_client, chat_id
+                steering_redis, chat_id
             )
             blocked_intervention_queued = (
                 blocked_intervention_queue[0] if blocked_intervention_queue else None
@@ -872,7 +923,7 @@ async def stream_generator(
             and approval.status == ToolApprovalStatus.PENDING
         ]
         if blocked_approvals and blocked_intervention_queued is None:
-            if await _close_without_steering(redis_client, chat_id):
+            if await _close_without_steering(steering_redis, chat_id):
                 yield sse_event(
                     "approval_required",
                     approval_required_event(blocked_approvals, tool_use_blocks),
@@ -882,7 +933,7 @@ async def stream_generator(
                 )
                 return
             blocked_intervention_queue = await _queued_steering_messages(
-                redis_client, chat_id
+                steering_redis, chat_id
             )
             blocked_intervention_queued = (
                 blocked_intervention_queue[0] if blocked_intervention_queue else None
@@ -1016,15 +1067,18 @@ async def stream_generator(
         # injected before the first new provider request. It was still queued
         # at the same safe boundary as any other follow-up.
         async for steering_event in inject_steering(
-            await _queued_steering_messages(redis_client, chat_id)
+            await _queued_steering_messages(steering_redis, chat_id)
         ):
             yield steering_event
 
         # ----- Main agent loop -------------------------------------------------
+        iteration_limit = (
+            AGENT_MAX_ITERATIONS if max_iterations is None else max_iterations
+        )
         model_iteration = 0
         hit_iteration_limit = False
         empty_response_retries = 0
-        while turn_iterations < AGENT_MAX_ITERATIONS:
+        while turn_iterations < iteration_limit:
             if await is_run_cancelled(redis_client, chat_id):
                 logger.info(f"Run cancelled, stopping stream for chat {chat_id}")
                 break
@@ -1039,9 +1093,7 @@ async def stream_generator(
             else:
                 turn_iterations += 1
                 model_iteration += 1
-                logger.info(
-                    "Model iteration %s/%s", model_iteration, AGENT_MAX_ITERATIONS
-                )
+                logger.info("Model iteration %s/%s", model_iteration, iteration_limit)
                 conversation_messages = coalesce_adjacent_tool_result_messages(
                     conversation_messages
                 )
@@ -1068,6 +1120,8 @@ async def stream_generator(
                     model_record_id=model_record_id,
                     model_name=model_name,
                     model_context_window_tokens=model_context_window_tokens,
+                    usage_purpose=usage_purpose,
+                    agent_run_id=agent_run_id,
                 )
                 active_stream = stream
 
@@ -1195,7 +1249,7 @@ async def stream_generator(
                             text_block: TextBlockParam = TextBlockParam(
                                 type="text", text=event.content_block.text
                             )
-                            _copy_provider_extras(
+                            copy_provider_extras(
                                 event.content_block, text_block, provider_extras
                             )
                             content_blocks.append(text_block)
@@ -1209,7 +1263,7 @@ async def stream_generator(
                                 name=event.content_block.name,
                                 input="",
                             )
-                            _copy_provider_extras(
+                            copy_provider_extras(
                                 event.content_block, tool_block, provider_extras
                             )
                             content_blocks.append(tool_block)
@@ -1356,12 +1410,12 @@ async def stream_generator(
                     logger.info(
                         f"No tool calls in iteration {model_iteration}, checking for steering"
                     )
-                    queued = await _queued_steering_messages(redis_client, chat_id)
+                    queued = await _queued_steering_messages(steering_redis, chat_id)
                     if queued:
                         async for steering_event in inject_steering(queued):
                             yield steering_event
                         continue
-                    if await _close_without_steering(redis_client, chat_id):
+                    if await _close_without_steering(steering_redis, chat_id):
                         break
                     # An enqueue won the atomic final-check race. Re-enter the
                     # loop and inject it before another provider request.
@@ -1414,9 +1468,11 @@ async def stream_generator(
 
             oauth_required_ids = {approval.tool_call_id for approval in oauth_required}
             if oauth_required:
-                queued_entries = await _queued_steering_messages(redis_client, chat_id)
+                queued_entries = await _queued_steering_messages(
+                    steering_redis, chat_id
+                )
                 if not queued_entries:
-                    if await _close_without_steering(redis_client, chat_id):
+                    if await _close_without_steering(steering_redis, chat_id):
                         for oauth_intervention in oauth_required:
                             yield sse_event(
                                 "oauth_required",
@@ -1427,7 +1483,7 @@ async def stream_generator(
                         )
                         return
                     queued_entries = await _queued_steering_messages(
-                        redis_client, chat_id
+                        steering_redis, chat_id
                     )
                 if not queued_entries:
                     for oauth_intervention in oauth_required:
@@ -1504,9 +1560,16 @@ async def stream_generator(
                     completed_intervention_ids.add(normal_intervention.id)
                     continue
 
-                result = await registry.execute(
-                    tool_call["name"], tool_call["input"], context
-                )
+                result: ToolResult | None = None
+                async for item in execute_tool_with_progress(
+                    registry, tool_call, context
+                ):
+                    if isinstance(item, ToolResult):
+                        result = item
+                    else:
+                        yield item
+                if result is None:
+                    raise RuntimeError(f"Tool {tool_call['name']} returned no result")
                 if result.oauth_required is not None:
                     payload = result.oauth_required
                     oauth_intervention = oauth_interventions_by_tool_call_id.get(
@@ -1579,13 +1642,13 @@ async def stream_generator(
                 *approval_required,
                 *oauth_required,
             ]
-            queued_entries = await _queued_steering_messages(redis_client, chat_id)
+            queued_entries = await _queued_steering_messages(steering_redis, chat_id)
             if blocked_for_intervention and not queued_entries:
-                if await _close_without_steering(redis_client, chat_id):
+                if await _close_without_steering(steering_redis, chat_id):
                     queued_entries = []
                 else:
                     queued_entries = await _queued_steering_messages(
-                        redis_client, chat_id
+                        steering_redis, chat_id
                     )
             if queued_entries and blocked_for_intervention:
                 answered_ids = {
@@ -1642,7 +1705,7 @@ async def stream_generator(
                     )
                 return
 
-            queued_entries = await _queued_steering_messages(redis_client, chat_id)
+            queued_entries = await _queued_steering_messages(steering_redis, chat_id)
             if queued_entries:
                 async for steering_event in inject_steering(queued_entries):
                     yield steering_event

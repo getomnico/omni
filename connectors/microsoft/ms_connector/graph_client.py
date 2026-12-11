@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 
+DIRECTORY_USER_FIELDS = (
+    "id,accountEnabled,mail,userPrincipalName,displayName,givenName,surname,"
+    "jobTitle,department,companyName,officeLocation,employeeId,employeeType,"
+    "employeeOrgData"
+)
+
 
 class GraphAPIError(Exception):
     """Base exception for Graph API errors.
@@ -285,6 +291,19 @@ class GraphClient:
         async for user in self.get_paginated(
             "/users",
             params={"$select": "id,displayName,mail,userPrincipalName"},
+        ):
+            users.append(user)
+        return users
+
+    async def list_directory_users(self) -> list[dict[str, Any]]:
+        """Enumerate all users with their profile fields and manager ID."""
+        users: list[dict[str, Any]] = []
+        async for user in self.get_paginated(
+            "/users",
+            params={
+                "$select": DIRECTORY_USER_FIELDS,
+                "$expand": "manager($select=id)",
+            },
         ):
             users.append(user)
         return users

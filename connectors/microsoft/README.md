@@ -49,7 +49,7 @@ complete the operation").
 | Outlook Mail | `Mail.Read` | Application |
 | Outlook Calendar | `Calendars.Read` | Application |
 | SharePoint Sites | `Sites.Read.All` | Application |
-| User enumeration | `User.Read.All` | Application |
+| User enumeration and people directory | `User.Read.All` | Application |
 | Teams Chats | `Chat.Read.All` | Application |
 | Teams Chat Messages | `ChatMessage.Read.All` | Application |
 

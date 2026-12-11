@@ -5,7 +5,14 @@ from .connector_handler import ConnectorToolHandler
 from .document_handler import DocumentToolHandler
 from .mcp_capability_handler import McpCapabilityHandler
 from .people_handler import PeopleSearchHandler
-from .registry import ToolContext, ToolHandler, ToolRegistry, ToolResult
+from .registry import (
+    ToolContext,
+    ToolHandler,
+    ToolProgressEvent,
+    ToolProgressSink,
+    ToolRegistry,
+    ToolResult,
+)
 from .sandbox_handler import SandboxToolHandler
 from .search_handler import SearchToolHandler
 from .searcher_client import SearchResult
@@ -20,6 +27,8 @@ __all__ = [
     "ToolRegistry",
     "ToolHandler",
     "ToolContext",
+    "ToolProgressEvent",
+    "ToolProgressSink",
     "ToolResult",
     "SearchToolHandler",
     "ConnectorToolHandler",

@@ -45,6 +45,7 @@ from db import (
 )
 from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
+from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
 from db.models import (
     Chat,
@@ -112,6 +113,13 @@ from streaming.run import (
     steering_queue_has_pending,
     stream_key,
 )
+from subagents.handler import (
+    BuiltSubagentTools,
+    DelegateDependencies,
+    DelegateToolHandler,
+)
+from subagents.repository import SubagentRunsRepository
+from subagents.runner import SubagentToolset
 from tools import (
     ChatHistoryToolHandler,
     ConnectorToolHandler,
@@ -452,6 +460,56 @@ async def _build_registry(
         sources=sources,
         sources_fetch_succeeded=sources_fetch_succeeded,
         search_operators=search_operators,
+    )
+
+
+async def _build_delegate_handler(
+    request: Request,
+    chat: Chat,
+    *,
+    chat_model: ResolvedModel,
+    is_admin: bool,
+    user_name: str | None,
+    user_email: str | None,
+    user_configuration: UserConfiguration | None,
+    compactor: ConversationCompactor,
+    approvals_repo: ToolApprovalsRepository,
+) -> DelegateToolHandler:
+    async def build_subagent_tools(loaded: set[str]) -> BuiltSubagentTools:
+        result = await _build_registry(
+            request, chat, is_admin=is_admin, loaded_toolsets=loaded
+        )
+        return BuiltSubagentTools(
+            toolset=SubagentToolset(
+                registry=result.registry,
+                always_on_handlers=result.always_on_handlers,
+                connector_handler=result.connector_handler,
+                loaded_tools=loaded,
+            ),
+            sources=result.sources,
+            toolsets=result.toolsets,
+        )
+
+    state = request.app.state
+    return DelegateToolHandler(
+        DelegateDependencies(
+            chat_id=chat.id,
+            chat_user_id=chat.user_id,
+            chat_model=chat_model,
+            enabled_models=await ModelsRepository().list_active(),
+            resolve_model=state.provider_cache.resolve_for_model,
+            build_tools=build_subagent_tools,
+            user_name=user_name,
+            user_email=user_email,
+            user_configuration=user_configuration,
+            include_web_search=getattr(state, "web_search_provider", None) is not None,
+            include_fetch_web_page=getattr(state, "web_fetch_provider", None)
+            is not None,
+            redis_client=state.redis_client,
+            runs_repo=SubagentRunsRepository(),
+            compactor=compactor,
+            approvals_repo=approvals_repo,
+        )
     )
 
 
@@ -852,10 +910,11 @@ class StreamChatHandler:
                         status_code=404, detail="No messages found for chat"
                     )
 
+            is_admin = chat_user.role == "admin"
             build_result = await _build_agent_chat_registry(
                 request,
                 agent,
-                is_admin=chat_user.role == "admin",
+                is_admin=is_admin,
                 user_id=chat.user_id,
             )
             registry = build_result.registry
@@ -1268,6 +1327,20 @@ class StreamChatHandler:
             on_usage=_on_compaction_usage,
             before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
         )
+        if not chat.agent_id:
+            delegate_handler = await _build_delegate_handler(
+                request,
+                chat,
+                chat_model=llm_provider,
+                is_admin=is_admin,
+                user_name=user_name,
+                user_email=user_email,
+                user_configuration=user_configuration,
+                compactor=compactor,
+                approvals_repo=approvals_repo,
+            )
+            registry.register(delegate_handler)
+            build_result.always_on_handlers.append(delegate_handler)
         initial_tools = build_turn_tools(
             build_result.always_on_handlers,
             build_result.connector_handler,
