@@ -16,6 +16,7 @@ from omni_connector.models import (
 )
 
 from .auth import MSGraphAuth, parse_ms_credentials
+from .directory import sync_people
 from .graph_client import AuthenticationError, GraphAPIError, GraphClient
 from .mappers import serialize_event
 from .syncers.calendar import CalendarSyncer
@@ -266,9 +267,7 @@ class MicrosoftConnector(Connector):
         return GraphClient(auth)
 
     @staticmethod
-    def _parse_action_datetime(
-        value: str, field: str
-    ) -> datetime:
+    def _parse_action_datetime(value: str, field: str) -> datetime:
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
         except (ValueError, AttributeError) as e:
@@ -299,9 +298,9 @@ class MicrosoftConnector(Connector):
             else:
                 end = start + timedelta(days=7)
             if end <= start:
-                return ActionResponse.failure(
-                    "end must be after start"
-                ).to_response(status_code=400)
+                return ActionResponse.failure("end must be after start").to_response(
+                    status_code=400
+                )
             top_raw = params.get("top", 25)
             try:
                 top = max(1, min(int(top_raw), 50))
@@ -376,9 +375,7 @@ class MicrosoftConnector(Connector):
                 return ActionResponse.failure(
                     f"Invalid attendee email: {attendee!r}"
                 ).to_response(status_code=400)
-            attendees.append(
-                {"emailAddress": {"address": address}, "type": "required"}
-            )
+            attendees.append({"emailAddress": {"address": address}, "type": "required"})
 
         event: dict[str, Any] = {
             "subject": subject,
@@ -541,6 +538,7 @@ class MicrosoftConnector(Connector):
 
         # Sync group memberships and build ID→email caches for permission resolution
         fetched_groups = await self._sync_groups(client, ctx)
+        await sync_people(client, ctx)
         group_cache = {
             g["id"]: (g.get("mail") or "").lower()
             for g in fetched_groups
