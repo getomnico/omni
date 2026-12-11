@@ -1,0 +1,254 @@
+"""Pick the model of an Auto chat from its first message, once."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import cast
+
+from anthropic.types import ContentBlockParam
+
+from attachments import (
+    IMAGE_MEDIA_TYPES,
+    as_omni_mention,
+    as_omni_upload,
+    is_textual_content_type,
+)
+from db import ChatsRepository
+from db.model_providers import ModelsRepository
+from db.models import Chat, ChatMessage
+from db.uploads import UploadsRepository
+from extensions import UsageDeniedError, enforce_usage_gates, extension_router
+from provider_cache import ProviderCache
+from providers import TokenUsage
+from routing import (
+    AttachmentSummary,
+    FallbackReason,
+    ModelRouter,
+    RoutingDecision,
+    RoutingInput,
+    TierList,
+    load_tier_list,
+)
+from routing.classifier import ClassifierRouter
+from routing.engine import RouteResult, route
+from routing.selection import RoutableModel
+from routing.types import MESSAGE_CHAR_LIMIT
+from services.usage import UsageContext, UsagePurpose, track_usage
+
+logger = logging.getLogger(__name__)
+
+CHARS_PER_TOKEN = 4
+# Roughly what providers charge for an image that fits their size limits.
+IMAGE_TOKENS = 1_600
+# Binary documents such as PDFs hold less text per byte than plain text.
+BINARY_BYTES_PER_TOKEN = 10
+
+# Shadow routing runs off the request path; keep its tasks alive until done.
+_shadow_tasks: set[asyncio.Task[None]] = set()
+
+
+class NothingToRouteError(Exception):
+    """The chat has no user message to route on."""
+
+
+class NoModelConfiguredError(Exception):
+    pass
+
+
+async def load_routable_models(
+    provider_cache: ProviderCache, tier_list: TierList
+) -> list[RoutableModel]:
+    """Rated models that can be used right now. Unrated models are never picked."""
+    models: list[RoutableModel] = []
+    for record in await ModelsRepository().list_active():
+        tier = tier_list.tier_for(record.model_id, record.display_name, record.tier)
+        if tier is None:
+            continue
+        resolved = await provider_cache.resolve_for_model(record.id)
+        if resolved is None:
+            continue
+        entry = tier_list.match(record.model_id, record.display_name)
+        context_tokens = (
+            entry.context_tokens
+            if entry is not None and entry.context_tokens != "unknown"
+            else None
+        )
+        models.append(
+            RoutableModel(
+                record_id=record.id,
+                display_name=record.display_name,
+                tier=tier,
+                score=entry.score if entry is not None else 0,
+                supports_vision=resolved.supports_vision,
+                context_tokens=context_tokens,
+                is_default=record.is_default,
+            )
+        )
+    return models
+
+
+async def build_routing_input(chat: Chat, message: ChatMessage) -> RoutingInput:
+    content = message.message["content"]
+    blocks = (
+        [cast(ContentBlockParam, {"type": "text", "text": content})]
+        if isinstance(content, str)
+        else cast(list[ContentBlockParam], content)
+    )
+
+    texts: list[str] = []
+    attachments: list[AttachmentSummary] = []
+    mentions = 0
+    uploads_repo = UploadsRepository()
+    for block in blocks:
+        if block["type"] == "text":
+            texts.append(block["text"])
+        elif (upload_block := as_omni_upload(block)) is not None:
+            upload = await uploads_repo.get(upload_block["source"]["upload_id"])
+            if upload is None or upload.user_id != chat.user_id:
+                continue
+            is_image = upload.content_type in IMAGE_MEDIA_TYPES
+            if is_image:
+                tokens = IMAGE_TOKENS
+            elif is_textual_content_type(upload.content_type):
+                tokens = upload.size_bytes // CHARS_PER_TOKEN
+            else:
+                tokens = upload.size_bytes // BINARY_BYTES_PER_TOKEN
+            attachments.append(
+                AttachmentSummary(
+                    content_type=upload.content_type,
+                    approx_tokens=tokens,
+                    is_image=is_image,
+                )
+            )
+        elif as_omni_mention(block) is not None:
+            mentions += 1
+
+    text = "\n".join(texts)
+    return RoutingInput(
+        message=text[:MESSAGE_CHAR_LIMIT],
+        message_tokens=len(text) // CHARS_PER_TOKEN,
+        attachments=tuple(attachments),
+        mentioned_documents=mentions,
+        in_project=chat.project_id is not None,
+    )
+
+
+async def _core_router(
+    provider_cache: ProviderCache, chat: Chat
+) -> tuple[ModelRouter | None, list[FallbackReason]]:
+    plugged_in = extension_router()
+    if plugged_in is not None:
+        return plugged_in, []
+
+    secondary = await provider_cache.resolve_secondary_or_default()
+    if secondary is None:
+        return None, [FallbackReason.NO_SECONDARY_MODEL]
+
+    usage_ctx = UsageContext(
+        user_id=chat.user_id,
+        model_id=secondary.model_record_id,
+        model_name=secondary.model_name,
+        provider_type=secondary.provider.provider_type,
+        purpose=UsagePurpose.MODEL_ROUTING,
+        chat_id=chat.id,
+    )
+    try:
+        await enforce_usage_gates(usage_ctx)
+    except UsageDeniedError:
+        return None, [FallbackReason.USAGE_DENIED]
+
+    def on_usage(usage: TokenUsage) -> None:
+        track_usage(
+            usage_ctx,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=usage.cache_read_tokens,
+            cache_creation_tokens=usage.cache_creation_tokens,
+        )
+
+    return (
+        ClassifierRouter(secondary.provider, secondary.model_name, on_usage),
+        [],
+    )
+
+
+async def _route_first_message(
+    provider_cache: ProviderCache, chat: Chat, message: ChatMessage
+) -> RouteResult:
+    tier_list = load_tier_list()
+    routing_input = await build_routing_input(chat, message)
+    models = await load_routable_models(provider_cache, tier_list)
+    router, fallbacks = await _core_router(provider_cache, chat)
+    return await route(routing_input, models, router, fallbacks)
+
+
+async def route_chat(
+    provider_cache: ProviderCache, chat: Chat, chat_messages: list[ChatMessage]
+) -> Chat | None:
+    """Give a chat created without a model its model, and return the chat as stored."""
+    first_user_message = next(
+        (m for m in chat_messages if m.message["role"] == "user"), None
+    )
+    if first_user_message is None:
+        raise NothingToRouteError(chat.id)
+
+    result = await _route_first_message(provider_cache, chat, first_user_message)
+    tier_list = load_tier_list()
+    if result.model is not None:
+        model_id = result.model.record_id
+        model_tier = result.model.tier
+    else:
+        default = await ModelsRepository().get_default()
+        if default is None:
+            raise NoModelConfiguredError(chat.id)
+        model_id = default.id
+        model_tier = tier_list.tier_for(
+            default.model_id, default.display_name, default.tier
+        )
+
+    decision = RoutingDecision(
+        tier=result.tier,
+        flags=result.decision.flags,
+        router=result.router,
+        fallbacks=result.fallbacks,
+        latency_ms=result.latency_ms,
+        model_id=model_id,
+        model_tier=model_tier,
+        tier_list_version=tier_list.version,
+    )
+    chats_repo = ChatsRepository()
+    if await chats_repo.set_routed_model(chat.id, model_id):
+        logger.info("Routed chat %s: %s", chat.id, decision.model_dump_json())
+    else:
+        logger.info("Chat %s was routed by another request", chat.id)
+
+    return await chats_repo.get(chat.id)
+
+
+def start_shadow_routing(
+    provider_cache: ProviderCache, chat: Chat, first_message: ChatMessage
+) -> None:
+    """Route a manual chat in the background and log what Auto would have picked."""
+
+    async def run() -> None:
+        try:
+            result = await _route_first_message(provider_cache, chat, first_message)
+            logger.info(
+                "Shadow routing for chat %s: tier=%s router=%s model=%s "
+                "chosen_model=%s flags=%s fallbacks=%s latency_ms=%s",
+                chat.id,
+                result.tier,
+                result.router,
+                result.model.record_id if result.model else None,
+                chat.model_id,
+                result.decision.flags,
+                [f.value for f in result.fallbacks],
+                result.latency_ms,
+            )
+        except Exception:
+            logger.warning("Shadow routing failed for chat %s", chat.id, exc_info=True)
+
+    task = asyncio.create_task(run())
+    _shadow_tasks.add(task)
+    task.add_done_callback(_shadow_tasks.discard)

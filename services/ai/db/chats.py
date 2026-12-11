@@ -6,7 +6,9 @@ from .models import Chat, ChatSearchHit
 from .connection import get_db_pool
 
 
-_CHAT_COLUMNS = "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at"
+_CHAT_COLUMNS = (
+    "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at"
+)
 
 
 class ChatsRepository:
@@ -187,6 +189,21 @@ class ChatsRepository:
             )
 
         return [ChatSearchHit.from_row(dict(row)) for row in rows]
+
+    async def set_routed_model(self, chat_id: str, model_id: str) -> bool:
+        """Give a chat created without a model its model. False if it has one.
+
+        The condition makes the first writer win, so a reconnect or a second
+        stream request that routed at the same time can't change the model.
+        """
+        pool = await self._get_pool()
+        query = """
+            UPDATE chats SET model_id = $2
+            WHERE id = $1 AND model_id IS NULL
+        """
+        async with pool.acquire() as conn:
+            status = await conn.execute(query, chat_id, model_id)
+        return status == "UPDATE 1"
 
     async def update_title(self, chat_id: str, title: str) -> Optional[Chat]:
         """Update the title of a chat"""

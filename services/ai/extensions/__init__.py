@@ -7,6 +7,7 @@ from .loader import (
     start_extensions,
     stop_extensions,
 )
+from .registry import extension_router
 from .types import (
     AIExtension,
     Allow,
@@ -37,6 +38,7 @@ __all__ = [
     "UsageGate",
     "discover_extensions",
     "enforce_usage_gates",
+    "extension_router",
     "start_extensions",
     "stop_extensions",
     "usage_team_id",

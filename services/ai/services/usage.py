@@ -27,6 +27,7 @@ class UsagePurpose(StrEnum):
     EMBEDDING_INDEX = "embedding_index"
     EMBEDDING_QUERY = "embedding_query"
     SUBAGENT = "subagent"
+    MODEL_ROUTING = "model_routing"
 
 
 @dataclass
