@@ -1,11 +1,10 @@
-"""Run a router with a timeout, fall back to rules, and pick a model."""
+"""Run a router with a timeout and pick a model for the tier it chose."""
 
 import asyncio
 import logging
 import time
 from dataclasses import dataclass
 
-from .rules import RuleRouter
 from .selection import RoutableModel, apply_hard_rules, pick_model
 from .tiers import ModelTier
 from .types import FallbackReason, ModelRouter, RoutingInput, TierDecision
@@ -13,6 +12,9 @@ from .types import FallbackReason, ModelRouter, RoutingInput, TierDecision
 logger = logging.getLogger(__name__)
 
 ROUTER_TIMEOUT_SECONDS = 1.5
+# The tier used when no router can answer.
+DEFAULT_TIER = ModelTier.BALANCED
+FALLBACK_ROUTER_NAME = "default"
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,7 @@ async def route(
     started = time.monotonic()
     fallbacks = list(fallbacks)
     decision: TierDecision | None = None
-    router_name = RuleRouter.name
+    router_name = FALLBACK_ROUTER_NAME
 
     if router is not None:
         try:
@@ -46,14 +48,16 @@ async def route(
             )
             router_name = router.name
         except TimeoutError:
-            logger.warning("Router %s timed out; using rules", router.name)
+            logger.warning("Router %s timed out; using the default tier", router.name)
             fallbacks.append(FallbackReason.ROUTER_TIMEOUT)
         except Exception:
-            logger.warning("Router %s failed; using rules", router.name, exc_info=True)
+            logger.warning(
+                "Router %s failed; using the default tier", router.name, exc_info=True
+            )
             fallbacks.append(FallbackReason.ROUTER_ERROR)
 
     if decision is None:
-        decision = await RuleRouter().route(routing_input)
+        decision = TierDecision(tier=DEFAULT_TIER)
 
     candidates, tier, rule_fallbacks = apply_hard_rules(
         models, decision.tier, routing_input

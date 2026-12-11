@@ -200,26 +200,6 @@ export const projects = pgTable('projects', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
-type ModelTier = 'fast' | 'balanced' | 'frontier'
-
-/** Written by omni-ai (services/ai/routing/types.py). */
-export type RoutingDecision = {
-    tier: ModelTier
-    flags: {
-        simple_lookup: boolean
-        multi_step_reasoning: boolean
-        code_or_analysis: boolean
-        combines_sources: boolean
-        ambiguous: boolean
-    } | null
-    router: string
-    fallbacks: string[]
-    latency_ms: number
-    model_id: string
-    model_tier: ModelTier | null
-    tier_list_version: number
-}
-
 export const chats = pgTable('chats', {
     id: text('id').primaryKey(),
     userId: text('user_id')
@@ -232,11 +212,6 @@ export const chats = pgTable('chats', {
     }),
     agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
-    // An Auto chat gets its modelId and routingDecision from omni-ai on its first message.
-    modelSelection: text('model_selection', { enum: ['manual', 'auto'] })
-        .notNull()
-        .default('manual'),
-    routingDecision: jsonb('routing_decision').$type<RoutingDecision>(),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),

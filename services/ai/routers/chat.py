@@ -51,7 +51,6 @@ from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
 from db.models import (
     Chat,
-    ModelSelection,
     ProjectAttachmentType,
     Source,
     UserConfiguration,
@@ -198,21 +197,14 @@ async def _route_auto_chat(state: AppState, chat: Chat) -> Chat:
 
 
 async def _model_selected_event(chat: Chat) -> str:
-    """Sent at the start of every run of an Auto chat, so the UI can name the model."""
     if chat.model_id is None:
-        raise ValueError(f"Auto chat {chat.id} has no model")
+        raise ValueError(f"Routed chat {chat.id} has no model")
     record = await ModelsRepository().get(chat.model_id)
     if record is None:
         raise ValueError(f"Model {chat.model_id} of chat {chat.id} not found")
     return sse_event(
         "model_selected",
-        {
-            "modelId": record.id,
-            "displayName": record.display_name,
-            "tier": (
-                chat.routing_decision.model_tier if chat.routing_decision else None
-            ),
-        },
+        {"modelId": record.id, "displayName": record.display_name},
     )
 
 
@@ -882,7 +874,8 @@ class StreamChatHandler:
         if not chat:
             raise HTTPException(status_code=404, detail="Chat thread not found")
 
-        if chat.needs_routing:
+        routed = chat.needs_routing
+        if routed:
             chat = await _route_auto_chat(request.app.state, chat)
 
         llm_provider = await _resolve_llm_provider(request.app.state, chat)
@@ -1074,11 +1067,7 @@ class StreamChatHandler:
                     status_code=404, detail="No messages found for chat"
                 )
 
-            if (
-                MODEL_ROUTING_SHADOW_MODE
-                and chat.model_selection == ModelSelection.MANUAL
-                and len(chat_messages) == 1
-            ):
+            if MODEL_ROUTING_SHADOW_MODE and not routed and len(chat_messages) == 1:
                 start_shadow_routing(
                     request.app.state.provider_cache, chat, chat_messages[0]
                 )
@@ -1455,7 +1444,7 @@ class StreamChatHandler:
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
         )
-        if chat.model_selection == ModelSelection.AUTO:
+        if routed:
             gen = _with_leading_event(await _model_selected_event(chat), gen)
 
         if redis_client is None:

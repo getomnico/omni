@@ -120,9 +120,9 @@ class MyExtension(AIExtension):
 
 The core still runs around your router:
 
-- If it raises or takes longer than 1.5 s, omni-ai decides with its keyword rules instead.
+- If it raises or takes longer than 1.5 s, the chat gets a Balanced model.
 - Images only go to models that can see them, and models whose context is too small for the input are skipped.
 - If the workspace has no model in the tier, the next tier up is used, then the next one down.
-- The decision is stored in `chats.routing_decision` with your router's `name`.
+- The decision is logged with your router's `name`.
 
 Only one router is used: the first one, in extension load order. Calls your router makes to a model are not recorded in the usage ledger unless you record them.

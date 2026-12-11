@@ -56,7 +56,6 @@ describe('POST /api/chat', () => {
             undefined,
             undefined,
             undefined,
-            'auto',
         )
     })
 
@@ -90,7 +89,6 @@ describe('POST /api/chat', () => {
             'm1',
             undefined,
             undefined,
-            'manual',
         )
     })
 })
