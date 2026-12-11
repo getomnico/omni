@@ -1040,6 +1040,19 @@ pub struct ConnectorManifest {
     /// connector-manager need typed access to its fields.
     #[serde(default)]
     pub oauth: Option<JsonValue>,
+    /// Ways this deployment lets users grant access to data. Empty means the
+    /// connector doesn't restrict them.
+    #[serde(default)]
+    pub access_modes: Vec<AccessMode>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessMode {
+    /// An admin grants access to every user's data.
+    OrgWide,
+    /// Each user connects their own account.
+    PerUser,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

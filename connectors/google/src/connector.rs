@@ -21,10 +21,9 @@ use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
-    ConnectorSkillDefinition,
-    OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod, SearchOperator,
-    ServiceCredential, ServiceProvider, Source, SourceType, SyncContext,
+    AccessMode, ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
+    ConnectorSkillDefinition, OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod,
+    SearchOperator, ServiceCredential, ServiceProvider, Source, SourceType, SyncContext,
     SyncRequestValidationError, SyncType,
 };
 use serde::Deserialize;
@@ -237,6 +236,7 @@ pub struct GoogleConnector {
     pub sync_manager: Arc<SyncManager>,
     pub admin_client: Arc<AdminClient>,
     schema_cache: Arc<RwLock<HashMap<GwsSchemaCacheKey, GwsSchemaCacheEntry>>>,
+    domain_wide_delegation: bool,
 }
 
 fn validate_gws_token(value: &str, label: &str) -> Result<()> {
@@ -422,7 +422,13 @@ impl GoogleConnector {
             sync_manager,
             admin_client,
             schema_cache: Arc::new(RwLock::new(HashMap::new())),
+            domain_wide_delegation: true,
         }
+    }
+
+    pub fn with_domain_wide_delegation(mut self, enabled: bool) -> Self {
+        self.domain_wide_delegation = enabled;
+        self
     }
 
     fn gws_service_credential(&self, credentials: &ServiceCredential) -> ServiceCredential {
@@ -1249,6 +1255,14 @@ impl Connector for GoogleConnector {
 
     fn description(&self) -> Option<String> {
         Some("Connect to Google Drive, Docs, Gmail, Google Chat, and more".to_string())
+    }
+
+    fn access_modes(&self) -> Vec<AccessMode> {
+        if self.domain_wide_delegation {
+            vec![AccessMode::OrgWide, AccessMode::PerUser]
+        } else {
+            vec![AccessMode::PerUser]
+        }
     }
 
     fn source_types(&self) -> Vec<SourceType> {

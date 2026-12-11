@@ -22,12 +22,12 @@ pub use server::{ServerConfig, create_router, serve, serve_with_config, serve_wi
 
 pub use shared::models::DocumentAttributes;
 pub use shared::models::{
-    ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType, ConnectorEvent,
-    ConnectorManifest, ConnectorSkillDefinition, ConnectorSourceCapabilities, DocumentMetadata,
-    DocumentPermissions, IntegrationType, McpPromptDefinition, McpResourceDefinition,
-    OAuthCredentialFlow, OAuthCredentialValidationRequest, OAuthCredentialValidationResponse,
-    OAuthSourceBinding, PersonSyncRecord, SearchOperator, ServiceCredential, ServiceProvider,
-    Source, SourceType, SyncRun, SyncStatus, SyncType,
+    AccessMode, ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType,
+    ConnectorEvent, ConnectorManifest, ConnectorSkillDefinition, ConnectorSourceCapabilities,
+    DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
+    McpResourceDefinition, OAuthCredentialFlow, OAuthCredentialValidationRequest,
+    OAuthCredentialValidationResponse, OAuthSourceBinding, PersonSyncRecord, SearchOperator,
+    ServiceCredential, ServiceProvider, Source, SourceType, SyncRun, SyncStatus, SyncType,
 };
 pub use shared::rate_limiter::{RateLimiter, RetryableError};
 pub use shared::telemetry;

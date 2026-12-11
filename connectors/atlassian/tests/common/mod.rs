@@ -102,6 +102,7 @@ pub async fn setup_test_fixture(source_type: SourceType) -> Result<TestFixture> 
         skills: vec![],
         source_capabilities: vec![],
         oauth: None,
+        access_modes: vec![],
     };
     let manifest_json = serde_json::to_string(&manifest)?;
     let mut redis_conn = redis_client.get_multiplexed_async_connection().await?;

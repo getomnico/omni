@@ -38,6 +38,11 @@ export enum SourceType {
     ZENDESK = 'zendesk',
 }
 
+export enum AccessMode {
+    ORG_WIDE = 'org_wide',
+    PER_USER = 'per_user',
+}
+
 export enum ServiceProvider {
     GOOGLE = 'google',
     SLACK = 'slack',

@@ -957,6 +957,7 @@ pub fn build_manifest(
                 })
             })
         }),
+        access_modes: vec![],
     }
 }
 

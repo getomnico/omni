@@ -12,6 +12,7 @@ import {
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthSourceBinding,
 } from '$lib/server/oauth/connectorOAuth'
+import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { ServiceProvider, AuthType, IntegrationType, supportsDataSync } from '$lib/types'
 
@@ -71,6 +72,10 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
     const isOwner = source.createdBy === locals.user.id
     if (locals.user.role !== 'admin' && !isOwner) {
         throw error(403, 'Forbidden')
+    }
+
+    if (provider === ServiceProvider.GOOGLE && authType === AuthType.JWT) {
+        await requireGoogleDwd()
     }
 
     // Validate before opening the transaction so a remote connector call does
@@ -251,6 +256,9 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
     const existing = await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)
     if (!existing) {
         throw error(404, 'No service credentials exist for this source')
+    }
+    if (existing.provider === ServiceProvider.GOOGLE && existing.authType === AuthType.JWT) {
+        await requireGoogleDwd()
     }
 
     const hasNewCredentials =

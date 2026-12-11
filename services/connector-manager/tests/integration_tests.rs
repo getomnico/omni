@@ -1846,6 +1846,7 @@ async fn register_action_manifest(
         source_capabilities: vec![],
         resources: vec![],
         oauth,
+        access_modes: vec![],
     };
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let _: () = redis_conn

@@ -13,6 +13,7 @@
         configured?: boolean
         registrationRequiresInitialAccessToken?: boolean
         config?: Record<string, unknown>
+        redirectUri?: string
         onSaved?: () => void
         onCancel?: () => void
     }
@@ -24,6 +25,7 @@
         configured = false,
         registrationRequiresInitialAccessToken = false,
         config = {},
+        redirectUri,
         onSaved,
         onCancel,
     }: Props = $props()
@@ -114,6 +116,23 @@
         </Dialog.Header>
 
         <div class="space-y-4">
+            {#if provider === 'google'}
+                <div class="text-muted-foreground space-y-2 text-sm">
+                    <p>
+                        In Google Cloud, set up the OAuth consent screen with user type
+                        <strong class="text-foreground">Internal</strong>. Internal apps are limited
+                        to your Google Workspace and don't need Google's app verification.
+                    </p>
+                    {#if redirectUri}
+                        <p>
+                            Then create a web application OAuth client with this redirect URI:
+                            <code class="text-foreground block text-xs break-all"
+                                >{redirectUri}</code>
+                        </p>
+                    {/if}
+                </div>
+            {/if}
+
             <div class="space-y-2">
                 <Label for="oauth-client-id">Client ID</Label>
                 <Input

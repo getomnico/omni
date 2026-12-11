@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 use shared::models::{
-    ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
+    AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
     OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
     ServiceCredential, Source, SourceType, SyncType,
 };
@@ -117,6 +117,12 @@ pub trait Connector: Send + Sync + 'static {
         None
     }
 
+    /// Ways this deployment lets users grant access to data. Override on
+    /// connectors that let operators restrict them; empty means unrestricted.
+    fn access_modes(&self) -> Vec<AccessMode> {
+        vec![]
+    }
+
     /// Recognize terminal authentication failures surfaced by the MCP server
     /// or its launcher that require the acting user's OAuth reconnection.
     /// Connectors with provider-specific authentication errors can override
@@ -210,6 +216,7 @@ pub trait Connector: Send + Sync + 'static {
             oauth: self
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
+            access_modes: self.access_modes(),
         }
     }
 }

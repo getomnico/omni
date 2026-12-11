@@ -1,5 +1,6 @@
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
+import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import {
@@ -12,7 +13,7 @@ import {
     type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
 import type { SyncRun } from '$lib/server/db/schema'
-import { IntegrationType, supportsDataSync } from '$lib/types'
+import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
 
@@ -66,6 +67,7 @@ interface ConnectorInfo {
         resources?: unknown[]
         oauth?: OAuthManifestConfig | null
         extra_schema?: unknown
+        access_modes?: AccessMode[]
     }
 }
 
@@ -339,6 +341,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         sourceHealth,
         availableIntegrations,
         oauthProviders,
+        googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),
         mcpTab,
         windshiftConfig,

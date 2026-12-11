@@ -18,6 +18,11 @@ class UserFilterMode(str, Enum):
     BLACKLIST = "blacklist"
 
 
+class AccessMode(str, Enum):
+    ORG_WIDE = "org_wide"
+    PER_USER = "per_user"
+
+
 class EventType(str, Enum):
     DOCUMENT_CREATED = "document_created"
     DOCUMENT_UPDATED = "document_updated"
@@ -424,6 +429,8 @@ class ConnectorManifest(BaseModel):
     skills: list[ConnectorSkillDefinition] = Field(default_factory=list)
     source_capabilities: list[ConnectorSourceCapabilities] = Field(default_factory=list)
     oauth: OAuthManifestConfig | None = None
+    # Ways this deployment lets users grant access to data. Empty means unrestricted.
+    access_modes: list[AccessMode] = Field(default_factory=list)
 
 
 class ManifestSourceContext(BaseModel):
@@ -530,8 +537,12 @@ class Source(BaseModel):
     updated_at: datetime
     created_by: str
 
-    _normalize_created_at = field_validator("created_at", mode="before")(_normalize_rust_datetime)
-    _normalize_updated_at = field_validator("updated_at", mode="before")(_normalize_rust_datetime)
+    _normalize_created_at = field_validator("created_at", mode="before")(
+        _normalize_rust_datetime
+    )
+    _normalize_updated_at = field_validator("updated_at", mode="before")(
+        _normalize_rust_datetime
+    )
 
 
 class SkillRequest(BaseModel):

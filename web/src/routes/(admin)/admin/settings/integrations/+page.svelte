@@ -185,7 +185,22 @@
     let activeSetup = $state<string | null>(null)
 
     function handleConnect(integrationId: string) {
+        // Without domain-wide delegation, the only org-level step for Google is
+        // registering the OAuth app that users connect through.
+        if (integrationId === 'google' && !data.googleDwdEnabled) {
+            activeOAuthProvider =
+                data.oauthProviders.find((provider) => provider.provider === 'google') ?? null
+            return
+        }
         activeSetup = integrationId
+    }
+
+    function usesDomainWideDelegation(sourceType: string): boolean {
+        return (
+            sourceType === SourceType.GOOGLE_DRIVE ||
+            sourceType === SourceType.GMAIL ||
+            sourceType === SourceType.GOOGLE_CHAT
+        )
     }
 
     function handleSetupSuccess() {
@@ -519,16 +534,18 @@
                                                 </DropdownMenu.Root>
                                             </ButtonGroup.Root>
                                         {/if}
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            class="cursor-pointer"
-                                            href={getConfigureUrl(
-                                                source.sourceType as SourceType,
-                                                source.id,
-                                            )}>
-                                            Settings
-                                        </Button>
+                                        {#if data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType)}
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                class="cursor-pointer"
+                                                href={getConfigureUrl(
+                                                    source.sourceType as SourceType,
+                                                    source.id,
+                                                )}>
+                                                Settings
+                                            </Button>
+                                        {/if}
                                     </div>
                                 </div>
                             {/each}
@@ -658,7 +675,11 @@
                                         {/if}
                                         <span>{integration.name}</span>
                                     </CardTitle>
-                                    <CardDescription>{integration.description}</CardDescription>
+                                    <CardDescription>
+                                        {integration.id === 'google' && !data.googleDwdEnabled
+                                            ? 'Set up an OAuth app, then each user connects their own Drive and Gmail from their Integrations page.'
+                                            : integration.description}
+                                    </CardDescription>
                                 </CardHeader>
                                 <CardContent class="flex-1" />
                                 <CardFooter class="flex gap-2">
@@ -666,7 +687,9 @@
                                         size="sm"
                                         class="cursor-pointer"
                                         onclick={() => handleConnect(integration.id)}>
-                                        Connect
+                                        {integration.id === 'google' && !data.googleDwdEnabled
+                                            ? 'Set up OAuth app'
+                                            : 'Connect'}
                                     </Button>
                                 </CardFooter>
                             </Card>
@@ -780,10 +803,12 @@
     </div>
 </div>
 
-<GoogleWorkspaceSetup
-    open={activeSetup === 'google'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
+{#if data.googleDwdEnabled}
+    <GoogleWorkspaceSetup
+        open={activeSetup === 'google'}
+        onSuccess={handleSetupSuccess}
+        onCancel={closeSetup} />
+{/if}
 
 <GoogleAdsConnectorSetup
     open={activeSetup === 'google_ads'}
@@ -896,6 +921,7 @@
         configured={activeOAuthProvider.configured}
         registrationRequiresInitialAccessToken={activeOAuthProvider.registrationRequiresInitialAccessToken}
         config={activeOAuthProvider.config}
+        redirectUri={data.oauthRedirectUri}
         onSaved={closeOAuthDialog}
         onCancel={closeOAuthDialog} />
 {/if}

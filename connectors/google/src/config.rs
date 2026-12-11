@@ -21,6 +21,7 @@ pub struct GoogleConnectorConfig {
     pub port: u16,
     pub webhook_url: Option<String>,
     pub webhook_renewal_interval_seconds: u64,
+    pub domain_wide_delegation: bool,
 }
 
 impl GoogleConnectorConfig {
@@ -35,10 +36,25 @@ impl GoogleConnectorConfig {
             .parse::<u64>()
             .unwrap_or(3600);
 
+        let domain_wide_delegation = Self::parse_dwd_enabled();
+
         Self {
             port,
             webhook_url,
             webhook_renewal_interval_seconds,
+            domain_wide_delegation,
+        }
+    }
+
+    fn parse_dwd_enabled() -> bool {
+        let value = env::var("GOOGLE_DWD_ENABLED").unwrap_or_default();
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "true" | "1" => true,
+            "false" | "0" => false,
+            _ => {
+                error!("Invalid boolean in 'GOOGLE_DWD_ENABLED': '{}'", value);
+                process::exit(1)
+            }
         }
     }
 

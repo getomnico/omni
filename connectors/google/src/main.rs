@@ -69,7 +69,8 @@ async fn main() -> Result<()> {
     }
 
     let extra_routes = routes::build_router(Arc::clone(&sync_manager), Arc::clone(&admin_client));
-    let connector = GoogleConnector::new(Arc::clone(&sync_manager), Arc::clone(&admin_client));
+    let connector = GoogleConnector::new(Arc::clone(&sync_manager), Arc::clone(&admin_client))
+        .with_domain_wide_delegation(config.domain_wide_delegation);
 
     serve_with_extra_routes(connector, ServerConfig::from_env()?, extra_routes).await
 }
