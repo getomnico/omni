@@ -351,6 +351,7 @@ use crate::models::{
     GoogleConnectorState, GoogleDriveFile, GoogleDrivePermission, GoogleSyncCheckpoint, UserFile,
     WebhookChannel, WebhookChannelResponse, WebhookNotification, mime_type_to_content_type,
 };
+use crate::people::{DirectoryPeopleState, PersonChange, plan_people_changes};
 use omni_connector_sdk::RateLimiter;
 use omni_connector_sdk::SdkClient;
 use omni_connector_sdk::{
@@ -1081,7 +1082,20 @@ impl SyncManager {
         // it directly instead of refetching via HTTP. On a fresh sync this is
         // None; on resume after a crash, this is the last checkpoint written
         // mid-sync.
-        let existing_state = existing_state.unwrap_or_default();
+        let mut existing_state = existing_state.unwrap_or_default();
+
+        if let Some(people) = self
+            .maybe_sync_people(
+                source,
+                service_creds,
+                is_sa_direct,
+                existing_state.directory_people.as_ref(),
+                ctx,
+            )
+            .await
+        {
+            existing_state.directory_people = Some(people);
+        }
 
         let native_source_type = SourceType::try_from(source.source_type.as_str())
             .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
@@ -1965,6 +1979,7 @@ impl SyncManager {
             folder_access,
             permission_model_version,
             chat: existing.chat.clone(),
+            directory_people: existing.directory_people.clone(),
         }
     }
 
@@ -3380,6 +3395,7 @@ impl SyncManager {
                 crate::models::SA_DIRECT_PERMISSION_MODEL_VERSION.to_string(),
             ),
             chat: existing_state.chat.clone(),
+            directory_people: existing_state.directory_people.clone(),
         })
     }
 
@@ -3978,6 +3994,7 @@ impl SyncManager {
                         },
                         drive_acl_fingerprints: existing_state.drive_acl_fingerprints.clone(),
                         chat: chat_checkpoint.clone(),
+                        directory_people: existing_state.directory_people.clone(),
                         ..Default::default()
                     };
                     ctx.save_checkpoint(serde_json::to_value(&checkpoint_state)?)
@@ -4046,6 +4063,7 @@ impl SyncManager {
             },
             drive_acl_fingerprints: existing_state.drive_acl_fingerprints.clone(),
             chat: chat_checkpoint,
+            directory_people: existing_state.directory_people.clone(),
             ..Default::default()
         };
         if requires_complete_full_checkpoint {
@@ -4261,6 +4279,7 @@ impl SyncManager {
                             drive_scope_fingerprint: existing_state.drive_scope_fingerprint.clone(),
                             drive_acl_fingerprints: existing_state.drive_acl_fingerprints.clone(),
                             chat: chat_checkpoint.clone(),
+                            directory_people: existing_state.directory_people.clone(),
                             ..Default::default()
                         };
                         ctx.save_checkpoint(serde_json::to_value(&checkpoint_state)?)
@@ -4313,6 +4332,7 @@ impl SyncManager {
             drive_scope_fingerprint: existing_state.drive_scope_fingerprint.clone(),
             drive_acl_fingerprints: existing_state.drive_acl_fingerprints.clone(),
             chat: chat_checkpoint,
+            directory_people: existing_state.directory_people.clone(),
             ..Default::default()
         })
     }
@@ -4466,6 +4486,7 @@ impl SyncManager {
                 drive_scope_fingerprint: existing_state.drive_scope_fingerprint.clone(),
                 drive_acl_fingerprints: existing_state.drive_acl_fingerprints.clone(),
                 chat: Some(chat_checkpoint.clone()),
+                directory_people: existing_state.directory_people.clone(),
                 ..Default::default()
             };
             ctx.save_checkpoint(serde_json::to_value(&checkpoint_state)?)
@@ -4479,6 +4500,7 @@ impl SyncManager {
             drive_scope_fingerprint: existing_state.drive_scope_fingerprint,
             drive_acl_fingerprints: existing_state.drive_acl_fingerprints,
             chat: Some(chat_checkpoint),
+            directory_people: existing_state.directory_people,
             ..Default::default()
         })
     }
@@ -6502,6 +6524,75 @@ impl SyncManager {
                 HashSet::new()
             }
         }
+    }
+
+    /// Best-effort people sync from the Workspace directory, for the same
+    /// sources that sync groups. Returns the new state, or `None` to keep the
+    /// previous one so that the next run retries the same changes.
+    async fn maybe_sync_people(
+        &self,
+        source: &Source,
+        service_creds: &ServiceCredential,
+        is_sa_direct: bool,
+        previous: Option<&DirectoryPeopleState>,
+        ctx: &SyncContext,
+    ) -> Option<DirectoryPeopleState> {
+        match self
+            .sync_people(source, service_creds, is_sa_direct, previous, ctx)
+            .await
+        {
+            Ok(people) => people,
+            Err(e) => {
+                warn!(
+                    "Failed to sync directory people: {:#}. Continuing with document sync.",
+                    e
+                );
+                None
+            }
+        }
+    }
+
+    async fn sync_people(
+        &self,
+        source: &Source,
+        service_creds: &ServiceCredential,
+        is_sa_direct: bool,
+        previous: Option<&DirectoryPeopleState>,
+        ctx: &SyncContext,
+    ) -> Result<Option<DirectoryPeopleState>> {
+        let source_type = SourceType::try_from(source.source_type.as_str())
+            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
+        let service_auth = self.create_auth(service_creds, source_type).await?;
+        // OAuth single-user sources don't have Admin API access.
+        if service_auth.is_oauth() {
+            return Ok(None);
+        }
+        let domain = crate::auth::get_domain_from_credentials(service_creds)?;
+        let access_token = if is_sa_direct {
+            service_auth.get_self_access_token().await?
+        } else {
+            service_auth
+                .get_access_token(&admin_email(service_creds)?)
+                .await?
+        };
+
+        let users = self
+            .admin_client
+            .list_all_directory_users(&access_token, &domain)
+            .await?;
+        let (changes, people) = plan_people_changes(&users, previous)?;
+        info!(
+            "Sending {} person changes for {} directory users",
+            changes.len(),
+            users.len()
+        );
+        for change in changes {
+            match change {
+                PersonChange::Sync(person) => ctx.emit_person_sync(*person).await?,
+                PersonChange::Delete(email) => ctx.emit_person_deleted(email).await?,
+            }
+        }
+        Ok(Some(people))
     }
 
     async fn sync_groups(

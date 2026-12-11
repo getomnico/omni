@@ -1,3 +1,4 @@
+use crate::people::DirectoryPeopleState;
 use chrono::{DateTime, Utc};
 use omni_connector_sdk::{
     AuthType, ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions, SourceType,
@@ -395,6 +396,9 @@ pub struct GoogleSyncCheckpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_model_version: Option<String>,
     pub chat: Option<GoogleChatCheckpoint>,
+    /// Directory users as last sent in person events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory_people: Option<DirectoryPeopleState>,
 }
 
 /// Bumped whenever the SA-direct permission model changes; see

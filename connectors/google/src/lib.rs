@@ -7,5 +7,6 @@ pub mod connector;
 pub mod drive;
 pub mod gmail;
 pub mod models;
+pub mod people;
 pub mod routes;
 pub mod sync;
