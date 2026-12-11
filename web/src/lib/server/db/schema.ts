@@ -376,7 +376,12 @@ export const agentRuns = pgTable('agent_runs', {
     // Sub-agent runs: the chat and the `delegate` tool call that started them.
     chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
     toolCallId: text('tool_call_id'),
+    taskIndex: integer('task_index'),
     title: text('title'),
+    modelId: text('model_id'),
+    modelName: text('model_name'),
+    inputTokens: bigint('input_tokens', { mode: 'number' }).notNull().default(0),
+    outputTokens: bigint('output_tokens', { mode: 'number' }).notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 

@@ -49,6 +49,8 @@ export type OAuthRequired = {
     providerConfigured: boolean
     oauthStartUrl: string
     status: OAuthRequiredStatus
+    // Set when a sub-agent asked for the connection.
+    subagentTitle?: string | null
 }
 
 export type ToolCallStatus = 'running' | 'completed' | 'failed'

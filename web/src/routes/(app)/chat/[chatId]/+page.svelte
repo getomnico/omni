@@ -59,6 +59,8 @@
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
+    import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
+    import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
     import ThinkingIndicator from '$lib/components/thinking-indicator.svelte'
     import { cn } from '$lib/utils'
@@ -105,6 +107,7 @@
     let { data }: PageProps = $props()
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+    const subagents = new SubagentRunsState()
 
     let chatProject = $derived(
         data.chat.projectId
@@ -137,9 +140,12 @@
         activeStreamChatId = null
         clearReconnectState()
         artifactPaneState.unbind()
+        subagents.dispose()
     })
 
     afterNavigate(() => {
+        subagents.load(data.chat.id)
+
         const keepActiveStream = eventSource !== null && activeStreamChatId === data.chat.id
 
         // Tear down an active stream only when it belongs to a different chat.
@@ -567,6 +573,7 @@
             provider: event.provider,
             providerConfigured: event.provider_configured ?? true,
             oauthStartUrl: event.oauth_start_url,
+            subagentTitle: event.subagent_title,
             status: 'pending',
         }
     }
@@ -1332,6 +1339,7 @@
                                     providerConfigured: true,
                                     oauthStartUrl: data.pendingOAuth.oauthStartUrl,
                                     status: 'pending',
+                                    subagentTitle: data.pendingOAuth.subagentTitle,
                                 }
                             }
 
@@ -1893,6 +1901,7 @@
                 activeStreamChatId = null
                 clearReconnectState()
                 invalidateAll()
+                subagents.refresh()
                 void resumePendingSteeringAfterTerminal(chatId)
             })
 
@@ -1948,6 +1957,21 @@
                 lastStreamEventAt = Date.now()
                 reconnectAttempts = 0
             })
+
+            for (const type of SUBAGENT_EVENT_TYPES) {
+                eventSource.addEventListener(type, (event) => {
+                    if (!isCurrentStream()) return
+                    streamLastEventId = event.lastEventId || streamLastEventId
+                    lastStreamEventAt = Date.now()
+                    reconnectAttempts = 0
+                    try {
+                        subagents.apply(type, (event as MessageEvent<string>).data)
+                    } catch (err) {
+                        console.error(`Failed to handle ${type} event:`, err)
+                    }
+                    updateScrollState()
+                })
+            }
 
             eventSource.addEventListener('compaction_start', (event) => {
                 if (!isCurrentStream()) return
@@ -2095,6 +2119,7 @@
                 try {
                     const approvalData: ApprovalRequiredEvent = JSON.parse(event.data)
                     pendingApproval = approvalData
+                    subagents.refresh()
                     isStreaming = false
                     stopInProgress = false
                     activeStreamingMessageId = null
@@ -2116,6 +2141,7 @@
                     }
                     oauthBlockerActive = true
                     pendingApproval = null
+                    subagents.refresh()
                     isStreaming = false
                     stopInProgress = false
                     activeStreamingMessageId = null
@@ -2130,6 +2156,7 @@
                 if (!isCurrentStream()) return
                 const wasStopping = stopInProgress
                 streamCompleted = true
+                subagents.refresh()
                 isStreaming = false
                 stopInProgress = false
                 activeStreamingMessageId = null
@@ -2181,6 +2208,7 @@
             const handleStreamError = (event: Event) => {
                 if (!isCurrentStream()) return
                 streamCompleted = true
+                subagents.refresh()
                 if (event instanceof MessageEvent) {
                     const streamError = streamErrorMessage(event as MessageEvent<string>)
                     const finalizedMessage = finalizedAssistantMessageId
@@ -3146,7 +3174,8 @@
                                         ? panelArtifacts[panelArtifacts.length - 1].key
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
-                                    onCitationActivate={openCitationPreview} />
+                                    onCitationActivate={openCitationPreview}
+                                    subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
                                 <div class="flex px-2">
