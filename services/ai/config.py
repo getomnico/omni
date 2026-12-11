@@ -78,6 +78,12 @@ ENABLE_CONVERSATION_COMPACTION = (
 )
 # Agent configuration
 AGENT_MAX_ITERATIONS = int(get_optional_env("AGENT_MAX_ITERATIONS", "50"))
+SUBAGENT_MAX_TASKS = int(get_optional_env("SUBAGENT_MAX_TASKS", "4"))
+SUBAGENT_MAX_CONCURRENT = int(get_optional_env("SUBAGENT_MAX_CONCURRENT", "4"))
+SUBAGENT_MAX_DELEGATE_CALLS = int(get_optional_env("SUBAGENT_MAX_DELEGATE_CALLS", "3"))
+SUBAGENT_MAX_ITERATIONS = int(get_optional_env("SUBAGENT_MAX_ITERATIONS", "15"))
+SUBAGENT_TIMEOUT_SECONDS = int(get_optional_env("SUBAGENT_TIMEOUT_SECONDS", "300"))
+SUBAGENT_MAX_REPORT_WORDS = int(get_optional_env("SUBAGENT_MAX_REPORT_WORDS", "2000"))
 CONNECTOR_MANAGER_URL = get_required_env("CONNECTOR_MANAGER_URL")
 SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
 MEMORY_ENABLED = get_optional_env("MEMORY_ENABLED", "false").lower() == "true"

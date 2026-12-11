@@ -7,6 +7,7 @@ content helpers that the agent loop uses to inspect/repair conversation history.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
@@ -67,7 +68,9 @@ from tools import (
     ConnectorToolHandler,
     ToolContext,
     ToolHandler,
+    ToolProgressEvent,
     ToolRegistry,
+    ToolResult,
 )
 from tools.turn_builder import build_turn_tools
 
@@ -488,7 +491,7 @@ def drop_empty_assistant_messages(
     return kept
 
 
-def _copy_provider_extras(src: object, dst: dict, keys: tuple[str, ...]) -> None:
+def copy_provider_extras(src: object, dst: dict, keys: tuple[str, ...]) -> None:
     """Copy provider-declared sidecar fields off a Pydantic content_block
     instance onto its persisted TypedDict block."""
     for key in keys:
@@ -590,6 +593,46 @@ def oauth_event_from_approval(approval: ToolApproval) -> OAuthRequiredEvent:
         approval.provider,
         approval.oauth_start_url,
     )
+
+
+async def execute_tool_with_progress(
+    registry: ToolRegistry,
+    tool_call: ToolUseBlockParam,
+    context: ToolContext,
+) -> AsyncIterator[str | ToolResult]:
+    """Run one tool call, yielding the SSE frames of any progress it reports
+    while it runs, then its result.
+
+    Long-running tools such as ``delegate`` would otherwise leave the client
+    with no events for minutes.
+    """
+    queue: asyncio.Queue[ToolProgressEvent] = asyncio.Queue()
+    call_context = dataclasses.replace(
+        context, tool_call_id=tool_call["id"], emit_progress=queue.put_nowait
+    )
+    task = asyncio.create_task(
+        registry.execute(
+            tool_call["name"], cast(dict, tool_call["input"]), call_context
+        )
+    )
+    try:
+        while not task.done():
+            getter = asyncio.create_task(queue.get())
+            await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+            if not getter.done():
+                getter.cancel()
+                await asyncio.gather(getter, return_exceptions=True)
+            if getter.done() and not getter.cancelled():
+                event = getter.result()
+                yield sse_event(event.event_type, event.data)
+        while not queue.empty():
+            event = queue.get_nowait()
+            yield sse_event(event.event_type, event.data)
+        yield task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1195,7 +1238,7 @@ async def stream_generator(
                             text_block: TextBlockParam = TextBlockParam(
                                 type="text", text=event.content_block.text
                             )
-                            _copy_provider_extras(
+                            copy_provider_extras(
                                 event.content_block, text_block, provider_extras
                             )
                             content_blocks.append(text_block)
@@ -1209,7 +1252,7 @@ async def stream_generator(
                                 name=event.content_block.name,
                                 input="",
                             )
-                            _copy_provider_extras(
+                            copy_provider_extras(
                                 event.content_block, tool_block, provider_extras
                             )
                             content_blocks.append(tool_block)
@@ -1504,9 +1547,16 @@ async def stream_generator(
                     completed_intervention_ids.add(normal_intervention.id)
                     continue
 
-                result = await registry.execute(
-                    tool_call["name"], tool_call["input"], context
-                )
+                result: ToolResult | None = None
+                async for item in execute_tool_with_progress(
+                    registry, tool_call, context
+                ):
+                    if isinstance(item, ToolResult):
+                        result = item
+                    else:
+                        yield item
+                if result is None:
+                    raise RuntimeError(f"Tool {tool_call['name']} returned no result")
                 if result.oauth_required is not None:
                     payload = result.oauth_required
                     oauth_intervention = oauth_interventions_by_tool_call_id.get(

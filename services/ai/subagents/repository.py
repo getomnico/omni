@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from datetime import timedelta
+from typing import cast
+
+from anthropic.types import MessageParam
+from asyncpg import Pool
+from ulid import ULID
+
+from config import SUBAGENT_TIMEOUT_SECONDS
+from db.connection import get_db_pool
+from subagents.models import SubagentRun, SubagentStatus
+
+# A run can't outlive its wall-clock limit, so one still marked running well
+# after that was cut off by a restart.
+STALE_RUN_AFTER = timedelta(seconds=SUBAGENT_TIMEOUT_SECONDS + 60)
+INTERRUPTED_ERROR = "The sub-agent was interrupted before it finished."
+
+_COLUMNS = """
+    id, chat_id, message_id, tool_call_id, task_index, title, instructions,
+    model_id, model_name, allowed_tools, status, transcript, report, error,
+    input_tokens, output_tokens, started_at, finished_at
+"""
+
+
+def _strip(value: object) -> str | None:
+    if value is None:
+        return None
+    return cast(str, value).strip()
+
+
+def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
+    transcript = row["transcript"]
+    if isinstance(transcript, str):
+        transcript = json.loads(transcript)
+    if not isinstance(transcript, list):
+        raise ValueError(f"subagent_runs.transcript of {row['id']} is not a list")
+    allowed_tools = row["allowed_tools"]
+    return SubagentRun(
+        id=cast(str, _strip(row["id"])),
+        chat_id=cast(str, _strip(row["chat_id"])),
+        message_id=_strip(row["message_id"]),
+        tool_call_id=cast(str, row["tool_call_id"]),
+        task_index=cast(int, row["task_index"]),
+        title=cast(str, row["title"]),
+        instructions=cast(str, row["instructions"]),
+        model_id=_strip(row["model_id"]),
+        model_name=cast(str | None, row["model_name"]),
+        allowed_tools=(
+            list(cast(list[str], allowed_tools)) if allowed_tools is not None else None
+        ),
+        status=SubagentStatus(cast(str, row["status"])),
+        transcript=cast(list[MessageParam], transcript),
+        report=cast(str | None, row["report"]),
+        error=cast(str | None, row["error"]),
+        input_tokens=cast(int, row["input_tokens"]),
+        output_tokens=cast(int, row["output_tokens"]),
+        started_at=row["started_at"],  # type: ignore[arg-type]
+        finished_at=row["finished_at"],  # type: ignore[arg-type]
+    )
+
+
+class SubagentRunsRepository:
+    def __init__(self, pool: Pool | None = None):
+        self.pool = pool
+
+    async def _get_pool(self) -> Pool:
+        if self.pool:
+            return self.pool
+        return await get_db_pool()
+
+    async def create(
+        self,
+        *,
+        chat_id: str,
+        tool_call_id: str,
+        task_index: int,
+        title: str,
+        instructions: str,
+        model_id: str | None,
+        model_name: str | None,
+        allowed_tools: list[str] | None,
+    ) -> SubagentRun:
+        """Insert a running sub-agent. The assistant message that holds the
+        `delegate` call is already persisted when tools run, so it is found by
+        its tool call id."""
+        pool = await self._get_pool()
+        query = f"""
+            INSERT INTO subagent_runs (
+                id, chat_id, message_id, tool_call_id, task_index, title,
+                instructions, model_id, model_name, allowed_tools
+            )
+            VALUES (
+                $1, $2,
+                (
+                    SELECT m.id FROM chat_messages m
+                    WHERE m.chat_id = $2
+                      AND m.message->>'role' = 'assistant'
+                      AND m.message->'content' @> jsonb_build_array(
+                          jsonb_build_object('type', 'tool_use', 'id', $3::text)
+                      )
+                    ORDER BY m.message_seq_num DESC
+                    LIMIT 1
+                ),
+                $3, $4, $5, $6, $7, $8, $9
+            )
+            RETURNING {_COLUMNS}
+        """
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                query,
+                str(ULID()),
+                chat_id,
+                tool_call_id,
+                task_index,
+                title,
+                instructions,
+                model_id,
+                model_name,
+                allowed_tools,
+            )
+        return _run_from_row(dict(row))
+
+    async def save_progress(
+        self,
+        run_id: str,
+        *,
+        transcript: list[MessageParam],
+        input_tokens: int,
+        output_tokens: int,
+    ) -> None:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE subagent_runs
+                SET transcript = $2::jsonb, input_tokens = $3, output_tokens = $4
+                WHERE id = $1
+                """,
+                run_id,
+                json.dumps(transcript),
+                input_tokens,
+                output_tokens,
+            )
+
+    async def finish(
+        self,
+        run_id: str,
+        *,
+        status: SubagentStatus,
+        transcript: list[MessageParam],
+        report: str | None,
+        error: str | None,
+        input_tokens: int,
+        output_tokens: int,
+    ) -> None:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE subagent_runs
+                SET status = $2, transcript = $3::jsonb, report = $4, error = $5,
+                    input_tokens = $6, output_tokens = $7, finished_at = NOW()
+                WHERE id = $1 AND finished_at IS NULL
+                """,
+                run_id,
+                status.value,
+                json.dumps(transcript),
+                report,
+                error,
+                input_tokens,
+                output_tokens,
+            )
+
+    async def list_for_chat(self, chat_id: str) -> list[SubagentRun]:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE subagent_runs
+                SET status = $2, error = $3, finished_at = NOW()
+                WHERE chat_id = $1 AND status = $4 AND started_at < NOW() - $5::interval
+                """,
+                chat_id,
+                SubagentStatus.FAILED.value,
+                INTERRUPTED_ERROR,
+                SubagentStatus.RUNNING.value,
+                STALE_RUN_AFTER,
+            )
+            rows = await conn.fetch(
+                f"""
+                SELECT {_COLUMNS} FROM subagent_runs
+                WHERE chat_id = $1
+                ORDER BY started_at, task_index
+                """,
+                chat_id,
+            )
+        return [_run_from_row(dict(row)) for row in rows]
+
+    async def count_delegate_calls_since_last_user_message(self, chat_id: str) -> int:
+        """`delegate` calls made since the user last wrote in this chat.
+
+        Tool results are stored as user-role messages too, so only messages
+        with at least one non-tool-result block count as the user writing.
+        """
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            count = await conn.fetchval(
+                """
+                SELECT COUNT(DISTINCT r.tool_call_id)
+                FROM subagent_runs r
+                WHERE r.chat_id = $1
+                  AND r.started_at >= COALESCE((
+                      SELECT MAX(m.created_at) FROM chat_messages m
+                      WHERE m.chat_id = $1
+                        AND m.message->>'role' = 'user'
+                        AND CASE
+                            WHEN jsonb_typeof(m.message->'content') = 'array' THEN EXISTS (
+                                SELECT 1
+                                FROM jsonb_array_elements(m.message->'content') AS block
+                                WHERE block->>'type' <> 'tool_result'
+                            )
+                            ELSE TRUE
+                        END
+                  ), '-infinity'::timestamptz)
+                """,
+                chat_id,
+            )
+        return cast(int, count)

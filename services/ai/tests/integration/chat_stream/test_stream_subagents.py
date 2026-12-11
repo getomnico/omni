@@ -1,0 +1,806 @@
+"""Sub-agents started by the `delegate` tool in a chat stream."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from anthropic.types.message_stream_event import MessageStreamEvent
+from ulid import ULID
+
+import routers.chat as chat_module
+from db import MessagesRepository
+from db.models import Source
+from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
+from streaming.run import cancel_key
+from subagents.models import SubagentRun, SubagentStatus
+from subagents.repository import INTERRUPTED_ERROR, SubagentRunsRepository
+from subagents.runner import NEEDS_USER_ERROR, STEP_LIMIT_NOTE
+from tests.fake_extensions import loaded_extensions
+from tests.helpers import collect_sse_events, text_response_events, tool_call_events
+from tests.integration.chat_stream.support import (
+    ScriptedActionHandler,
+    _build_chat_app,
+    _client,
+)
+from tools import ToolRegistry, ToolResult
+
+pytestmark = pytest.mark.integration
+
+MAIN = "main"
+SUBAGENT_MARKER = "# Working as a sub-agent"
+DELEGATE_ID = "toolu_delegate"
+
+Step = Callable[[], Iterable[MessageStreamEvent]]
+
+
+def text(value: str) -> Step:
+    return lambda: text_response_events(value)
+
+
+def tool(name: str, tool_input: dict[str, Any], tool_id: str) -> Step:
+    return lambda: tool_call_events(tool_input, tool_name=name, tool_id=tool_id)
+
+
+def delegate(*tasks: dict[str, Any], tool_id: str = DELEGATE_ID) -> Step:
+    return tool("delegate", {"tasks": list(tasks)}, tool_id)
+
+
+def search(query: str, tool_id: str) -> Step:
+    return tool("search", {"query": query}, tool_id)
+
+
+class ScriptedLLM:
+    """Answers the main chat and each sub-agent from its own script.
+
+    Sub-agents run in parallel, so calls can't be scripted by order. A call
+    belongs to a sub-agent when its system prompt has the sub-agent section,
+    and to the sub-agent whose instructions open the conversation.
+    """
+
+    requires_max_tokens = False
+    PERSISTED_BLOCK_EXTRAS: tuple[str, ...] = ()
+    supports_citations = False
+    provider_type = "test"
+    model_name = "scripted"
+
+    def __init__(self, model_record_id: str, scripts: dict[str, list[Step]]) -> None:
+        self.model_record_id = model_record_id
+        self.scripts = scripts
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.started: dict[str, asyncio.Event] = {
+            key: asyncio.Event() for key in scripts
+        }
+        self.hold: dict[str, asyncio.Event] = {}
+        self.wait_for_start: dict[str, str] = {}
+        self.fail: dict[str, Exception] = {}
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    def calls_for(self, key: str) -> list[dict[str, Any]]:
+        return [kwargs for call_key, kwargs in self.calls if call_key == key]
+
+    async def stream_response(self, **kwargs):
+        system_prompt = kwargs.get("system_prompt") or ""
+        key = (
+            kwargs["messages"][0]["content"]
+            if SUBAGENT_MARKER in system_prompt
+            else MAIN
+        )
+        index = len(self.calls_for(key))
+        self.calls.append((key, json.loads(json.dumps(kwargs))))
+        self.started[key].set()
+        if key in self.fail:
+            raise self.fail[key]
+
+        subagent = key != MAIN
+        if subagent:
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            if key in self.wait_for_start:
+                await asyncio.wait_for(
+                    self.started[self.wait_for_start[key]].wait(), timeout=5
+                )
+            if key in self.hold:
+                await self.hold[key].wait()
+            script = self.scripts[key]
+            for event in script[min(index, len(script) - 1)]():
+                yield event
+        finally:
+            if subagent:
+                self.in_flight -= 1
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def get_context_window_tokens(self):
+        return ContextWindowInfo(
+            tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+        )
+
+
+class FakeSearchHandler:
+    def get_tools(self):
+        return [
+            {
+                "name": "search",
+                "description": "Search the index",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                },
+            }
+        ]
+
+    def can_handle(self, tool_name: str) -> bool:
+        return tool_name == "search"
+
+    def requires_approval(self, tool_name: str) -> bool:
+        return False
+
+    async def execute(self, tool_name: str, tool_input: dict, _context) -> ToolResult:
+        query = tool_input["query"]
+        return ToolResult(
+            content=[
+                {
+                    "type": "search_result",
+                    "source": f"https://docs.test/{query}",
+                    "title": f"Notes on {query}",
+                    "content": [{"type": "text", "text": f"Facts about {query}."}],
+                    "citations": {"enabled": True},
+                }
+            ]
+        )
+
+
+@pytest.fixture
+def action_handler() -> ScriptedActionHandler:
+    return ScriptedActionHandler(
+        requires_approval=True,
+        results=[ToolResult(content=[{"type": "text", "text": "sent"}])],
+    )
+
+
+@pytest.fixture
+def fresh_registries(monkeypatch, action_handler):
+    """Each registry build gets its own registry, as the real one does, so the
+    chat's `delegate` handler never leaks into a sub-agent."""
+
+    async def build_registry(*_args, **_kwargs):
+        search_handler = FakeSearchHandler()
+        registry = ToolRegistry()
+        registry.register(search_handler)
+        registry.register(action_handler)
+        return chat_module.RegistryResult(
+            registry=registry,
+            always_on_handlers=[search_handler, action_handler],
+            connector_handler=None,
+            toolsets=[],
+            sources=[
+                Source(
+                    id="source-1",
+                    name="Test source",
+                    source_type="gmail",
+                    is_active=True,
+                    is_deleted=False,
+                )
+            ],
+            search_operators=[],
+            sources_fetch_succeeded=True,
+        )
+
+    monkeypatch.setattr(chat_module, "_build_registry", build_registry)
+
+
+async def run_chat(llm: ScriptedLLM, redis_client, model_id: str, chat_id: str):
+    app = _build_chat_app(llm, redis_client, model_id)
+    async with _client(app) as client:
+        return await asyncio.wait_for(collect_sse_events(client, chat_id), timeout=30)
+
+
+def events_of(events, event_type: str) -> list[dict[str, Any]]:
+    return [json.loads(data) for kind, data, _ in events if kind == event_type]
+
+
+async def delegate_result(chat_id: str, tool_id: str = DELEGATE_ID) -> dict[str, Any]:
+    for message in await MessagesRepository().get_active_path(chat_id):
+        content = message.message["content"]
+        if isinstance(content, str):
+            continue
+        for block in content:
+            if block.get("type") == "tool_result" and block["tool_use_id"] == tool_id:
+                return block
+    raise AssertionError(f"No result for {tool_id}")
+
+
+def result_text(result: dict[str, Any]) -> str:
+    return "\n".join(
+        block["text"] for block in result["content"] if block["type"] == "text"
+    )
+
+
+async def runs_by_title(chat_id: str) -> dict[str, SubagentRun]:
+    return {
+        run.title: run for run in await SubagentRunsRepository().list_for_chat(chat_id)
+    }
+
+
+def tool_names(call: dict[str, Any]) -> list[str]:
+    return [tool["name"] for tool in call["tools"]]
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestDelegate:
+    async def test_tasks_run_in_parallel_and_answer_cites_their_sources(
+        self, seeded_chat, redis_client, db_pool
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "Acme", "instructions": "Research Acme"},
+                        {"title": "Globex", "instructions": "Research Globex"},
+                    ),
+                    text("Both renew in March."),
+                ],
+                "Research Acme": [
+                    search("acme", "toolu_a1"),
+                    text("Acme renews in March [citation:1]."),
+                ],
+                "Research Globex": [
+                    search("globex", "toolu_g1"),
+                    text("Globex renews in March [citation:1]."),
+                ],
+            },
+        )
+        # Each sub-agent's first model call waits until the other's has started,
+        # which only finishes if they run at the same time.
+        llm.wait_for_start = {
+            "Research Acme": "Research Globex",
+            "Research Globex": "Research Acme",
+        }
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert events[-1][0] == "end_of_stream"
+        started = events_of(events, "subagent_started")
+        assert {event["title"] for event in started} == {"Acme", "Globex"}
+        assert all(event["tool_call_id"] == DELEGATE_ID for event in started)
+        steps = events_of(events, "subagent_step")
+        assert [step["kind"] for step in steps].count("tool_call") == 2
+        assert {step["summary"] for step in steps if step["kind"] == "tool_call"} == {
+            "acme",
+            "globex",
+        }
+        finished = events_of(events, "subagent_finished")
+        assert {event["status"] for event in finished} == {"done"}
+
+        result = await delegate_result(chat_id)
+        assert result["is_error"] is False
+        assert "Acme renews in March" in result_text(result)
+        assert "Globex renews in March" in result_text(result)
+        cited = [
+            block["source"]
+            for block in result["content"]
+            if block["type"] == "search_result"
+        ]
+        assert sorted(cited) == ["https://docs.test/acme", "https://docs.test/globex"]
+
+        # The main model gets the sub-agents' sources as citable results.
+        final_call = llm.calls_for(MAIN)[-1]
+        assert "Notes on acme" in json.dumps(final_call["messages"])
+
+        # Sub-agents never see the conversation or the delegate tool.
+        for key in ("Research Acme", "Research Globex"):
+            first_call = llm.calls_for(key)[0]
+            assert first_call["messages"][0] == {"role": "user", "content": key}
+            assert "delegate" not in tool_names(first_call)
+
+        runs = await runs_by_title(chat_id)
+        delegate_message = next(
+            message
+            for message in await MessagesRepository().get_active_path(chat_id)
+            if DELEGATE_ID in json.dumps(message.message)
+            and message.message["role"] == "assistant"
+        )
+        for run in runs.values():
+            assert run.status == SubagentStatus.DONE
+            assert run.message_id == delegate_message.id
+            assert run.model_id == model_id
+            assert run.input_tokens > 0
+            assert run.finished_at is not None
+            assert [message["role"] for message in run.transcript] == [
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+            ]
+
+        run_ids = {run.id for run in runs.values()}
+        rows = []
+        for _ in range(50):
+            async with db_pool.acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT purpose, user_id, subagent_run_id FROM token_usage_events "
+                    "WHERE chat_id = $1 AND purpose = 'subagent'",
+                    chat_id,
+                )
+            if len(rows) == 4:
+                break
+            await asyncio.sleep(0.1)
+        assert len(rows) == 4
+        assert {row["subagent_run_id"] for row in rows} == run_ids
+        assert {row["user_id"] for row in rows} == {user_id}
+
+    async def test_model_choice_falls_back_to_the_chat_model(
+        self, seeded_chat, redis_client, db_pool
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        provider_id = str(ULID())
+        other_model_id = str(ULID())
+        async with db_pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO model_providers (id, name, provider_type, config) VALUES ($1, $2, $3, $4)",
+                provider_id,
+                "Other provider",
+                "anthropic",
+                "{}",
+            )
+            await conn.execute(
+                "INSERT INTO models (id, model_provider_id, model_id, display_name, is_default) VALUES ($1, $2, $3, $4, $5)",
+                other_model_id,
+                provider_id,
+                "other-model",
+                "Other Model",
+                False,
+            )
+        try:
+            llm = ScriptedLLM(
+                model_id,
+                {
+                    MAIN: [
+                        delegate(
+                            {
+                                "title": "Picked",
+                                "instructions": "Use the other model",
+                                "model": other_model_id,
+                            },
+                            {
+                                "title": "Unknown",
+                                "instructions": "Use a model that doesn't exist",
+                                "model": "no-such-model",
+                            },
+                        ),
+                        text("Done."),
+                    ],
+                    "Use the other model": [text("Report one.")],
+                    "Use a model that doesn't exist": [text("Report two.")],
+                },
+            )
+
+            await run_chat(llm, redis_client, model_id, chat_id)
+
+            description = next(
+                tool["description"]
+                for tool in llm.calls_for(MAIN)[0]["tools"]
+                if tool["name"] == "delegate"
+            )
+            assert f"`{other_model_id}`: Other Model" in description
+            assert f"`{model_id}`: Stream Test Model (this chat's model)" in description
+            assert llm.calls_for("Use the other model")[0]["model"] == other_model_id
+            assert (
+                llm.calls_for("Use a model that doesn't exist")[0]["model"] == model_id
+            )
+            runs = await runs_by_title(chat_id)
+            assert runs["Picked"].model_id == other_model_id
+            assert runs["Unknown"].model_id == model_id
+        finally:
+            async with db_pool.acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM token_usage_events WHERE model_id = $1", other_model_id
+                )
+                await conn.execute("DELETE FROM models WHERE id = $1", other_model_id)
+                await conn.execute(
+                    "DELETE FROM model_providers WHERE id = $1", provider_id
+                )
+
+    async def test_tools_allowlist_limits_what_a_subagent_can_call(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {
+                            "title": "Search only",
+                            "instructions": "Only search",
+                            "tools": ["search"],
+                        }
+                    ),
+                    text("Done."),
+                ],
+                "Only search": [
+                    tool("gmail__send_email", {}, "toolu_send"),
+                    text("I could not send it."),
+                ],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        calls = llm.calls_for("Only search")
+        assert tool_names(calls[0]) == ["search"]
+        tool_result = calls[1]["messages"][-1]["content"][0]
+        assert tool_result["is_error"] is True
+        assert "not available" in tool_result["content"][0]["text"]
+        assert action_handler.executions == []
+        runs = await runs_by_title(chat_id)
+        assert runs["Search only"].allowed_tools == ["search"]
+
+    async def test_actions_that_need_approval_are_not_run(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Send", "instructions": "Send the email"}),
+                    text("Done."),
+                ],
+                "Send the email": [
+                    tool("gmail__send_email", {}, "toolu_send"),
+                    text("Sending needs approval."),
+                ],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        calls = llm.calls_for("Send the email")
+        assert "gmail__send_email" in tool_names(calls[0])
+        tool_result = calls[1]["messages"][-1]["content"][0]
+        assert tool_result["is_error"] is True
+        assert tool_result["content"][0]["text"] == NEEDS_USER_ERROR
+        assert action_handler.executions == []
+
+    async def test_one_failing_subagent_does_not_fail_the_others(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "Broken", "instructions": "This one breaks"},
+                        {"title": "Fine", "instructions": "This one works"},
+                    ),
+                    text("Done."),
+                ],
+                "This one breaks": [text("never sent")],
+                "This one works": [text("Here is the report.")],
+            },
+        )
+        llm.fail["This one breaks"] = RuntimeError("provider exploded")
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert events[-1][0] == "end_of_stream"
+        result = await delegate_result(chat_id)
+        assert result["is_error"] is False
+        assert "Here is the report." in result_text(result)
+        assert "provider exploded" in result_text(result)
+        runs = await runs_by_title(chat_id)
+        assert runs["Broken"].status == SubagentStatus.FAILED
+        assert runs["Fine"].status == SubagentStatus.DONE
+
+    async def test_result_is_an_error_only_when_every_subagent_failed(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "One", "instructions": "First"},
+                        {"title": "Two", "instructions": "Second"},
+                    ),
+                    text("Both failed."),
+                ],
+                "First": [text("never")],
+                "Second": [text("never")],
+            },
+        )
+        llm.fail["First"] = RuntimeError("down")
+        llm.fail["Second"] = RuntimeError("down")
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert (await delegate_result(chat_id))["is_error"] is True
+
+    async def test_usage_gate_refusal_stops_subagents(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Gated", "instructions": "Do the work"}),
+                    text("The sub-agent hit a limit."),
+                ],
+                "Do the work": [text("never")],
+            },
+        )
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with (
+            loaded_extensions(monkeypatch, app.state, "SubagentDenyingExtension"),
+            _client(app) as client,
+        ):
+            events = await asyncio.wait_for(
+                collect_sse_events(client, chat_id), timeout=30
+            )
+
+        assert events[-1][0] == "end_of_stream"
+        assert llm.calls_for("Do the work") == []
+        runs = await runs_by_title(chat_id)
+        assert runs["Gated"].status == SubagentStatus.FAILED
+        assert "Usage limit reached" in (runs["Gated"].error or "")
+
+    async def test_stop_ends_all_subagents(self, seeded_chat, redis_client):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "Slow one", "instructions": "Take forever"},
+                        {"title": "Slow two", "instructions": "Also take forever"},
+                    ),
+                    text("never"),
+                ],
+                "Take forever": [text("never")],
+                "Also take forever": [text("never")],
+            },
+        )
+        llm.hold = {
+            "Take forever": asyncio.Event(),
+            "Also take forever": asyncio.Event(),
+        }
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with _client(app) as client:
+            stream = asyncio.create_task(collect_sse_events(client, chat_id))
+            await asyncio.wait_for(llm.started["Take forever"].wait(), timeout=10)
+            await asyncio.wait_for(llm.started["Also take forever"].wait(), timeout=10)
+            await redis_client.set(cancel_key(chat_id), "1", ex=30)
+            stopped_at = asyncio.get_running_loop().time()
+            events = await asyncio.wait_for(stream, timeout=10)
+            elapsed = asyncio.get_running_loop().time() - stopped_at
+
+        assert elapsed < 3
+        assert events[-1][0] == "end_of_stream"
+        assert {
+            event["status"] for event in events_of(events, "subagent_finished")
+        } == {"stopped"}
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.STOPPED}
+        assert "stopped by the user" in result_text(await delegate_result(chat_id))
+        assert len(llm.calls_for(MAIN)) == 1
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestLimits:
+    async def test_too_many_tasks_is_rejected(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.handler.SUBAGENT_MAX_TASKS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "A", "instructions": "a"},
+                        {"title": "B", "instructions": "b"},
+                    ),
+                    text("I'll do it myself."),
+                ],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        result = await delegate_result(chat_id)
+        assert result["is_error"] is True
+        assert "at most 1 tasks" in result_text(result)
+        assert await runs_by_title(chat_id) == {}
+
+    async def test_delegate_calls_per_user_message(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.handler.SUBAGENT_MAX_DELEGATE_CALLS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "First", "instructions": "first"}),
+                    delegate(
+                        {"title": "Second", "instructions": "second"},
+                        tool_id="toolu_delegate_2",
+                    ),
+                    text("Done."),
+                ],
+                "first": [text("First report.")],
+                "second": [text("never")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert (await delegate_result(chat_id))["is_error"] is False
+        second = await delegate_result(chat_id, "toolu_delegate_2")
+        assert second["is_error"] is True
+        assert "limit" in result_text(second)
+        assert set(await runs_by_title(chat_id)) == {"First"}
+
+        # A new user message resets the count.
+        await MessagesRepository().create(chat_id, {"role": "user", "content": "Again"})
+        llm.scripts[MAIN] = [
+            delegate({"title": "Third", "instructions": "third"}, tool_id="toolu_3"),
+            text("Done again."),
+        ]
+        llm.scripts["third"] = [text("Third report.")]
+        llm.started["third"] = asyncio.Event()
+        llm.calls.clear()
+        await run_chat(llm, redis_client, model_id, chat_id)
+        assert (await delegate_result(chat_id, "toolu_3"))["is_error"] is False
+
+    async def test_step_limit_ends_as_partial_with_the_report_so_far(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.runner.SUBAGENT_MAX_ITERATIONS", 2)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Long", "instructions": "Dig deep"}),
+                    text("Done."),
+                ],
+                "Dig deep": [search("one", "toolu_1"), text("What I found so far.")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        last_call = llm.calls_for("Dig deep")[-1]
+        assert last_call["messages"][-1]["content"][-1] == {
+            "type": "text",
+            "text": STEP_LIMIT_NOTE,
+        }
+        run = (await runs_by_title(chat_id))["Long"]
+        assert run.status == SubagentStatus.PARTIAL
+        assert run.report == "What I found so far."
+        assert "step limit" in (run.error or "")
+
+    async def test_time_limit_ends_as_partial(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.runner.SUBAGENT_TIMEOUT_SECONDS", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Stuck", "instructions": "Hang"}),
+                    text("Done."),
+                ],
+                "Hang": [text("never")],
+            },
+        )
+        llm.hold = {"Hang": asyncio.Event()}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        run = (await runs_by_title(chat_id))["Stuck"]
+        assert run.status == SubagentStatus.PARTIAL
+        assert "time limit" in (run.error or "")
+
+    async def test_concurrency_limit(self, seeded_chat, redis_client, monkeypatch):
+        monkeypatch.setattr("subagents.handler.SUBAGENT_MAX_CONCURRENT", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "A", "instructions": "a"},
+                        {"title": "B", "instructions": "b"},
+                        {"title": "C", "instructions": "c"},
+                    ),
+                    text("Done."),
+                ],
+                "a": [text("A.")],
+                "b": [text("B.")],
+                "c": [text("C.")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert llm.max_in_flight == 1
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.DONE}
+
+    async def test_long_reports_are_truncated(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.runner.SUBAGENT_MAX_REPORT_WORDS", 3)
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Wordy", "instructions": "Write a lot"}),
+                    text("Done."),
+                ],
+                "Write a lot": [text("one two three four five six")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        run = (await runs_by_title(chat_id))["Wordy"]
+        assert run.report == "one two three … [report truncated]"
+
+
+class TestRunsRepository:
+    async def test_runs_left_running_after_a_restart_read_as_failed(
+        self, seeded_chat, db_pool
+    ):
+        chat_id, _user_id, _model_id = seeded_chat
+        repo = SubagentRunsRepository()
+        stale = await repo.create(
+            chat_id=chat_id,
+            tool_call_id="toolu_old",
+            task_index=0,
+            title="Old",
+            instructions="old",
+            model_id=None,
+            model_name=None,
+            allowed_tools=None,
+        )
+        live = await repo.create(
+            chat_id=chat_id,
+            tool_call_id="toolu_new",
+            task_index=0,
+            title="New",
+            instructions="new",
+            model_id=None,
+            model_name=None,
+            allowed_tools=None,
+        )
+        async with db_pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE subagent_runs SET started_at = $2 WHERE id = $1",
+                stale.id,
+                datetime.now(UTC) - timedelta(hours=1),
+            )
+
+        runs = {run.id: run for run in await repo.list_for_chat(chat_id)}
+
+        assert runs[stale.id].status == SubagentStatus.FAILED
+        assert runs[stale.id].error == INTERRUPTED_ERROR
+        assert runs[live.id].status == SubagentStatus.RUNNING

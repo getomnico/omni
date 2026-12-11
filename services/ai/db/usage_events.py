@@ -23,6 +23,7 @@ class UsageEvent:
     chat_id: str | None = None
     agent_id: str | None = None
     agent_run_id: str | None = None
+    subagent_run_id: str | None = None
     team_id: str | None = None
     model_id: str | None = None
     model_name: str | None = None
@@ -55,14 +56,14 @@ class UsageEventsRepository:
                 user_id, chat_id, agent_id, agent_run_id, team_id,
                 model_id, model_name, provider_type,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                request_count, latency_ms, cost_cents, price_id
+                request_count, latency_ms, cost_cents, price_id, subagent_run_id
             )
             VALUES (
                 $1, COALESCE($2, NOW()), $3, $4,
                 $5, $6, $7, $8, $9,
                 $10, $11, $12,
                 $13, $14, $15, $16,
-                $17, $18, $19, $20
+                $17, $18, $19, $20, $21
             )
         """
         async with pool.acquire() as conn:
@@ -88,4 +89,5 @@ class UsageEventsRepository:
                 event.latency_ms,
                 event.cost_cents,
                 event.price_id,
+                event.subagent_run_id,
             )

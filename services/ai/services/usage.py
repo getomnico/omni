@@ -26,6 +26,7 @@ class UsagePurpose(StrEnum):
     SUGGESTED_QUESTIONS = "suggested_questions"
     EMBEDDING_INDEX = "embedding_index"
     EMBEDDING_QUERY = "embedding_query"
+    SUBAGENT = "subagent"
 
 
 @dataclass
@@ -40,6 +41,7 @@ class UsageContext:
     chat_id: str | None = None
     agent_id: str | None = None
     agent_run_id: str | None = None
+    subagent_run_id: str | None = None
 
 
 @dataclass
@@ -68,6 +70,7 @@ async def _persist_usage(
                 chat_id=ctx.chat_id,
                 agent_id=ctx.agent_id,
                 agent_run_id=ctx.agent_run_id,
+                subagent_run_id=ctx.subagent_run_id,
                 team_id=await usage_team_id(ctx),
                 model_id=ctx.model_id,
                 model_name=ctx.model_name,

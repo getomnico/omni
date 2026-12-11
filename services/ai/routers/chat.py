@@ -45,6 +45,7 @@ from db import (
 )
 from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
+from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
 from db.models import (
     Chat,
@@ -96,6 +97,13 @@ from streaming.persist import (
     end_of_stream,
     persist_and_transform,
 )
+from subagents.handler import (
+    BuiltSubagentTools,
+    DelegateDependencies,
+    DelegateToolHandler,
+)
+from subagents.repository import SubagentRunsRepository
+from subagents.runner import SubagentToolset
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -452,6 +460,52 @@ async def _build_registry(
         sources=sources,
         sources_fetch_succeeded=sources_fetch_succeeded,
         search_operators=search_operators,
+    )
+
+
+async def _build_delegate_handler(
+    request: Request,
+    chat: Chat,
+    *,
+    chat_model: ResolvedModel,
+    is_admin: bool,
+    user_name: str | None,
+    user_email: str | None,
+    user_configuration: UserConfiguration | None,
+) -> DelegateToolHandler:
+    async def build_subagent_tools(loaded: set[str]) -> BuiltSubagentTools:
+        result = await _build_registry(
+            request, chat, is_admin=is_admin, loaded_toolsets=loaded
+        )
+        return BuiltSubagentTools(
+            toolset=SubagentToolset(
+                registry=result.registry,
+                always_on_handlers=result.always_on_handlers,
+                connector_handler=result.connector_handler,
+                loaded_tools=loaded,
+            ),
+            sources=result.sources,
+            toolsets=result.toolsets,
+        )
+
+    state = request.app.state
+    return DelegateToolHandler(
+        DelegateDependencies(
+            chat_id=chat.id,
+            chat_user_id=chat.user_id,
+            chat_model=chat_model,
+            enabled_models=await ModelsRepository().list_active(),
+            resolve_model=state.provider_cache.resolve_for_model,
+            build_tools=build_subagent_tools,
+            user_name=user_name,
+            user_email=user_email,
+            user_configuration=user_configuration,
+            include_web_search=getattr(state, "web_search_provider", None) is not None,
+            include_fetch_web_page=getattr(state, "web_fetch_provider", None)
+            is not None,
+            redis_client=state.redis_client,
+            runs_repo=SubagentRunsRepository(),
+        )
     )
 
 
@@ -978,6 +1032,17 @@ class StreamChatHandler:
                     _loaded_tools_from_history(messages, build_result.connector_handler)
                 )
             registry = build_result.registry
+            delegate_handler = await _build_delegate_handler(
+                request,
+                chat,
+                chat_model=llm_provider,
+                is_admin=is_admin,
+                user_name=user_name,
+                user_email=user_email,
+                user_configuration=user_configuration,
+            )
+            registry.register(delegate_handler)
+            build_result.always_on_handlers.append(delegate_handler)
 
             active_tool_call_ids_set = {
                 tool_use["id"] for tool_use in unanswered_tool_calls(messages)
