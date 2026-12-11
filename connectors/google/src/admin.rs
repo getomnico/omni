@@ -6,6 +6,7 @@ use std::time::Duration;
 use tracing::{debug, info};
 
 use crate::auth::classify_google_api_retry_error;
+use crate::people::DirectoryUser;
 use omni_connector_sdk::{RateLimiter, RetryableError};
 
 const ADMIN_API_BASE: &str = "https://admin.googleapis.com/admin/directory/v1";
@@ -40,8 +41,16 @@ pub struct UsersListResponse {
     pub next_page_token: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DirectoryUsersListResponse {
+    pub users: Option<Vec<DirectoryUser>>,
+    #[serde(rename = "nextPageToken")]
+    pub next_page_token: Option<String>,
+}
+
 pub struct AdminClient {
     client: Client,
+    base_url: String,
     rate_limiter: Option<Arc<RateLimiter>>,
 }
 
@@ -58,8 +67,14 @@ impl AdminClient {
 
         Self {
             client,
+            base_url: ADMIN_API_BASE.to_string(),
             rate_limiter: None,
         }
+    }
+
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into();
+        self
     }
 
     pub fn with_rate_limiter(rate_limiter: Arc<RateLimiter>) -> Self {
@@ -74,6 +89,7 @@ impl AdminClient {
 
         Self {
             client,
+            base_url: ADMIN_API_BASE.to_string(),
             rate_limiter: Some(rate_limiter),
         }
     }
@@ -87,7 +103,7 @@ impl AdminClient {
         page_token: Option<&str>,
     ) -> Result<UsersListResponse> {
         let search_users_impl = || async {
-            let url = format!("{}/users", ADMIN_API_BASE);
+            let url = format!("{}/users", self.base_url);
 
             let max_results_str = max_results.unwrap_or(50).to_string();
             let mut params = vec![
@@ -180,7 +196,7 @@ impl AdminClient {
         page_token: Option<&str>,
     ) -> Result<UsersListResponse> {
         let list_users_impl = || async {
-            let url = format!("{}/users", ADMIN_API_BASE);
+            let url = format!("{}/users", self.base_url);
 
             let mut params = vec![
                 ("domain", domain),
@@ -229,6 +245,79 @@ impl AdminClient {
         }
     }
 
+    /// Every user in the domain, suspended ones included, with the profile
+    /// fields that people sync needs.
+    pub async fn list_all_directory_users(
+        &self,
+        token: &str,
+        domain: &str,
+    ) -> Result<Vec<DirectoryUser>> {
+        let mut all_users = Vec::new();
+        let mut page_token: Option<String> = None;
+
+        loop {
+            let response = self
+                .list_directory_users(token, domain, page_token.as_deref())
+                .await?;
+            all_users.extend(response.users.unwrap_or_default());
+
+            page_token = response.next_page_token;
+            if page_token.is_none() {
+                break;
+            }
+        }
+
+        Ok(all_users)
+    }
+
+    async fn list_directory_users(
+        &self,
+        token: &str,
+        domain: &str,
+        page_token: Option<&str>,
+    ) -> Result<DirectoryUsersListResponse> {
+        let list_users_impl = || async {
+            let url = format!("{}/users", self.base_url);
+
+            let mut params = vec![
+                ("domain", domain),
+                ("maxResults", "500"),
+                ("orderBy", "email"),
+            ];
+
+            if let Some(token) = page_token {
+                params.push(("pageToken", token));
+            }
+
+            let response = self
+                .client
+                .get(&url)
+                .bearer_auth(token)
+                .query(&params)
+                .send()
+                .await
+                .map_err(|e| RetryableError::Transient(e.into()))?;
+
+            if !response.status().is_success() {
+                return Err(classify_google_api_retry_error(
+                    response,
+                    "Failed to list directory users",
+                )
+                .await?);
+            }
+
+            response
+                .json()
+                .await
+                .map_err(|e| RetryableError::Transient(e.into()))
+        };
+
+        match &self.rate_limiter {
+            Some(limiter) => limiter.execute_with_retry(list_users_impl).await,
+            None => list_users_impl().await.map_err(anyhow::Error::from),
+        }
+    }
+
     pub async fn list_all_groups(&self, token: &str, domain: &str) -> Result<Vec<Group>> {
         let mut all_groups = Vec::new();
         let mut page_token: Option<String> = None;
@@ -260,7 +349,7 @@ impl AdminClient {
         page_token: Option<&str>,
     ) -> Result<GroupsListResponse> {
         let list_groups_impl = || async {
-            let url = format!("{}/groups", ADMIN_API_BASE);
+            let url = format!("{}/groups", self.base_url);
 
             let mut params = vec![("domain", domain), ("maxResults", "200")];
 
@@ -341,7 +430,7 @@ impl AdminClient {
         page_token: Option<&str>,
     ) -> Result<MembersListResponse> {
         let list_members_impl = || async {
-            let url = format!("{}/groups/{}/members", ADMIN_API_BASE, group_key);
+            let url = format!("{}/groups/{}/members", self.base_url, group_key);
 
             let mut params = vec![("maxResults", "200")];
 

@@ -593,6 +593,10 @@ mod sa_direct_tests {
         folder_discovery_pagination: Arc<AtomicBool>,
         /// Count of file metadata requests, used to detect ancestor loading.
         file_metadata_calls: Arc<AtomicUsize>,
+        /// Users served by the Admin Directory users.list endpoint.
+        directory_users: Arc<Mutex<Vec<JsonValue>>>,
+        /// Captured sync checkpoint bodies.
+        checkpoints: Arc<Mutex<Vec<JsonValue>>>,
     }
 
     impl SaMockState {
@@ -685,7 +689,8 @@ mod sa_direct_tests {
             .route("/sdk/sync/:sync_run_id/scanned", post(ok_json))
             .route("/sdk/sync/:sync_run_id/updated", post(ok_json))
             .route("/sdk/sync/:sync_run_id/complete", post(ok_json))
-            .route("/sdk/sync/:sync_run_id/checkpoint", put(put_ok))
+            .route("/sdk/sync/:sync_run_id/checkpoint", put(capture_checkpoint))
+            .route("/admin/users", get(list_directory_users_mock))
             .route("/sdk/source/:source_id/connector-state", put(put_ok))
             .route("/sdk/connector-configs/:provider", get(connector_config_ok))
             .with_state(state.clone());
@@ -896,6 +901,18 @@ mod sa_direct_tests {
 
     async fn put_ok(State(_state): State<SaMockState>) -> Json<JsonValue> {
         Json(json!({}))
+    }
+
+    async fn capture_checkpoint(
+        State(state): State<SaMockState>,
+        Json(body): Json<JsonValue>,
+    ) -> Json<JsonValue> {
+        state.checkpoints.lock().unwrap().push(body);
+        Json(json!({}))
+    }
+
+    async fn list_directory_users_mock(State(state): State<SaMockState>) -> Json<JsonValue> {
+        Json(json!({ "users": *state.directory_users.lock().unwrap() }))
     }
 
     async fn connector_config_ok() -> Json<JsonValue> {
@@ -1901,6 +1918,102 @@ mod sa_direct_tests {
             state.file_list_calls() >= 1,
             "folder ACL fingerprint change must trigger a full re-traversal"
         );
+
+        Ok(())
+    }
+
+    /// Runs a sync with directory access and returns the person events it sent.
+    async fn run_people_sync(
+        mock_base: &str,
+        state: &SaMockState,
+        checkpoint: Option<GoogleSyncCheckpoint>,
+    ) -> Result<Vec<JsonValue>> {
+        state.event_bodies.lock().unwrap().clear();
+        let sdk_client = SdkClient::new(mock_base);
+        sdk_client
+            .register_sync(SA_SYNC_RUN_ID, SyncType::Full)
+            .await;
+        let admin_client = AdminClient::new().with_base_url(format!("{}/admin", mock_base));
+        let sync_manager = SyncManager::new(Arc::new(admin_client), sdk_client.clone(), None);
+        let ctx = SyncContext::new(
+            sdk_client,
+            SA_SYNC_RUN_ID.to_string(),
+            SA_SOURCE_ID.to_string(),
+            SourceType::GoogleDrive,
+            SyncType::Full,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut source = sa_source();
+        source.config["domain"] = json!("example.com");
+        let mut credentials = sa_credentials(mock_base);
+        credentials.config["domain"] = json!("example.com");
+        sync_manager
+            .run_sync(source, Some(credentials), checkpoint, ctx)
+            .await?;
+
+        Ok(state
+            .event_bodies()
+            .iter()
+            .flat_map(|body| body["events"].as_array().cloned().unwrap_or_default())
+            .filter(|event| {
+                event["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("person_"))
+            })
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn directory_people_are_sent_once_and_removals_on_the_next_run() -> Result<()> {
+        let _guard = SA_ENV_LOCK.lock().await;
+        let (mock_base, state) = spawn_sa_mock().await?;
+        let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", format!("{}/drive/v3", mock_base)) };
+        state.set_permissions(json!([
+            { "id": "p1", "type": "user", "emailAddress": SA_CLIENT_EMAIL, "domain": null, "role": "organizer", "allowFileDiscovery": null, "permissionDetails": null }
+        ]));
+        *state.directory_users.lock().unwrap() = vec![
+            json!({"id": "1", "primaryEmail": "boss@example.com"}),
+            json!({
+                "id": "2",
+                "primaryEmail": "report@example.com",
+                "organizations": [{"primary": true, "department": "Platform"}],
+                "relations": [{"type": "manager", "value": "boss@example.com"}]
+            }),
+        ];
+
+        let first = run_people_sync(&mock_base, &state, None).await?;
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(first[1]["person"]["department"], "Platform");
+        assert_eq!(first[1]["person"]["manager_external_id"], "1");
+
+        let checkpoint: GoogleSyncCheckpoint = serde_json::from_value(
+            state
+                .checkpoints
+                .lock()
+                .unwrap()
+                .last()
+                .cloned()
+                .expect("sync saves a checkpoint"),
+        )?;
+        state.directory_users.lock().unwrap().remove(0);
+        let second = run_people_sync(&mock_base, &state, Some(checkpoint)).await?;
+
+        if let Some(value) = previous_drive_base {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", value) };
+        } else {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::remove_var("GOOGLE_DRIVE_API_BASE") };
+        }
+
+        assert_eq!(second.len(), 2, "{second:?}");
+        assert_eq!(second[0]["type"], "person_deleted");
+        assert_eq!(second[0]["email"], "boss@example.com");
+        // The report's manager is gone, so their record changed too.
+        assert_eq!(second[1]["person"]["email"], "report@example.com");
+        assert!(second[1]["person"]["manager_external_id"].is_null());
 
         Ok(())
     }
