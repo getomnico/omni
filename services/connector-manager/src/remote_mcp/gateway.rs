@@ -958,7 +958,6 @@ pub fn build_manifest(
             })
         }),
         access_modes: vec![],
-        directory_tier: None,
     }
 }
 

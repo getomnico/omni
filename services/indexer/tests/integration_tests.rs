@@ -7,7 +7,9 @@ use common::fixtures::{create_document_request, update_document_request};
 use omni_indexer::{BulkDocumentOperation, BulkDocumentRequest, QueueProcessor};
 use serde_json::{Value, json};
 use shared::db::repositories::{DocumentRepository, GroupRepository, PersonRepository};
-use shared::models::{ConnectorEvent, Document, DocumentMetadata, DocumentPermissions};
+use shared::models::{
+    ConnectorEvent, DirectoryTier, Document, DocumentMetadata, DocumentPermissions,
+};
 use shared::queue::EventQueue;
 use sqlx::types::time::OffsetDateTime;
 use std::collections::HashMap;
@@ -1370,6 +1372,7 @@ fn person_record(
         top_department: None,
         manager_external_id: manager.map(str::to_string),
         source_updated_at: None,
+        directory_tier: None,
     }
 }
 
@@ -1606,22 +1609,6 @@ const APP_SOURCE_ID: &str = "01AAAAAAAAAAAAAAAAAAAAAAAA";
 const HR_SOURCE_ID: &str = "01BBBBBBBBBBBBBBBBBBBBBBBB";
 const IDP_SOURCE_ID: &str = "01CCCCCCCCCCCCCCCCCCCCCCCC";
 
-async fn insert_tiered_sources(pool: &sqlx::PgPool) {
-    for (id, source_type) in [
-        (APP_SOURCE_ID, "salesforce"),
-        (HR_SOURCE_ID, "darwinbox"),
-        (IDP_SOURCE_ID, "google_drive"),
-    ] {
-        sqlx::query("INSERT INTO sources (id,name,source_type,config,is_active,created_by) SELECT $1,$2,$2,'{}',true,created_by FROM sources WHERE id=$3")
-            .bind(id)
-            .bind(source_type)
-            .bind(TEST_SOURCE_ID)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-}
-
 async fn directory_tier(pool: &sqlx::PgPool, email: &str) -> Option<String> {
     sqlx::query_scalar("SELECT directory_tier FROM people WHERE email=$1")
         .bind(email)
@@ -1635,7 +1622,6 @@ async fn person_fields_come_from_the_most_authoritative_source() {
     let fixture = common::setup_test_fixture().await.unwrap();
     let pool = fixture.state.db_pool.pool();
     let repo = PersonRepository::new(pool);
-    insert_tiered_sources(pool).await;
     let email = "tiered@example.com";
 
     let mut app = person_record("APP-1", email, None);
@@ -1650,6 +1636,7 @@ async fn person_fields_come_from_the_most_authoritative_source() {
     hr.department = Some("HR Department".into());
     hr.job_title = Some("HR Title".into());
     hr.is_active = Some(true);
+    hr.directory_tier = Some(DirectoryTier::Hr);
     repo.apply_person_sync(HR_SOURCE_ID, &hr).await.unwrap();
     assert_eq!(directory_tier(pool, email).await.as_deref(), Some("hr"));
 
@@ -1657,6 +1644,7 @@ async fn person_fields_come_from_the_most_authoritative_source() {
     idp.department = Some("IdP Department".into());
     idp.job_title = Some(String::new());
     idp.is_active = Some(false);
+    idp.directory_tier = Some(DirectoryTier::IdentityProvider);
     repo.apply_person_sync(IDP_SOURCE_ID, &idp).await.unwrap();
     assert_eq!(
         directory_tier(pool, email).await.as_deref(),
@@ -1714,30 +1702,36 @@ async fn person_manager_comes_from_the_most_authoritative_source_that_has_one() 
     let fixture = common::setup_test_fixture().await.unwrap();
     let pool = fixture.state.db_pool.pool();
     let repo = PersonRepository::new(pool);
-    insert_tiered_sources(pool).await;
     let email = "report@example.com";
 
-    for (source_id, manager_email) in [
-        (APP_SOURCE_ID, "app-manager@example.com"),
-        (HR_SOURCE_ID, "hr-manager@example.com"),
-        (IDP_SOURCE_ID, "idp-manager@example.com"),
-    ] {
-        repo.apply_person_sync(source_id, &person_record("MGR", manager_email, None))
+    let tiered = |external_id: &str, email: &str, manager: Option<&str>, tier| {
+        let mut record = person_record(external_id, email, manager);
+        record.directory_tier = Some(tier);
+        record
+    };
+    let sources = [
+        (APP_SOURCE_ID, DirectoryTier::App, "app-manager@example.com"),
+        (HR_SOURCE_ID, DirectoryTier::Hr, "hr-manager@example.com"),
+        (
+            IDP_SOURCE_ID,
+            DirectoryTier::IdentityProvider,
+            "idp-manager@example.com",
+        ),
+    ];
+    for (source_id, tier, manager_email) in sources {
+        repo.apply_person_sync(source_id, &tiered("MGR", manager_email, None, tier))
             .await
             .unwrap();
     }
     let manager_query =
         "SELECT m.email FROM people p JOIN people m ON m.id = p.manager_id WHERE p.email=$1";
 
-    repo.apply_person_sync(APP_SOURCE_ID, &person_record("EMP", email, Some("MGR")))
-        .await
-        .unwrap();
-    repo.apply_person_sync(HR_SOURCE_ID, &person_record("EMP", email, Some("MGR")))
-        .await
-        .unwrap();
-    repo.apply_person_sync(IDP_SOURCE_ID, &person_record("EMP", email, None))
-        .await
-        .unwrap();
+    for (source_id, tier, _) in sources {
+        let manager = (tier != DirectoryTier::IdentityProvider).then_some("MGR");
+        repo.apply_person_sync(source_id, &tiered("EMP", email, manager, tier))
+            .await
+            .unwrap();
+    }
     let manager: String = sqlx::query_scalar(manager_query)
         .bind(email)
         .fetch_one(pool)
@@ -1745,9 +1739,12 @@ async fn person_manager_comes_from_the_most_authoritative_source_that_has_one() 
         .unwrap();
     assert_eq!(manager, "hr-manager@example.com");
 
-    repo.apply_person_sync(IDP_SOURCE_ID, &person_record("EMP", email, Some("MGR")))
-        .await
-        .unwrap();
+    repo.apply_person_sync(
+        IDP_SOURCE_ID,
+        &tiered("EMP", email, Some("MGR"), DirectoryTier::IdentityProvider),
+    )
+    .await
+    .unwrap();
     let manager: String = sqlx::query_scalar(manager_query)
         .bind(email)
         .fetch_one(pool)
@@ -1760,7 +1757,19 @@ async fn person_manager_comes_from_the_most_authoritative_source_that_has_one() 
 async fn directory_tier_migration_backfills_existing_people() {
     let fixture = common::setup_test_fixture().await.unwrap();
     let pool = fixture.state.db_pool.pool();
-    insert_tiered_sources(pool).await;
+    for (id, source_type) in [
+        (APP_SOURCE_ID, "salesforce"),
+        (HR_SOURCE_ID, "darwinbox"),
+        (IDP_SOURCE_ID, "google_drive"),
+    ] {
+        sqlx::query("INSERT INTO sources (id,name,source_type,config,is_active,created_by) SELECT $1,$2,$2,'{}',true,created_by FROM sources WHERE id=$3")
+            .bind(id)
+            .bind(source_type)
+            .bind(TEST_SOURCE_ID)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let people: [(&str, &[&str], Option<&str>); 4] = [
         (
             "all@example.com",
@@ -1785,12 +1794,10 @@ async fn directory_tier_migration_backfills_existing_people() {
         .unwrap();
     }
 
-    sqlx::raw_sql(
-        "ALTER TABLE people DROP COLUMN directory_tier; DROP TABLE source_type_directory_tiers",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("ALTER TABLE people DROP COLUMN directory_tier")
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(include_str!(
         "../../migrations/126_add_people_directory_tier.sql"
     ))
@@ -1801,4 +1808,20 @@ async fn directory_tier_migration_backfills_existing_people() {
     for (email, _, expected) in people {
         assert_eq!(directory_tier(pool, email).await.as_deref(), expected);
     }
+    let entry_tiers: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT source_data -> $1 ->> 'directory_tier',
+                source_data -> $2 ->> 'directory_tier',
+                source_data -> $3 ->> 'directory_tier'
+         FROM people WHERE email='all@example.com'",
+    )
+    .bind(APP_SOURCE_ID)
+    .bind(HR_SOURCE_ID)
+    .bind(IDP_SOURCE_ID)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        entry_tiers,
+        (None, Some("hr".into()), Some("identity_provider".into()))
+    );
 }

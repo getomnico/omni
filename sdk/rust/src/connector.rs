@@ -13,9 +13,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 use shared::models::{
-    AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, DirectoryTier,
-    IntegrationType, OAuthCredentialValidationRequest, OAuthCredentialValidationResponse,
-    SearchOperator, ServiceCredential, Source, SourceType, SyncType,
+    AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
+    OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
+    ServiceCredential, Source, SourceType, SyncType,
 };
 
 #[derive(Debug, Clone)]
@@ -123,12 +123,6 @@ pub trait Connector: Send + Sync + 'static {
         vec![]
     }
 
-    /// How authoritative this connector is about the people it syncs. Override
-    /// on identity provider and HR connectors; `None` ranks them below both.
-    fn directory_tier(&self) -> Option<DirectoryTier> {
-        None
-    }
-
     /// Recognize terminal authentication failures surfaced by the MCP server
     /// or its launcher that require the acting user's OAuth reconnection.
     /// Connectors with provider-specific authentication errors can override
@@ -223,7 +217,6 @@ pub trait Connector: Send + Sync + 'static {
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
             access_modes: self.access_modes(),
-            directory_tier: self.directory_tier(),
         }
     }
 }

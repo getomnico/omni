@@ -990,25 +990,6 @@ pub struct ConnectorSkillDefinition {
     pub mcp_prompt: Option<String>,
 }
 
-/// How authoritative a connector's sources are about the people they report.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DirectoryTier {
-    IdentityProvider,
-    Hr,
-    App,
-}
-
-impl DirectoryTier {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            DirectoryTier::IdentityProvider => "identity_provider",
-            DirectoryTier::Hr => "hr",
-            DirectoryTier::App => "app",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorManifest {
     pub name: String,
@@ -1063,10 +1044,6 @@ pub struct ConnectorManifest {
     /// connector doesn't restrict them.
     #[serde(default)]
     pub access_modes: Vec<AccessMode>,
-    /// `None` leaves the tier already recorded for these source types.
-    /// Source types with no recorded tier rank as `App`.
-    #[serde(default)]
-    pub directory_tier: Option<DirectoryTier>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1282,6 +1259,15 @@ pub struct ConnectorEventQueueItem {
     pub error_message: Option<String>,
 }
 
+/// How authoritative a source is about the people it reports.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectoryTier {
+    IdentityProvider,
+    Hr,
+    App,
+}
+
 /// A single source-provenanced person upsert.
 /// Only reviewed, workplace-directory-safe fields are included; personal
 /// HR fields (mobile, DOB, addresses, bank/salary data, raw provider JSON)
@@ -1345,6 +1331,10 @@ pub struct PersonSyncRecord {
     /// Provider-side modification timestamp (e.g. latest_modified_any_attribute).
     #[serde(default)]
     pub source_updated_at: Option<String>,
+    /// Set by identity provider and HR sources, whose values win over other
+    /// apps'. `None` ranks as `App`.
+    #[serde(default)]
+    pub directory_tier: Option<DirectoryTier>,
 }
 
 /// Type/mode of a sync run. Serializes as a lowercase string on the wire

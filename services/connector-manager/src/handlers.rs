@@ -25,8 +25,7 @@ use serde_json::{Value, json};
 use crate::credential_service::{CredentialService, CredentialServiceError};
 use shared::clients::docling::{DoclingClient, DoclingError};
 use shared::db::repositories::{
-    ConfigurationRepository, PersonRepository, SyncRunRepository,
-    person::SOURCE_MUTATION_LOCK_NAMESPACE,
+    ConfigurationRepository, SyncRunRepository, person::SOURCE_MUTATION_LOCK_NAMESPACE,
 };
 use shared::models::{
     ActionCredentialScope, ActionMode, ActionOrigin, ConnectorSourceCapabilities,
@@ -3261,13 +3260,6 @@ pub async fn sdk_register(
     validate_connector_manifest(&manifest).map_err(ApiError::BadRequest)?;
     let needs_mcp_catalog_recovery = needs_native_mcp_catalog_recovery(&manifest, is_snowflake);
 
-    if let Some(tier) = manifest.directory_tier {
-        PersonRepository::new(state.db_pool.pool())
-            .set_directory_tier(&manifest.source_types, tier)
-            .await
-            .map_err(|e| ApiError::Internal(format!("Failed to store directory tier: {}", e)))?;
-    }
-
     info!(
         "SDK: Registered connector '{}' (source_types: {:?}, url: {})",
         connector_id, manifest.source_types, manifest.connector_url
@@ -4665,7 +4657,6 @@ mod tests {
             source_capabilities: Vec::new(),
             oauth: None,
             access_modes: vec![],
-            directory_tier: None,
         }
     }
 

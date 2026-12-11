@@ -5,7 +5,6 @@ import type {
   ConnectorManifest,
   ActionDefinition,
   SearchOperator,
-  DirectoryTier,
   OAuthManifestConfig,
   Source,
   OAuthCredentialReadyRequest,
@@ -47,8 +46,6 @@ export abstract class Connector<
   readonly searchOperators: SearchOperator[] = [];
   readonly extraSchema?: Record<string, unknown>;
   readonly attributesSchema?: Record<string, unknown>;
-  // Set on identity provider and HR connectors; unset ranks them below both.
-  readonly directoryTier?: DirectoryTier;
 
   /**
    * Return declarative OAuth2 config if this connector supports Omni-managed
@@ -257,7 +254,6 @@ export abstract class Connector<
       skills,
       source_capabilities: [],
       oauth: this.oauthConfig,
-      directory_tier: this.directoryTier,
     };
   }
 

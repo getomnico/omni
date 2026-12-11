@@ -1,5 +1,5 @@
 use crate::db::error::DatabaseError;
-use crate::models::{DirectoryTier, Person, PersonSyncRecord};
+use crate::models::{Person, PersonSyncRecord};
 use serde_json::Value as JsonValue;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -73,25 +73,6 @@ pub struct PersonRepository {
 impl PersonRepository {
     pub fn new(pool: &PgPool) -> Self {
         Self { pool: pool.clone() }
-    }
-
-    pub async fn set_directory_tier(
-        &self,
-        source_types: &[String],
-        tier: DirectoryTier,
-    ) -> Result<(), DatabaseError> {
-        sqlx::query(
-            r#"
-            INSERT INTO source_type_directory_tiers (source_type, directory_tier)
-            SELECT DISTINCT unnest($1::text[]), $2
-            ON CONFLICT (source_type) DO UPDATE SET directory_tier = EXCLUDED.directory_tier
-            "#,
-        )
-        .bind(source_types)
-        .bind(tier.as_str())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     pub async fn upsert_people_batch(&self, people: &[PersonUpsert]) -> Result<u64, DatabaseError> {
@@ -423,24 +404,20 @@ async fn refresh_canonical_fields(
                 CASE min(tier) WHEN 1 THEN 'identity_provider' WHEN 2 THEN 'hr' WHEN 3 THEN 'app' END
             FROM (
                 SELECT entry.key, entry.value,
-                       CASE t.directory_tier
+                       CASE entry.value->>'directory_tier'
                            WHEN 'identity_provider' THEN 1
                            WHEN 'hr' THEN 2
                            ELSE 3
                        END AS tier
                 FROM jsonb_each(p.source_data) entry
-                LEFT JOIN sources s ON s.id = entry.key
-                LEFT JOIN source_type_directory_tiers t ON t.source_type = s.source_type
             ) ranked
         ),
         manager_id = (
             SELECT manager.id FROM jsonb_each(p.source_data) subject
             JOIN people manager ON manager.source_data ? subject.key
              AND manager.source_data -> subject.key ->> 'external_id' = subject.value->>'manager_external_id'
-            LEFT JOIN sources s ON s.id = subject.key
-            LEFT JOIN source_type_directory_tiers t ON t.source_type = s.source_type
             WHERE NULLIF(subject.value->>'manager_external_id','') IS NOT NULL
-            ORDER BY CASE t.directory_tier
+            ORDER BY CASE subject.value->>'directory_tier'
                          WHEN 'identity_provider' THEN 1
                          WHEN 'hr' THEN 2
                          ELSE 3
