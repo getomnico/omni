@@ -65,9 +65,8 @@
         preferredModelId ? data.models.find((model) => model.id === preferredModelId) : null,
     )
     const selectedModelLabel = $derived(
-        preferredModelId === AUTO_MODEL_ID && data.autoAvailable
-            ? 'Auto'
-            : (preferredModel?.displayName ?? defaultModel?.displayName ?? 'System default'),
+        preferredModel?.displayName ??
+            (data.autoAvailable ? 'Auto' : (defaultModel?.displayName ?? 'System default')),
     )
     const themeOptions: Array<{
         value: ThemePreference
