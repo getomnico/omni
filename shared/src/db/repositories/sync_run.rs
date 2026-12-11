@@ -483,13 +483,18 @@ impl SyncRunRepository {
     ) -> Result<Vec<SyncRun>, DatabaseError> {
         let sync_runs = sqlx::query_as::<_, SyncRun>(
             r#"
-            SELECT DISTINCT ON (source_id)
-                   id, source_id, sync_type, started_at, completed_at, status, trigger_type,
-                   documents_scanned, documents_processed, documents_updated, error_message,
-                   checkpoint, created_at, updated_at
-            FROM sync_runs
-            WHERE source_id = ANY($1)
-            ORDER BY source_id, started_at DESC
+            SELECT latest.*
+            FROM unnest($1::bpchar[]) AS wanted(source_id)
+            CROSS JOIN LATERAL (
+                SELECT id, source_id, sync_type, started_at, completed_at, status, trigger_type,
+                       documents_scanned, documents_processed, documents_updated, error_message,
+                       checkpoint, created_at, updated_at
+                FROM sync_runs
+                WHERE sync_runs.source_id = wanted.source_id
+                ORDER BY started_at DESC
+                LIMIT 1
+            ) latest
+            ORDER BY latest.source_id
             "#,
         )
         .bind(source_ids)
@@ -521,23 +526,19 @@ impl SyncRunRepository {
         let type_strs: Vec<String> = sync_types.iter().map(|t| t.to_string()).collect();
         let sync_runs = sqlx::query_as::<_, SyncRun>(
             r#"
-            SELECT id, source_id, sync_type, started_at, completed_at, status, trigger_type,
-                   documents_scanned, documents_processed, documents_updated, error_message,
-                   NULL::jsonb AS checkpoint, created_at, updated_at
-            FROM (
-                SELECT sr.id, sr.source_id, sr.sync_type, sr.started_at, sr.completed_at,
-                       sr.status, sr.trigger_type, sr.documents_scanned, sr.documents_processed,
-                       sr.documents_updated, sr.error_message, sr.created_at, sr.updated_at,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY source_id
-                           ORDER BY started_at DESC, created_at DESC
-                       ) AS rn
-                FROM sync_runs sr
-                WHERE source_id = ANY($1)
+            SELECT recent.*
+            FROM unnest($1::bpchar[]) AS wanted(source_id)
+            CROSS JOIN LATERAL (
+                SELECT id, source_id, sync_type, started_at, completed_at, status, trigger_type,
+                       documents_scanned, documents_processed, documents_updated, error_message,
+                       NULL::jsonb AS checkpoint, created_at, updated_at
+                FROM sync_runs
+                WHERE sync_runs.source_id = wanted.source_id
                   AND (cardinality($2::text[]) = 0 OR sync_type::text = ANY($2))
-            ) ranked
-            WHERE rn <= $3
-            ORDER BY source_id, started_at DESC, created_at DESC
+                ORDER BY started_at DESC, created_at DESC
+                LIMIT $3
+            ) recent
+            ORDER BY recent.source_id, recent.started_at DESC, recent.created_at DESC
             "#,
         )
         .bind(source_ids)

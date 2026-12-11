@@ -121,7 +121,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
                 try {
                     // Get the latest sync run for each connected source
                     const result = await db.execute(sql`
-                        SELECT DISTINCT ON (s.id)
+                        SELECT
                             sr.id,
                             s.id AS "sourceId",
                             s.name AS "sourceName",
@@ -135,10 +135,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
                             sr.completed_at AS "completedAt",
                             sr.error_message AS "errorMessage"
                         FROM sources s
-                        LEFT JOIN sync_runs sr ON sr.source_id = s.id
+                        LEFT JOIN LATERAL (
+                            SELECT *
+                            FROM sync_runs
+                            WHERE source_id = s.id
+                            ORDER BY started_at DESC
+                            LIMIT 1
+                        ) sr ON true
                         WHERE s.is_deleted = false
                         ${sourceFilter}
-                        ORDER BY s.id, sr.started_at DESC NULLS LAST
+                        ORDER BY s.id
                     `)
                     const latestSyncRuns = [...result]
 
