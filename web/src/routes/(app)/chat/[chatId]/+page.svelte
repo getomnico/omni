@@ -2555,6 +2555,11 @@
         } else {
             chatMessages = [...chatMessages, newUserMessage]
             selectBranch(newUserMessage.parentId, newUserMessage.id)
+            // A new message moves the chat past any paused tool calls, and the
+            // server expires their approvals, so their cards must go too.
+            pendingApproval = null
+            oauthEventByToolCallId = {}
+            oauthBlockerActive = false
         }
         isAwayFromBottom = false
 

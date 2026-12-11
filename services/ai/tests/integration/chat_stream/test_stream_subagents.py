@@ -890,6 +890,68 @@ class TestApprovalsInSubagents:
         assert runs["Send"].status == SubagentStatus.STOPPED
         [approval] = await run_approvals(runs["Send"])
         assert approval.status == ToolApprovalStatus.EXPIRED
+        sent = json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+        assert "Acme renews in March." in sent
+        assert INTERRUPTED_BY_USER_ERROR in sent
+
+    async def test_new_message_after_web_placeholder_keeps_finished_reports(
+        self, seeded_chat, redis_client, action_handler
+    ):
+        """The web app answers the paused `delegate` call with a generic
+        interrupted placeholder before saving the new message. The finished
+        sub-agent's report must still reach the model, on this turn and the next."""
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, send_and_look_up([text("Sure."), text("Again.")]))
+        await self._pause_on_send(llm, redis_client, model_id, chat_id)
+        messages_repo = MessagesRepository()
+        active_path = await messages_repo.get_active_path(chat_id)
+        placeholder = await messages_repo.create(
+            chat_id,
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": DELEGATE_ID,
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Tool call delegate did not complete because the previous response was interrupted. Treat this tool call as failed and retry it if the result is still needed.",
+                            }
+                        ],
+                        "is_error": True,
+                    }
+                ],
+            },
+            parent_id=active_path[-1].id,
+        )
+        await messages_repo.create(
+            chat_id,
+            {"role": "user", "content": "Never mind, something else"},
+            parent_id=placeholder.id,
+        )
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        runs = await runs_by_title(chat_id)
+        assert runs["Send"].status == SubagentStatus.STOPPED
+        sent = json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+        assert "Acme renews in March." in sent
+        assert INTERRUPTED_BY_USER_ERROR in sent
+        assert "did not complete because the previous response" not in sent
+
+        active_path = await messages_repo.get_active_path(chat_id)
+        await messages_repo.create(
+            chat_id,
+            {"role": "user", "content": "And one more"},
+            parent_id=active_path[-1].id,
+        )
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        sent = json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+        assert "Acme renews in March." in sent
 
     async def test_stop_ends_a_paused_subagent(
         self, seeded_chat, redis_client, action_handler
