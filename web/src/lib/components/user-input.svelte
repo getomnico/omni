@@ -11,6 +11,7 @@
         SendHorizontal,
         FileText,
         Paperclip,
+        Sparkles,
     } from '@lucide/svelte'
     import { cn } from '$lib/utils'
     import type { Component, Snippet } from 'svelte'
@@ -696,6 +697,9 @@
                             class="omni-composer-model hover:bg-muted text-muted-foreground h-8 max-w-[280px] min-w-0 cursor-pointer overflow-hidden border-none text-sm shadow-none"
                             title={selectedModelName ?? 'Select model'}
                             onclick={(e) => e.stopPropagation()}>
+                            {#if selectedModelId === AUTO_MODEL_ID}
+                                <Sparkles class="size-4 shrink-0" />
+                            {/if}
                             <span class="truncate">
                                 {selectedModelName ?? 'Select model'}
                             </span>
@@ -706,6 +710,7 @@
                                     class="cursor-pointer"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
+                                    <Sparkles class="mt-0.5 size-4 self-start" />
                                     <div class="flex flex-col">
                                         <span>Auto</span>
                                         <span class="text-muted-foreground text-xs">
