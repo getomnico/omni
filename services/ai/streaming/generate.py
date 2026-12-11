@@ -720,7 +720,7 @@ async def prepare_and_stream_chat(
     pending_interventions: list[ToolApproval] | None = None,
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
     continue_compaction = asyncio.Event()
     prepare_task: asyncio.Task | None = None

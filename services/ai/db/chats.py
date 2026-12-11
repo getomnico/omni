@@ -2,11 +2,16 @@ from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .models import Chat, ChatSearchHit
+from routing.types import RoutingDecision
+
+from .models import Chat, ChatSearchHit, ModelSelection
 from .connection import get_db_pool
 
 
-_CHAT_COLUMNS = "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at"
+_CHAT_COLUMNS = (
+    "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at, "
+    "model_selection, routing_decision"
+)
 
 
 class ChatsRepository:
@@ -26,6 +31,7 @@ class ChatsRepository:
         model_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         project_id: Optional[str] = None,
+        model_selection: ModelSelection = ModelSelection.MANUAL,
     ) -> Chat:
         """Create a new chat"""
         pool = await self._get_pool()
@@ -33,14 +39,21 @@ class ChatsRepository:
         chat_id = str(ULID())
 
         query = f"""
-            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, model_selection, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
             RETURNING {_CHAT_COLUMNS}
         """
 
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                query, chat_id, user_id, title, model_id, agent_id, project_id
+                query,
+                chat_id,
+                user_id,
+                title,
+                model_id,
+                agent_id,
+                project_id,
+                model_selection.value,
             )
 
         return Chat.from_row(dict(row))
@@ -187,6 +200,29 @@ class ChatsRepository:
             )
 
         return [ChatSearchHit.from_row(dict(row)) for row in rows]
+
+    async def set_routed_model(
+        self, chat_id: str, model_id: str, decision: RoutingDecision
+    ) -> bool:
+        """Give an Auto chat its model. False if it already has one.
+
+        The conditions make the first writer win, so a reconnect or a second
+        stream request that routed at the same time can't change the model.
+        """
+        pool = await self._get_pool()
+        query = """
+            UPDATE chats
+            SET model_id = $2, routing_decision = $3::jsonb
+            WHERE id = $1
+              AND model_selection = 'auto'
+              AND model_id IS NULL
+              AND routing_decision IS NULL
+        """
+        async with pool.acquire() as conn:
+            status = await conn.execute(
+                query, chat_id, model_id, decision.model_dump_json()
+            )
+        return status == "UPDATE 1"
 
     async def update_title(self, chat_id: str, title: str) -> Optional[Chat]:
         """Update the title of a chat"""
