@@ -1,5 +1,5 @@
 use crate::db::error::DatabaseError;
-use crate::models::{Person, PersonSyncRecord};
+use crate::models::{Person, PersonSyncRecord, SourceType};
 use serde_json::Value as JsonValue;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -11,6 +11,24 @@ use ulid::Ulid;
 /// serialization keeps emission, deletion, and person writes mutually
 /// exclusive so a deleted source cannot receive new mutations.
 pub const SOURCE_MUTATION_LOCK_NAMESPACE: i32 = 0x5045_5253;
+
+// Sources are ranked by how authoritative they are about a person: identity
+// provider, then HR system, then every other app. Google and Microsoft app types
+// count as the identity provider because their connectors only send people from
+// the Google Workspace or Microsoft directory.
+const IDENTITY_PROVIDER_SOURCE_TYPES: [SourceType; 8] = [
+    SourceType::GoogleDrive,
+    SourceType::Gmail,
+    SourceType::GoogleChat,
+    SourceType::OneDrive,
+    SourceType::SharePoint,
+    SourceType::Outlook,
+    SourceType::OutlookCalendar,
+    SourceType::MsTeams,
+];
+const HR_SOURCE_TYPES: [SourceType; 1] = [SourceType::Darwinbox];
+// Extensions push identity provider data such as SCIM. Not yet a `SourceType`.
+const EXTENSION_SOURCE_TYPE: &str = "extension";
 
 pub struct PersonUpsert {
     pub email: String,
@@ -344,49 +362,101 @@ async fn lock_source_person_mutations(
     Ok(())
 }
 
+/// Rebuilds the shared columns from `source_data`. For each field the highest
+/// tier with a value wins, and the lowest source ID breaks ties within a tier.
 async fn refresh_canonical_fields(
     conn: &mut PgConnection,
     person_ids: &[String],
 ) -> Result<(), DatabaseError> {
     sqlx::query(
         r#"
-        UPDATE people p SET
-            display_name=(SELECT value->>'display_name' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'display_name','') IS NOT NULL ORDER BY key LIMIT 1),
-            given_name=(SELECT value->>'given_name' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'given_name','') IS NOT NULL ORDER BY key LIMIT 1),
-            middle_name=(SELECT value->>'middle_name' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'middle_name','') IS NOT NULL ORDER BY key LIMIT 1),
-            surname=(SELECT value->>'surname' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'surname','') IS NOT NULL ORDER BY key LIMIT 1),
-            job_title=(SELECT value->>'job_title' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'job_title','') IS NOT NULL ORDER BY key LIMIT 1),
-            department=(SELECT value->>'department' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'department','') IS NOT NULL ORDER BY key LIMIT 1),
-            division=(SELECT value->>'division' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'division','') IS NOT NULL ORDER BY key LIMIT 1),
-            company_name=(SELECT value->>'company_name' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'company_name','') IS NOT NULL ORDER BY key LIMIT 1),
-            office_location=(SELECT value->>'office_location' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'office_location','') IS NOT NULL ORDER BY key LIMIT 1),
-            work_country=(SELECT value->>'work_country' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'work_country','') IS NOT NULL ORDER BY key LIMIT 1),
-            employee_id=(SELECT value->>'employee_id' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'employee_id','') IS NOT NULL ORDER BY key LIMIT 1),
-            employee_type=(SELECT value->>'employee_type' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'employee_type','') IS NOT NULL ORDER BY key LIMIT 1),
-            cost_center=(SELECT value->>'cost_center' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'cost_center','') IS NOT NULL ORDER BY key LIMIT 1),
-            grade=(SELECT value->>'grade' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'grade','') IS NOT NULL ORDER BY key LIMIT 1),
-            band=(SELECT value->>'band' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'band','') IS NOT NULL ORDER BY key LIMIT 1),
-            confirmation_status=(SELECT value->>'confirmation_status' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'confirmation_status','') IS NOT NULL ORDER BY key LIMIT 1),
-            employment_start_date=(SELECT (value->>'employment_start_date')::date FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'employment_start_date','') IS NOT NULL ORDER BY key LIMIT 1),
-            employment_end_date=(SELECT (value->>'employment_end_date')::date FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'employment_end_date','') IS NOT NULL ORDER BY key LIMIT 1),
-            phone=(SELECT value->>'phone' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'phone','') IS NOT NULL ORDER BY key LIMIT 1),
-            top_department=(SELECT value->>'top_department' FROM jsonb_each(p.source_data) WHERE NULLIF(value->>'top_department','') IS NOT NULL ORDER BY key LIMIT 1),
-            manager_id=(
-                SELECT manager.id FROM jsonb_each(p.source_data) subject
-                JOIN people manager ON manager.source_data ? subject.key
-                 AND manager.source_data -> subject.key ->> 'external_id'=subject.value->>'manager_external_id'
-                WHERE NULLIF(subject.value->>'manager_external_id','') IS NOT NULL
-                ORDER BY subject.key LIMIT 1
-            ),
-            is_active=COALESCE(
-                (SELECT (value->>'is_active')::boolean FROM jsonb_each(p.source_data) WHERE value ? 'is_active' ORDER BY key LIMIT 1),
-                p.source_data<>'{}'::jsonb
-            ),
-            updated_at=NOW()
-        WHERE p.id=ANY($1::text[])
+        UPDATE people p SET (
+            display_name,
+            given_name,
+            middle_name,
+            surname,
+            job_title,
+            department,
+            division,
+            company_name,
+            office_location,
+            work_country,
+            employee_id,
+            employee_type,
+            cost_center,
+            grade,
+            band,
+            confirmation_status,
+            employment_start_date,
+            employment_end_date,
+            phone,
+            top_department,
+            is_active,
+            directory_tier
+        ) = (
+            SELECT
+                (array_agg((value->>'display_name') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'display_name','') IS NOT NULL))[1],
+                (array_agg((value->>'given_name') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'given_name','') IS NOT NULL))[1],
+                (array_agg((value->>'middle_name') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'middle_name','') IS NOT NULL))[1],
+                (array_agg((value->>'surname') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'surname','') IS NOT NULL))[1],
+                (array_agg((value->>'job_title') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'job_title','') IS NOT NULL))[1],
+                (array_agg((value->>'department') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'department','') IS NOT NULL))[1],
+                (array_agg((value->>'division') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'division','') IS NOT NULL))[1],
+                (array_agg((value->>'company_name') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'company_name','') IS NOT NULL))[1],
+                (array_agg((value->>'office_location') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'office_location','') IS NOT NULL))[1],
+                (array_agg((value->>'work_country') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'work_country','') IS NOT NULL))[1],
+                (array_agg((value->>'employee_id') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'employee_id','') IS NOT NULL))[1],
+                (array_agg((value->>'employee_type') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'employee_type','') IS NOT NULL))[1],
+                (array_agg((value->>'cost_center') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'cost_center','') IS NOT NULL))[1],
+                (array_agg((value->>'grade') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'grade','') IS NOT NULL))[1],
+                (array_agg((value->>'band') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'band','') IS NOT NULL))[1],
+                (array_agg((value->>'confirmation_status') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'confirmation_status','') IS NOT NULL))[1],
+                (array_agg((value->>'employment_start_date')::date ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'employment_start_date','') IS NOT NULL))[1],
+                (array_agg((value->>'employment_end_date')::date ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'employment_end_date','') IS NOT NULL))[1],
+                (array_agg((value->>'phone') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'phone','') IS NOT NULL))[1],
+                (array_agg((value->>'top_department') ORDER BY tier, key) FILTER (WHERE NULLIF(value->>'top_department','') IS NOT NULL))[1],
+                COALESCE(
+                    (array_agg((value->>'is_active')::boolean ORDER BY tier, key) FILTER (WHERE value ? 'is_active'))[1],
+                    count(*) > 0
+                ),
+                CASE min(tier) WHEN 1 THEN 'identity_provider' WHEN 2 THEN 'hr' WHEN 3 THEN 'app' END
+            FROM (
+                SELECT entry.key, entry.value,
+                       CASE
+                           WHEN s.source_type = ANY($2) THEN 1
+                           WHEN s.source_type = ANY($3) THEN 2
+                           ELSE 3
+                       END AS tier
+                FROM jsonb_each(p.source_data) entry
+                LEFT JOIN sources s ON s.id = entry.key
+            ) ranked
+        ),
+        manager_id = (
+            SELECT manager.id FROM jsonb_each(p.source_data) subject
+            JOIN people manager ON manager.source_data ? subject.key
+             AND manager.source_data -> subject.key ->> 'external_id' = subject.value->>'manager_external_id'
+            LEFT JOIN sources s ON s.id = subject.key
+            WHERE NULLIF(subject.value->>'manager_external_id','') IS NOT NULL
+            ORDER BY CASE
+                         WHEN s.source_type = ANY($2) THEN 1
+                         WHEN s.source_type = ANY($3) THEN 2
+                         ELSE 3
+                     END, subject.key
+            LIMIT 1
+        ),
+        updated_at = NOW()
+        WHERE p.id = ANY($1::text[])
         "#,
     )
     .bind(person_ids)
+    .bind(
+        IDENTITY_PROVIDER_SOURCE_TYPES
+            .iter()
+            .map(SourceType::as_str)
+            .chain([EXTENSION_SOURCE_TYPE])
+            .collect::<Vec<_>>(),
+    )
+    .bind(HR_SOURCE_TYPES.map(|t| t.as_str()).to_vec())
     .execute(conn)
     .await?;
     Ok(())
