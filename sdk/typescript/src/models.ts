@@ -160,6 +160,12 @@ export const ActionDefinitionSchema = z.object({
 });
 export type ActionDefinition = z.infer<typeof ActionDefinitionSchema>;
 
+export const SourceTypeAliasesSchema = z.object({
+  source_type: z.string(),
+  aliases: z.array(z.string()).default([]),
+});
+export type SourceTypeAliases = z.infer<typeof SourceTypeAliasesSchema>;
+
 export const SearchOperatorSchema = z.object({
   operator: z.string(),
   attribute_key: z.string(),
@@ -284,6 +290,7 @@ export const ConnectorManifestSchema = z.object({
   // publish actions in source_capabilities; source-specific definitions win
   // over a legacy definition with the same name for that source.
   actions: z.array(ActionDefinitionSchema).default([]),
+  source_type_aliases: z.array(SourceTypeAliasesSchema).default([]),
   search_operators: z.array(SearchOperatorSchema).default([]),
   extra_schema: z.record(z.string(), z.unknown()).optional(),
   attributes_schema: z.record(z.string(), z.unknown()).optional(),

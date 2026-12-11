@@ -4,13 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use axum::{http::StatusCode, routing, Router};
+use axum::{Router, http::StatusCode, routing};
 use axum_test::{TestServer, TestServerConfig};
 use common::{GetSourceBehavior, MockConnectorManager, SyncBehavior, TestConnector};
-use omni_connector_sdk::{
-    create_router, Connector, ServiceCredential, Source, SourceType, SyncContext,
-};
-use serde_json::{json, Value as JsonValue};
+use omni_connector_sdk::{Connector, ServiceCredential, Source, SyncContext, create_router};
+use serde_json::{Value as JsonValue, json};
 use tokio::sync::Notify;
 
 const CONNECTOR_URL: &str = "http://test-connector";
@@ -553,8 +551,8 @@ async fn t14_action_success_returns_200() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -635,8 +633,8 @@ async fn t15_action_exception_returns_500() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -683,10 +681,12 @@ async fn t15_action_exception_returns_500() -> Result<()> {
     assert_eq!(resp.status_code(), 500);
     let body: serde_json::Value = resp.json();
     assert_eq!(body["status"], "error");
-    assert!(body["error"]
-        .as_str()
-        .unwrap()
-        .contains("intentional action panic"));
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("intentional action panic")
+    );
     Ok(())
 }
 
@@ -701,10 +701,9 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
 
     fn stdio_server() -> omni_connector_sdk::mcp_adapter::StdioMcpServer {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture = std::path::PathBuf::from(manifest_dir)
-            .join("../python/tests/test_mcp_server.py");
-        let venv_python =
-            std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
+        let fixture =
+            std::path::PathBuf::from(manifest_dir).join("../python/tests/test_mcp_server.py");
+        let venv_python = std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
         let python = if venv_python.is_file() {
             venv_python.to_string_lossy().into_owned()
         } else {
@@ -728,8 +727,8 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
             "0.0.0"
         }
 
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
 
         fn requires_credentials(&self) -> bool {
@@ -747,10 +746,10 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
             }]
         }
 
-        fn mcp_server(
-            &self,
-        ) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
-            Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(stdio_server()))
+        fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
+            Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(
+                stdio_server(),
+            ))
         }
 
         async fn execute_action(

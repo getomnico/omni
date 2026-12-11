@@ -1,19 +1,20 @@
 use crate::config::ConnectorManagerConfig;
 use crate::connector_client::{ClientError, ConnectorClient};
 use crate::handlers::get_connector_url_for_source;
-use crate::models::{SyncRequest, TriggerType};
+use crate::models::SyncRequest;
+pub use crate::models::TriggerType;
 use dashmap::DashMap;
 use redis::Client as RedisClient;
 use shared::db::error::DatabaseError;
-use shared::db::repositories::SyncRunRepository;
+use shared::db::repositories::{ConnectorRegistryRepository, DeliveryMode, SyncRunRepository};
 use shared::models::{IntegrationType, SyncSlotClass, SyncStatus, SyncType};
 use shared::{DatabasePool, Repository, SourceRepository};
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
@@ -92,6 +93,15 @@ impl SyncManager {
         }
 
         if source.integration_type == IntegrationType::RemoteMcp {
+            return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
+        }
+
+        // Only pull connectors are synced; push types (e.g. SCIM) receive their data.
+        let delivery_mode = ConnectorRegistryRepository::new(self.pool.clone())
+            .find_delivery_mode(&source.source_type)
+            .await
+            .map_err(|e| SyncError::DatabaseError(e.to_string()))?;
+        if delivery_mode != Some(DeliveryMode::Pull) {
             return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
         }
 

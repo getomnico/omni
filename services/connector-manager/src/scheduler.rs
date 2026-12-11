@@ -6,7 +6,9 @@ use crate::sync_circuit_breaker::current_unsuccessful_streak;
 use crate::sync_manager::{SyncError, SyncManager};
 use futures::FutureExt;
 use redis::Client as RedisClient;
-use shared::db::repositories::{SourceRepository, SyncRunRepository};
+use shared::db::repositories::{
+    ConnectorRegistryRepository, DeliveryMode, SourceRepository, SyncRunRepository,
+};
 use shared::models::{Source, SyncRun, SyncSlotClass, SyncStatus, SyncType};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -16,7 +18,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use time::{Duration as TimeDuration, OffsetDateTime};
-use tokio::time::{interval, sleep, timeout, Duration};
+use tokio::time::{Duration, interval, sleep, timeout};
 use tracing::{debug, error, info, warn};
 
 const SCHEDULER_PHASE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -346,7 +348,15 @@ impl Scheduler {
             .find_active_sources()
             .await
             .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
-        let sources: Vec<Source> = sources.into_iter().filter(is_syncable_source).collect();
+        let delivery_modes = ConnectorRegistryRepository::new(self.pool.clone())
+            .delivery_modes()
+            .await
+            .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
+        let sources: Vec<Source> = sources
+            .into_iter()
+            .filter(is_syncable_source)
+            .filter(|source| delivery_modes.get(&source.source_type) == Some(&DeliveryMode::Pull))
+            .collect();
         let source_ids: Vec<String> = sources.iter().map(|source| source.id.clone()).collect();
         let recent_run_limit = self
             .config
@@ -654,14 +664,14 @@ struct SlotHealth {
 mod tests {
     use super::*;
     use serde_json::json;
-    use shared::models::{IntegrationType, SourceScope, SourceType, UserFilterMode};
+    use shared::models::{IntegrationType, SourceScope, UserFilterMode};
 
     fn source(id: &str, interval_seconds: Option<i32>) -> Source {
         let now = OffsetDateTime::now_utc();
         Source {
             id: id.to_string(),
             name: format!("source-{id}"),
-            source_type: SourceType::LocalFiles.to_string(),
+            source_type: "local_files".to_string(),
             integration_type: IntegrationType::Connector,
             config: json!({}),
             is_active: true,

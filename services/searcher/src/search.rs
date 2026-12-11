@@ -6,7 +6,6 @@ use crate::query_parser;
 use crate::search_repository::SearchDocumentRepository;
 use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
-use shared::SourceType;
 use shared::db::repositories::{
     DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
     PersonRepository, SourceRepository,
@@ -373,12 +372,7 @@ impl SearchEngine {
         if !parsed.boosted_source_types.is_empty() {
             let boosted_source_ids: Vec<String> = all_sources
                 .iter()
-                .filter(|(_, st)| {
-                    parsed
-                        .boosted_source_types
-                        .iter()
-                        .any(|t| t.as_str() == st.as_str())
-                })
+                .filter(|(_, st)| parsed.boosted_source_types.contains(st))
                 .map(|(id, _)| id.clone())
                 .collect();
             if !boosted_source_ids.is_empty() {
@@ -1482,13 +1476,6 @@ impl SearchEngine {
     }
 }
 
-fn source_type_to_string(st: &SourceType) -> String {
-    serde_json::to_value(st)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default()
-}
-
 fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
     let mut filters = Vec::new();
 
@@ -1499,7 +1486,7 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
                 values: source_types
                     .iter()
                     .map(|st| FacetValue {
-                        value: source_type_to_string(st),
+                        value: st.clone(),
                         count: None,
                     })
                     .collect(),

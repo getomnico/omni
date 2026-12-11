@@ -1,6 +1,8 @@
 use redis::AsyncCommands;
 use regex::Regex;
-use shared::models::SearchOperator;
+use shared::db::repositories::ConnectorRegistryRepository;
+use shared::models::{SearchOperator, SourceTypeAliases};
+use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -15,22 +17,27 @@ pub struct OperatorMapping {
 struct RegistryInner {
     operators: HashMap<String, OperatorMapping>,
     operator_regex: Option<Regex>,
+    /// Lowercase source type name or alias to the canonical source types it stands for.
+    source_type_lookup: HashMap<String, Vec<String>>,
 }
 
 #[derive(Clone)]
 pub struct OperatorRegistry {
     data: Arc<RwLock<RegistryInner>>,
     redis_client: Option<redis::Client>,
+    db_pool: Option<PgPool>,
 }
 
 impl OperatorRegistry {
-    pub fn new(redis_client: redis::Client) -> Self {
+    pub fn new(redis_client: redis::Client, db_pool: PgPool) -> Self {
         Self {
             data: Arc::new(RwLock::new(RegistryInner {
                 operators: HashMap::new(),
                 operator_regex: None,
+                source_type_lookup: HashMap::new(),
             })),
             redis_client: Some(redis_client),
+            db_pool: Some(db_pool),
         }
     }
 
@@ -43,9 +50,17 @@ impl OperatorRegistry {
             data: Arc::new(RwLock::new(RegistryInner {
                 operators: map,
                 operator_regex: Some(regex),
+                source_type_lookup: HashMap::new(),
             })),
             redis_client: None,
+            db_pool: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_source_types(self, source_types: Vec<SourceTypeAliases>) -> Self {
+        self.data.try_write().unwrap().source_type_lookup = build_source_type_lookup(source_types);
+        self
     }
 
     pub async fn refresh(&self) -> anyhow::Result<()> {
@@ -62,6 +77,14 @@ impl OperatorRegistry {
             None => Vec::new(),
         };
 
+        let db_pool = self
+            .db_pool
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("No database pool configured"))?;
+        let source_types = ConnectorRegistryRepository::new(db_pool)
+            .list_source_type_aliases()
+            .await?;
+
         let map = dedup_operators(operators);
         let regex = build_operator_regex(map.keys().map(|s| s.as_str()));
 
@@ -69,6 +92,7 @@ impl OperatorRegistry {
         let mut data = self.data.write().await;
         data.operators = map;
         data.operator_regex = Some(regex);
+        data.source_type_lookup = build_source_type_lookup(source_types);
 
         info!(
             "Operator registry refreshed with {} distinct operators",
@@ -80,6 +104,26 @@ impl OperatorRegistry {
     pub async fn get(&self, operator: &str) -> Option<OperatorMapping> {
         let data = self.data.read().await;
         data.operators.get(operator).cloned()
+    }
+
+    /// Resolves a source type name or alias, case-insensitively, to the source types it stands for.
+    pub async fn resolve_source_type(&self, name: &str) -> Option<Vec<String>> {
+        let data = self.data.read().await;
+        data.source_type_lookup.get(&name.to_lowercase()).cloned()
+    }
+
+    /// Requested source types that no connector has registered. Empty when the
+    /// registry hasn't loaded yet, so a slow start never rejects a valid request.
+    pub async fn unknown_source_types(&self, requested: &[String]) -> Vec<String> {
+        let data = self.data.read().await;
+        if data.source_type_lookup.is_empty() {
+            return Vec::new();
+        }
+        requested
+            .iter()
+            .filter(|name| !data.source_type_lookup.contains_key(&name.to_lowercase()))
+            .cloned()
+            .collect()
     }
 
     pub async fn operator_regex(&self) -> Option<Regex> {
@@ -99,6 +143,22 @@ impl OperatorRegistry {
             }
         });
     }
+}
+
+fn build_source_type_lookup(entries: Vec<SourceTypeAliases>) -> HashMap<String, Vec<String>> {
+    let mut lookup: HashMap<String, Vec<String>> = HashMap::new();
+    for entry in entries {
+        for name in std::iter::once(&entry.source_type).chain(entry.aliases.iter()) {
+            let types = lookup.entry(name.to_lowercase()).or_default();
+            if !types.contains(&entry.source_type) {
+                types.push(entry.source_type.clone());
+            }
+        }
+    }
+    for types in lookup.values_mut() {
+        types.sort();
+    }
+    lookup
 }
 
 fn dedup_operators(operators: Vec<SearchOperator>) -> HashMap<String, OperatorMapping> {

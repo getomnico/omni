@@ -6,6 +6,7 @@ import { db } from '$lib/server/db'
 import { encryptConfig } from '$lib/server/crypto/encryption'
 import { serviceCredentials, sources } from '$lib/server/db/schema'
 import { getSourceById } from '$lib/server/db/sources'
+import { isRegisteredProviderName } from '$lib/server/db/connectors'
 import {
     getOAuthManifestForSourceType,
     requestOAuthCredentialValidation,
@@ -56,10 +57,6 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
         throw error(400, 'Missing required fields')
     }
 
-    if (!Object.values(ServiceProvider).includes(provider)) {
-        throw error(400, 'Invalid provider')
-    }
-
     if (!Object.values(AuthType).includes(authType)) {
         throw error(400, 'Invalid auth type')
     }
@@ -72,6 +69,12 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
     const isOwner = source.createdBy === locals.user.id
     if (locals.user.role !== 'admin' && !isOwner) {
         throw error(403, 'Forbidden')
+    }
+
+    const builtInProvider = Object.values(ServiceProvider).includes(provider)
+    const customProvider = !builtInProvider && (await isRegisteredProviderName(provider))
+    if (!builtInProvider && !customProvider) {
+        throw error(400, 'Invalid provider')
     }
 
     if (provider === ServiceProvider.GOOGLE && authType === AuthType.JWT) {

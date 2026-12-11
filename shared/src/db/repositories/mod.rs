@@ -1,5 +1,6 @@
 pub mod configuration;
 pub mod connector_config;
+pub mod connector_registry;
 pub mod content_blob;
 pub mod document;
 pub mod embedding;
@@ -13,6 +14,10 @@ pub mod user;
 
 pub use configuration::ConfigurationRepository;
 pub use connector_config::ConnectorConfigRepository;
+pub use connector_registry::{
+    ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
+    SourceTypeRegistration,
+};
 pub use content_blob::{ContentBlobRepository, OrphanStats};
 pub use document::{DocumentRepository, TitleEntry};
 pub use embedding::EmbeddingRepository;
