@@ -64,7 +64,7 @@ futures-util = "0.3"
 # OpenTelemetry dependencies
 opentelemetry = "0.32"
 opentelemetry_sdk = { version = "0.32.1", features = ["rt-tokio"] }
-opentelemetry-otlp = { version = "0.32", features = ["http-proto", "reqwest-client", "trace", "metrics"] }
+opentelemetry-otlp = { version = "0.32", features = ["http-proto", "reqwest-blocking-client", "trace", "metrics"] }
 opentelemetry-semantic-conventions = "0.32"
 tracing-opentelemetry = "0.33"
 opentelemetry-http = "0.32"

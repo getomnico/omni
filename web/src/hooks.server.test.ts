@@ -30,7 +30,7 @@ vi.mock('@sveltejs/kit/hooks', () => ({
 vi.mock('$lib/server/extensions/registry', () => ({ serverExtensions: extensions }))
 vi.mock('$lib/server/telemetry.js', () => ({
     initTelemetry: vi.fn(),
-    extractTraceContext: vi.fn(),
+    withServerSpan: (_event: unknown, handle: () => Promise<Response>) => handle(),
     getRequestId: () => 'req-1',
 }))
 vi.mock('$lib/server/apiKeys.js', () => ({ validateApiKey }))

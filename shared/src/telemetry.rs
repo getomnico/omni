@@ -1,17 +1,18 @@
 use anyhow::Result;
-use opentelemetry::{global, trace::TracerProvider as _, KeyValue};
+use opentelemetry::{KeyValue, global, trace::TracerProvider as _};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{
-    trace::{RandomIdGenerator, Sampler, SdkTracerProvider},
     Resource,
+    propagation::TraceContextPropagator,
+    trace::{RandomIdGenerator, Sampler, SdkTracerProvider},
 };
 use opentelemetry_semantic_conventions::{
-    resource::{SERVICE_NAME, SERVICE_VERSION},
     SCHEMA_URL,
+    resource::{SERVICE_NAME, SERVICE_VERSION},
 };
 use std::{sync::OnceLock, time::Duration};
 use tracing::warn;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 static TRACER_PROVIDER: OnceLock<SdkTracerProvider> = OnceLock::new();
 
@@ -58,7 +59,8 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<()> {
     let tracer_provider = if let Some(endpoint) = config.otlp_endpoint {
         let exporter = opentelemetry_otlp::SpanExporter::builder()
             .with_http()
-            .with_endpoint(&endpoint)
+            // An endpoint set in code is used as is, so the signal path has to be added.
+            .with_endpoint(format!("{}/v1/traces", endpoint.trim_end_matches('/')))
             .with_timeout(Duration::from_secs(10))
             .build()?;
 
@@ -76,6 +78,7 @@ pub fn init_telemetry(config: TelemetryConfig) -> Result<()> {
             .build()
     };
 
+    global::set_text_map_propagator(TraceContextPropagator::new());
     global::set_tracer_provider(tracer_provider.clone());
     let _ = TRACER_PROVIDER.set(tracer_provider.clone());
 
@@ -125,9 +128,8 @@ pub async fn shutdown_telemetry() {
 pub mod middleware {
     use axum::{extract::Request, http::HeaderMap, middleware::Next, response::Response};
     use opentelemetry::{
-        global,
+        Context, global,
         trace::{SpanKind, TraceContextExt, Tracer},
-        Context,
     };
     use opentelemetry_http::{HeaderExtractor, HeaderInjector};
     use tracing::{Instrument, Span};

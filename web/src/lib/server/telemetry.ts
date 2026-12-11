@@ -1,10 +1,18 @@
-import { NodeSDK } from '@opentelemetry/sdk-node'
+import { NodeSDK, tracing } from '@opentelemetry/sdk-node'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import { resourceFromAttributes } from '@opentelemetry/resources'
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node'
 import { ulid } from 'ulid'
-import { propagation, trace, context, type Span } from '@opentelemetry/api'
+import {
+    propagation,
+    trace,
+    context,
+    SpanKind,
+    SpanStatusCode,
+    type Span,
+} from '@opentelemetry/api'
+import type { RequestEvent } from '@sveltejs/kit'
 
 let sdk: NodeSDK | null = null
 
@@ -21,15 +29,15 @@ export function initTelemetry() {
         'deployment.id': deploymentId,
     })
 
-    const traceExporter = otlpEndpoint
-        ? new OTLPTraceExporter({
-              url: `${otlpEndpoint}/v1/traces`,
-          })
-        : undefined
+    // Without an endpoint, spans still get IDs for log correlation but aren't sent anywhere.
+    // Leaving the exporter unset would make the SDK send them to localhost.
+    const traceConfig = otlpEndpoint
+        ? { traceExporter: new OTLPTraceExporter({ url: `${otlpEndpoint}/v1/traces` }) }
+        : { spanProcessors: [new tracing.NoopSpanProcessor()] }
 
     sdk = new NodeSDK({
         resource,
-        traceExporter,
+        ...traceConfig,
         instrumentations: [
             getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': {
@@ -77,16 +85,36 @@ export function injectTraceContext(headers: Record<string, string>): Record<stri
     return carrier
 }
 
-export function extractTraceContext(headers: Record<string, string | undefined>) {
-    const carrier: Record<string, string> = {}
+// HTTP auto-instrumentation doesn't patch the server in the bundled app, so each
+// request gets its span here. Outgoing calls made while handling it join its trace.
+export function withServerSpan(
+    event: RequestEvent,
+    handle: () => Promise<Response>,
+): Promise<Response> {
+    const { method, headers } = event.request
+    const parent = propagation.extract(context.active(), Object.fromEntries(headers))
 
-    for (const [key, value] of Object.entries(headers)) {
-        if (value !== undefined) {
-            carrier[key] = value
-        }
-    }
-
-    return propagation.extract(context.active(), carrier)
+    return getTracer().startActiveSpan(
+        `${method} ${event.route.id ?? event.url.pathname}`,
+        {
+            kind: SpanKind.SERVER,
+            attributes: { 'http.request.method': method, 'url.path': event.url.pathname },
+        },
+        parent,
+        async (span) => {
+            try {
+                const response = await handle()
+                span.setAttribute('http.response.status_code', response.status)
+                if (response.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR })
+                return response
+            } catch (error) {
+                span.recordException(error as Error)
+                throw error
+            } finally {
+                span.end()
+            }
+        },
+    )
 }
 
 export function getRequestId(): string | undefined {

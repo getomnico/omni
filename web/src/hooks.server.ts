@@ -6,7 +6,7 @@ import { validateApiKey } from '$lib/server/apiKeys.js'
 import { rateLimit } from '$lib/server/rateLimit.js'
 import { recordUserActivity } from '$lib/server/userActivity.js'
 import { Logger } from '$lib/server/logger.js'
-import { initTelemetry, extractTraceContext, getRequestId } from '$lib/server/telemetry.js'
+import { initTelemetry, withServerSpan, getRequestId } from '$lib/server/telemetry.js'
 import { serverExtensions } from '$lib/server/extensions/registry'
 
 // Initialize OpenTelemetry on module load
@@ -94,14 +94,10 @@ const handlePasswordChange: Handle = async ({ event, resolve }) => {
     return resolve(event)
 }
 
-const handleLogging: Handle = async ({ event, resolve }) => {
-    // Extract trace context from incoming request headers
-    const headers: Record<string, string | undefined> = {}
-    event.request.headers.forEach((value, key) => {
-        headers[key] = value
-    })
-    extractTraceContext(headers)
+const handleLogging: Handle = ({ event, resolve }) =>
+    withServerSpan(event, () => logRequest({ event, resolve }))
 
+const logRequest = async ({ event, resolve }: Parameters<Handle>[0]) => {
     // Use trace ID as request ID if available, otherwise generate new one
     const requestId = getRequestId() || Logger.generateRequestId()
     const logger = new Logger('request').withRequest(requestId, event.locals.user?.id)
