@@ -3,6 +3,7 @@
     import { Search } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { goto, beforeNavigate } from '$app/navigation'
+    import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { themeStore } from '$lib/themes/store.svelte'
@@ -91,7 +92,7 @@
 
     const models = $derived(data.models)
 
-    const initialModelId = $derived(resolvePreferredModelId(models))
+    const initialModelId = $derived(resolvePreferredModelId(models, data.autoAvailable))
     let selectedModelId = $state<string | null>(null)
     $effect(() => {
         selectedModelId = initialModelId
@@ -130,7 +131,7 @@
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({ modelId: selectedModelId }),
+                body: JSON.stringify(newChatModelFields(selectedModelId)),
             })
 
             if (!response.ok) {
@@ -258,6 +259,7 @@
                 onPopoverChange={(open) => (popoverOpen = open)}
                 maxWidth="max-w-2xl"
                 {models}
+                autoAvailable={data.autoAvailable}
                 {selectedModelId}
                 onModelChange={(id) => {
                     selectedModelId = id
