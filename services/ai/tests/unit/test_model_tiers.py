@@ -1,0 +1,114 @@
+import pytest
+
+from routing import ModelTier, TierSource, load_tier_list, normalize_model_id
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    "model_id,normalized",
+    [
+        ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+        ("us.anthropic.claude-haiku-4-5-20251001-v1:0", "claude-haiku-4-5"),
+        ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+        ("eu.anthropic.claude-3-5-sonnet-20241022-v2:0", "claude-3-5-sonnet"),
+        (
+            "arn:aws:bedrock:us-east-1:1234:inference-profile/us.anthropic.claude-opus-5",
+            "claude-opus-5",
+        ),
+        ("amazon.nova-2-lite-v1:0", "nova-2-lite"),
+        ("openai.gpt-oss-120b-1:0", "gpt-oss-120b"),
+        ("deepseek.v3-v1:0", "deepseek-v3"),
+        ("claude-haiku-4-5@20251001", "claude-haiku-4-5"),
+        ("gpt-5-2025-08-07", "gpt-5"),
+        ("models/gemini-3.5-flash", "gemini-3.5-flash"),
+        ("publishers/google/models/gemini-2.5-pro", "gemini-2.5-pro"),
+        ("qwen3:8b", "qwen3-8b"),
+        ("llama3.3:latest", "llama3.3"),
+        ("Qwen/Qwen3-235B-A22B-Instruct", "qwen3-235b-a22b-instruct"),
+    ],
+)
+def test_normalize_model_id(model_id: str, normalized: str):
+    assert normalize_model_id(model_id) == normalized
+
+
+@pytest.mark.parametrize(
+    "model_id,tier",
+    [
+        # Anthropic
+        ("claude-opus-5-5", ModelTier.HIGH),
+        ("claude-sonnet-5-5", ModelTier.MEDIUM),
+        ("claude-haiku-4-5-20251001", ModelTier.LOW),
+        # Bedrock
+        ("us.anthropic.claude-haiku-4-5-20251001-v1:0", ModelTier.LOW),
+        ("eu.anthropic.claude-sonnet-4-5-20250929-v1:0", ModelTier.MEDIUM),
+        ("us.meta.llama3-1-8b-instruct-v1:0", ModelTier.LOW),
+        ("us.amazon.nova-pro-v1:0", ModelTier.MEDIUM),
+        ("deepseek.r1-v1:0", ModelTier.HIGH),
+        # Vertex AI
+        ("claude-opus-4-1@20250805", ModelTier.HIGH),
+        ("claude-haiku-4-5@20251001", ModelTier.LOW),
+        # OpenAI
+        ("gpt-6.2-astra", ModelTier.HIGH),
+        ("gpt-6.1-terra", ModelTier.MEDIUM),
+        ("gpt-6-luna", ModelTier.LOW),
+        ("gpt-5-mini-2025-08-07", ModelTier.LOW),
+        ("gpt-5.4-mini", ModelTier.LOW),
+        ("gpt-5.6-terra", ModelTier.MEDIUM),
+        ("gpt-4o-2024-08-06", ModelTier.MEDIUM),
+        ("o3-mini", ModelTier.LOW),
+        # Gemini
+        ("gemini-4-carbon", ModelTier.HIGH),
+        ("models/gemini-3.8-flash", ModelTier.MEDIUM),
+        ("gemini-2.5-flash-lite-preview-09-2025", ModelTier.LOW),
+        # Open models by size
+        ("qwen3:8b", ModelTier.LOW),
+        ("qwen3-32b", ModelTier.MEDIUM),
+        ("Qwen/Qwen3-235B-A22B-Instruct-2507", ModelTier.HIGH),
+        ("llama3.3:70b", ModelTier.MEDIUM),
+        ("mistral:7b", ModelTier.LOW),
+        ("gpt-oss:20b", ModelTier.LOW),
+        ("openai/gpt-oss-120b", ModelTier.MEDIUM),
+        ("deepseek-r1:8b", ModelTier.LOW),
+        ("deepseek-r1-distill-llama-70b", ModelTier.MEDIUM),
+        ("deepseek-r1", ModelTier.HIGH),
+    ],
+)
+def test_resolves_real_model_ids(model_id: str, tier: ModelTier):
+    resolved = load_tier_list().resolve(model_id, model_id)
+    assert (resolved.tier, resolved.source) == (tier, TierSource.LIST)
+
+
+def test_provider_variants_resolve_to_the_same_entry():
+    tiers = load_tier_list()
+    bare = tiers.match("claude-haiku-4-5-20251001", "Haiku")
+    assert bare is not None
+    assert tiers.match("us.anthropic.claude-haiku-4-5-20251001-v1:0", "Haiku") is bare
+
+
+def test_every_predefined_model_is_rated():
+    tiers = load_tier_list()
+    for models in tiers.predefined.values():
+        for model in models:
+            assert tiers.match(model.model_id, model.display_name), model.model_id
+
+
+def test_display_name_is_used_when_the_id_does_not_match():
+    resolved = load_tier_list().resolve("prod-chat-deployment", "Claude Sonnet 5")
+    assert resolved.tier == ModelTier.MEDIUM
+
+
+@pytest.mark.parametrize("model_id", ["acme-support-ft", "qwen3:latest", "llama3.2"])
+def test_unknown_model_is_unrated_until_overridden(model_id: str):
+    tiers = load_tier_list()
+    unrated = tiers.resolve(model_id, model_id)
+    assert (unrated.tier, unrated.source) == (None, TierSource.UNRATED)
+
+    overridden = tiers.resolve(model_id, model_id, ModelTier.HIGH)
+    assert (overridden.tier, overridden.source) == (ModelTier.HIGH, TierSource.OVERRIDE)
+
+
+def test_patterns_are_unique_and_already_normalized():
+    patterns = [p for entry in load_tier_list().models for p in entry.patterns]
+    assert len(patterns) == len(set(patterns))
+    assert all(p == p.lower() for p in patterns)

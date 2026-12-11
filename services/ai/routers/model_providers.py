@@ -16,32 +16,56 @@ from providers.gemini import GeminiProvider
 from providers.openai import OpenAIProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
+from routing import ModelTier, PredefinedModel, TierSource, load_tier_list
 from services.providers import load_models
 
 router = APIRouter(tags=["model-providers"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/models")
-async def list_models(request: Request):
-    """Return active models (no secrets), with resolved vision capability."""
+class ActiveModel(BaseModel):
+    id: str
+    modelId: str
+    displayName: str
+    providerType: str
+    isDefault: bool
+    supportsVision: bool
+    routingTier: ModelTier | None
+    routingTierSource: TierSource
+    tierListVersion: int
+
+
+@router.get("/models", response_model=list[ActiveModel])
+async def list_models(request: Request) -> list[ActiveModel]:
+    """Return active models (no secrets), with vision capability and routing tier."""
     repo = ModelsRepository()
     records = await repo.list_active()
     cache = request.app.state.provider_cache
+    tier_list = load_tier_list()
     result = []
     for r in records:
         resolved = await cache.resolve_for_model(r.id)
+        tier = tier_list.resolve(r.model_id, r.display_name, r.routing_tier_override)
         result.append(
-            {
-                "id": r.id,
-                "modelId": r.model_id,
-                "displayName": r.display_name,
-                "providerType": r.provider_type,
-                "isDefault": r.is_default,
-                "supportsVision": bool(resolved.supports_vision) if resolved else False,
-            }
+            ActiveModel(
+                id=r.id,
+                modelId=r.model_id,
+                displayName=r.display_name,
+                providerType=r.provider_type,
+                isDefault=r.is_default,
+                supportsVision=bool(resolved.supports_vision) if resolved else False,
+                routingTier=tier.tier,
+                routingTierSource=tier.source,
+                tierListVersion=tier_list.version,
+            )
         )
     return result
+
+
+@router.get("/models/predefined", response_model=dict[str, list[PredefinedModel]])
+async def list_predefined_models() -> dict[str, list[PredefinedModel]]:
+    """Models to set up per provider type when its catalog can't be listed."""
+    return load_tier_list().predefined
 
 
 @router.post("/admin/reload-providers")

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from crypto import decrypt_config
 from memory import MemoryMode
-
+from routing.tiers import ModelTier
 
 logger = logging.getLogger(__name__)
 
@@ -488,6 +488,7 @@ class ModelRecord:
     created_at: datetime
     updated_at: datetime
     provider_updated_at: datetime | None = None
+    routing_tier_override: ModelTier | None = None
 
     @classmethod
     def from_row(cls, row: dict) -> "ModelRecord":
@@ -508,6 +509,11 @@ class ModelRecord:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             provider_updated_at=row.get("provider_updated_at"),
+            routing_tier_override=(
+                ModelTier(row["routing_tier_override"])
+                if row["routing_tier_override"]
+                else None
+            ),
         )
 
 

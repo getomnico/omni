@@ -14,13 +14,13 @@ import {
     setSecondaryModel,
     setModelRole,
     createModelSeeds,
-    createPredefinedModels,
     MODEL_PROVIDER_TYPES,
-    PREDEFINED_MODELS,
     type ModelProviderConfig,
     type ModelProviderType,
     type ModelRole,
+    type ModelSeed,
 } from '$lib/server/db/model-providers'
+import { fetchAIModels, fetchPredefinedModels, modelRouting } from '$lib/server/ai-models'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
 import type {
@@ -44,8 +44,7 @@ function stripSecrets(config: Record<string, unknown>): Record<string, unknown> 
     return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'apiKey'))
 }
 
-function rankDiscoveredModels(providerType: ModelProviderType, models: AvailableModel[]) {
-    const predefined = PREDEFINED_MODELS[providerType] ?? []
+function rankDiscoveredModels(predefined: ModelSeed[], models: AvailableModel[]) {
     const discoveredById = new Map(models.map((m) => [m.model_id, m]))
     const preferred = predefined
         .filter((m) => discoveredById.has(m.modelId))
@@ -127,30 +126,22 @@ async function fetchProviderModels(
 async function listAvailableProviderModels(
     providerType: ModelProviderType,
     config: ModelProviderConfig,
+    predefined: ModelSeed[],
 ) {
     // The full catalog, because the preferred models are often older than the
     // few newest ones the shortlist endpoint returns.
     const models = await fetchProviderModels(providerType, config, { catalog: true })
-    return rankDiscoveredModels(providerType, models)
-}
-
-async function fetchVisionByModelId(): Promise<Record<string, boolean>> {
-    try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/models`)
-        if (!resp.ok) return {}
-        const models = (await resp.json()) as { id: string; supportsVision?: boolean }[]
-        return Object.fromEntries(models.map((m) => [m.id, !!m.supportsVision]))
-    } catch (err) {
-        logger.warn('Failed to fetch model vision capabilities', { err })
-        return {}
-    }
+    return rankDiscoveredModels(predefined, models)
 }
 
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
 
     const providers = await listActiveProviders()
-    const visionByModelId = await fetchVisionByModelId()
+    const aiModels = await fetchAIModels()
+    const visionByModelId = Object.fromEntries(
+        [...aiModels.values()].map((m) => [m.id, m.supportsVision]),
+    )
 
     const providersWithModels = await Promise.all(
         providers.map(async (p) => {
@@ -167,6 +158,8 @@ export const load: PageServerLoad = async ({ locals }) => {
                     displayName: m.displayName,
                     isDefault: m.isDefault,
                     isSecondary: m.isSecondary,
+                    routingTierOverride: m.routingTierOverride,
+                    routing: modelRouting(aiModels, m.id),
                 })),
             }
         }),
@@ -198,13 +191,11 @@ export const actions: Actions = {
             const connectionError = await testProviderConnection(providerType, config)
             if (connectionError) return fail(400, connectionError)
 
+            // Loaded first so that a failure doesn't leave a provider without models.
+            const predefined = await fetchPredefinedModels(providerType)
             const provider = await createProvider({ name, providerType, config })
-            const discoveredModels = await listAvailableProviderModels(providerType, config)
-            if (discoveredModels.length > 0) {
-                await createModelSeeds(provider.id, discoveredModels)
-            } else {
-                await createPredefinedModels(provider.id, providerType)
-            }
+            const discovered = await listAvailableProviderModels(providerType, config, predefined)
+            await createModelSeeds(provider.id, discovered.length > 0 ? discovered : predefined)
             await reloadAIProviders()
             return { success: true, message: 'Provider connected' }
         } catch (err) {

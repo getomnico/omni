@@ -1,0 +1,154 @@
+# Omni's model tier list: a quality ranking used by Auto model selection. No prices.
+#
+# Sources (checked 2026-12-11):
+#   - Artificial Analysis Intelligence Index v5.0.2: https://artificialanalysis.ai/models
+#   - Arena text leaderboard, 2026-11-22 snapshot: https://arena.ai/leaderboard/text
+#   - Anthropic: https://platform.claude.com/docs/en/about-claude/models/overview
+#   - OpenAI: https://developers.openai.com/api/docs/models
+#   - Google: https://ai.google.dev/gemini-api/docs/models
+#   - Amazon: https://docs.aws.amazon.com/nova/latest/nova2-userguide/what-is-nova-2.html
+#
+# Patterns are shell-style globs matched against the normalized model id (see tiers.py):
+# lower case, without provider prefixes, dates or version tags. The longest matching
+# pattern wins. `score` (0-100) only ranks models within the same tier.
+# `vision` and `context_tokens` are `unknown` where they depend on how the model is served.
+#
+# Bump `version` and `updated` whenever an entry changes.
+
+version: 1
+updated: 2026-12-11
+
+# Models set up when a provider is added and its own catalog can't be listed.
+# The first one becomes the workspace default.
+predefined:
+  anthropic:
+    - { model_id: claude-opus-5, display_name: Claude Opus 5 }
+    - { model_id: claude-sonnet-5, display_name: Claude Sonnet 5 }
+    - { model_id: claude-haiku-4-5-20251001, display_name: Claude Haiku 4.5 }
+  openai:
+    - { model_id: gpt-5.6, display_name: GPT-5.6 }
+    - { model_id: gpt-5.2, display_name: GPT-5.2 }
+    - { model_id: gpt-5-mini, display_name: GPT-5 Mini }
+  bedrock:
+    - { model_id: anthropic.claude-opus-5, display_name: Claude Opus 5 }
+    - { model_id: anthropic.claude-sonnet-5, display_name: Claude Sonnet 5 }
+    - { model_id: "anthropic.claude-haiku-4-5-20251001-v1:0", display_name: Claude Haiku 4.5 }
+    - { model_id: "amazon.nova-2-lite-v1:0", display_name: Amazon Nova 2 Lite }
+  gemini:
+    - { model_id: gemini-3.6-flash, display_name: Gemini 3.6 Flash }
+    - { model_id: gemini-3.5-flash, display_name: Gemini 3.5 Flash }
+    - { model_id: gemini-3.5-flash-lite, display_name: Gemini 3.5 Flash-Lite }
+    - { model_id: gemini-3.1-pro-preview, display_name: Gemini 3.1 Pro }
+  vertex_ai:
+    - { model_id: claude-opus-5, display_name: Claude Opus 5 }
+    - { model_id: claude-sonnet-5, display_name: Claude Sonnet 5 }
+    - { model_id: gemini-3.6-flash, display_name: Gemini 3.6 Flash }
+    - { model_id: gemini-3.5-flash, display_name: Gemini 3.5 Flash }
+  openai_compatible: []
+  azure_foundry: []
+
+models:
+  # Anthropic Claude
+  - { patterns: ["claude-fable-*", "claude-mythos-*"], tier: high, score: 98, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-opus-*"], tier: high, score: 80, vision: true, context_tokens: 200000 }
+  - { patterns: ["claude-opus-5-5*"], tier: high, score: 92, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-opus-5*"], tier: high, score: 85, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-opus-4-6*", "claude-opus-4-7*", "claude-opus-4-8*"], tier: high, score: 76, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-3*-opus*"], tier: medium, score: 30, vision: true, context_tokens: 200000 }
+  - { patterns: ["claude-sonnet-*"], tier: medium, score: 75, vision: true, context_tokens: 200000 }
+  - { patterns: ["claude-sonnet-5-5*"], tier: medium, score: 94, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-sonnet-5*"], tier: medium, score: 88, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-sonnet-4-6*"], tier: medium, score: 78, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-3*-sonnet*"], tier: medium, score: 35, vision: true, context_tokens: 200000 }
+  - { patterns: ["claude-haiku-*"], tier: low, score: 75, vision: true, context_tokens: 200000 }
+  - { patterns: ["claude-haiku-5-5*"], tier: low, score: 90, vision: true, context_tokens: 1000000 }
+  - { patterns: ["claude-3*-haiku*"], tier: low, score: 35, vision: true, context_tokens: 200000 }
+
+  # OpenAI
+  - { patterns: ["gpt-6*-astra*"], tier: high, score: 95, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-6*-sol*"], tier: high, score: 88, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-6*-terra*"], tier: medium, score: 90, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-6*-luna*"], tier: low, score: 80, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-5.6*"], tier: high, score: 75, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-5.6-terra*"], tier: medium, score: 82, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-5.6-luna*"], tier: low, score: 70, vision: true, context_tokens: 1050000 }
+  - { patterns: ["gpt-5.5*"], tier: high, score: 70, vision: true, context_tokens: unknown }
+  - { patterns: ["gpt-5*"], tier: medium, score: 65, vision: true, context_tokens: 400000 }
+  - { patterns: ["gpt-5.4*"], tier: medium, score: 72, vision: true, context_tokens: unknown }
+  - { patterns: ["gpt-5*-pro*"], tier: high, score: 72, vision: true, context_tokens: unknown }
+  - { patterns: ["gpt-5*-mini*"], tier: low, score: 55, vision: true, context_tokens: 400000 }
+  - { patterns: ["gpt-5*-nano*"], tier: low, score: 35, vision: true, context_tokens: 400000 }
+  - { patterns: ["gpt-4.1*"], tier: medium, score: 30, vision: true, context_tokens: 1047576 }
+  - { patterns: ["gpt-4.1-mini*"], tier: low, score: 30, vision: true, context_tokens: 1047576 }
+  - { patterns: ["gpt-4.1-nano*"], tier: low, score: 20, vision: true, context_tokens: 1047576 }
+  - { patterns: ["gpt-4o*"], tier: medium, score: 25, vision: true, context_tokens: 128000 }
+  - { patterns: ["gpt-4o-mini*"], tier: low, score: 25, vision: true, context_tokens: 128000 }
+  - { patterns: ["o3", "o3-20*"], tier: medium, score: 45, vision: true, context_tokens: 200000 }
+  - { patterns: ["o3-pro*"], tier: high, score: 50, vision: true, context_tokens: 200000 }
+  - { patterns: ["o3-mini*"], tier: low, score: 40, vision: false, context_tokens: 200000 }
+  - { patterns: ["o4-mini*"], tier: low, score: 45, vision: true, context_tokens: 200000 }
+
+  # Google Gemini
+  - { patterns: ["gemini-*-pro*"], tier: high, score: 70, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-4*-carbon*"], tier: high, score: 94, vision: true, context_tokens: 1000000 }
+  - { patterns: ["gemini-4*-neon*"], tier: high, score: 93, vision: true, context_tokens: 1000000 }
+  - { patterns: ["gemini-4*-argon*"], tier: medium, score: 86, vision: true, context_tokens: unknown }
+  - { patterns: ["gemini-4*-hydrogen*"], tier: medium, score: 89, vision: true, context_tokens: 1000000 }
+  - { patterns: ["gemini-2.5-pro*"], tier: medium, score: 55, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-*-flash*"], tier: medium, score: 60, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-3.8-flash*"], tier: medium, score: 84, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-3.6-flash*"], tier: medium, score: 74, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-3.5-flash*"], tier: medium, score: 68, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-2.5-flash*"], tier: low, score: 45, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-*-flash-lite*"], tier: low, score: 55, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-3.5-flash-lite*"], tier: low, score: 62, vision: true, context_tokens: 1048576 }
+  - { patterns: ["gemini-2.5-flash-lite*"], tier: low, score: 35, vision: true, context_tokens: 1048576 }
+
+  # Amazon Nova
+  - { patterns: ["nova-micro*"], tier: low, score: 10, vision: false, context_tokens: 128000 }
+  - { patterns: ["nova-lite*"], tier: low, score: 20, vision: true, context_tokens: 300000 }
+  - { patterns: ["nova-pro*"], tier: medium, score: 15, vision: true, context_tokens: 300000 }
+  - { patterns: ["nova-premier*"], tier: medium, score: 25, vision: true, context_tokens: 1000000 }
+  - { patterns: ["nova-2-lite*"], tier: low, score: 45, vision: true, context_tokens: 1000000 }
+  - { patterns: ["nova-2-pro*"], tier: medium, score: 40, vision: true, context_tokens: 1000000 }
+
+  # Open families, rated by size. A name without a size or a known variant stays unrated.
+
+  # Qwen
+  - patterns: ["qwen*-0.5b*", "qwen*-0.6b*", "qwen*-0.8b*", "qwen*-1.5b*", "qwen*-1.7b*", "qwen*-1.8b*", "qwen*-2b*", "qwen*-3b*", "qwen*-4b*", "qwen*-7b*", "qwen*-8b*", "qwen*-9b*", "qwen*-14b*"]
+    tier: low
+    score: 30
+    vision: unknown
+    context_tokens: unknown
+  - patterns: ["qwen*-27b*", "qwen*-30b*", "qwen*-32b*", "qwen*-35b*", "qwen*-72b*", "qwen*-80b*", "qwen*-110b*", "qwen*-122b*"]
+    tier: medium
+    score: 40
+    vision: unknown
+    context_tokens: unknown
+  - { patterns: ["qwen*-235b*", "qwen*-397b*", "qwen*-480b*", "qwen*-2.4t*"], tier: high, score: 35, vision: unknown, context_tokens: unknown }
+  - { patterns: ["qwen*-max*"], tier: high, score: 45, vision: unknown, context_tokens: unknown }
+  - { patterns: ["qwen*-plus*"], tier: medium, score: 45, vision: unknown, context_tokens: unknown }
+
+  # Llama
+  - { patterns: ["llama*-1b*", "llama*-3b*", "llama*-7b*", "llama*-8b*", "llama*-11b*", "llama*-13b*"], tier: low, score: 20, vision: unknown, context_tokens: unknown }
+  - { patterns: ["llama*-70b*", "llama*-90b*"], tier: medium, score: 20, vision: unknown, context_tokens: unknown }
+  - { patterns: ["llama*-405b*"], tier: high, score: 15, vision: false, context_tokens: unknown }
+  - { patterns: ["llama*scout*", "llama*maverick*"], tier: medium, score: 25, vision: true, context_tokens: unknown }
+
+  # Mistral
+  - { patterns: ["mistral-7b*", "mistral-nemo*", "ministral*", "mixtral-8x7b*"], tier: low, score: 20, vision: unknown, context_tokens: unknown }
+  - { patterns: ["mistral-small*", "magistral-small*"], tier: low, score: 35, vision: unknown, context_tokens: unknown }
+  - { patterns: ["mistral-medium*", "magistral-medium*", "mixtral-8x22b*", "codestral*", "devstral*"], tier: medium, score: 25, vision: unknown, context_tokens: unknown }
+  - { patterns: ["mistral-large*"], tier: medium, score: 35, vision: unknown, context_tokens: unknown }
+  - { patterns: ["mistral-large-4*"], tier: high, score: 25, vision: unknown, context_tokens: unknown }
+
+  # gpt-oss
+  - { patterns: ["gpt-oss*-20b*"], tier: low, score: 40, vision: false, context_tokens: unknown }
+  - { patterns: ["gpt-oss*-120b*"], tier: medium, score: 30, vision: false, context_tokens: unknown }
+
+  # DeepSeek, including the distilled R1 sizes
+  - { patterns: ["deepseek*-1.5b*", "deepseek*-7b*", "deepseek*-8b*", "deepseek*-14b*"], tier: low, score: 25, vision: false, context_tokens: unknown }
+  - { patterns: ["deepseek*-32b*", "deepseek*-70b*"], tier: medium, score: 30, vision: false, context_tokens: unknown }
+  - { patterns: ["deepseek-r1*", "deepseek-v3*"], tier: high, score: 30, vision: false, context_tokens: unknown }
+  - { patterns: ["deepseek-v4*-flash*"], tier: medium, score: 55, vision: unknown, context_tokens: unknown }
+  - { patterns: ["deepseek-v4.1-flash*", "deepseek-v4-pro*"], tier: high, score: 40, vision: unknown, context_tokens: unknown }

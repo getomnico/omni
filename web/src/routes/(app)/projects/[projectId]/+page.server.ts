@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm'
 import { db } from '$lib/server/db/index.js'
 import { ChatRepository } from '$lib/server/db/chats.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers.js'
+import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
 import { ProjectAttachmentRepository, ProjectRepository } from '$lib/server/db/projects.js'
 
 export const load: PageServerLoad = async ({ locals, params }) => {
@@ -15,16 +16,18 @@ export const load: PageServerLoad = async ({ locals, params }) => {
         error(404, 'Project not found')
     }
 
-    const [attachments, chats, allModels] = await Promise.all([
+    const [attachments, chats, allModels, aiModels] = await Promise.all([
         new ProjectAttachmentRepository().listForProject(project.id),
         new ChatRepository().getByUserId(user.id, { projectId: project.id, limit: 50 }),
         listAllActiveModels(),
+        fetchAIModels(),
     ])
     const models = allModels.map((model) => ({
         id: model.id,
         displayName: model.displayName,
         providerType: model.providerType,
         isDefault: model.isDefault,
+        routing: modelRouting(aiModels, model.id),
     }))
 
     // Resolve document titles for display. Content/permission enforcement stays

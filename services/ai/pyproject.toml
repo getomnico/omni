@@ -37,6 +37,7 @@ dependencies = [
     "aiosmtplib>=3.0.0",
     "croniter>=2.0.0",
     "python-multipart>=0.0.31",
+    "pyyaml>=6.0.3",
 ]
 
 [tool.uv]
@@ -114,6 +115,7 @@ include = [
     "agents*",
     "email_service*",
     "web_providers*",
+    "routing*",
 ]
 
 [dependency-groups]

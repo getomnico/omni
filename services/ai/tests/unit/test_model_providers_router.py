@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from routers import model_providers
+from routing import load_tier_list
 
 
 class _Record:
@@ -13,6 +14,7 @@ class _Record:
     display_name = "DeepSeek Vision"
     provider_type = "openai_compatible"
     is_default = True
+    routing_tier_override = None
 
 
 class _FakeRepo:
@@ -58,7 +60,7 @@ async def test_list_models_reports_vision_capability(monkeypatch):
     result = await model_providers.list_models(_Request(cache))
 
     assert cache.requested == ["m1"]
-    assert result == [
+    assert [m.model_dump(mode="json") for m in result] == [
         {
             "id": "m1",
             "modelId": "accounts/fw/deepseek-vision",
@@ -66,6 +68,9 @@ async def test_list_models_reports_vision_capability(monkeypatch):
             "providerType": "openai_compatible",
             "isDefault": True,
             "supportsVision": True,
+            "routingTier": None,
+            "routingTierSource": "unrated",
+            "tierListVersion": load_tier_list().version,
         }
     ]
 
@@ -80,7 +85,7 @@ async def test_list_models_defaults_to_no_vision_when_unresolvable(monkeypatch):
 
     result = await model_providers.list_models(_Request(_NoneCache()))
 
-    assert result[0]["supportsVision"] is False
+    assert result[0].supportsVision is False
 
 
 @pytest.mark.asyncio
@@ -88,13 +93,20 @@ async def test_catalog_endpoint_lists_full_catalog_shortlist_stays_small(monkeyp
     from routers import model_providers as mp
 
     async def fake_list(provider_type, provider, req, limit=3):
-        return [mp.AvailableModel(model_id=str(i), display_name=str(i)) for i in range(limit)]
+        return [
+            mp.AvailableModel(model_id=str(i), display_name=str(i))
+            for i in range(limit)
+        ]
 
     monkeypatch.setattr(mp, "_list_provider_models", fake_list)
     monkeypatch.setattr(mp, "_build_provider", lambda provider_type, req: object())
 
-    catalog = await mp.list_provider_model_catalog("openai_compatible", mp.TestModelRequest())
-    shortlist = await mp.list_provider_models("openai_compatible", mp.TestModelRequest())
+    catalog = await mp.list_provider_model_catalog(
+        "openai_compatible", mp.TestModelRequest()
+    )
+    shortlist = await mp.list_provider_models(
+        "openai_compatible", mp.TestModelRequest()
+    )
 
     assert len(catalog.models) == mp.DISCOVERY_CATALOG_LIMIT
     assert len(shortlist.models) == mp.DISCOVERED_MODELS_LIMIT
@@ -109,8 +121,12 @@ async def test_list_endpoints_swallow_provider_errors(monkeypatch):
 
     monkeypatch.setattr(mp, "_build_provider", boom)
 
-    catalog = await mp.list_provider_model_catalog("openai_compatible", mp.TestModelRequest())
-    shortlist = await mp.list_provider_models("openai_compatible", mp.TestModelRequest())
+    catalog = await mp.list_provider_model_catalog(
+        "openai_compatible", mp.TestModelRequest()
+    )
+    shortlist = await mp.list_provider_models(
+        "openai_compatible", mp.TestModelRequest()
+    )
 
     assert catalog.models == []
     assert shortlist.models == []
