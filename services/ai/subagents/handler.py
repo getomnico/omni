@@ -19,8 +19,10 @@ from config import (
 )
 from db.model_providers import ModelRecord
 from db.models import Source, UserConfiguration
+from db.tool_approvals import ToolApprovalsRepository
 from prompts import build_subagent_system_prompt
 from provider_cache import ResolvedModel
+from services.compaction import ConversationCompactor
 from subagents.models import (
     DELEGATE_TOOL_NAME,
     DelegateInput,
@@ -61,6 +63,8 @@ class DelegateDependencies:
     include_fetch_web_page: bool
     redis_client: object | None
     runs_repo: SubagentRunsRepository
+    compactor: ConversationCompactor
+    approvals_repo: ToolApprovalsRepository
 
 
 @dataclass
@@ -346,6 +350,9 @@ class DelegateToolHandler:
             chat_user_id=deps.chat_user_id,
             emit_step=emit_step,
             runs_repo=deps.runs_repo,
+            compactor=deps.compactor,
+            approvals_repo=deps.approvals_repo,
+            redis_client=deps.redis_client,
         )
 
     async def _finish_without_running(

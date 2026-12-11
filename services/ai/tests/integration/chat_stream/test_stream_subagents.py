@@ -19,7 +19,7 @@ from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
 from streaming.run import cancel_key
 from subagents.models import SubagentRun, SubagentStatus
 from subagents.repository import INTERRUPTED_ERROR, SubagentRunsRepository
-from subagents.runner import NEEDS_USER_ERROR, STEP_LIMIT_NOTE
+from subagents.runner import NEEDS_USER_ERROR
 from tests.fake_extensions import loaded_extensions
 from tests.helpers import collect_sse_events, text_response_events, tool_call_events
 from tests.integration.chat_stream.support import (
@@ -667,7 +667,7 @@ class TestLimits:
         await run_chat(llm, redis_client, model_id, chat_id)
         assert (await delegate_result(chat_id, "toolu_3"))["is_error"] is False
 
-    async def test_step_limit_ends_as_partial_with_the_report_so_far(
+    async def test_step_limit_ends_as_partial(
         self, seeded_chat, redis_client, monkeypatch
     ):
         monkeypatch.setattr("subagents.runner.SUBAGENT_MAX_ITERATIONS", 2)
@@ -679,20 +679,19 @@ class TestLimits:
                     delegate({"title": "Long", "instructions": "Dig deep"}),
                     text("Done."),
                 ],
-                "Dig deep": [search("one", "toolu_1"), text("What I found so far.")],
+                "Dig deep": [
+                    search("one", "toolu_1"),
+                    search("two", "toolu_2"),
+                    text("never"),
+                ],
             },
         )
 
         await run_chat(llm, redis_client, model_id, chat_id)
 
-        last_call = llm.calls_for("Dig deep")[-1]
-        assert last_call["messages"][-1]["content"][-1] == {
-            "type": "text",
-            "text": STEP_LIMIT_NOTE,
-        }
+        assert len(llm.calls_for("Dig deep")) == 2
         run = (await runs_by_title(chat_id))["Long"]
         assert run.status == SubagentStatus.PARTIAL
-        assert run.report == "What I found so far."
         assert "step limit" in (run.error or "")
 
     async def test_time_limit_ends_as_partial(
