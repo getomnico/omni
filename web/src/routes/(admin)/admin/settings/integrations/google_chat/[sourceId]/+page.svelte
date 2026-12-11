@@ -23,7 +23,9 @@
     const isOAuth = data.authType === AuthType.OAUTH
 
     let enabled = $state(data.source.isActive)
-    let userFilterMode = $state(data.source.userFilterMode || 'all')
+    let userFilterMode = $state(
+        data.maxSyncedUsers ? 'whitelist' : data.source.userFilterMode || 'all',
+    )
     let selectedUsers = $state<string[]>([])
 
     let serviceAccountJson = $state('')
@@ -115,6 +117,9 @@
 
         if (enabled && userFilterMode === 'whitelist' && selectedUsers.length === 0) {
             formErrors = [...formErrors, 'Whitelist mode requires at least one user']
+        }
+        if (data.maxSyncedUsers && enabled && selectedUsers.length > data.maxSyncedUsers) {
+            formErrors = [...formErrors, `Your plan syncs up to ${data.maxSyncedUsers} users`]
         }
 
         if (!principalEmail.trim()) {
@@ -311,18 +316,20 @@
                         bind:value={userFilterMode}
                         name="userFilterMode"
                         disabled={!enabled}>
-                        <div class="flex items-start space-x-3">
-                            <RadioGroup.Item value="all" id="all" />
-                            <Label for="all" class="cursor-pointer">
-                                <div>
-                                    <div class="text-sm font-medium">All Users</div>
-                                    <div class="text-muted-foreground text-xs">
-                                        Index Google Chat spaces visible to all Google Workspace
-                                        users
+                        {#if !data.maxSyncedUsers}
+                            <div class="flex items-start space-x-3">
+                                <RadioGroup.Item value="all" id="all" />
+                                <Label for="all" class="cursor-pointer">
+                                    <div>
+                                        <div class="text-sm font-medium">All Users</div>
+                                        <div class="text-muted-foreground text-xs">
+                                            Index Google Chat spaces visible to all Google Workspace
+                                            users
+                                        </div>
                                     </div>
-                                </div>
-                            </Label>
-                        </div>
+                                </Label>
+                            </div>
+                        {/if}
 
                         <div class="flex items-start space-x-3">
                             <RadioGroup.Item value="whitelist" id="whitelist" />
@@ -336,18 +343,25 @@
                             </Label>
                         </div>
 
-                        <div class="flex items-start space-x-3">
-                            <RadioGroup.Item value="blacklist" id="blacklist" />
-                            <Label for="blacklist" class="cursor-pointer">
-                                <div>
-                                    <div class="text-sm font-medium">Exclude Users</div>
-                                    <div class="text-muted-foreground text-xs">
-                                        Index all users except selected ones
+                        {#if !data.maxSyncedUsers}
+                            <div class="flex items-start space-x-3">
+                                <RadioGroup.Item value="blacklist" id="blacklist" />
+                                <Label for="blacklist" class="cursor-pointer">
+                                    <div>
+                                        <div class="text-sm font-medium">Exclude Users</div>
+                                        <div class="text-muted-foreground text-xs">
+                                            Index all users except selected ones
+                                        </div>
                                     </div>
-                                </div>
-                            </Label>
-                        </div>
+                                </Label>
+                            </div>
+                        {/if}
                     </RadioGroup.Root>
+                    {#if data.maxSyncedUsers}
+                        <p class="text-muted-foreground text-xs">
+                            Your plan syncs data for up to {data.maxSyncedUsers} users. Pick them below.
+                        </p>
+                    {/if}
 
                     {#if enabled && userFilterMode !== 'all'}
                         <div class="space-y-3 border-t pt-4">
