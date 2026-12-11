@@ -1847,6 +1847,7 @@ async fn register_action_manifest(
         resources: vec![],
         oauth,
         access_modes: vec![],
+        directory_tier: None,
     };
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let _: () = redis_conn
@@ -2301,4 +2302,43 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
         Some("test@example.com"),
         "actor identity must reach the connector for server-side scoping"
     );
+}
+
+#[tokio::test]
+async fn test_register_records_declared_directory_tier() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let manifest = |directory_tier: Option<&str>| {
+        json!({
+            "name": "bamboohr",
+            "display_name": "BambooHR",
+            "version": "1.0.0",
+            "sync_modes": ["full"],
+            "connector_id": "bamboohr",
+            "connector_url": fixture.mock_connector.base_url,
+            "source_types": ["bamboohr"],
+            "directory_tier": directory_tier,
+        })
+    };
+    let recorded = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT directory_tier FROM source_type_directory_tiers WHERE source_type='bamboohr'",
+        )
+        .fetch_optional(fixture.state.db_pool.pool())
+        .await
+        .unwrap()
+    };
+
+    server.post("/sdk/register").json(&manifest(None)).await;
+    assert_eq!(recorded().await, None);
+
+    server
+        .post("/sdk/register")
+        .json(&manifest(Some("hr")))
+        .await;
+    assert_eq!(recorded().await.as_deref(), Some("hr"));
+
+    // A connector image that predates the field keeps what was recorded.
+    server.post("/sdk/register").json(&manifest(None)).await;
+    assert_eq!(recorded().await.as_deref(), Some("hr"));
 }

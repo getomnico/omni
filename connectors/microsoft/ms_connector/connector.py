@@ -10,6 +10,7 @@ from omni_connector import Connector, SearchOperator, SyncContext
 from omni_connector.models import (
     ActionDefinition,
     ActionResponse,
+    DirectoryTier,
     OAuthManifestConfig,
     OAuthScopeSet,
     Source,
@@ -70,6 +71,11 @@ class MicrosoftConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["one_drive", "share_point", "outlook", "outlook_calendar", "ms_teams"]
+
+    @property
+    def directory_tier(self) -> DirectoryTier:
+        # People come from the Entra ID directory.
+        return DirectoryTier.IDENTITY_PROVIDER
 
     @property
     def description(self) -> str:

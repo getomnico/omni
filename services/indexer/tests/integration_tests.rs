@@ -1785,10 +1785,12 @@ async fn directory_tier_migration_backfills_existing_people() {
         .unwrap();
     }
 
-    sqlx::query("ALTER TABLE people DROP COLUMN directory_tier")
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE people DROP COLUMN directory_tier; DROP TABLE source_type_directory_tiers",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     sqlx::raw_sql(include_str!(
         "../../migrations/126_add_people_directory_tier.sql"
     ))

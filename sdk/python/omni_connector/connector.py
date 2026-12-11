@@ -13,6 +13,7 @@ from .models import (
     ActionResponse,
     ConnectorManifest,
     ConnectorSkillDefinition,
+    DirectoryTier,
     ManifestSourceContext,
     OAuthCredentialFlow,
     OAuthCredentialReadyRequest,
@@ -62,6 +63,15 @@ class Connector(ABC):
     def description(self) -> str:
         """Short description for the UI. Override to customize."""
         return ""
+
+    @property
+    def directory_tier(self) -> DirectoryTier | None:
+        """How authoritative this connector is about the people it syncs.
+
+        Override on identity provider and HR connectors; ``None`` ranks them
+        below both.
+        """
+        return None
 
     @property
     def sync_modes(self) -> list[str]:
@@ -319,11 +329,14 @@ class Connector(ABC):
             actions=actions,
             search_operators=self.search_operators,
             mcp_enabled=adapter is not None,
-            mcp_catalog_loaded=adapter._has_cached_catalog if adapter is not None else False,
+            mcp_catalog_loaded=(
+                adapter._has_cached_catalog if adapter is not None else False
+            ),
             resources=resources,
             prompts=prompts,
             skills=skills,
             oauth=self.oauth_config(),
+            directory_tier=self.directory_tier,
         )
 
     @abstractmethod

@@ -1,5 +1,5 @@
 use crate::db::error::DatabaseError;
-use crate::models::{Person, PersonSyncRecord, SourceType};
+use crate::models::{DirectoryTier, Person, PersonSyncRecord};
 use serde_json::Value as JsonValue;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -11,24 +11,6 @@ use ulid::Ulid;
 /// serialization keeps emission, deletion, and person writes mutually
 /// exclusive so a deleted source cannot receive new mutations.
 pub const SOURCE_MUTATION_LOCK_NAMESPACE: i32 = 0x5045_5253;
-
-// Sources are ranked by how authoritative they are about a person: identity
-// provider, then HR system, then every other app. Google and Microsoft app types
-// count as the identity provider because their connectors only send people from
-// the Google Workspace or Microsoft directory.
-const IDENTITY_PROVIDER_SOURCE_TYPES: [SourceType; 8] = [
-    SourceType::GoogleDrive,
-    SourceType::Gmail,
-    SourceType::GoogleChat,
-    SourceType::OneDrive,
-    SourceType::SharePoint,
-    SourceType::Outlook,
-    SourceType::OutlookCalendar,
-    SourceType::MsTeams,
-];
-const HR_SOURCE_TYPES: [SourceType; 1] = [SourceType::Darwinbox];
-// Extensions push identity provider data such as SCIM. Not yet a `SourceType`.
-const EXTENSION_SOURCE_TYPE: &str = "extension";
 
 pub struct PersonUpsert {
     pub email: String,
@@ -91,6 +73,25 @@ pub struct PersonRepository {
 impl PersonRepository {
     pub fn new(pool: &PgPool) -> Self {
         Self { pool: pool.clone() }
+    }
+
+    pub async fn set_directory_tier(
+        &self,
+        source_types: &[String],
+        tier: DirectoryTier,
+    ) -> Result<(), DatabaseError> {
+        sqlx::query(
+            r#"
+            INSERT INTO source_type_directory_tiers (source_type, directory_tier)
+            SELECT DISTINCT unnest($1::text[]), $2
+            ON CONFLICT (source_type) DO UPDATE SET directory_tier = EXCLUDED.directory_tier
+            "#,
+        )
+        .bind(source_types)
+        .bind(tier.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn upsert_people_batch(&self, people: &[PersonUpsert]) -> Result<u64, DatabaseError> {
@@ -422,13 +423,14 @@ async fn refresh_canonical_fields(
                 CASE min(tier) WHEN 1 THEN 'identity_provider' WHEN 2 THEN 'hr' WHEN 3 THEN 'app' END
             FROM (
                 SELECT entry.key, entry.value,
-                       CASE
-                           WHEN s.source_type = ANY($2) THEN 1
-                           WHEN s.source_type = ANY($3) THEN 2
+                       CASE t.directory_tier
+                           WHEN 'identity_provider' THEN 1
+                           WHEN 'hr' THEN 2
                            ELSE 3
                        END AS tier
                 FROM jsonb_each(p.source_data) entry
                 LEFT JOIN sources s ON s.id = entry.key
+                LEFT JOIN source_type_directory_tiers t ON t.source_type = s.source_type
             ) ranked
         ),
         manager_id = (
@@ -436,10 +438,11 @@ async fn refresh_canonical_fields(
             JOIN people manager ON manager.source_data ? subject.key
              AND manager.source_data -> subject.key ->> 'external_id' = subject.value->>'manager_external_id'
             LEFT JOIN sources s ON s.id = subject.key
+            LEFT JOIN source_type_directory_tiers t ON t.source_type = s.source_type
             WHERE NULLIF(subject.value->>'manager_external_id','') IS NOT NULL
-            ORDER BY CASE
-                         WHEN s.source_type = ANY($2) THEN 1
-                         WHEN s.source_type = ANY($3) THEN 2
+            ORDER BY CASE t.directory_tier
+                         WHEN 'identity_provider' THEN 1
+                         WHEN 'hr' THEN 2
                          ELSE 3
                      END, subject.key
             LIMIT 1
@@ -449,14 +452,6 @@ async fn refresh_canonical_fields(
         "#,
     )
     .bind(person_ids)
-    .bind(
-        IDENTITY_PROVIDER_SOURCE_TYPES
-            .iter()
-            .map(SourceType::as_str)
-            .chain([EXTENSION_SOURCE_TYPE])
-            .collect::<Vec<_>>(),
-    )
-    .bind(HR_SOURCE_TYPES.map(|t| t.as_str()).to_vec())
     .execute(conn)
     .await?;
     Ok(())

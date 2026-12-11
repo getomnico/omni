@@ -18,6 +18,14 @@ class UserFilterMode(str, Enum):
     BLACKLIST = "blacklist"
 
 
+class DirectoryTier(str, Enum):
+    """How authoritative a connector's sources are about the people they report."""
+
+    IDENTITY_PROVIDER = "identity_provider"
+    HR = "hr"
+    APP = "app"
+
+
 class AccessMode(str, Enum):
     ORG_WIDE = "org_wide"
     PER_USER = "per_user"
@@ -431,6 +439,7 @@ class ConnectorManifest(BaseModel):
     oauth: OAuthManifestConfig | None = None
     # Ways this deployment lets users grant access to data. Empty means unrestricted.
     access_modes: list[AccessMode] = Field(default_factory=list)
+    directory_tier: DirectoryTier | None = None
 
 
 class ManifestSourceContext(BaseModel):

@@ -22,9 +22,9 @@ use async_trait::async_trait;
 use axum::response::Response;
 use omni_connector_sdk::{
     AccessMode, ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
-    ConnectorSkillDefinition, OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod,
-    SearchOperator, ServiceCredential, ServiceProvider, Source, SourceType, SyncContext,
-    SyncRequestValidationError, SyncType,
+    ConnectorSkillDefinition, DirectoryTier, OAuthManifestConfig, OAuthScopeSet,
+    OAuthTokenEndpointAuthMethod, SearchOperator, ServiceCredential, ServiceProvider, Source,
+    SourceType, SyncContext, SyncRequestValidationError, SyncType,
 };
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
@@ -1255,6 +1255,11 @@ impl Connector for GoogleConnector {
 
     fn description(&self) -> Option<String> {
         Some("Connect to Google Drive, Docs, Gmail, Google Chat, and more".to_string())
+    }
+
+    // People come from the Google Workspace directory.
+    fn directory_tier(&self) -> Option<DirectoryTier> {
+        Some(DirectoryTier::IdentityProvider)
     }
 
     fn access_modes(&self) -> Vec<AccessMode> {

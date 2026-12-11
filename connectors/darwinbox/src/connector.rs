@@ -2,8 +2,8 @@ use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionDefinition, Connector, SearchOperator, ServiceCredential, Source, SourceType,
-    SyncContext, SyncRequestValidationError, SyncType,
+    ActionDefinition, Connector, DirectoryTier, SearchOperator, ServiceCredential, Source,
+    SourceType, SyncContext, SyncRequestValidationError, SyncType,
 };
 use serde_json::Value as JsonValue;
 use std::result::Result as StdResult;
@@ -49,6 +49,10 @@ impl Connector for DarwinboxConnector {
 
     fn description(&self) -> Option<String> {
         Some("Index Darwinbox employee directory data and expose HR workflow actions".to_string())
+    }
+
+    fn directory_tier(&self) -> Option<DirectoryTier> {
+        Some(DirectoryTier::Hr)
     }
 
     fn source_types(&self) -> Vec<SourceType> {

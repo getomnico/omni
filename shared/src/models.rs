@@ -990,6 +990,25 @@ pub struct ConnectorSkillDefinition {
     pub mcp_prompt: Option<String>,
 }
 
+/// How authoritative a connector's sources are about the people they report.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectoryTier {
+    IdentityProvider,
+    Hr,
+    App,
+}
+
+impl DirectoryTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DirectoryTier::IdentityProvider => "identity_provider",
+            DirectoryTier::Hr => "hr",
+            DirectoryTier::App => "app",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorManifest {
     pub name: String,
@@ -1044,6 +1063,10 @@ pub struct ConnectorManifest {
     /// connector doesn't restrict them.
     #[serde(default)]
     pub access_modes: Vec<AccessMode>,
+    /// `None` leaves the tier already recorded for these source types.
+    /// Source types with no recorded tier rank as `App`.
+    #[serde(default)]
+    pub directory_tier: Option<DirectoryTier>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

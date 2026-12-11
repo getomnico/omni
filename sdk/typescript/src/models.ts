@@ -270,6 +270,10 @@ export type ConnectorSourceCapabilities = z.infer<
   typeof ConnectorSourceCapabilitiesSchema
 >;
 
+// How authoritative a connector's sources are about the people they report.
+export const DirectoryTierSchema = z.enum(['identity_provider', 'hr', 'app']);
+export type DirectoryTier = z.infer<typeof DirectoryTierSchema>;
+
 export const ConnectorManifestSchema = z.object({
   name: z.string(),
   display_name: z.string(),
@@ -295,6 +299,7 @@ export const ConnectorManifestSchema = z.object({
   skills: z.array(ConnectorSkillDefinitionSchema).default([]),
   source_capabilities: z.array(ConnectorSourceCapabilitiesSchema).default([]),
   oauth: OAuthManifestConfigSchema.nullable().optional(),
+  directory_tier: DirectoryTierSchema.nullable().optional(),
 });
 export type ConnectorManifest = z.infer<typeof ConnectorManifestSchema>;
 
