@@ -18,9 +18,8 @@ import {
     type ModelProviderConfig,
     type ModelProviderType,
     type ModelRole,
-    type ModelSeed,
 } from '$lib/server/db/model-providers'
-import { fetchAIModels, fetchPredefinedModels, modelRouting } from '$lib/server/ai-models'
+import { fetchAIModels, modelRouting } from '$lib/server/ai-models'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
 import type {
@@ -42,18 +41,6 @@ async function reloadAIProviders() {
 
 function stripSecrets(config: Record<string, unknown>): Record<string, unknown> {
     return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'apiKey'))
-}
-
-function rankDiscoveredModels(predefined: ModelSeed[], models: AvailableModel[]) {
-    const discoveredById = new Map(models.map((m) => [m.model_id, m]))
-    const preferred = predefined
-        .filter((m) => discoveredById.has(m.modelId))
-        .map((m) => ({ modelId: m.modelId, displayName: m.displayName }))
-    const preferredIds = new Set(preferred.map((m) => m.modelId))
-    const remaining = models
-        .filter((m) => !preferredIds.has(m.model_id))
-        .map((m) => ({ modelId: m.model_id, displayName: m.display_name }))
-    return [...preferred, ...remaining].slice(0, 3)
 }
 
 async function testProviderConnection(
@@ -123,17 +110,6 @@ async function fetchProviderModels(
     }
 }
 
-async function listAvailableProviderModels(
-    providerType: ModelProviderType,
-    config: ModelProviderConfig,
-    predefined: ModelSeed[],
-) {
-    // The full catalog, because the preferred models are often older than the
-    // few newest ones the shortlist endpoint returns.
-    const models = await fetchProviderModels(providerType, config, { catalog: true })
-    return rankDiscoveredModels(predefined, models)
-}
-
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
 
@@ -191,13 +167,20 @@ export const actions: Actions = {
             const connectionError = await testProviderConnection(providerType, config)
             if (connectionError) return fail(400, connectionError)
 
-            // Loaded first so that a failure doesn't leave a provider without models.
-            const predefined = await fetchPredefinedModels(providerType)
             const provider = await createProvider({ name, providerType, config })
-            const discovered = await listAvailableProviderModels(providerType, config, predefined)
-            await createModelSeeds(provider.id, discovered.length > 0 ? discovered : predefined)
+            const starters = await fetchProviderModels(providerType, config)
+            await createModelSeeds(
+                provider.id,
+                starters.map((m) => ({ modelId: m.model_id, displayName: m.display_name })),
+            )
             await reloadAIProviders()
-            return { success: true, message: 'Provider connected' }
+            return {
+                success: true,
+                message:
+                    starters.length > 0
+                        ? 'Provider connected'
+                        : "Provider connected, but we couldn't list its models. Add one manually.",
+            }
         } catch (err) {
             console.error('Failed to add provider:', err)
             return fail(500, { error: 'Failed to add provider' })

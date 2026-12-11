@@ -1,6 +1,5 @@
 from .tiers import (
     ModelTier,
-    PredefinedModel,
     ResolvedTier,
     TierList,
     TierSource,
@@ -10,7 +9,6 @@ from .tiers import (
 
 __all__ = [
     "ModelTier",
-    "PredefinedModel",
     "ResolvedTier",
     "TierList",
     "TierSource",

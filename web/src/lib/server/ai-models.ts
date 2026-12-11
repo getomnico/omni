@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
-import type { ModelProviderType, ModelSeed } from '$lib/server/db/model-providers'
 
 const aiModelSchema = z.object({
     id: z.string(),
@@ -10,11 +9,6 @@ const aiModelSchema = z.object({
     routingTierSource: z.enum(['list', 'override', 'unrated']),
     tierListVersion: z.number().int(),
 })
-
-const predefinedModelsSchema = z.record(
-    z.string(),
-    z.array(z.object({ model_id: z.string(), display_name: z.string() })),
-)
 
 export type AIModel = z.infer<typeof aiModelSchema>
 export type ModelRouting = Pick<AIModel, 'routingTier' | 'routingTierSource' | 'tierListVersion'>
@@ -40,13 +34,4 @@ export function modelRouting(aiModels: Map<string, AIModel>, id: string): ModelR
     if (!model) return null
     const { routingTier, routingTierSource, tierListVersion } = model
     return { routingTier, routingTierSource, tierListVersion }
-}
-
-export async function fetchPredefinedModels(providerType: ModelProviderType): Promise<ModelSeed[]> {
-    const resp = await fetch(`${env.AI_SERVICE_URL}/models/predefined`)
-    if (!resp.ok) throw new Error(`Could not load predefined models: ${resp.status}`)
-    const predefined = predefinedModelsSchema.parse(await resp.json())
-    const models = predefined[providerType]
-    if (!models) throw new Error(`No predefined model list for provider type ${providerType}`)
-    return models.map((m) => ({ modelId: m.model_id, displayName: m.display_name }))
 }

@@ -86,11 +86,33 @@ def test_provider_variants_resolve_to_the_same_entry():
     assert tiers.match("us.anthropic.claude-haiku-4-5-20251001-v1:0", "Haiku") is bare
 
 
-def test_every_predefined_model_is_rated():
-    tiers = load_tier_list()
-    for models in tiers.predefined.values():
-        for model in models:
-            assert tiers.match(model.model_id, model.display_name), model.model_id
+@pytest.mark.parametrize(
+    "catalog,picked",
+    [
+        # The best of each tier, medium first, whatever order the provider lists them in.
+        (
+            [
+                "claude-haiku-4-5",
+                "claude-opus-5",
+                "claude-opus-5-5",
+                "claude-sonnet-5",
+                "claude-haiku-5-5",
+                "claude-sonnet-5-5",
+            ],
+            ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+        ),
+        # A missing tier is topped up in catalog order.
+        (
+            ["in-house", "claude-opus-5", "other", "another"],
+            ["claude-opus-5", "in-house", "other"],
+        ),
+        (["a", "b", "c", "d"], ["a", "b", "c"]),
+        ([], []),
+    ],
+)
+def test_pick_starter_models(catalog: list[str], picked: list[str]):
+    indices = load_tier_list().pick_starter_models([(m, m) for m in catalog])
+    assert [catalog[i] for i in indices] == picked
 
 
 def test_display_name_is_used_when_the_id_does_not_match():

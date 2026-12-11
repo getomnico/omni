@@ -16,7 +16,7 @@ from providers.gemini import GeminiProvider
 from providers.openai import OpenAIProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
-from routing import ModelTier, PredefinedModel, TierSource, load_tier_list
+from routing import ModelTier, TierSource, load_tier_list
 from services.providers import load_models
 
 router = APIRouter(tags=["model-providers"])
@@ -60,12 +60,6 @@ async def list_models(request: Request) -> list[ActiveModel]:
             )
         )
     return result
-
-
-@router.get("/models/predefined", response_model=dict[str, list[PredefinedModel]])
-async def list_predefined_models() -> dict[str, list[PredefinedModel]]:
-    """Models to set up per provider type when its catalog can't be listed."""
-    return load_tier_list().predefined
 
 
 @router.post("/admin/reload-providers")
@@ -341,10 +335,14 @@ async def list_provider_models(
     provider_type: ProviderType,
     req: TestModelRequest,
 ) -> ListProviderModelsResponse:
-    """Ranked shortlist (upstream behavior: a few suggested models)."""
-    return await _list_models_response(
-        provider_type, req, DISCOVERED_MODELS_LIMIT, timeout=15
+    """The few models to set up when a provider is added."""
+    catalog = await _list_models_response(
+        provider_type, req, DISCOVERY_CATALOG_LIMIT, timeout=30
     )
+    picked = load_tier_list().pick_starter_models(
+        [(m.model_id, m.display_name) for m in catalog.models]
+    )
+    return ListProviderModelsResponse(models=[catalog.models[i] for i in picked])
 
 
 @router.post(

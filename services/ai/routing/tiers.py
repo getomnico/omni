@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 TIER_LIST_PATH = Path(__file__).parent / "model_tiers.yaml"
+STARTER_MODEL_COUNT = 3
 
 _REGION_PREFIX = re.compile(r"^(us-gov|us|eu|apac|global|jp|au|ca)\.")
 _VENDOR_PREFIX = re.compile(r"^(anthropic|amazon|meta|mistral|qwen|openai|google)\.")
@@ -31,13 +32,6 @@ class TierSource(StrEnum):
     LIST = "list"
     OVERRIDE = "override"
     UNRATED = "unrated"
-
-
-class PredefinedModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    model_id: str
-    display_name: str
 
 
 class TierEntry(BaseModel):
@@ -63,7 +57,6 @@ class TierList(BaseModel):
 
     version: int
     updated: date
-    predefined: dict[str, list[PredefinedModel]]
     models: list[TierEntry]
 
     def match(self, model_id: str, display_name: str) -> TierEntry | None:
@@ -89,6 +82,23 @@ class TierList(BaseModel):
         if entry:
             return ResolvedTier(entry.tier, TierSource.LIST, entry)
         return ResolvedTier(None, TierSource.UNRATED, None)
+
+    def pick_starter_models(self, catalog: list[tuple[str, str]]) -> list[int]:
+        """Which entries of a provider's catalog of (id, display name) to set up first.
+
+        Returns up to three indices: the best model of each tier, topped up in catalog
+        order. The first one becomes the workspace default, so medium leads.
+        """
+        entries = [self.match(model_id, name) for model_id, name in catalog]
+        picked: list[int] = []
+        for tier in (ModelTier.MEDIUM, ModelTier.HIGH, ModelTier.LOW):
+            scored = [
+                (e.score, i) for i, e in enumerate(entries) if e and e.tier == tier
+            ]
+            if scored:
+                picked.append(max(scored, key=lambda s: s[0])[1])
+        rest = [i for i in range(len(catalog)) if i not in picked]
+        return (picked + rest)[:STARTER_MODEL_COUNT]
 
 
 def normalize_model_id(model_id: str) -> str:
