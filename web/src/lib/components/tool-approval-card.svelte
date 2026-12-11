@@ -23,18 +23,19 @@
 
 <div
     class="dark:bg-card mt-3 rounded-[10px] border bg-white px-3.5 py-3 shadow-xs"
-    data-testid="subagent-approval">
+    data-testid="tool-approval">
     <div class="space-y-3">
         {#each approvals as approval (approval.approval_id)}
             {@const details = compactApproval(approval.tool_input)}
             <div>
                 <div class="text-muted-foreground mb-0.5 text-xs">
-                    {approval.subagent_title} (sub-agent) wants to
+                    {approval.subagent_title ? `${approval.subagent_title} (sub-agent)` : 'Omni'} wants
+                    to
                 </div>
                 <div class="text-sm break-words">
                     {actionTitle(approval.tool_name)}
                     {#each details.inline as field (field.label)}
-                        <span class="text-muted-foreground text-xs">
+                        <span class="text-muted-foreground mr-1 text-xs">
                             · {field.label}
                             {field.value}
                         </span>

@@ -54,17 +54,6 @@ function formatApprovalDisplayValue(value: unknown): string {
     return String(value)
 }
 
-export function approvalInputDisplayFields(
-    input: Record<string, unknown>,
-): ApprovalInputDisplayField[] {
-    return Object.entries(input)
-        .filter(([, value]) => value !== undefined)
-        .map(([key, value]) => ({
-            label: humanizeApprovalToken(key),
-            value: formatApprovalDisplayValue(value),
-        }))
-}
-
 export type CompactApproval = {
     // Short inputs, shown on the same line as the action.
     inline: ApprovalInputDisplayField[]
