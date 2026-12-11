@@ -4372,6 +4372,9 @@ pub async fn sdk_create_sync(
             request.source_id
         )));
     }
+    if source.integration_type == IntegrationType::Extension {
+        return create_extension_sync_run(&state, &source, request.sync_type).await;
+    }
     if state
         .sync_manager
         .is_sync_class_running(&request.source_id, request.sync_type.slot_class())
@@ -4411,6 +4414,34 @@ pub async fn sdk_create_sync(
             other => ApiError::Internal(format!("Failed to create sync run: {}", other)),
         })?;
 
+    Ok(Json(SdkCreateSyncResponse {
+        sync_run_id: sync_run.id,
+    }))
+}
+
+/// An extension source keeps one realtime run open for as long as it pushes
+/// events. It runs no connector work, so connector concurrency limits do not
+/// apply to it.
+async fn create_extension_sync_run(
+    state: &AppState,
+    source: &Source,
+    sync_type: SyncType,
+) -> Result<Json<SdkCreateSyncResponse>, ApiError> {
+    if sync_type != SyncType::Realtime {
+        return Err(ApiError::BadRequest(format!(
+            "Extension source {} only accepts realtime sync runs",
+            source.id
+        )));
+    }
+    let sync_run = SyncRunRepository::new(state.db_pool.pool())
+        .create(&source.id, sync_type, &TriggerType::Webhook.to_string())
+        .await
+        .map_err(|e| match e {
+            shared::db::error::DatabaseError::RunningSyncSlotConflict => {
+                ApiError::Conflict(format!("Sync already running for source: {}", source.id))
+            }
+            other => ApiError::Internal(format!("Failed to create sync run: {}", other)),
+        })?;
     Ok(Json(SdkCreateSyncResponse {
         sync_run_id: sync_run.id,
     }))

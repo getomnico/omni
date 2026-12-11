@@ -2302,3 +2302,237 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
         "actor identity must reach the connector for server-side scoping"
     );
 }
+
+// ============================================================================
+// Extension sources: pushed person events, no connector syncs
+// ============================================================================
+
+fn directory_person(external_id: &str, email: &str) -> PersonSyncRecord {
+    PersonSyncRecord {
+        external_id: external_id.into(),
+        email: email.into(),
+        display_name: Some("Ada Lovelace".into()),
+        given_name: None,
+        middle_name: None,
+        surname: None,
+        job_title: None,
+        department: Some("Engineering".into()),
+        division: None,
+        company_name: None,
+        office_location: None,
+        work_country: None,
+        employee_id: None,
+        employee_type: None,
+        cost_center: None,
+        grade: None,
+        band: None,
+        confirmation_status: None,
+        employment_start_date: None,
+        employment_end_date: None,
+        phone: None,
+        is_active: None,
+        top_department: None,
+        manager_external_id: None,
+        source_updated_at: None,
+    }
+}
+
+async fn seed_extension_source(pool: &sqlx::PgPool) -> String {
+    let id = shared::utils::generate_ulid();
+    sqlx::query(
+        r#"
+        INSERT INTO sources (id, name, source_type, integration_type, config, is_active, scope,
+                             created_by, created_at, updated_at)
+        VALUES ($1, 'Directory', 'extension', 'extension', '{}', true, 'org', $2, NOW(), NOW())
+        "#,
+    )
+    .bind(&id)
+    .bind("01JGF7V3E0Y2R1X8P5Q7W9T4N6")
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn create_extension_sync_run(server: &TestServer, source_id: &str) -> String {
+    let resp = server
+        .post("/sdk/sync/create")
+        .json(&json!({"source_id": source_id, "sync_type": "realtime"}))
+        .await;
+    resp.assert_status(StatusCode::OK);
+    resp.json::<serde_json::Value>()["sync_run_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn person_has_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people WHERE lower(email) = $1 AND source_data ? $2)",
+    )
+    .bind(email)
+    .bind(source_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn wait_for_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str, present: bool) {
+    let start = std::time::Instant::now();
+    while person_has_source_entry(pool, email, source_id).await != present {
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(20),
+            "timed out waiting for {email} entry of {source_id} to be present={present}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn extension_source_person_events_land_in_people_and_cleanup_removes_them() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    let sync_run_repo = SyncRunRepository::new(pool);
+    let source_id = seed_extension_source(pool).await;
+
+    let processor = omni_indexer::QueueProcessor::new(fixture.indexer_state())
+        .with_poll_interval(std::time::Duration::from_millis(100))
+        .with_batch_size(1);
+    let processor_handle = tokio::spawn(async move {
+        let _ = processor.start().await;
+    });
+
+    // Connector syncs are refused for an extension source.
+    server
+        .post("/sync")
+        .json(&json!({"source_id": source_id}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    server
+        .post("/sdk/sync/create")
+        .json(&json!({"source_id": source_id, "sync_type": "full"}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+
+    // One long-running webhook run, which connector bookkeeping ignores.
+    let run_id = create_extension_sync_run(&server, &source_id).await;
+    let run = sync_run_repo.find_by_id(&run_id).await.unwrap().unwrap();
+    assert_eq!(run.trigger_type, "webhook");
+    assert_eq!(run.sync_type, SyncType::Realtime);
+    server
+        .post("/sdk/sync/create")
+        .json(&json!({"source_id": source_id, "sync_type": "realtime"}))
+        .await
+        .assert_status(StatusCode::CONFLICT);
+    assert_eq!(
+        fixture
+            .state
+            .sync_manager
+            .active_sync_count()
+            .await
+            .unwrap(),
+        0
+    );
+
+    let emitter = DummyConnectorEmitter {
+        server: &server,
+        source_id: source_id.clone(),
+        sync_run_id: run_id.clone(),
+    };
+    emitter
+        .emit(ConnectorEvent::PersonSync {
+            sync_run_id: run_id.clone(),
+            source_id: source_id.clone(),
+            person: directory_person("ext-1", "ada@example.com"),
+        })
+        .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, true).await;
+
+    emitter
+        .emit(ConnectorEvent::PersonDeleted {
+            sync_run_id: run_id.clone(),
+            source_id: source_id.clone(),
+            email: "ada@example.com".into(),
+        })
+        .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, false).await;
+
+    // An idle extension run is never swept as stale.
+    sqlx::query(
+        "UPDATE sync_runs SET last_activity_at = NOW() - INTERVAL '10 minutes', started_at = NOW() - INTERVAL '10 minutes' WHERE id = $1",
+    )
+    .bind(&run_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let stale = fixture
+        .state
+        .sync_manager
+        .detect_stale_syncs()
+        .await
+        .unwrap();
+    assert!(!stale.contains(&run_id));
+
+    // A closed run takes no more events, and a new one can be opened.
+    sync_run_repo.mark_completed(&run_id).await.unwrap();
+    server
+        .post("/sdk/events")
+        .json(&json!({
+            "sync_run_id": run_id,
+            "source_id": source_id,
+            "event": ConnectorEvent::PersonDeleted {
+                sync_run_id: run_id.clone(),
+                source_id: source_id.clone(),
+                email: "ada@example.com".into(),
+            },
+        }))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    let next_run_id = create_extension_sync_run(&server, &source_id).await;
+    assert_ne!(next_run_id, run_id);
+    DummyConnectorEmitter {
+        server: &server,
+        source_id: source_id.clone(),
+        sync_run_id: next_run_id.clone(),
+    }
+    .emit(ConnectorEvent::PersonSync {
+        sync_run_id: next_run_id.clone(),
+        source_id: source_id.clone(),
+        person: directory_person("ext-2", "grace@example.com"),
+    })
+    .await;
+    wait_for_source_entry(pool, "grace@example.com", &source_id, true).await;
+
+    // Deleting the source removes its people entries, then the source.
+    sqlx::query("UPDATE sources SET is_deleted = true, is_active = false WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        SourceCleanup::cleanup_deleted_sources(pool).await;
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM sources WHERE id = $1")
+            .bind(&source_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if remaining == 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(30),
+            "timed out waiting for extension source cleanup"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(!person_has_source_entry(pool, "grace@example.com", &source_id).await);
+    let next_run = sync_run_repo.find_by_id(&next_run_id).await;
+    assert!(
+        next_run.unwrap().is_none(),
+        "sync runs go with the deleted source"
+    );
+
+    processor_handle.abort();
+}

@@ -1,6 +1,8 @@
 export enum IntegrationType {
     CONNECTOR = 'connector',
     REMOTE_MCP = 'remote_mcp',
+    /** Owned by a web extension that pushes events. Hidden from source lists. */
+    EXTENSION = 'extension',
 }
 
 export function supportsDataSync(integrationType?: string | null): boolean {

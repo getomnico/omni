@@ -16,7 +16,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use time::{Duration as TimeDuration, OffsetDateTime};
-use tokio::time::{interval, sleep, timeout, Duration};
+use tokio::time::{Duration, interval, sleep, timeout};
 use tracing::{debug, error, info, warn};
 
 const SCHEDULER_PHASE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -686,6 +686,14 @@ mod tests {
         }
     }
 
+    fn extension_source(id: &str, interval_seconds: Option<i32>) -> Source {
+        Source {
+            source_type: "extension".to_string(),
+            integration_type: IntegrationType::Extension,
+            ..source(id, interval_seconds)
+        }
+    }
+
     fn sync_run(
         id: &str,
         source_id: &str,
@@ -794,6 +802,32 @@ mod tests {
                 remote_mcp_source("mcp", Some(60)),
             ],
             vec![],
+            now,
+            10,
+            30,
+            3600,
+        );
+
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, "native");
+    }
+
+    #[test]
+    fn extension_sources_are_never_scheduled() {
+        assert!(!is_syncable_source(&extension_source("ext", Some(60))));
+
+        let now = OffsetDateTime::now_utc();
+        let due = sources_due_for_sync(
+            vec![
+                source("native", Some(60)),
+                extension_source("ext", Some(60)),
+            ],
+            vec![sync_run(
+                "run-1",
+                "ext",
+                SyncStatus::Completed,
+                Some(now - TimeDuration::hours(1)),
+            )],
             now,
             10,
             30,

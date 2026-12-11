@@ -28,6 +28,17 @@ Server code in an extension can import these functions from `$lib/server/users`.
 
 `request` carries the ip, user agent and request ID for the event. Build it from the current request with `requestInfo(event)` from `$lib/server/extensions/events`.
 
+## Sources owned by an extension
+
+An extension can own a source and report people into it, the same way a connector does. Import these from `$lib/server/sources/extension-sources`. The connector manager never schedules or runs a sync for such a source, and it is hidden from the source lists in settings.
+
+- `createExtensionSource({ name, actor })` creates an org-wide source and returns it. `actor` must be a user actor, who is recorded as the source's creator.
+- `deleteExtensionSource(sourceId)` deletes the source. Background cleanup then removes everything it reported, including its entries on people. It throws `ExtensionSourceNotFoundError` if there is no such extension source.
+- `emitPersonSync(sourceId, record)` adds or updates one person, as `PersonSyncRecord`. The indexer stores it in `people.source_data` for this source, like a connector's person event.
+- `emitPersonDeleted(sourceId, email)` removes this source's entry for one person.
+
+The two emit functions keep one sync run open for the source and open a new one if it was closed. They throw `ConnectorManagerRequestError` if the connector manager rejects the event.
+
 ## Extension points
 
 These are the places an extension can hook into core:
@@ -42,9 +53,10 @@ These are the places an extension can hook into core:
 | Pages in the `(extensions)` group | SvelteKit routes                                           |
 | Vite config                       | `web/vite.extensions.ts`                                   |
 | User functions                    | `createUser`, `updateUserProfile`, `setUserActive`         |
+| Extension sources                 | `createExtensionSource`, `emitPersonSync`, and others      |
 | Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)     |
 
-The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts` and `src/lib/server/users.ts`.
+The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts`, `src/lib/server/users.ts` and `src/lib/server/sources/extension-sources.ts`.
 
 Changing any of these types in a way that can break an existing extension is a breaking change. Removing or renaming a field or function, making a field required, or changing its type all count. A breaking change needs a release note.
 

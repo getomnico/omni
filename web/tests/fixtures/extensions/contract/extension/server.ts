@@ -12,6 +12,14 @@ import {
     UserEmailTakenError,
     UserNotFoundError,
 } from '$lib/server/users'
+import {
+    createExtensionSource,
+    deleteExtensionSource,
+    emitPersonDeleted,
+    emitPersonSync,
+    ExtensionSourceNotFoundError,
+    type PersonSyncRecord,
+} from '$lib/server/sources/extension-sources'
 import type { ContractChatData } from './chat-data'
 
 const handle: Handle = async ({ event, resolve }) => {
@@ -68,6 +76,33 @@ const handle: Handle = async ({ event, resolve }) => {
             }
             throw err
         }
+    }
+
+    if (pathname === '/api/extensions/contract/directory' && event.request.method === 'POST') {
+        const user = event.locals.user
+        if (user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
+        const source = await createExtensionSource({
+            name: 'Contract: directory',
+            actor: userActor(user),
+        })
+        const person: PersonSyncRecord = {
+            external_id: 'contract-1',
+            email: 'directory@example.com',
+            display_name: 'Directory Person',
+            department: 'Engineering',
+            is_active: true,
+        }
+        try {
+            await emitPersonSync(source.id, person)
+            await emitPersonDeleted(source.id, person.email)
+        } finally {
+            await deleteExtensionSource(source.id).catch((err: unknown) => {
+                if (!(err instanceof ExtensionSourceNotFoundError)) throw err
+            })
+        }
+        return json({ sourceId: source.id })
     }
 
     return resolve(event)

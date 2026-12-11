@@ -306,6 +306,8 @@ impl TryFrom<&str> for SourceType {
 pub enum IntegrationType {
     Connector,
     RemoteMcp,
+    /// Owned by a web extension that pushes events; never synced by a connector.
+    Extension,
 }
 
 impl Default for IntegrationType {

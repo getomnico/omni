@@ -12,8 +12,8 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
@@ -91,7 +91,7 @@ impl SyncManager {
             return Err(SyncError::SourceInactive(source_id.to_string()));
         }
 
-        if source.integration_type == IntegrationType::RemoteMcp {
+        if source.integration_type != IntegrationType::Connector {
             return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
         }
 
@@ -625,6 +625,7 @@ impl SyncManager {
             FROM sync_runs sr
             JOIN sources s ON sr.source_id = s.id
             WHERE sr.status = 'running'
+            AND s.integration_type <> 'extension'
             AND (
                 (sr.last_activity_at IS NOT NULL AND sr.last_activity_at < $1)
                 OR (sr.last_activity_at IS NULL AND sr.created_at < $1)

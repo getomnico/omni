@@ -346,15 +346,20 @@ impl SyncRunRepository {
         Ok(sync_run)
     }
 
+    /// Running connector syncs. Extension sources keep a run open for as long
+    /// as they push events, so their runs never count toward connector
+    /// concurrency and are never probed.
     pub async fn find_all_running(&self) -> Result<Vec<SyncRun>, DatabaseError> {
         let sync_runs = sqlx::query_as::<_, SyncRun>(
             r#"
-            SELECT id, source_id, sync_type, started_at, completed_at, status, trigger_type,
-                   documents_scanned, documents_processed, documents_updated, error_message,
-                   checkpoint, created_at, updated_at
-            FROM sync_runs
-            WHERE status = $1
-            ORDER BY created_at DESC
+            SELECT sr.id, sr.source_id, sr.sync_type, sr.started_at, sr.completed_at, sr.status,
+                   sr.trigger_type, sr.documents_scanned, sr.documents_processed,
+                   sr.documents_updated, sr.error_message, sr.checkpoint, sr.created_at,
+                   sr.updated_at
+            FROM sync_runs sr
+            JOIN sources s ON s.id = sr.source_id
+            WHERE sr.status = $1 AND s.integration_type <> 'extension'
+            ORDER BY sr.created_at DESC
             "#,
         )
         .bind(SyncStatus::Running)
@@ -427,7 +432,9 @@ impl SyncRunRepository {
         };
         let type_strs: Vec<String> = sync_types.iter().map(|t| t.to_string()).collect();
         let count = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM sync_runs WHERE status = $1 AND sync_type::text = ANY($2)",
+            "SELECT COUNT(*) FROM sync_runs sr JOIN sources s ON s.id = sr.source_id
+             WHERE sr.status = $1 AND sr.sync_type::text = ANY($2)
+               AND s.integration_type <> 'extension'",
         )
         .bind(SyncStatus::Running)
         .bind(&type_strs)
