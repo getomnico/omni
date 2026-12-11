@@ -89,8 +89,7 @@ class ModelsRepository:
         query = """
             SELECT m.id, m.model_provider_id, m.model_id, m.display_name,
                    m.is_default, m.is_secondary, m.is_deleted, m.created_at, m.updated_at,
-                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at,
-                   m.routing_tier_override
+                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at
             FROM models m
             JOIN model_providers mp ON m.model_provider_id = mp.id
             WHERE m.is_deleted = FALSE AND mp.is_deleted = FALSE
@@ -105,8 +104,7 @@ class ModelsRepository:
         query = """
             SELECT m.id, m.model_provider_id, m.model_id, m.display_name,
                    m.is_default, m.is_secondary, m.is_deleted, m.created_at, m.updated_at,
-                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at,
-                   m.routing_tier_override
+                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at
             FROM models m
             JOIN model_providers mp ON m.model_provider_id = mp.id
             WHERE m.id = $1 AND mp.is_deleted = FALSE
@@ -122,8 +120,7 @@ class ModelsRepository:
         query = """
             SELECT m.id, m.model_provider_id, m.model_id, m.display_name,
                    m.is_default, m.is_secondary, m.is_deleted, m.created_at, m.updated_at,
-                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at,
-                   m.routing_tier_override
+                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at
             FROM models m
             JOIN model_providers mp ON m.model_provider_id = mp.id
             WHERE m.is_default = TRUE AND m.is_deleted = FALSE AND mp.is_deleted = FALSE
@@ -140,8 +137,7 @@ class ModelsRepository:
         query = """
             SELECT m.id, m.model_provider_id, m.model_id, m.display_name,
                    m.is_default, m.is_secondary, m.is_deleted, m.created_at, m.updated_at,
-                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at,
-                   m.routing_tier_override
+                   mp.provider_type, mp.config, mp.updated_at AS provider_updated_at
             FROM models m
             JOIN model_providers mp ON m.model_provider_id = mp.id
             WHERE m.is_secondary = TRUE AND m.is_deleted = FALSE AND mp.is_deleted = FALSE

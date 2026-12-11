@@ -14,7 +14,6 @@ class _Record:
     display_name = "DeepSeek Vision"
     provider_type = "openai_compatible"
     is_default = True
-    routing_tier_override = None
 
 
 class _FakeRepo:
@@ -69,7 +68,6 @@ async def test_list_models_reports_vision_capability(monkeypatch):
             "isDefault": True,
             "supportsVision": True,
             "routingTier": None,
-            "routingTierSource": "unrated",
             "tierListVersion": load_tier_list().version,
         }
     ]

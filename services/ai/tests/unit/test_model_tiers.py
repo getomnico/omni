@@ -1,6 +1,6 @@
 import pytest
 
-from routing import ModelTier, TierSource, load_tier_list, normalize_model_id
+from routing import ModelTier, load_tier_list, normalize_model_id
 
 pytestmark = pytest.mark.unit
 
@@ -75,8 +75,9 @@ def test_normalize_model_id(model_id: str, normalized: str):
     ],
 )
 def test_resolves_real_model_ids(model_id: str, tier: ModelTier):
-    resolved = load_tier_list().resolve(model_id, model_id)
-    assert (resolved.tier, resolved.source) == (tier, TierSource.LIST)
+    entry = load_tier_list().match(model_id, model_id)
+    assert entry is not None
+    assert entry.tier == tier
 
 
 def test_provider_variants_resolve_to_the_same_entry():
@@ -116,18 +117,14 @@ def test_pick_starter_models(catalog: list[str], picked: list[str]):
 
 
 def test_display_name_is_used_when_the_id_does_not_match():
-    resolved = load_tier_list().resolve("prod-chat-deployment", "Claude Sonnet 5")
-    assert resolved.tier == ModelTier.MEDIUM
+    entry = load_tier_list().match("prod-chat-deployment", "Claude Sonnet 5")
+    assert entry is not None
+    assert entry.tier == ModelTier.MEDIUM
 
 
 @pytest.mark.parametrize("model_id", ["acme-support-ft", "qwen3:latest", "llama3.2"])
-def test_unknown_model_is_unrated_until_overridden(model_id: str):
-    tiers = load_tier_list()
-    unrated = tiers.resolve(model_id, model_id)
-    assert (unrated.tier, unrated.source) == (None, TierSource.UNRATED)
-
-    overridden = tiers.resolve(model_id, model_id, ModelTier.HIGH)
-    assert (overridden.tier, overridden.source) == (ModelTier.HIGH, TierSource.OVERRIDE)
+def test_unknown_model_is_unrated(model_id: str):
+    assert load_tier_list().match(model_id, model_id) is None
 
 
 def test_patterns_are_unique_and_already_normalized():

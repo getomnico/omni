@@ -1,17 +1,9 @@
-from .tiers import (
-    ModelTier,
-    ResolvedTier,
-    TierList,
-    TierSource,
-    load_tier_list,
-    normalize_model_id,
-)
+from .tiers import ModelTier, TierEntry, TierList, load_tier_list, normalize_model_id
 
 __all__ = [
     "ModelTier",
-    "ResolvedTier",
+    "TierEntry",
     "TierList",
-    "TierSource",
     "load_tier_list",
     "normalize_model_id",
 ]

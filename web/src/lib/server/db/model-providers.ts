@@ -137,7 +137,6 @@ export async function listAllActiveModels(): Promise<
             isDefault: models.isDefault,
             isSecondary: models.isSecondary,
             isDeleted: models.isDeleted,
-            routingTierOverride: models.routingTierOverride,
             createdAt: models.createdAt,
             updatedAt: models.updatedAt,
             providerType: modelProviders.providerType,

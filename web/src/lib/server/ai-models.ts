@@ -6,12 +6,11 @@ const aiModelSchema = z.object({
     id: z.string(),
     supportsVision: z.boolean(),
     routingTier: z.enum(['low', 'medium', 'high']).nullable(),
-    routingTierSource: z.enum(['list', 'override', 'unrated']),
     tierListVersion: z.number().int(),
 })
 
 export type AIModel = z.infer<typeof aiModelSchema>
-export type ModelRouting = Pick<AIModel, 'routingTier' | 'routingTierSource' | 'tierListVersion'>
+export type ModelRouting = Pick<AIModel, 'routingTier' | 'tierListVersion'>
 
 /** What the AI service knows about each active model, keyed by model row id. */
 export async function fetchAIModels(): Promise<Map<string, AIModel>> {
@@ -32,6 +31,6 @@ export async function fetchAIModels(): Promise<Map<string, AIModel>> {
 export function modelRouting(aiModels: Map<string, AIModel>, id: string): ModelRouting | null {
     const model = aiModels.get(id)
     if (!model) return null
-    const { routingTier, routingTierSource, tierListVersion } = model
-    return { routingTier, routingTierSource, tierListVersion }
+    const { routingTier, tierListVersion } = model
+    return { routingTier, tierListVersion }
 }

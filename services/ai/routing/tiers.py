@@ -1,7 +1,6 @@
 """Which quality tier a configured model belongs to, from the shipped tier list."""
 
 import re
-from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from fnmatch import fnmatchcase
@@ -28,12 +27,6 @@ class ModelTier(StrEnum):
     HIGH = "high"
 
 
-class TierSource(StrEnum):
-    LIST = "list"
-    OVERRIDE = "override"
-    UNRATED = "unrated"
-
-
 class TierEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -42,14 +35,6 @@ class TierEntry(BaseModel):
     score: int = Field(ge=0, le=100)
     vision: bool | Literal["unknown"]
     context_tokens: int | Literal["unknown"]
-
-
-@dataclass(frozen=True)
-class ResolvedTier:
-    tier: ModelTier | None
-    source: TierSource
-    # The matching list entry, also set when an override replaces its tier.
-    entry: TierEntry | None
 
 
 class TierList(BaseModel):
@@ -72,16 +57,6 @@ class TierList(BaseModel):
             if matches:
                 return max(matches, key=lambda m: m[0])[1]
         return None
-
-    def resolve(
-        self, model_id: str, display_name: str, override: ModelTier | None = None
-    ) -> ResolvedTier:
-        entry = self.match(model_id, display_name)
-        if override:
-            return ResolvedTier(override, TierSource.OVERRIDE, entry)
-        if entry:
-            return ResolvedTier(entry.tier, TierSource.LIST, entry)
-        return ResolvedTier(None, TierSource.UNRATED, None)
 
     def pick_starter_models(self, catalog: list[tuple[str, str]]) -> list[int]:
         """Which entries of a provider's catalog of (id, display name) to set up first.

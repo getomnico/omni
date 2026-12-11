@@ -134,7 +134,6 @@ export const load: PageServerLoad = async ({ locals }) => {
                     displayName: m.displayName,
                     isDefault: m.isDefault,
                     isSecondary: m.isSecondary,
-                    routingTierOverride: m.routingTierOverride,
                     routing: modelRouting(aiModels, m.id),
                 })),
             }

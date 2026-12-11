@@ -16,7 +16,7 @@ from providers.gemini import GeminiProvider
 from providers.openai import OpenAIProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
-from routing import ModelTier, TierSource, load_tier_list
+from routing import ModelTier, load_tier_list
 from services.providers import load_models
 
 router = APIRouter(tags=["model-providers"])
@@ -31,7 +31,6 @@ class ActiveModel(BaseModel):
     isDefault: bool
     supportsVision: bool
     routingTier: ModelTier | None
-    routingTierSource: TierSource
     tierListVersion: int
 
 
@@ -45,7 +44,7 @@ async def list_models(request: Request) -> list[ActiveModel]:
     result = []
     for r in records:
         resolved = await cache.resolve_for_model(r.id)
-        tier = tier_list.resolve(r.model_id, r.display_name, r.routing_tier_override)
+        entry = tier_list.match(r.model_id, r.display_name)
         result.append(
             ActiveModel(
                 id=r.id,
@@ -54,8 +53,7 @@ async def list_models(request: Request) -> list[ActiveModel]:
                 providerType=r.provider_type,
                 isDefault=r.is_default,
                 supportsVision=bool(resolved.supports_vision) if resolved else False,
-                routingTier=tier.tier,
-                routingTierSource=tier.source,
+                routingTier=entry.tier if entry else None,
                 tierListVersion=tier_list.version,
             )
         )
