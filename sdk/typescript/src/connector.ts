@@ -6,6 +6,7 @@ import type {
   ConnectorManifest,
   ActionDefinition,
   SearchOperator,
+  SourceTypeAliases,
   OAuthManifestConfig,
   Source,
   OAuthCredentialReadyRequest,
@@ -44,6 +45,8 @@ export abstract class Connector<
 
   readonly syncModes: string[] = ['full'];
   readonly actions: ActionDefinition[] = [];
+  /** Friendlier names for source types, e.g. `drive` for `google_drive`. Used by search. */
+  readonly sourceTypeAliases: SourceTypeAliases[] = [];
   readonly searchOperators: SearchOperator[] = [];
   readonly extraSchema?: Record<string, unknown>;
   readonly attributesSchema?: Record<string, unknown>;
@@ -263,6 +266,7 @@ export abstract class Connector<
       connector_url: connectorUrl,
       integration_type: 'connector',
       source_types: this.sourceTypes,
+      source_type_aliases: this.sourceTypeAliases,
       description: this.description,
       actions,
       search_operators: this.searchOperators,

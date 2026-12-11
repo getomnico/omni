@@ -1,13 +1,12 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
 use omni_connector_sdk::{
     ActionCredentialScope, ActionDefinition, ActionResponse, Connector, SearchOperator,
-    ServiceCredential, Source,
-    SourceType, SyncContext, SyncType,
+    ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
 };
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use std::sync::Arc;
 
 use crate::client::ImapSession;
@@ -66,8 +65,15 @@ impl Connector for ImapConnector {
         Some("Index emails from any IMAP-compatible mailbox".to_string())
     }
 
-    fn source_types(&self) -> Vec<SourceType> {
-        vec![SourceType::Imap]
+    fn source_types(&self) -> Vec<String> {
+        vec!["imap".to_string()]
+    }
+
+    fn source_type_aliases(&self) -> Vec<SourceTypeAliases> {
+        vec![SourceTypeAliases {
+            source_type: "imap".to_string(),
+            aliases: vec!["email".to_string(), "mail".to_string()],
+        }]
     }
 
     fn sync_modes(&self) -> Vec<SyncType> {

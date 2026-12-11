@@ -8,6 +8,7 @@ import { logger } from '$lib/server/logger'
 import { IntegrationType, SourceType, DEFAULT_SYNC_INTERVAL_SECONDS } from '$lib/types'
 import { getSourcesByType } from '$lib/server/db/sources'
 import { isGoogleSourceType, requireGoogleDwd } from '$lib/server/google-dwd'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
 
 function validateAllowedActionOrigins(value: unknown): string[] | undefined {
@@ -154,10 +155,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         }
     }
 
-    if (!name || !sourceType) {
+    if (!name || !sourceType || typeof name !== 'string' || typeof sourceType !== 'string') {
         throw error(400, 'Name and sourceType are required')
     }
-
     // SA-direct is Drive-only: reject crafted Gmail/Chat source creation.
     const configAuthMode =
         config && typeof config === 'object' && !Array.isArray(config)
@@ -176,6 +176,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     if (scope === 'org' && user.role !== 'admin') {
         throw error(403, 'Only admins can create org-wide sources')
+    }
+    const sourceTypeOwner = await getSourceTypeOwner(sourceType)
+    if (!sourceTypeOwner) {
+        throw error(400, `No connector is registered for sourceType ${sourceType}`)
+    }
+    if (sourceTypeOwner.deliveryMode === 'none') {
+        throw error(400, `sourceType ${sourceType} does not hold synced data`)
     }
     // Org-wide Google sources only work through a service account.
     if (scope === 'org' && isGoogleSourceType(sourceType)) {
@@ -203,27 +210,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             sql`SELECT pg_advisory_xact_lock(hashtext(${`source_slug:${sourceType}`}))`,
         )
 
-        if (requestedIsActive) {
-            const remoteConflicts = await tx
-                .select({ id: sources.id })
-                .from(sources)
-                .where(
-                    and(
-                        eq(sources.sourceType, sourceType),
-                        eq(sources.integrationType, IntegrationType.REMOTE_MCP),
-                        eq(sources.isActive, true),
-                        eq(sources.isDeleted, false),
-                    ),
-                )
-                .limit(1)
-            if (remoteConflicts.length > 0) {
-                throw error(
-                    409,
-                    `An active remote MCP source already uses sourceType ${sourceType}`,
-                )
-            }
-        }
-
         return await tx
             .insert(sources)
             .values({
@@ -236,9 +222,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
                 createdBy: user.id,
                 // A disabled sync interval prevents scheduling for any connector.
                 isActive: requestedIsActive,
-                syncIntervalSeconds: isSyncDisabled
-                    ? null
-                    : DEFAULT_SYNC_INTERVAL_SECONDS[sourceType as SourceType],
+                // Only pull connectors are scheduled; push types receive their data.
+                syncIntervalSeconds:
+                    isSyncDisabled || sourceTypeOwner.deliveryMode !== 'pull'
+                        ? null
+                        : (sourceTypeOwner.defaultSyncIntervalSeconds ??
+                          DEFAULT_SYNC_INTERVAL_SECONDS[sourceType as SourceType] ??
+                          3600),
             })
             .returning()
     })

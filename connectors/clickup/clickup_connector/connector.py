@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from omni_connector import (
+    SourceTypeAliases,
     ActionDefinition,
     ActionResponse,
     Connector,
@@ -94,6 +95,12 @@ class ClickUpConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["clickup"]
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="clickup", aliases=["click_up"]),
+        ]
 
     @property
     def description(self) -> str:

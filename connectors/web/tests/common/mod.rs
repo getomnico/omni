@@ -91,7 +91,7 @@ impl WebConnectorTestFixture {
         // Create connector-manager app state
         let cm_state = CMAppState {
             db_pool: test_env.db_pool.clone(),
-            redis_client,
+            redis_client: redis_client.clone(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 cm_config.extraction_concurrency,
             )),
@@ -182,7 +182,7 @@ impl WebConnectorTestFixture {
         )
         .bind(&source_id)
         .bind(name)
-        .bind(shared::models::SourceType::Web)
+        .bind("web")
         .bind(true)
         .bind(user_id)
         .bind(serde_json::json!({"root_url": root_url, "max_depth": 2, "max_pages": 100}))

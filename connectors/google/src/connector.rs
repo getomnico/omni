@@ -23,7 +23,7 @@ use axum::response::Response;
 use omni_connector_sdk::{
     AccessMode, ActionCredentialScope, ActionDefinition, ActionResponse, AuthType, Connector,
     ConnectorSkillDefinition, OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod,
-    SearchOperator, ServiceCredential, ServiceProvider, Source, SourceType, SyncContext,
+    SearchOperator, ServiceCredential, Source, SourceTypeAliases, SyncContext,
     SyncRequestValidationError, SyncType,
 };
 use serde::Deserialize;
@@ -446,7 +446,7 @@ impl GoogleConnector {
             id: credentials.id.clone(),
             source_id: credentials.source_id.clone(),
             user_id: credentials.user_id.clone(),
-            provider: ServiceProvider::Google,
+            provider: "google".to_string(),
             auth_type: credentials.auth_type,
             principal_email: credentials.principal_email.clone(),
             credentials: credentials.credentials.clone(),
@@ -462,7 +462,7 @@ impl GoogleConnector {
         let service_credential = self.gws_service_credential(credentials);
         let auth = self
             .sync_manager
-            .create_auth(&service_credential, SourceType::GoogleDrive)
+            .create_auth(&service_credential, "google_drive")
             .await?;
         let principal_email = auth
             .oauth_user_email()
@@ -618,10 +618,7 @@ impl GoogleConnector {
         // TODO: connector impl shouldn't depend on sync_manager for auth wiring.
         // Move `create_auth` (and the per-creds dispatch) into `auth.rs` and call
         // it from here directly.
-        let google_auth = self
-            .sync_manager
-            .create_auth(creds, SourceType::GoogleDrive)
-            .await?;
+        let google_auth = self.sync_manager.create_auth(creds, "google_drive").await?;
         let drive_client = DriveClient::new();
 
         let file_meta = drive_client
@@ -706,10 +703,7 @@ impl GoogleConnector {
             .as_deref()
             .ok_or_else(|| anyhow!("Missing principal_email in credentials"))?;
 
-        let google_auth = self
-            .sync_manager
-            .create_auth(creds, SourceType::Gmail)
-            .await?;
+        let google_auth = self.sync_manager.create_auth(creds, "gmail").await?;
         let gmail = self.sync_manager.gmail_client();
 
         // Hop 1: resolve the requesting user's local Gmail message_id via the
@@ -819,7 +813,7 @@ impl GoogleConnector {
             .ok_or_else(|| anyhow!("Missing principal_email in credentials"))?;
         let domain = get_domain_from_credentials(creds)?;
 
-        let auth = create_service_auth(creds, SourceType::GoogleDrive)?;
+        let auth = create_service_auth(creds, "google_drive")?;
         let token = auth.get_access_token(principal_email).await?;
 
         let response = self
@@ -918,10 +912,7 @@ impl GoogleConnector {
                     )
                     .into_response());
                 }
-                let auth = self
-                    .sync_manager
-                    .create_auth(creds, SourceType::GoogleDrive)
-                    .await?;
+                let auth = self.sync_manager.create_auth(creds, "google_drive").await?;
                 let email = auth
                     .oauth_user_email()
                     .ok_or_else(|| anyhow!("OAuth credentials are missing the user email"))?
@@ -929,7 +920,7 @@ impl GoogleConnector {
                 (auth, email)
             }
             _ => {
-                let auth = crate::auth::create_service_auth(creds, SourceType::GoogleDrive)?;
+                let auth = crate::auth::create_service_auth(creds, "google_drive")?;
                 let google_auth = crate::auth::GoogleAuth::ServiceAccount(auth);
                 let email = if is_sa_direct {
                     match &google_auth {
@@ -1081,7 +1072,7 @@ impl GoogleConnector {
             .into_response());
         }
 
-        let auth = crate::auth::create_service_auth(creds, SourceType::GoogleDrive)?;
+        let auth = crate::auth::create_service_auth(creds, "google_drive")?;
         let google_auth = crate::auth::GoogleAuth::ServiceAccount(auth);
         let sa_email = match &google_auth {
             crate::auth::GoogleAuth::ServiceAccount(sa) => sa.client_email().to_string(),
@@ -1165,7 +1156,7 @@ impl GoogleConnector {
 
         if !has_service_account_scope(
             creds,
-            SourceType::GoogleDrive,
+            "google_drive",
             GOOGLE_ADMIN_DIRECTORY_GROUP_READ_SCOPE,
         ) {
             return Ok(ActionResponse::failure(format!(
@@ -1175,7 +1166,7 @@ impl GoogleConnector {
             .into_response());
         }
 
-        let auth = match create_service_auth(creds, SourceType::GoogleDrive) {
+        let auth = match create_service_auth(creds, "google_drive") {
             Ok(auth) => auth,
             Err(e) => {
                 return Ok(ActionResponse::failure(format!(
@@ -1265,11 +1256,28 @@ impl Connector for GoogleConnector {
         }
     }
 
-    fn source_types(&self) -> Vec<SourceType> {
+    fn source_types(&self) -> Vec<String> {
         vec![
-            SourceType::GoogleDrive,
-            SourceType::Gmail,
-            SourceType::GoogleChat,
+            "google_drive".to_string(),
+            "gmail".to_string(),
+            "google_chat".to_string(),
+        ]
+    }
+
+    fn source_type_aliases(&self) -> Vec<SourceTypeAliases> {
+        vec![
+            SourceTypeAliases {
+                source_type: "google_drive".to_string(),
+                aliases: vec!["drive".to_string(), "gdrive".to_string()],
+            },
+            SourceTypeAliases {
+                source_type: "gmail".to_string(),
+                aliases: vec!["email".to_string(), "mail".to_string()],
+            },
+            SourceTypeAliases {
+                source_type: "google_chat".to_string(),
+                aliases: vec!["gchat".to_string(), "chat".to_string()],
+            },
         ]
     }
 
@@ -1298,7 +1306,7 @@ impl Connector for GoogleConnector {
                     "required": ["file_id"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive, SourceType::Gmail],
+                source_types: vec!["google_drive".to_string(), "gmail".to_string()],
                 admin_only: false,
                 actor_scoped: false,
                 hidden: false,
@@ -1319,7 +1327,7 @@ impl Connector for GoogleConnector {
                     "required": []
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive, SourceType::GoogleChat],
+                source_types: vec!["google_drive".to_string(), "google_chat".to_string()],
                 admin_only: true,
                 actor_scoped: false,
                 hidden: false,
@@ -1347,7 +1355,7 @@ impl Connector for GoogleConnector {
                     "required": ["schema"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive, SourceType::Gmail],
+                source_types: vec!["google_drive".to_string(), "gmail".to_string()],
                 admin_only: false,
                 actor_scoped: false,
                 hidden: false,
@@ -1380,7 +1388,7 @@ impl Connector for GoogleConnector {
                     "required": ["query"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive],
+                source_types: vec!["google_drive".to_string()],
                 admin_only: true,
                 actor_scoped: false,
                 hidden: true,
@@ -1406,7 +1414,7 @@ impl Connector for GoogleConnector {
                     "required": ["query"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive],
+                source_types: vec!["google_drive".to_string()],
                 admin_only: false,
                 actor_scoped: false,
                 hidden: true,
@@ -1434,7 +1442,7 @@ impl Connector for GoogleConnector {
                     "required": ["auth_mode", "drive_ids"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive],
+                source_types: vec!["google_drive".to_string()],
                 admin_only: true,
                 actor_scoped: false,
                 hidden: true,
@@ -1458,7 +1466,7 @@ impl Connector for GoogleConnector {
                     "required": ["auth_mode"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive],
+                source_types: vec!["google_drive".to_string()],
                 admin_only: true,
                 actor_scoped: false,
                 hidden: true,
@@ -1514,7 +1522,7 @@ impl Connector for GoogleConnector {
                     "required": ["service", "resource", "method"]
                 }),
                 required_scopes: None,
-                source_types: vec![SourceType::GoogleDrive, SourceType::Gmail],
+                source_types: vec!["google_drive".to_string(), "gmail".to_string()],
                 admin_only: false,
                 actor_scoped: false,
                 hidden: false,
@@ -1531,7 +1539,7 @@ impl Connector for GoogleConnector {
                     "Guidance for using Google Drive, Docs, Sheets, and Slides connector tools."
                         .to_string(),
                 ),
-                source_types: vec![SourceType::GoogleDrive],
+                source_types: vec!["google_drive".to_string()],
                 content: Some(include_str!("../skills/google-drive.md").to_string()),
                 mcp_prompt: None,
             },
@@ -1539,7 +1547,7 @@ impl Connector for GoogleConnector {
                 id: "gmail".to_string(),
                 title: "Gmail Skill".to_string(),
                 description: Some("Guidance for using Gmail connector tools.".to_string()),
-                source_types: vec![SourceType::Gmail],
+                source_types: vec!["gmail".to_string()],
                 content: Some(include_str!("../skills/gmail.md").to_string()),
                 mcp_prompt: None,
             },
@@ -1642,7 +1650,7 @@ impl Connector for GoogleConnector {
                 "Google sync requires credentials".to_string(),
             ));
         };
-        if creds.provider != ServiceProvider::Google {
+        if creds.provider != "google" {
             return Err(SyncRequestValidationError::BadRequest(format!(
                 "Expected Google credentials, found {:?}",
                 creds.provider
@@ -1658,11 +1666,15 @@ impl Connector for GoogleConnector {
                     e
                 ))
             })?;
-        let native_source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(SyncRequestValidationError::BadRequest)?;
+        if source.integration_type != omni_connector_sdk::IntegrationType::Connector {
+            return Err(SyncRequestValidationError::BadRequest(
+                "Remote MCP sources are not handled by the Google connector".to_string(),
+            ));
+        }
+        let native_source_type = source.source_type.clone();
 
         config
-            .validate(native_source_type, creds.auth_type)
+            .validate(native_source_type.clone(), creds.auth_type)
             .map_err(SyncRequestValidationError::BadRequest)?;
 
         match creds.auth_type {
@@ -1695,7 +1707,7 @@ impl Connector for GoogleConnector {
             _ => {
                 if config.auth_mode == GoogleAuthMode::DomainWideDelegation {
                     // DWD still requires domain + valid service-account creds.
-                    create_service_auth(creds, native_source_type).map_err(|e| {
+                    create_service_auth(creds, native_source_type.clone()).map_err(|e| {
                         SyncRequestValidationError::BadRequest(format!(
                             "Invalid Google service-account credentials: {}",
                             e
@@ -1708,7 +1720,7 @@ impl Connector for GoogleConnector {
                         ))
                     })?;
                 } else {
-                    create_service_auth(creds, native_source_type).map_err(|e| {
+                    create_service_auth(creds, native_source_type.clone()).map_err(|e| {
                         SyncRequestValidationError::BadRequest(format!(
                             "Invalid Google service-account credentials: {}",
                             e
@@ -1722,7 +1734,7 @@ impl Connector for GoogleConnector {
                     })?;
                     if !has_service_account_scope(
                         creds,
-                        native_source_type,
+                        native_source_type.clone(),
                         GOOGLE_ADMIN_DIRECTORY_GROUP_READ_SCOPE,
                     ) {
                         return Err(SyncRequestValidationError::BadRequest(format!(
@@ -1801,7 +1813,7 @@ impl Connector for GoogleConnector {
 mod tests {
     use std::sync::Arc;
 
-    use omni_connector_sdk::{AuthType, Connector, SdkClient, ServiceCredential, ServiceProvider};
+    use omni_connector_sdk::{AuthType, Connector, SdkClient, ServiceCredential};
     use serde_json::json;
 
     use crate::admin::AdminClient;
@@ -1837,7 +1849,7 @@ mod tests {
             id: "credential".to_string(),
             source_id: "source".to_string(),
             user_id: Some("user".to_string()),
-            provider: ServiceProvider::Google,
+            provider: "google".to_string(),
             auth_type,
             principal_email: Some("admin@example.com".to_string()),
             credentials: json!({"service_account_key": "{}"}),

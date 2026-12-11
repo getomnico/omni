@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from omni_connector import (
+    SourceTypeAliases,
     ActionDefinition,
     Connector,
     ConnectorManifest,
@@ -74,6 +75,12 @@ class SnowflakeConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["snowflake"]
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="snowflake", aliases=["sfdata"]),
+        ]
 
     @property
     def description(self) -> str:

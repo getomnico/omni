@@ -38,6 +38,31 @@ export const configuration = pgTable('configuration', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+/// One row per connector, whatever its origin. See services/migrations/126.
+export const connectors = pgTable('connectors', {
+    id: text('id').primaryKey(),
+    displayName: text('display_name').notNull(),
+    origin: text('origin').notNull(),
+    deliveryMode: text('delivery_mode').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+/// Each slug belongs to exactly one connector. `sources.source_type` references it.
+export const sourceTypes = pgTable('source_types', {
+    slug: text('slug').primaryKey(),
+    connectorId: text('connector_id')
+        .notNull()
+        .references(() => connectors.id),
+    aliases: text('aliases')
+        .array()
+        .notNull()
+        .default(sql`'{}'`),
+    defaultSyncIntervalSeconds: integer('default_sync_interval_seconds'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
 export const sources = pgTable('sources', {
     id: text('id').primaryKey(),
     name: text('name').notNull(),

@@ -264,6 +264,11 @@ class ActionDefinition(BaseModel):
     origin: ActionOrigin = "native"
 
 
+class SourceTypeAliases(BaseModel):
+    source_type: str
+    aliases: list[str] = Field(default_factory=list)
+
+
 class SearchOperator(BaseModel):
     operator: str
     attribute_key: str
@@ -411,6 +416,7 @@ class ConnectorManifest(BaseModel):
     connector_id: str
     connector_url: str
     source_types: list[str] = Field(default_factory=list)
+    source_type_aliases: list[SourceTypeAliases] = Field(default_factory=list)
     description: str | None = None
     # Deprecated compatibility catalog. New and migrated connectors should
     # publish actions in source_capabilities; source-specific definitions win
