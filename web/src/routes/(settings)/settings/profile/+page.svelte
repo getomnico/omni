@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { AUTO_MODEL_ID } from '$lib/model-selection'
     import { browser } from '$app/environment'
     import { enhance } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
@@ -64,7 +65,9 @@
         preferredModelId ? data.models.find((model) => model.id === preferredModelId) : null,
     )
     const selectedModelLabel = $derived(
-        preferredModel?.displayName ?? defaultModel?.displayName ?? 'System default',
+        preferredModelId === AUTO_MODEL_ID && data.autoAvailable
+            ? 'Auto'
+            : (preferredModel?.displayName ?? defaultModel?.displayName ?? 'System default'),
     )
     const themeOptions: Array<{
         value: ThemePreference
@@ -265,6 +268,11 @@
                                     <Select.Item value="system-default" class="cursor-pointer">
                                         System default
                                     </Select.Item>
+                                    {#if data.autoAvailable}
+                                        <Select.Item value={AUTO_MODEL_ID} class="cursor-pointer">
+                                            Auto
+                                        </Select.Item>
+                                    {/if}
                                     {#each groupedModels as [provider, providerModels] (provider)}
                                         <Select.Group>
                                             <Select.GroupHeading>

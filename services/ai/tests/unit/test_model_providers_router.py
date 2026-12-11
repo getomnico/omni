@@ -129,3 +129,20 @@ async def test_list_endpoints_swallow_provider_errors(monkeypatch):
 
     assert catalog.models == []
     assert shortlist.models == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_id", "display_name", "tier"),
+    [
+        ("claude-haiku-4-5-20251001", "Haiku", "fast"),
+        ("my-deployment", "Claude Haiku 4.5", "fast"),
+        ("in-house-model", "In-house", None),
+    ],
+)
+async def test_rate_model_reports_the_tier_list_rating(model_id, display_name, tier):
+    rating = await model_providers.rate_model(
+        model_providers.ModelRatingRequest(modelId=model_id, displayName=display_name)
+    )
+
+    assert rating.routingTier == tier

@@ -100,11 +100,26 @@
     import * as Drawer from '$lib/components/ui/drawer'
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
+    import { z } from 'zod'
     import type { ChatFeedbackType } from '$lib/extensions/types'
 
     let { data }: PageProps = $props()
+    const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+
+    // An Auto chat has no model until its first run, which announces it on the stream.
+    let streamedModel = $state<{ chatId: string; displayName: string } | null>(null)
+    let modelName = $derived(
+        streamedModel?.chatId === data.chat.id ? streamedModel.displayName : data.modelDisplayName,
+    )
+    let modelLabel = $derived(
+        data.chat.modelSelection !== 'auto'
+            ? modelName
+            : modelName
+              ? `Auto · ${modelName}`
+              : 'Auto',
+    )
 
     let chatProject = $derived(
         data.chat.projectId
@@ -1935,6 +1950,15 @@
                 }
             })
 
+            eventSource.addEventListener('model_selected', (event) => {
+                if (!isCurrentStream()) return
+                streamLastEventId = event.lastEventId || streamLastEventId
+                lastStreamEventAt = Date.now()
+                reconnectAttempts = 0
+                const { displayName } = modelSelectedEvent.parse(JSON.parse(event.data))
+                streamedModel = { chatId, displayName }
+            })
+
             eventSource.addEventListener('title', () => {
                 if (!isCurrentStream()) return
                 void invalidate('app:recent_chats')
@@ -3087,10 +3111,12 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
-                {#if data.modelDisplayName}
+                {#if modelLabel}
                     <div class="flex justify-center">
-                        <span class="text-muted-foreground rounded-full border px-3 py-0.5 text-xs">
-                            {data.modelDisplayName}
+                        <span
+                            data-testid="chat-model"
+                            class="text-muted-foreground rounded-full border px-3 py-0.5 text-xs">
+                            {modelLabel}
                         </span>
                     </div>
                 {/if}

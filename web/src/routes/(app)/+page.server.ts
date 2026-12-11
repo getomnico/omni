@@ -6,7 +6,7 @@ import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
-import { fetchAIModels, modelRouting } from '$lib/server/ai-models'
+import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
     // Get connected sources count
@@ -94,5 +94,6 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         recentSearches,
         suggestedQuestions,
         models,
+        autoAvailable: isAutoAvailable(aiModels),
     }
 }

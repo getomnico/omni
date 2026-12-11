@@ -59,6 +59,22 @@ async def list_models(request: Request) -> list[ActiveModel]:
     return result
 
 
+class ModelRatingRequest(BaseModel):
+    modelId: str
+    displayName: str
+
+
+class ModelRating(BaseModel):
+    routingTier: ModelTier | None
+
+
+@router.post("/admin/models/rating", response_model=ModelRating)
+async def rate_model(req: ModelRatingRequest) -> ModelRating:
+    """The tier list's rating for a model that hasn't been added yet."""
+    entry = load_tier_list().match(req.modelId, req.displayName)
+    return ModelRating(routingTier=entry.tier if entry else None)
+
+
 @router.post("/admin/reload-providers")
 async def reload_providers(request: Request):
     """Reload model instances from the database.

@@ -21,6 +21,7 @@
     import { getDocumentIconPath } from '$lib/utils/icons'
     import { formatProviderName } from '$lib/utils/providers.js'
     import { hasMinimumQueryLength } from '$lib/utils/query'
+    import { AUTO_MODEL_ID } from '$lib/model-selection'
     import { filesFromClipboardData, filesFromClipboardHtml } from '$lib/attachments/clipboard'
 
     interface PopoverItem {
@@ -56,6 +57,7 @@
         maxWidth?: string
         containerClass?: string
         models?: ModelOption[]
+        autoAvailable?: boolean
         selectedModelId?: string | null
         onModelChange?: (modelId: string) => void
         onAttachClick?: () => void
@@ -90,6 +92,7 @@
         maxWidth = 'max-w-4xl',
         containerClass = '',
         models = [],
+        autoAvailable = false,
         selectedModelId = null,
         onModelChange,
         onAttachClick,
@@ -160,7 +163,11 @@
 
     let showModelSelector = $derived(models.length >= 2 && inputMode === 'chat')
 
-    let selectedModel = $derived(models.find((m) => m.id === selectedModelId))
+    let selectedModelName = $derived(
+        selectedModelId === AUTO_MODEL_ID
+            ? 'Auto'
+            : models.find((m) => m.id === selectedModelId)?.displayName,
+    )
 
     let groupedModels = $derived(
         Object.entries(
@@ -687,13 +694,27 @@
                         <Select.Trigger
                             size="sm"
                             class="omni-composer-model hover:bg-muted text-muted-foreground h-8 max-w-[280px] min-w-0 cursor-pointer overflow-hidden border-none text-sm shadow-none"
-                            title={selectedModel?.displayName ?? 'Select model'}
+                            title={selectedModelName ?? 'Select model'}
                             onclick={(e) => e.stopPropagation()}>
                             <span class="truncate">
-                                {selectedModel?.displayName ?? 'Select model'}
+                                {selectedModelName ?? 'Select model'}
                             </span>
                         </Select.Trigger>
                         <Select.Content class="max-h-96 w-3xs" align="end">
+                            {#if autoAvailable}
+                                <Select.Item
+                                    class="cursor-pointer"
+                                    value={AUTO_MODEL_ID}
+                                    label="Auto">
+                                    <div class="flex flex-col">
+                                        <span>Auto</span>
+                                        <span class="text-muted-foreground text-xs">
+                                            Picks a model for each chat
+                                        </span>
+                                    </div>
+                                </Select.Item>
+                                <Select.Separator />
+                            {/if}
                             {#each groupedModels as [provider, providerModels]}
                                 <Select.Group>
                                     <Select.GroupHeading>

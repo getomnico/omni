@@ -1,5 +1,6 @@
 import { browser } from '$app/environment'
 import type { ModelOption } from '$lib/components/user-input.svelte'
+import { AUTO_MODEL_ID } from '$lib/model-selection'
 import {
     DEFAULT_PREFERENCES,
     STORAGE_KEY,
@@ -97,8 +98,14 @@ export function setPreferredModelId(modelId: string | null): void {
  * when it is still available, otherwise the configured default, otherwise the
  * first available model. Returns null when no models are configured.
  */
-export function resolvePreferredModelId(models: ModelOption[]): string | null {
+export function resolvePreferredModelId(
+    models: ModelOption[],
+    autoAvailable: boolean,
+): string | null {
     const preferredModelId = getPreferredModelId()
+    if (preferredModelId === AUTO_MODEL_ID && autoAvailable) {
+        return AUTO_MODEL_ID
+    }
     if (preferredModelId && models.some((model) => model.id === preferredModelId)) {
         return preferredModelId
     }

@@ -348,6 +348,7 @@
                     <ProjectChatInput
                         projectId={data.project.id}
                         models={data.models}
+                        autoAvailable={data.autoAvailable}
                         disabled={data.project.isArchived} />
                 {/key}
             </div>
