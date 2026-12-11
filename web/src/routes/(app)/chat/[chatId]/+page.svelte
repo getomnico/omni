@@ -59,6 +59,9 @@
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
+    import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
+    import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
     import ThinkingIndicator from '$lib/components/thinking-indicator.svelte'
     import { cn } from '$lib/utils'
@@ -90,10 +93,8 @@
         getDocumentIconPath,
         getIconFromSearchResult,
         getSourceDisplayName,
-        getSourceIconPath,
         inferSourceFromUrl,
     } from '$lib/utils/icons'
-    import * as Card from '$lib/components/ui/card'
     import { SourceType } from '$lib/types'
     import MarkdownMessage from '$lib/components/markdown-message.svelte'
     import ImapCitationSource from '$lib/components/search-results/imap-citation-source.svelte'
@@ -107,6 +108,7 @@
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+    const subagents = new SubagentRunsState()
 
     // An Auto chat has no model until its first run, which announces it on the stream.
     let streamedModel = $state<{ chatId: string; displayName: string } | null>(null)
@@ -149,9 +151,12 @@
         activeStreamChatId = null
         clearReconnectState()
         artifactPaneState.unbind()
+        subagents.dispose()
     })
 
     afterNavigate(() => {
+        subagents.load(data.chat.id)
+
         const keepActiveStream = eventSource !== null && activeStreamChatId === data.chat.id
 
         // Tear down an active stream only when it belongs to a different chat.
@@ -488,77 +493,6 @@
     }
 
     let pendingApproval = $state<ApprovalRequiredEvent | null>(pendingApprovalFromData())
-
-    type ApprovalInputDisplayField = {
-        label: string
-        value: string
-    }
-
-    function humanizeApprovalToken(value: string): string {
-        return value
-            .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-            .replace(/[_-]+/g, ' ')
-            .replace(/\b\w/g, (match) => match.toUpperCase())
-            .replace(/\bId\b/g, 'ID')
-            .trim()
-    }
-
-    function approvalActionLabel(toolName: string): string {
-        const actionName = toolName.split('__').slice(1).join('__') || toolName
-        return humanizeApprovalToken(actionName).toLowerCase()
-    }
-
-    function isApprovalRecord(value: unknown): value is Record<string, unknown> {
-        return typeof value === 'object' && value !== null && !Array.isArray(value)
-    }
-
-    function formatApprovalDisplayValue(value: unknown): string {
-        if (value === null || value === undefined) return 'Not provided'
-        if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-        if (typeof value === 'number') return String(value)
-        if (typeof value === 'string') return value || 'Not provided'
-        if (Array.isArray(value)) {
-            if (value.length === 0) return 'None'
-            if (value.every((item) => ['string', 'number', 'boolean'].includes(typeof item))) {
-                return value.map(formatApprovalDisplayValue).join(', ')
-            }
-            return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
-        }
-        if (isApprovalRecord(value)) {
-            const entries = Object.entries(value).filter(
-                ([, entryValue]) => entryValue !== undefined,
-            )
-            if (entries.length === 0) return 'None'
-            return entries
-                .slice(0, 4)
-                .map(
-                    ([key, entryValue]) =>
-                        `${humanizeApprovalToken(key)}: ${formatApprovalDisplayValue(entryValue)}`,
-                )
-                .join(' · ')
-        }
-        return String(value)
-    }
-
-    function approvalInputDisplayFields(
-        input: Record<string, unknown>,
-    ): ApprovalInputDisplayField[] {
-        return Object.entries(input)
-            .filter(([, value]) => value !== undefined)
-            .map(([key, value]) => ({
-                label: humanizeApprovalToken(key),
-                value: formatApprovalDisplayValue(value),
-            }))
-    }
-
-    function formatApprovalTechnicalDetails(input: Record<string, unknown>): string {
-        try {
-            return JSON.stringify(input, null, 2)
-        } catch {
-            return String(input)
-        }
-    }
-
     // Live OAuth metadata indexed by tool_call_id. The SSE oauth_required
     // event is the only place we learn `provider_configured` and a friendly
     // source display name; the persisted envelope on its own can render the
@@ -579,6 +513,7 @@
             provider: event.provider,
             providerConfigured: event.provider_configured ?? true,
             oauthStartUrl: event.oauth_start_url,
+            subagentTitle: event.subagent_title,
             status: 'pending',
         }
     }
@@ -1344,6 +1279,7 @@
                                     providerConfigured: true,
                                     oauthStartUrl: data.pendingOAuth.oauthStartUrl,
                                     status: 'pending',
+                                    subagentTitle: data.pendingOAuth.subagentTitle,
                                 }
                             }
 
@@ -1905,6 +1841,7 @@
                 activeStreamChatId = null
                 clearReconnectState()
                 invalidateAll()
+                subagents.refresh()
                 void resumePendingSteeringAfterTerminal(chatId)
             })
 
@@ -1969,6 +1906,21 @@
                 lastStreamEventAt = Date.now()
                 reconnectAttempts = 0
             })
+
+            for (const type of SUBAGENT_EVENT_TYPES) {
+                eventSource.addEventListener(type, (event) => {
+                    if (!isCurrentStream()) return
+                    streamLastEventId = event.lastEventId || streamLastEventId
+                    lastStreamEventAt = Date.now()
+                    reconnectAttempts = 0
+                    try {
+                        subagents.apply(type, (event as MessageEvent<string>).data)
+                    } catch (err) {
+                        console.error(`Failed to handle ${type} event:`, err)
+                    }
+                    updateScrollState()
+                })
+            }
 
             eventSource.addEventListener('compaction_start', (event) => {
                 if (!isCurrentStream()) return
@@ -2116,6 +2068,7 @@
                 try {
                     const approvalData: ApprovalRequiredEvent = JSON.parse(event.data)
                     pendingApproval = approvalData
+                    subagents.refresh()
                     isStreaming = false
                     stopInProgress = false
                     activeStreamingMessageId = null
@@ -2137,6 +2090,7 @@
                     }
                     oauthBlockerActive = true
                     pendingApproval = null
+                    subagents.refresh()
                     isStreaming = false
                     stopInProgress = false
                     activeStreamingMessageId = null
@@ -2151,6 +2105,7 @@
                 if (!isCurrentStream()) return
                 const wasStopping = stopInProgress
                 streamCompleted = true
+                subagents.refresh()
                 isStreaming = false
                 stopInProgress = false
                 activeStreamingMessageId = null
@@ -2202,6 +2157,7 @@
             const handleStreamError = (event: Event) => {
                 if (!isCurrentStream()) return
                 streamCompleted = true
+                subagents.refresh()
                 if (event instanceof MessageEvent) {
                     const streamError = streamErrorMessage(event as MessageEvent<string>)
                     const finalizedMessage = finalizedAssistantMessageId
@@ -3169,7 +3125,8 @@
                                         ? panelArtifacts[panelArtifacts.length - 1].key
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
-                                    onCitationActivate={openCitationPreview} />
+                                    onCitationActivate={openCitationPreview}
+                                    subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
                                 <div class="flex px-2">
@@ -3210,148 +3167,9 @@
                                 </div>
                             {/if}
                             {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
-                                {@const connectorName = pendingApproval.tool_name.split('__')[0]}
-                                {@const actionName = pendingApproval.tool_name
-                                    .split('__')
-                                    .slice(1)
-                                    .join('__')}
-                                {@const connectorIcon = getSourceIconPath(connectorName)}
-                                <Card.Root class="mt-3 gap-0 overflow-hidden py-0">
-                                    <!-- Header -->
-                                    <Card.Header
-                                        class="flex items-center gap-3 border-b px-5 py-3 [.border-b]:py-3">
-                                        {#if connectorIcon}
-                                            <img
-                                                src={connectorIcon}
-                                                alt={connectorName}
-                                                class="h-7 w-7" />
-                                        {/if}
-                                        <div class="min-w-0 flex-1">
-                                            <Card.Title class="text-sm">
-                                                {getSourceDisplayName(
-                                                    connectorName as SourceType,
-                                                ) || connectorName}
-                                            </Card.Title>
-                                            <Card.Description class="text-xs">
-                                                {actionName.replaceAll('_', ' ')}
-                                            </Card.Description>
-                                        </div>
-                                        <div
-                                            class="flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 dark:bg-amber-950">
-                                            <span class="h-1.5 w-1.5 rounded-full bg-amber-500"
-                                            ></span>
-                                            <span
-                                                class="text-[11px] font-medium text-amber-700 dark:text-amber-400"
-                                                >Awaiting approval</span>
-                                        </div>
-                                    </Card.Header>
-
-                                    <!-- Action summary -->
-                                    <Card.Content class="px-5 py-4">
-                                        {@const approvalItems = pendingApproval.approvals ?? [
-                                            pendingApproval,
-                                        ]}
-                                        {@const approvalFields = approvalInputDisplayFields(
-                                            pendingApproval.tool_input,
-                                        )}
-                                        <div class="space-y-4">
-                                            <div class="space-y-1">
-                                                <div class="text-sm font-medium">
-                                                    {#if approvalItems.length === 1}
-                                                        {pendingApproval.subagent_title
-                                                            ? `${pendingApproval.subagent_title} (sub-agent)`
-                                                            : 'Omni'} wants to {approvalActionLabel(
-                                                            pendingApproval.tool_name,
-                                                        )}.
-                                                    {:else}
-                                                        Omni wants to perform {approvalItems.length}
-                                                        actions.
-                                                    {/if}
-                                                </div>
-                                                <p class="text-muted-foreground text-xs">
-                                                    Review the important details below before
-                                                    approving {approvalItems.length === 1
-                                                        ? 'this action'
-                                                        : 'these actions'}.
-                                                </p>
-                                            </div>
-
-                                            {#if approvalItems.length > 1}
-                                                <div class="space-y-1 text-[13px]">
-                                                    {#each approvalItems as approval}
-                                                        <div>
-                                                            • {approvalActionLabel(
-                                                                approval.tool_name,
-                                                            )}{approval.subagent_title
-                                                                ? ` (${approval.subagent_title} sub-agent)`
-                                                                : ''}
-                                                        </div>
-                                                    {/each}
-                                                </div>
-                                            {/if}
-
-                                            {#if approvalFields.length > 0}
-                                                <div class="space-y-2 text-[13px]">
-                                                    {#each approvalFields as field}
-                                                        <div
-                                                            class="grid grid-cols-[120px_1fr] items-start gap-x-4 gap-y-2">
-                                                            <div class="text-muted-foreground">
-                                                                {field.label}
-                                                            </div>
-                                                            <div
-                                                                class="break-words whitespace-pre-wrap">
-                                                                {field.value}
-                                                            </div>
-                                                        </div>
-                                                    {/each}
-                                                </div>
-                                            {/if}
-
-                                            <details class="text-muted-foreground text-xs">
-                                                <summary class="cursor-pointer select-none">
-                                                    Show technical details
-                                                </summary>
-                                                <pre
-                                                    class="bg-muted/60 mt-2 max-h-48 overflow-auto rounded-md p-3 text-[11px] whitespace-pre-wrap">{formatApprovalTechnicalDetails(
-                                                        pendingApproval.tool_input,
-                                                    )}</pre>
-                                            </details>
-                                        </div>
-                                    </Card.Content>
-
-                                    <!-- Footer -->
-                                    <Card.Footer
-                                        class="bg-muted/50 justify-end gap-2 border-t px-3 py-3 [.border-t]:py-3">
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            class="cursor-pointer"
-                                            onclick={() => {
-                                                console.log('Tool approval deny button clicked', {
-                                                    pendingApproval,
-                                                })
-                                                handleApproval('denied')
-                                            }}>
-                                            Deny
-                                        </Button>
-                                        <Button
-                                            size="sm"
-                                            variant="default"
-                                            class="cursor-pointer"
-                                            onclick={() => {
-                                                console.log(
-                                                    'Tool approval approve button clicked',
-                                                    {
-                                                        pendingApproval,
-                                                    },
-                                                )
-                                                handleApproval('approved')
-                                            }}>
-                                            <Check class="h-3 w-3" />
-                                            Approve & send
-                                        </Button>
-                                    </Card.Footer>
-                                </Card.Root>
+                                <ToolApprovalCard
+                                    approvals={pendingApproval.approvals ?? [pendingApproval]}
+                                    onDecide={handleApproval} />
                             {/if}
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
@@ -3387,102 +3205,9 @@
                 {/each}
 
                 {#if pendingApproval && !oauthBlockerActive && processedMessages[processedMessages.length - 1]?.role !== 'assistant'}
-                    {@const connectorName = pendingApproval.tool_name.split('__')[0]}
-                    {@const actionName = pendingApproval.tool_name.split('__').slice(1).join('__')}
-                    {@const connectorIcon = getSourceIconPath(connectorName)}
-                    <Card.Root class="mt-3 gap-0 overflow-hidden py-0">
-                        <Card.Header
-                            class="flex items-center gap-3 border-b px-5 py-3 [.border-b]:py-3">
-                            {#if connectorIcon}
-                                <img src={connectorIcon} alt={connectorName} class="h-7 w-7" />
-                            {/if}
-                            <div class="min-w-0 flex-1">
-                                <Card.Title class="text-sm">
-                                    {getSourceDisplayName(connectorName as SourceType) ||
-                                        connectorName}
-                                </Card.Title>
-                                <Card.Description class="text-xs">
-                                    {actionName.replaceAll('_', ' ')}
-                                </Card.Description>
-                            </div>
-                            <div
-                                class="flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 dark:bg-amber-950">
-                                <span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span>
-                                <span
-                                    class="text-[11px] font-medium text-amber-700 dark:text-amber-400"
-                                    >Awaiting approval</span>
-                            </div>
-                        </Card.Header>
-                        <Card.Content class="px-5 py-4">
-                            {@const approvalItems = pendingApproval.approvals ?? [pendingApproval]}
-                            {@const approvalFields = approvalInputDisplayFields(
-                                pendingApproval.tool_input,
-                            )}
-                            <div class="space-y-4">
-                                <div class="space-y-1">
-                                    <div class="text-sm font-medium">
-                                        {#if approvalItems.length === 1}
-                                            Omni wants to {approvalActionLabel(
-                                                pendingApproval.tool_name,
-                                            )}.
-                                        {:else}
-                                            Omni wants to perform {approvalItems.length} actions.
-                                        {/if}
-                                    </div>
-                                    <p class="text-muted-foreground text-xs">
-                                        Review the important details below before approving {approvalItems.length ===
-                                        1
-                                            ? 'this action'
-                                            : 'these actions'}.
-                                    </p>
-                                </div>
-
-                                {#if approvalItems.length > 1}
-                                    <div class="space-y-1 text-[13px]">
-                                        {#each approvalItems as approval}
-                                            <div>
-                                                • {approvalActionLabel(approval.tool_name)}
-                                            </div>
-                                        {/each}
-                                    </div>
-                                {/if}
-
-                                {#if approvalFields.length > 0}
-                                    <div class="space-y-2 text-[13px]">
-                                        {#each approvalFields as field}
-                                            <div
-                                                class="grid grid-cols-[120px_1fr] items-start gap-x-4 gap-y-2">
-                                                <div class="text-muted-foreground">
-                                                    {field.label}
-                                                </div>
-                                                <div class="break-words whitespace-pre-wrap">
-                                                    {field.value}
-                                                </div>
-                                            </div>
-                                        {/each}
-                                    </div>
-                                {/if}
-                            </div>
-                        </Card.Content>
-                        <Card.Footer
-                            class="bg-muted/50 justify-end gap-2 border-t px-3 py-3 [.border-t]:py-3">
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                class="cursor-pointer"
-                                onclick={() => handleApproval('denied')}>
-                                Deny
-                            </Button>
-                            <Button
-                                size="sm"
-                                variant="default"
-                                class="cursor-pointer"
-                                onclick={() => handleApproval('approved')}>
-                                <Check class="h-3 w-3" />
-                                Approve & send
-                            </Button>
-                        </Card.Footer>
-                    </Card.Root>
+                    <ToolApprovalCard
+                        approvals={pendingApproval.approvals ?? [pendingApproval]}
+                        onDecide={handleApproval} />
                 {/if}
 
                 <!-- Streaming AI Response -->

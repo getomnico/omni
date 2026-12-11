@@ -1956,8 +1956,8 @@ test('approval card can be approved after reload', async ({ page }) => {
         await page.getByRole('main').getByRole('textbox').fill('Trigger an approval')
         await page.keyboard.press('Enter')
 
-        await expect(page.getByText('Awaiting approval')).toBeVisible()
-        await expect(page.getByRole('button', { name: /Approve\s*&\s*send/ })).toBeVisible()
+        await expect(page.getByTestId('tool-approval')).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible()
 
         await writeFile(
             fixturePath,
@@ -1968,8 +1968,8 @@ test('approval card can be approved after reload', async ({ page }) => {
         )
         await page.reload({ waitUntil: 'domcontentloaded' })
 
-        await expect(page.getByText('Awaiting approval')).toBeVisible()
-        const approveButton = page.getByRole('button', { name: /Approve\s*&\s*send/ })
+        await expect(page.getByTestId('tool-approval')).toBeVisible()
+        const approveButton = page.getByRole('button', { name: 'Approve', exact: true })
         await expect(approveButton).toBeVisible()
 
         await writeFile(
@@ -1985,7 +1985,7 @@ test('approval card can be approved after reload', async ({ page }) => {
             approveButton.click(),
         ])
 
-        await expect(page.getByText('Awaiting approval')).toHaveCount(0)
+        await expect(page.getByTestId('tool-approval')).toHaveCount(0)
     } finally {
         await unlink(fixturePath).catch(() => undefined)
         await cleanupChat(seeded)

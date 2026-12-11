@@ -110,8 +110,12 @@
     <Card.Content class="px-5 py-4 text-sm">
         {#if effectiveProviderConfigured}
             <p class="text-muted-foreground">
-                This action needs your authorization for {displayName}. Connect your account to
-                continue.
+                {#if oauthRequired.subagentTitle}
+                    {oauthRequired.subagentTitle} (sub-agent) needs your authorization for {displayName}.
+                {:else}
+                    This action needs your authorization for {displayName}.
+                {/if}
+                Connect your account to continue.
             </p>
         {:else}
             <p class="text-muted-foreground">

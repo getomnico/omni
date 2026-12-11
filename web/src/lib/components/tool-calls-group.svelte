@@ -4,6 +4,8 @@
     import type { ArtifactData } from '$lib/utils/artifacts'
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
     import ToolMessage from './tool-message.svelte'
+    import DelegateRow from './delegate-row.svelte'
+    import { DELEGATE_TOOL_NAME, type SubagentRunView } from '$lib/types/subagent'
     import MarkdownMessage from './markdown-message.svelte'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import {
@@ -36,6 +38,8 @@
         emphasizeArtifactKey?: string | null
         onOpenArtifact?: (artifact: ArtifactData) => void
         onCitationActivate?: (citation: TextCitationParam) => void
+        // Sub-agents of this chat's `delegate` calls.
+        subagentRuns?: SubagentRunView[]
     }
 
     type OAuthCardEntry = {
@@ -59,6 +63,7 @@
         emphasizeArtifactKey = null,
         onOpenArtifact,
         onCitationActivate,
+        subagentRuns = [],
     }: Props = $props()
 
     let workExpanded = $state<string>()
@@ -148,6 +153,12 @@
                         {isStreaming}
                         {onCitationActivate} />
                 </div>
+            {:else if item.group.toolName === DELEGATE_TOOL_NAME}
+                {#each item.group.messages as message (message.toolUse.id)}
+                    <div in:fly={{ y: 4, duration: 300 }}>
+                        <DelegateRow {message} runs={subagentRuns} {isStreaming} />
+                    </div>
+                {/each}
             {:else}
                 <div in:fly={{ y: 4, duration: 300 }}>
                     <ToolMessage
