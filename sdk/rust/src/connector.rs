@@ -117,6 +117,12 @@ pub trait Connector: Send + Sync + 'static {
         None
     }
 
+    /// Whether this deployment allows domain-wide delegation. Connectors that
+    /// let operators turn it off override this.
+    fn domain_wide_delegation(&self) -> bool {
+        true
+    }
+
     /// Recognize terminal authentication failures surfaced by the MCP server
     /// or its launcher that require the acting user's OAuth reconnection.
     /// Connectors with provider-specific authentication errors can override
@@ -210,6 +216,7 @@ pub trait Connector: Send + Sync + 'static {
             oauth: self
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
+            domain_wide_delegation: self.domain_wide_delegation(),
         }
     }
 }

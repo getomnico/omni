@@ -7,6 +7,7 @@ import { ulid } from 'ulid'
 import { logger } from '$lib/server/logger'
 import { IntegrationType, SourceType, DEFAULT_SYNC_INTERVAL_SECONDS } from '$lib/types'
 import { getSourcesByType } from '$lib/server/db/sources'
+import { isGoogleSourceType, requireGoogleDwd } from '$lib/server/google-dwd'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
 
 function validateAllowedActionOrigins(value: unknown): string[] | undefined {
@@ -175,6 +176,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     if (scope === 'org' && user.role !== 'admin') {
         throw error(403, 'Only admins can create org-wide sources')
+    }
+    // Org-wide Google sources only work through a service account.
+    if (scope === 'org' && isGoogleSourceType(sourceType)) {
+        await requireGoogleDwd()
     }
     const sourcesOfType = await getSourcesByType(sourceType)
 

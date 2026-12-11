@@ -97,6 +97,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
             source_capabilities: vec![],
             resources: vec![],
             oauth: None,
+            domain_wide_delegation: true,
         };
         let manifest_json = serde_json::to_string(&manifest)?;
         let _: () = redis_conn

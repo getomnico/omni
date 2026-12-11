@@ -442,12 +442,15 @@ fn connector_infos_from_manifests(manifests: &[ConnectorManifest]) -> Vec<Connec
     manifests
         .iter()
         .flat_map(|manifest| {
-            manifest.source_types.iter().map(|source_type| ConnectorInfo {
-                source_type: source_type.clone(),
-                url: manifest.connector_url.clone(),
-                healthy: None,
-                manifest: Some(manifest.clone()),
-            })
+            manifest
+                .source_types
+                .iter()
+                .map(|source_type| ConnectorInfo {
+                    source_type: source_type.clone(),
+                    url: manifest.connector_url.clone(),
+                    healthy: None,
+                    manifest: Some(manifest.clone()),
+                })
         })
         .collect()
 }
@@ -488,8 +491,7 @@ fn source_allows_action_origin(
 /// System/background calls have no acting user and may access only org sources;
 /// personal sources require the source owner as the actor.
 fn source_allows_actor(source: &Source, user_id: Option<&str>) -> bool {
-    source.scope == SourceScope::Org
-        || user_id == Some(source.created_by.as_str())
+    source.scope == SourceScope::Org || user_id == Some(source.created_by.as_str())
 }
 
 pub async fn execute_action(
@@ -4654,6 +4656,7 @@ mod tests {
             skills: Vec::new(),
             source_capabilities: Vec::new(),
             oauth: None,
+            domain_wide_delegation: true,
         }
     }
 
@@ -4896,10 +4899,16 @@ mod tests {
         let connectors = connector_infos_from_manifests(&[manifest.clone()]);
 
         assert_eq!(connectors.len(), manifest.source_types.len());
-        assert!(connectors.iter().all(|connector| connector.healthy.is_none()));
-        assert!(connectors
-            .iter()
-            .all(|connector| connector.manifest.is_some()));
+        assert!(
+            connectors
+                .iter()
+                .all(|connector| connector.healthy.is_none())
+        );
+        assert!(
+            connectors
+                .iter()
+                .all(|connector| connector.manifest.is_some())
+        );
         assert!(connectors.iter().all(|connector| {
             !serde_json::to_value(connector)
                 .unwrap()
@@ -4911,11 +4920,7 @@ mod tests {
 
     #[test]
     fn missing_user_credential_response_contains_salesforce_reconnect_details() {
-        let response = needs_user_auth_json(
-            "source-1",
-            "salesforce",
-            ServiceProvider::Salesforce,
-        );
+        let response = needs_user_auth_json("source-1", "salesforce", ServiceProvider::Salesforce);
         assert_eq!(response["error"], "needs_user_auth");
         assert_eq!(response["source_id"], "source-1");
         assert_eq!(response["source_type"], "salesforce");
@@ -4954,7 +4959,12 @@ mod tests {
     #[test]
     fn action_origin_policy_applies_to_sync_and_no_sync_sources() {
         let cases = [
-            ("unrestricted no-sync", json!({"sync_enabled": false}), true, true),
+            (
+                "unrestricted no-sync",
+                json!({"sync_enabled": false}),
+                true,
+                true,
+            ),
             (
                 "MCP-only no-sync",
                 json!({"sync_enabled": false, "allowed_action_origins": ["mcp"]}),
@@ -4973,7 +4983,12 @@ mod tests {
                 false,
                 false,
             ),
-            ("unrestricted synced", json!({"sync_enabled": true}), true, true),
+            (
+                "unrestricted synced",
+                json!({"sync_enabled": true}),
+                true,
+                true,
+            ),
         ];
 
         for (scenario, config, allows_native, allows_mcp) in cases {

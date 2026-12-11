@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
+import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { updateSourceById, type UserFilterMode } from '$lib/server/db/sources'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
@@ -10,6 +11,7 @@ import { AuthType, SourceType } from '$lib/types'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
+    await requireGoogleDwd()
 
     const source = await sourcesRepository.getById(params.sourceId)
 
@@ -52,6 +54,7 @@ export const actions: Actions = {
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
         }
+        await requireGoogleDwd()
 
         const source = await sourcesRepository.getById(params.sourceId)
         if (!source) {

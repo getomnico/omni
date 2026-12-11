@@ -1,5 +1,6 @@
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
+import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import {
@@ -66,6 +67,7 @@ interface ConnectorInfo {
         resources?: unknown[]
         oauth?: OAuthManifestConfig | null
         extra_schema?: unknown
+        domain_wide_delegation?: boolean
     }
 }
 
@@ -339,6 +341,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         sourceHealth,
         availableIntegrations,
         oauthProviders,
+        googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),
         mcpTab,
         windshiftConfig,

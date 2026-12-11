@@ -1040,6 +1040,14 @@ pub struct ConnectorManifest {
     /// connector-manager need typed access to its fields.
     #[serde(default)]
     pub oauth: Option<JsonValue>,
+    /// False when this deployment has turned off domain-wide delegation, so
+    /// users have to connect their own accounts.
+    #[serde(default = "default_domain_wide_delegation")]
+    pub domain_wide_delegation: bool,
+}
+
+fn default_domain_wide_delegation() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

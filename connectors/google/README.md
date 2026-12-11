@@ -15,6 +15,15 @@ Workspace users (`sub` claim) and uses the Admin SDK for user/group discovery.
 Requires admin email, domain, and DWD scopes. Used for org-wide Drive, Gmail,
 and Chat sync.
 
+### Turning off domain-wide delegation
+
+Set `GOOGLE_DWD_ENABLED=false` on the connector to remove both service account
+modes from the UI. An admin adds a Google OAuth client under **OAuth Apps**, and
+each user connects their own Drive and Gmail from their Integrations page. When
+creating the app in Google Cloud, choose the **Internal** user type so it doesn't
+need Google's app verification. Google Chat needs domain-wide delegation, so it
+isn't available.
+
 ### Service account direct (shared drives, no DWD)
 
 A plain service account (no DWD and no `sub` impersonation) syncs selected
