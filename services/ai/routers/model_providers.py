@@ -16,30 +16,45 @@ from providers.gemini import GeminiProvider
 from providers.openai import OpenAIProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
+from routing import ModelTier, load_tier_list
 from services.providers import load_models
 
 router = APIRouter(tags=["model-providers"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/models")
-async def list_models(request: Request):
-    """Return active models (no secrets), with resolved vision capability."""
+class ActiveModel(BaseModel):
+    id: str
+    modelId: str
+    displayName: str
+    providerType: str
+    isDefault: bool
+    supportsVision: bool
+    routingTier: ModelTier | None
+    tierListVersion: int
+
+
+@router.get("/models", response_model=list[ActiveModel])
+async def list_models(request: Request) -> list[ActiveModel]:
+    """Return active models (no secrets), with vision capability and routing tier."""
     repo = ModelsRepository()
     records = await repo.list_active()
     cache = request.app.state.provider_cache
+    tier_list = load_tier_list()
     result = []
     for r in records:
         resolved = await cache.resolve_for_model(r.id)
         result.append(
-            {
-                "id": r.id,
-                "modelId": r.model_id,
-                "displayName": r.display_name,
-                "providerType": r.provider_type,
-                "isDefault": r.is_default,
-                "supportsVision": bool(resolved.supports_vision) if resolved else False,
-            }
+            ActiveModel(
+                id=r.id,
+                modelId=r.model_id,
+                displayName=r.display_name,
+                providerType=r.provider_type,
+                isDefault=r.is_default,
+                supportsVision=bool(resolved.supports_vision) if resolved else False,
+                routingTier=tier_list.tier_for(r.model_id, r.display_name, r.tier),
+                tierListVersion=tier_list.version,
+            )
         )
     return result
 
@@ -317,10 +332,14 @@ async def list_provider_models(
     provider_type: ProviderType,
     req: TestModelRequest,
 ) -> ListProviderModelsResponse:
-    """Ranked shortlist (upstream behavior: a few suggested models)."""
-    return await _list_models_response(
-        provider_type, req, DISCOVERED_MODELS_LIMIT, timeout=15
+    """The few models to set up when a provider is added."""
+    catalog = await _list_models_response(
+        provider_type, req, DISCOVERY_CATALOG_LIMIT, timeout=30
     )
+    picked = load_tier_list().pick_starter_models(
+        [(m.model_id, m.display_name) for m in catalog.models]
+    )
+    return ListProviderModelsResponse(models=[catalog.models[i] for i in picked])
 
 
 @router.post(

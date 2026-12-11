@@ -6,6 +6,7 @@ import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
+import { fetchAIModels, modelRouting } from '$lib/server/ai-models'
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
     // Get connected sources count
@@ -75,12 +76,13 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         suggestedQuestionsCount: suggestedQuestions.length,
     })
 
-    const allModels = await listAllActiveModels()
+    const [allModels, aiModels] = await Promise.all([listAllActiveModels(), fetchAIModels()])
     const models = allModels.map((m) => ({
         id: m.id,
         displayName: m.displayName,
         providerType: m.providerType,
         isDefault: m.isDefault,
+        routing: modelRouting(aiModels, m.id),
     }))
 
     return {

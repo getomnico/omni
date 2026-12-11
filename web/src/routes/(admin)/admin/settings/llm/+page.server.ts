@@ -14,13 +14,12 @@ import {
     setSecondaryModel,
     setModelRole,
     createModelSeeds,
-    createPredefinedModels,
     MODEL_PROVIDER_TYPES,
-    PREDEFINED_MODELS,
     type ModelProviderConfig,
     type ModelProviderType,
     type ModelRole,
 } from '$lib/server/db/model-providers'
+import { fetchAIModels, modelRouting } from '$lib/server/ai-models'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
 import type {
@@ -42,19 +41,6 @@ async function reloadAIProviders() {
 
 function stripSecrets(config: Record<string, unknown>): Record<string, unknown> {
     return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'apiKey'))
-}
-
-function rankDiscoveredModels(providerType: ModelProviderType, models: AvailableModel[]) {
-    const predefined = PREDEFINED_MODELS[providerType] ?? []
-    const discoveredById = new Map(models.map((m) => [m.model_id, m]))
-    const preferred = predefined
-        .filter((m) => discoveredById.has(m.modelId))
-        .map((m) => ({ modelId: m.modelId, displayName: m.displayName }))
-    const preferredIds = new Set(preferred.map((m) => m.modelId))
-    const remaining = models
-        .filter((m) => !preferredIds.has(m.model_id))
-        .map((m) => ({ modelId: m.model_id, displayName: m.display_name }))
-    return [...preferred, ...remaining].slice(0, 3)
 }
 
 async function testProviderConnection(
@@ -124,33 +110,14 @@ async function fetchProviderModels(
     }
 }
 
-async function listAvailableProviderModels(
-    providerType: ModelProviderType,
-    config: ModelProviderConfig,
-) {
-    // The full catalog, because the preferred models are often older than the
-    // few newest ones the shortlist endpoint returns.
-    const models = await fetchProviderModels(providerType, config, { catalog: true })
-    return rankDiscoveredModels(providerType, models)
-}
-
-async function fetchVisionByModelId(): Promise<Record<string, boolean>> {
-    try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/models`)
-        if (!resp.ok) return {}
-        const models = (await resp.json()) as { id: string; supportsVision?: boolean }[]
-        return Object.fromEntries(models.map((m) => [m.id, !!m.supportsVision]))
-    } catch (err) {
-        logger.warn('Failed to fetch model vision capabilities', { err })
-        return {}
-    }
-}
-
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
 
     const providers = await listActiveProviders()
-    const visionByModelId = await fetchVisionByModelId()
+    const aiModels = await fetchAIModels()
+    const visionByModelId = Object.fromEntries(
+        [...aiModels.values()].map((m) => [m.id, m.supportsVision]),
+    )
 
     const providersWithModels = await Promise.all(
         providers.map(async (p) => {
@@ -167,6 +134,7 @@ export const load: PageServerLoad = async ({ locals }) => {
                     displayName: m.displayName,
                     isDefault: m.isDefault,
                     isSecondary: m.isSecondary,
+                    routing: modelRouting(aiModels, m.id),
                 })),
             }
         }),
@@ -199,14 +167,19 @@ export const actions: Actions = {
             if (connectionError) return fail(400, connectionError)
 
             const provider = await createProvider({ name, providerType, config })
-            const discoveredModels = await listAvailableProviderModels(providerType, config)
-            if (discoveredModels.length > 0) {
-                await createModelSeeds(provider.id, discoveredModels)
-            } else {
-                await createPredefinedModels(provider.id, providerType)
-            }
+            const starters = await fetchProviderModels(providerType, config)
+            await createModelSeeds(
+                provider.id,
+                starters.map((m) => ({ modelId: m.model_id, displayName: m.display_name })),
+            )
             await reloadAIProviders()
-            return { success: true, message: 'Provider connected' }
+            return {
+                success: true,
+                message:
+                    starters.length > 0
+                        ? 'Provider connected'
+                        : "Provider connected, but we couldn't list its models. Add one manually.",
+            }
         } catch (err) {
             console.error('Failed to add provider:', err)
             return fail(500, { error: 'Failed to add provider' })

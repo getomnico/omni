@@ -51,42 +51,6 @@ export interface ModelSeed {
     displayName: string
 }
 
-export const PREDEFINED_MODELS: Record<
-    ModelProviderType,
-    { modelId: string; displayName: string }[]
-> = {
-    anthropic: [
-        { modelId: 'claude-opus-5', displayName: 'Claude Opus 5' },
-        { modelId: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' },
-        { modelId: 'claude-haiku-4-5-20251001', displayName: 'Claude Haiku 4.5' },
-    ],
-    openai: [
-        { modelId: 'gpt-5.6', displayName: 'GPT-5.6' },
-        { modelId: 'gpt-5.2', displayName: 'GPT-5.2' },
-        { modelId: 'gpt-5-mini', displayName: 'GPT-5 Mini' },
-    ],
-    bedrock: [
-        { modelId: 'anthropic.claude-opus-5', displayName: 'Claude Opus 5' },
-        { modelId: 'anthropic.claude-sonnet-5', displayName: 'Claude Sonnet 5' },
-        { modelId: 'anthropic.claude-haiku-4-5-20251001-v1:0', displayName: 'Claude Haiku 4.5' },
-        { modelId: 'amazon.nova-2-lite-v1:0', displayName: 'Amazon Nova 2 Lite' },
-    ],
-    openai_compatible: [],
-    gemini: [
-        { modelId: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash' },
-        { modelId: 'gemini-3.5-flash', displayName: 'Gemini 3.5 Flash' },
-        { modelId: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' },
-        { modelId: 'gemini-3.1-pro-preview', displayName: 'Gemini 3.1 Pro' },
-    ],
-    azure_foundry: [],
-    vertex_ai: [
-        { modelId: 'claude-opus-5', displayName: 'Claude Opus 5' },
-        { modelId: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' },
-        { modelId: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash' },
-        { modelId: 'gemini-3.5-flash', displayName: 'Gemini 3.5 Flash' },
-    ],
-}
-
 // --- Provider CRUD ---
 
 export async function listActiveProviders(): Promise<ModelProvider[]> {
@@ -173,6 +137,7 @@ export async function listAllActiveModels(): Promise<
             isDefault: models.isDefault,
             isSecondary: models.isSecondary,
             isDeleted: models.isDeleted,
+            tier: models.tier,
             createdAt: models.createdAt,
             updatedAt: models.updatedAt,
             providerType: modelProviders.providerType,
@@ -315,11 +280,4 @@ export async function createModelSeeds(
     }
 
     return createdModels
-}
-
-export async function createPredefinedModels(
-    providerId: string,
-    providerType: ModelProviderType,
-): Promise<Model[]> {
-    return await createModelSeeds(providerId, PREDEFINED_MODELS[providerType] ?? [])
 }
