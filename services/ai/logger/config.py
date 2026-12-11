@@ -3,6 +3,21 @@ import sys
 import os
 from typing import Optional
 
+from opentelemetry import trace
+
+
+class TraceIdFilter(logging.Filter):
+    """Tags each record with the current trace ID, so logs can be matched to traces."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        context = trace.get_current_span().get_span_context()
+        record.trace = (
+            f" [trace_id={trace.format_trace_id(context.trace_id)}]"
+            if context.is_valid
+            else ""
+        )
+        return True
+
 
 def setup_logging(
     level: Optional[str] = None, format_string: Optional[str] = None
@@ -22,14 +37,17 @@ def setup_logging(
     # Default format includes timestamp, level, module name, function name, and message
     if format_string is None:
         format_string = (
-            "[%(asctime)s] [%(levelname)s] [%(name)s:%(funcName)s] %(message)s"
+            "[%(asctime)s] [%(levelname)s] [%(name)s:%(funcName)s]%(trace)s %(message)s"
         )
+
+    handler = logging.StreamHandler(sys.stdout)  # Log to stdout instead of stderr
+    handler.addFilter(TraceIdFilter())
 
     # Configure root logger - this only needs to be done once at startup
     logging.basicConfig(
         level=getattr(logging, level.upper()),
         format=format_string,
-        handlers=[logging.StreamHandler(sys.stdout)],  # Log to stdout instead of stderr
+        handlers=[handler],
         force=True,  # Override any existing configuration
     )
 

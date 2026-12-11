@@ -6,6 +6,7 @@ use crate::models::{
 };
 use reqwest::Client;
 use shared::models::{ServiceCredential, SyncType};
+use shared::telemetry::http_client::RequestBuilderExt;
 use shared::{RateLimiter, RetryableError};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -43,6 +44,7 @@ impl ConnectorClient {
         let response = self
             .client
             .get(&url)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -97,6 +99,7 @@ impl ConnectorClient {
             request = request.bearer_auth(token);
         }
         let response = request
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -167,7 +170,13 @@ impl ConnectorClient {
                     "Sending connector sync trigger"
                 );
 
-                let result = self.client.post(url).json(request).send().await;
+                let result = self
+                    .client
+                    .post(url)
+                    .json(request)
+                    .with_trace_context()
+                    .send()
+                    .await;
 
                 match result {
                     Ok(response) => {
@@ -212,6 +221,7 @@ impl ConnectorClient {
             .client
             .get(&url)
             .timeout(Duration::from_secs(5))
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -245,6 +255,7 @@ impl ConnectorClient {
             .json(&CancelRequest {
                 sync_run_id: sync_run_id.to_string(),
             })
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -274,6 +285,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -313,6 +325,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -337,6 +350,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -371,6 +385,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -411,6 +426,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -443,6 +459,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -475,6 +492,7 @@ impl ConnectorClient {
             .client
             .post(&url)
             .json(request)
+            .with_trace_context()
             .send()
             .await
             .map_err(|e| ClientError::RequestFailed(e.to_string()))?;
@@ -497,7 +515,7 @@ impl ConnectorClient {
 
     pub async fn health_check(&self, connector_url: &str) -> bool {
         let url = format!("{}/health", connector_url);
-        match self.client.get(&url).send().await {
+        match self.client.get(&url).with_trace_context().send().await {
             Ok(response) => response.status().is_success(),
             Err(_) => false,
         }
