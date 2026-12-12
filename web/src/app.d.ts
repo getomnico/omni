@@ -6,6 +6,8 @@ declare global {
             session: import('$lib/server/auth').SessionValidationResult['session']
             apiKeyAllowedSources: string[] | null
             apiKeyScope: 'public' | 'user' | 'admin' | null
+            /** Set only when the request was authenticated with a desktop device token. */
+            desktopDeviceId: string | null
             requestId: string
             logger: import('$lib/server/logger').Logger
         }

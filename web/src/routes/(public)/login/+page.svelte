@@ -19,6 +19,12 @@
     export let data: any
 
     let loading = false
+
+    function ssoHref(path: string): string {
+        return data?.ssoRedirectUri
+            ? `${path}?redirect_uri=${encodeURIComponent(data.ssoRedirectUri)}`
+            : path
+    }
 </script>
 
 <svelte:head>
@@ -53,14 +59,17 @@
                     <Button
                         variant="outline"
                         class="w-full cursor-pointer gap-2"
-                        href="/auth/google">
+                        href={ssoHref('/auth/google')}>
                         <img src={googleIcon} alt="Google" class="h-4 w-4" />
                         Sign in with Google
                     </Button>
                 {/if}
 
                 {#if data?.oktaAuthEnabled}
-                    <Button variant="outline" class="w-full cursor-pointer gap-2" href="/auth/okta">
+                    <Button
+                        variant="outline"
+                        class="w-full cursor-pointer gap-2"
+                        href={ssoHref('/auth/okta')}>
                         <img src={oktaIcon} alt="Okta" class="h-4 w-4" />
                         Sign in with Okta
                     </Button>
@@ -70,7 +79,7 @@
                     <Button
                         variant="outline"
                         class="w-full cursor-pointer gap-2"
-                        href="/auth/entra">
+                        href={ssoHref('/auth/entra')}>
                         <img src={microsoftIcon} alt="Microsoft" class="h-4 w-4" />
                         Sign in with Microsoft
                     </Button>

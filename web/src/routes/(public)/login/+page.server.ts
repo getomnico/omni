@@ -27,9 +27,19 @@ import {
 } from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
+/** A same-site path to return to after signing in, such as the desktop app's consent page. */
+function readRedirectTo(url: URL): string | null {
+    const value = url.searchParams.get('redirect_to')
+    if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
+        return null
+    }
+    return value
+}
+
 export const load: PageServerLoad = async ({ cookies, locals, url }) => {
+    const redirectTo = readRedirectTo(url)
     if (locals.user) {
-        throw redirect(302, '/')
+        throw redirect(302, redirectTo ?? '/')
     }
 
     // Check if this is a first-time setup (system not initialized)
@@ -53,6 +63,8 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
     const entraAuthEnabled =
         (entraConfig?.enabled && (await loadEntraOAuthService()) !== null) ?? false
     const passwordAuthEnabled = await isPasswordAuthEnabled()
+    // SSO sign-in only returns to absolute same-origin URLs.
+    const ssoRedirectUri = redirectTo ? new URL(redirectTo, url.origin).toString() : null
 
     // Handle OAuth error messages from URL parameters
     const error = url.searchParams.get('error')
@@ -111,6 +123,7 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
             oktaAuthEnabled,
             entraAuthEnabled,
             passwordAuthEnabled,
+            ssoRedirectUri,
         }
     }
 
@@ -125,6 +138,7 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
             oktaAuthEnabled,
             entraAuthEnabled,
             passwordAuthEnabled,
+            ssoRedirectUri,
         }
     }
 
@@ -135,10 +149,17 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
             oktaAuthEnabled,
             entraAuthEnabled,
             passwordAuthEnabled,
+            ssoRedirectUri,
         }
     }
 
-    return { googleAuthEnabled, oktaAuthEnabled, entraAuthEnabled, passwordAuthEnabled }
+    return {
+        googleAuthEnabled,
+        oktaAuthEnabled,
+        entraAuthEnabled,
+        passwordAuthEnabled,
+        ssoRedirectUri,
+    }
 }
 
 export const actions: Actions = {
@@ -244,6 +265,6 @@ export const actions: Actions = {
             })
         }
 
-        throw redirect(302, '/')
+        throw redirect(302, readRedirectTo(event.url) ?? '/')
     },
 }
