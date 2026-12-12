@@ -13,9 +13,15 @@ import hashlib
 import json
 import logging
 import re
+from typing import cast
 from collections.abc import Awaitable, Callable, Mapping
 
-from anthropic.types import ToolParam
+from anthropic.types import (
+    MessageParam,
+    ToolParam,
+    ToolResultBlockParam,
+    ToolUseBlockParam,
+)
 
 from tools.connector_handler import ConnectorAction, ConnectorToolHandler
 from tools.registry import ToolContext, ToolResult
@@ -439,3 +445,69 @@ class MetaToolHandler:
         except Exception as e:
             logger.warning(f"Failed to persist loaded toolsets {newly}: {e}")
         return newly
+
+
+def loaded_tools_from_history(
+    messages: list[MessageParam], connector_handler: ConnectorToolHandler
+) -> set[str]:
+    """The connector tools that successful loader calls in `messages`
+    loaded, so a resumed conversation can offer them again."""
+    tool_calls: dict[str, ToolUseBlockParam] = {}
+    loaded: set[str] = set()
+
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, str):
+            continue
+        for block in content:
+            match block["type"]:
+                case "tool_use":
+                    tool_use = cast(ToolUseBlockParam, block)
+                    tool_calls[tool_use["id"]] = tool_use
+                case "tool_result":
+                    tool_result = cast(ToolResultBlockParam, block)
+                    if tool_result.get("is_error", False):
+                        continue
+                    call = tool_calls.get(tool_result["tool_use_id"])
+                    if call is None:
+                        continue
+                    loaded.update(
+                        _loaded_tools_from_meta_call(
+                            call["name"], call["input"], connector_handler
+                        )
+                    )
+                case _:
+                    continue
+
+    return loaded
+
+
+def _loaded_tools_from_meta_call(
+    tool_name: str,
+    tool_input: dict[str, object],
+    connector_handler: ConnectorToolHandler,
+) -> set[str]:
+    if tool_name == "tool_search":
+        query = tool_input.get("query")
+        if isinstance(query, str):
+            return exact_tool_names_for_query(query, connector_handler.actions)
+    if tool_name == "load_tool":
+        requested = tool_input.get("tool_name")
+        if isinstance(requested, str) and requested in connector_handler.actions:
+            return {requested}
+    if tool_name == "load_tool_set":
+        source_id = tool_input.get("source_id")
+        if isinstance(source_id, str) and source_id:
+            return {
+                name
+                for name, action in connector_handler.actions.items()
+                if action.source_id == source_id
+            }
+        source_type = tool_input.get("source_type")
+        if isinstance(source_type, str) and source_type:
+            return {
+                name
+                for name, action in connector_handler.actions.items()
+                if action.source_type == source_type
+            }
+    return set()

@@ -3,10 +3,22 @@ it loads, and approvals still apply to them."""
 
 from __future__ import annotations
 
-from anthropic.types import ToolParam
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import cast
 
+from anthropic.types import MessageParam, ToolParam
+
+from provider_cache import ResolvedModel
+from subagents.handler import (
+    BuiltSubagentTools,
+    DelegateDependencies,
+    DelegateToolHandler,
+    _PlannedTask,
+)
+from subagents.models import SubagentRun, SubagentStatus
 from subagents.runner import SubagentToolset, _SubagentToolRegistry
-from tools import ToolRegistry
+from tools import ToolContext, ToolRegistry
 from tools.connector_handler import ConnectorAction, ConnectorToolHandler
 
 READ_TOOL = "jira__getJiraIssue"
@@ -79,3 +91,79 @@ def test_a_loaded_write_tool_still_needs_approval():
     registry = _SubagentToolRegistry(toolset, {"tool_search", "load_tool", "search"})
     assert registry.requires_approval(WRITE_TOOL)
     assert not registry.requires_approval(READ_TOOL)
+
+
+async def test_a_resumed_sub_agent_still_offers_the_tools_it_loaded():
+    """After the user approves a loaded write tool, the sub-agent is rebuilt.
+    It must still offer that tool, or the approved call can't run."""
+    transcript: list[MessageParam] = [
+        {"role": "user", "content": "Comment on SCRUM-17"},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "load-1",
+                    "name": "load_tool",
+                    "input": {"tool_name": WRITE_TOOL},
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "load-1", "content": "loaded"}
+            ],
+        },
+    ]
+
+    async def build_tools(loaded: set[str]) -> BuiltSubagentTools:
+        return BuiltSubagentTools(toolset=_toolset(loaded), sources=[], toolsets=[])
+
+    handler = DelegateToolHandler.__new__(DelegateToolHandler)
+    handler.deps = cast(
+        DelegateDependencies,
+        SimpleNamespace(
+            build_tools=build_tools,
+            user_name=None,
+            user_email=None,
+            user_configuration=None,
+            include_web_search=False,
+            include_fetch_web_page=False,
+            chat_user_id="u1",
+            runs_repo=None,
+            compactor=None,
+            approvals_repo=None,
+            redis_client=None,
+        ),
+    )
+    run = SubagentRun(
+        id="run-1",
+        chat_id="chat-1",
+        message_id=None,
+        tool_call_id="delegate-1",
+        task_index=0,
+        title="Comment",
+        instructions="Comment on SCRUM-17",
+        model_id=None,
+        model_name=None,
+        allowed_tools=["tool_search", "load_tool"],
+        status=SubagentStatus.RUNNING,
+        transcript=transcript,
+        report=None,
+        error=None,
+        input_tokens=0,
+        output_tokens=0,
+        started_at=datetime.now(timezone.utc),
+        finished_at=None,
+    )
+    item = _PlannedTask(
+        model=cast(ResolvedModel, SimpleNamespace(model_name="m")),
+        allowed_tools={"tool_search", "load_tool"},
+        run=run,
+        interventions=[],
+    )
+    runner = await handler._build_runner(
+        item, cast(ToolContext, SimpleNamespace()), lambda step: None
+    )
+    assert WRITE_TOOL in _names(runner.toolset, item.allowed_tools)
