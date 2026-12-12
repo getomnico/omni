@@ -76,6 +76,10 @@ export const DocumentEventSchema = z.discriminatedUnion('type', [
 ]);
 export type DocumentEvent = z.infer<typeof DocumentEventSchema>;
 
+// How authoritative a source is about the people it reports.
+export const DirectoryTierSchema = z.enum(['identity_provider', 'hr', 'app']);
+export type DirectoryTier = z.infer<typeof DirectoryTierSchema>;
+
 export const PersonSyncRecordSchema = z.object({
   external_id: z.string(),
   email: z.string(),
@@ -99,6 +103,8 @@ export const PersonSyncRecordSchema = z.object({
   employment_end_date: z.string().nullable().optional(),
   manager_external_id: z.string().nullable().optional(),
   source_updated_at: z.string().nullable().optional(),
+  // Set by identity provider and HR sources, whose values win over other apps'.
+  directory_tier: DirectoryTierSchema.nullable().optional(),
 });
 export type PersonSyncRecord = z.infer<typeof PersonSyncRecordSchema>;
 

@@ -101,6 +101,14 @@ class DocumentEvent(BaseModel):
         return base
 
 
+class DirectoryTier(str, Enum):
+    """How authoritative a source is about the people it reports."""
+
+    IDENTITY_PROVIDER = "identity_provider"
+    HR = "hr"
+    APP = "app"
+
+
 class PersonSyncRecord(BaseModel):
     """A single source-provenanced person upsert record.
     Mirrors Rust shared::models::PersonSyncRecord.
@@ -128,6 +136,8 @@ class PersonSyncRecord(BaseModel):
     employment_end_date: str | None = None
     manager_external_id: str | None = None
     source_updated_at: str | None = None
+    # Set by identity provider and HR sources, whose values win over other apps'.
+    directory_tier: DirectoryTier | None = None
 
 
 class GroupMembershipSyncEvent(BaseModel):

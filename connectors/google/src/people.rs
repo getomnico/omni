@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
-use omni_connector_sdk::PersonSyncRecord;
+use omni_connector_sdk::{DirectoryTier, PersonSyncRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -186,6 +186,7 @@ fn person_record(user: &DirectoryUser, ids_by_email: &HashMap<String, &str>) -> 
         top_department: None,
         manager_external_id,
         source_updated_at: None,
+        directory_tier: Some(DirectoryTier::IdentityProvider),
     }
 }
 
