@@ -20,6 +20,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     skill_search: 'query',
     load_skill: 'skill',
     send_email: 'subject',
+    send_message: 'text',
 }
 
 /** The input field that best describes a call. Connector actions have none. */

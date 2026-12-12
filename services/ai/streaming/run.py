@@ -13,6 +13,7 @@ cancellation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass
@@ -39,7 +40,9 @@ logger = logging.getLogger(__name__)
 SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive"}
 
 _STREAM_HEARTBEAT_MS = 15000  # idle ping interval (keeps proxies from timing out)
-_RUN_LOCK_TTL = 300  # seconds; refreshed on every produced event and by the heartbeat below
+_RUN_LOCK_TTL = (
+    300  # seconds; refreshed on every produced event and by the heartbeat below
+)
 _LOCK_REFRESH_INTERVAL = 60  # seconds; independent of event production, so a long
 # silent gap in the agent loop (e.g. a slow tool call with no intermediate SSE
 # events) can't let the lock expire while the producer is still running.
@@ -218,7 +221,9 @@ async def enqueue_steering_message(
     raise ValueError(f"Redis returned an invalid steering result code: {result_code}")
 
 
-async def peek_steering_message(redis_client, chat_id: str) -> SteeringQueueEntry | None:
+async def peek_steering_message(
+    redis_client, chat_id: str
+) -> SteeringQueueEntry | None:
     raw = await redis_client.lindex(steering_queue_key(chat_id), 0)
     if raw is None:
         return None
@@ -294,16 +299,21 @@ async def run_producer(redis_client, chat_id, gen, messages_repo, parent_id):
     lk = run_lock_key(chat_id)
     refresh_task = asyncio.create_task(_refresh_lock_periodically(redis_client, lk))
     try:
-        async for event_str in persist_and_transform(
-            gen, chat_id, messages_repo, parent_id, redis_client=redis_client
-        ):
-            await redis_client.xadd(
-                sk,
-                {"e": event_str},
-                maxlen=_STREAM_MAXLEN,
-                approximate=True,
+        # Closing the generator here, before the cleanup below deletes the
+        # cancel flag, lets the agent loop stop its sub-agents on Stop.
+        async with contextlib.aclosing(
+            persist_and_transform(
+                gen, chat_id, messages_repo, parent_id, redis_client=redis_client
             )
-            await redis_client.expire(lk, _RUN_LOCK_TTL)
+        ) as events:
+            async for event_str in events:
+                await redis_client.xadd(
+                    sk,
+                    {"e": event_str},
+                    maxlen=_STREAM_MAXLEN,
+                    approximate=True,
+                )
+                await redis_client.expire(lk, _RUN_LOCK_TTL)
     except asyncio.CancelledError:
         # Explicit Stop cancelled this producer task.  Emit a terminal event so
         # any still-attached consumer ends cleanly instead of seeing the lock
@@ -360,7 +370,9 @@ async def consume_run(redis_client, chat_id, start_id):
     lk = run_lock_key(chat_id)
     last = start_id or "0"
     while True:
-        resp = await redis_client.xread({sk: last}, block=_STREAM_HEARTBEAT_MS, count=200)
+        resp = await redis_client.xread(
+            {sk: last}, block=_STREAM_HEARTBEAT_MS, count=200
+        )
         if resp:
             for _key, entries in resp:
                 for entry_id, fields in entries:

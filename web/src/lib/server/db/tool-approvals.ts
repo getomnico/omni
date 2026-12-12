@@ -81,15 +81,19 @@ export class ToolApprovalRepository {
             .select({
                 approval: toolApprovals,
                 delegateToolCallId: agentRuns.toolCallId,
+                waitingToolCallId: agentRuns.waitingToolCallId,
                 subagentTitle: agentRuns.title,
             })
             .from(toolApprovals)
             .leftJoin(agentRuns, eq(agentRuns.id, toolApprovals.agentRunId))
             .where(where)
             .orderBy(asc(toolApprovals.createdAt))
-        return rows.map(({ approval, delegateToolCallId, subagentTitle }) => ({
+        return rows.map(({ approval, delegateToolCallId, waitingToolCallId, subagentTitle }) => ({
             ...approval,
-            chatToolCallId: approval.agentRunId === null ? approval.toolCallId : delegateToolCallId,
+            chatToolCallId:
+                approval.agentRunId === null
+                    ? approval.toolCallId
+                    : (waitingToolCallId ?? delegateToolCallId),
             subagentTitle,
         }))
     }

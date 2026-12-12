@@ -1,6 +1,12 @@
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { ToolMessageContent } from '$lib/types/message'
-import type { SubagentRunView, SubagentStatus, SubagentStreamEvent } from '$lib/types/subagent'
+import {
+    SEND_MESSAGE_TOOL_NAME,
+    WAIT_TOOL_NAME,
+    type SubagentRunView,
+    type SubagentStatus,
+    type SubagentStreamEvent,
+} from '$lib/types/subagent'
 import { isToolCallComplete, toolInputKey } from './tool-call-display'
 
 const MAX_RESULT_TEXT_CHARS = 4000
@@ -9,6 +15,13 @@ const INTERRUPTED_ERROR = 'The sub-agent was interrupted before it finished.'
 export type SubagentTranscript = {
     steps: ToolMessageContent[]
     sourceCount: number
+}
+
+/** The text of a message one agent sent the other, from its tool call. */
+export function messageText(step: ToolMessageContent): string | null {
+    const input = step.toolUse.input as Record<string, unknown> | null
+    const text = input?.text
+    return typeof text === 'string' ? text : null
 }
 
 /** Turns a sub-agent's stored conversation into the tool rows the chat draws. */
@@ -107,6 +120,9 @@ export function applySubagentEvent(
             },
         }
     }
+    // Messages from the main agent are shown from the main agent's own
+    // send_message call, so they don't change the run.
+    if (event.type === 'subagent_message') return live
     if (event.type === 'subagent_finished') {
         return {
             ...live,
@@ -194,11 +210,11 @@ export function mergeSubagentRuns(
 }
 
 /**
- * A `delegate` call that already has its result can't have sub-agents still
- * running: one that says so was cut off by a restart.
+ * Sub-agents only run while their chat's run does, so one that still says
+ * it's running after the run ended was cut off by a restart.
  */
-export function settleSubagentRun(run: SubagentRunView, delegateDone: boolean): SubagentRunView {
-    if (!delegateDone || run.status !== 'running') return run
+export function settleSubagentRun(run: SubagentRunView, runEnded: boolean): SubagentRunView {
+    if (!runEnded || run.status !== 'running') return run
     return { ...run, status: 'failed', error: INTERRUPTED_ERROR }
 }
 
@@ -277,6 +293,10 @@ function stepText(step: ToolMessageContent): string {
         case 'write_file':
         case 'edit_file':
             return detail ? `Writing ${detail}` : 'Writing a file'
+        case SEND_MESSAGE_TOOL_NAME:
+            return 'Messaging the main agent'
+        case WAIT_TOOL_NAME:
+            return 'Waiting for the main agent'
         default: {
             const words = name.replaceAll('_', ' ')
             return words.charAt(0).toUpperCase() + words.slice(1)

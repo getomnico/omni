@@ -5,13 +5,21 @@
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
     import ToolMessage from './tool-message.svelte'
     import DelegateRow from './delegate-row.svelte'
-    import { DELEGATE_TOOL_NAME, type SubagentRunView } from '$lib/types/subagent'
+    import {
+        DELEGATE_TOOL_NAME,
+        SEND_MESSAGE_TOOL_NAME,
+        WAIT_TOOL_NAME,
+        type SubagentRunView,
+    } from '$lib/types/subagent'
+    import { messageText } from '$lib/utils/subagents'
+    import AgentMessage from './agent-message.svelte'
     import MarkdownMessage from './markdown-message.svelte'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import {
         formatDuration,
         groupToolCallContent,
         isToolCallComplete,
+        isToolCallFailed,
         partitionStreamingWork,
         splitToolCallContent,
         type ToolCallDisplayItem,
@@ -72,7 +80,8 @@
     let workItems = $derived(
         allWorkItems.filter((item) =>
             item.type === 'tools'
-                ? item.group.toolName !== 'present_artifact'
+                ? item.group.toolName !== 'present_artifact' &&
+                  item.group.toolName !== WAIT_TOOL_NAME
                 : stripThinkingContent(item.block.text, 'thinking').trim().length > 0,
         ),
     )
@@ -137,6 +146,12 @@
         return entries
     }
 
+    function messageLabel(message: ToolMessageContent): string {
+        const input = message.toolUse.input as Record<string, unknown> | null
+        const run = subagentRuns.find((run) => run.runId === input?.subagent_id)
+        return run ? `To ${run.title}` : 'To a sub-agent'
+    }
+
     function toolBlocksOf(items: ToolCallDisplayItem[]): ToolMessageContent[] {
         return items.flatMap((item) => (item.type === 'tools' ? item.group.messages : []))
     }
@@ -158,6 +173,19 @@
                     <div in:fly={{ y: 4, duration: 300 }}>
                         <DelegateRow {message} runs={subagentRuns} {isStreaming} />
                     </div>
+                {/each}
+            {:else if item.group.toolName === SEND_MESSAGE_TOOL_NAME}
+                {#each item.group.messages as message (message.toolUse.id)}
+                    {@const text = messageText(message)}
+                    {#if text !== null}
+                        <div in:fly={{ y: 4, duration: 300 }}>
+                            <AgentMessage
+                                label={messageLabel(message)}
+                                {text}
+                                failed={isToolCallFailed(message)}
+                                error={message.actionResult?.text ?? null} />
+                        </div>
+                    {/if}
                 {/each}
             {:else}
                 <div in:fly={{ y: 4, duration: 300 }}>

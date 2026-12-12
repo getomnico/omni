@@ -1,11 +1,12 @@
-"""Builds the `delegate` tool result from sub-agent outcomes.
+"""Builds the results of the sub-agent tools from sub-agent outcomes.
 
-Kept apart from the handler so the agent loop can end a paused `delegate`
-call without importing the sub-agent runner, which imports the loop.
+Kept apart from the handler so the agent loop can end a paused call without
+importing the sub-agent runner, which imports the loop.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast
 
 from anthropic.types import (
@@ -123,10 +124,24 @@ def outcome_from_run(run: SubagentRun) -> SubagentOutcome:
     )
 
 
+def _report_blocks(
+    label: str, outcome: SubagentOutcome
+) -> list[TextBlockParam | SearchResultBlockParam]:
+    lines = [
+        f"## {label}: {outcome.title}",
+        f"Status: {_STATUS_LABELS[outcome.status]} (model: {outcome.model_name})",
+    ]
+    if outcome.error:
+        lines.append(f"Problem: {outcome.error}")
+    lines.append("")
+    lines.append(outcome.report or "No report.")
+    return [TextBlockParam(type="text", text="\n".join(lines)), *outcome.cited_results]
+
+
 def delegate_result_content(
     outcomes: list[SubagentOutcome],
 ) -> tuple[list[TextBlockParam | SearchResultBlockParam], bool]:
-    """The `delegate` tool result's content, and whether it is an error."""
+    """The reports of a call's sub-agents, and whether every one failed."""
     content: list[TextBlockParam | SearchResultBlockParam] = [
         TextBlockParam(
             type="text",
@@ -137,18 +152,99 @@ def delegate_result_content(
         )
     ]
     for index, outcome in enumerate(outcomes, start=1):
-        lines = [
-            f"## Sub-agent {index}: {outcome.title}",
-            f"Status: {_STATUS_LABELS[outcome.status]} (model: {outcome.model_name})",
-        ]
-        if outcome.error:
-            lines.append(f"Problem: {outcome.error}")
-        lines.append("")
-        lines.append(outcome.report or "No report.")
-        content.append(TextBlockParam(type="text", text="\n".join(lines)))
-        content.extend(outcome.cited_results)
+        content.extend(_report_blocks(f"Sub-agent {index}", outcome))
     all_failed = all(outcome.status == SubagentStatus.FAILED for outcome in outcomes)
     return content, all_failed
+
+
+@dataclass
+class SubagentStatusLine:
+    """A sub-agent that hasn't reported yet, as a wait result lists it."""
+
+    run_id: str
+    title: str
+    status: SubagentStatus
+    activity: str | None
+    waiting_for_you: bool
+
+
+@dataclass
+class SubagentMessage:
+    run_id: str
+    title: str
+    text: str
+
+
+def wait_result_content(
+    messages: list[SubagentMessage],
+    finished: list[SubagentOutcome],
+    unfinished: list[SubagentStatusLine],
+    *,
+    user_message_waiting: bool,
+) -> list[TextBlockParam | SearchResultBlockParam]:
+    """A `wait` result: what sub-agents sent and the reports of
+    the ones that finished since the last wait, then the state of the rest."""
+    content: list[TextBlockParam | SearchResultBlockParam] = []
+    if messages:
+        content.append(
+            TextBlockParam(
+                type="text",
+                text="\n\n".join(
+                    f"## Message from {message.title} ({message.run_id})\n\n"
+                    f"{message.text}"
+                    for message in messages
+                ),
+            )
+        )
+    if finished:
+        content.append(
+            TextBlockParam(
+                type="text",
+                text=(
+                    f"{len(finished)} sub-agent(s) finished since you last checked. "
+                    "The search results each one cited follow its report; cite "
+                    "them like your own."
+                ),
+            )
+        )
+        for outcome in finished:
+            content.extend(_report_blocks(f"Sub-agent {outcome.run_id}", outcome))
+    if user_message_waiting:
+        content.append(
+            TextBlockParam(
+                type="text",
+                text="The user sent a new message, which follows this result.",
+            )
+        )
+    if not content:
+        content.append(
+            TextBlockParam(
+                type="text",
+                text=(
+                    "Nothing new in that time."
+                    if unfinished
+                    else "No sub-agents are running."
+                ),
+            )
+        )
+
+    if unfinished:
+        lines = ["Still working:"]
+        for line in unfinished:
+            state = _STATUS_LABELS[line.status]
+            if line.waiting_for_you:
+                state = "waiting for a message from you"
+            elif line.status == SubagentStatus.RUNNING and line.activity:
+                state = f"{state}, last step: {line.activity}"
+            lines.append(f"- {line.title} ({line.run_id}): {state}")
+        lines.append("")
+        lines.append(
+            "Send a sub-agent a message with send_message, and call wait to "
+            "get the rest. Until every sub-agent has "
+            "finished you can only use the sub-agent tools."
+        )
+        content.append(TextBlockParam(type="text", text="\n".join(lines)))
+    return content
 
 
 async def stop_waiting_run(
@@ -187,7 +283,7 @@ async def stop_waiting_run(
     )
 
 
-async def end_interrupted_delegate(
+async def end_interrupted_call(
     chat_id: str,
     tool_call_id: str,
     *,
@@ -195,13 +291,13 @@ async def end_interrupted_delegate(
     runs_repo: SubagentRunsRepository | None = None,
     approvals_repo: ToolApprovalsRepository | None = None,
 ) -> list[SubagentOutcome]:
-    """End a `delegate` call that the user moved past while some of its
+    """End a sub-agent tool call that the user moved past while some of its
     sub-agents waited for them. Paused sub-agents end with a note that they
     were interrupted; finished ones keep their reports."""
     runs_repo = runs_repo or SubagentRunsRepository()
     approvals_repo = approvals_repo or ToolApprovalsRepository()
     outcomes: list[SubagentOutcome] = []
-    for run in await runs_repo.list_for_delegate(chat_id, tool_call_id):
+    for run in await runs_repo.list_for_call(chat_id, tool_call_id):
         if run.status in (SubagentStatus.WAITING_FOR_APPROVAL, SubagentStatus.RUNNING):
             outcomes.append(
                 await stop_waiting_run(
@@ -217,10 +313,10 @@ async def end_interrupted_delegate(
     return outcomes
 
 
-async def interrupted_delegate_result(
+async def interrupted_call_result(
     chat_id: str, tool_call_id: str, *, resolved_by: str
 ) -> ToolResultBlockParam:
-    outcomes = await end_interrupted_delegate(
+    outcomes = await end_interrupted_call(
         chat_id, tool_call_id, resolved_by=resolved_by
     )
     content, is_error = delegate_result_content(outcomes)

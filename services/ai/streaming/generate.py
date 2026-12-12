@@ -7,12 +7,14 @@ content helpers that the agent loop uses to inspect/repair conversation history.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Iterable
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from anthropic.types import (
     ContentBlockParam,
@@ -45,8 +47,8 @@ from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompa
 from services.usage import UsageContext, UsagePurpose, UsageTracker
 from streaming.persist import (
     EndOfStreamReason,
-    OAuthRequiredEvent,
     IterationLimitError,
+    OAuthRequiredEvent,
     OutputLimitError,
     approval_required_event,
     end_of_stream,
@@ -64,11 +66,11 @@ from streaming.run import (
     is_run_cancelled,
     steering_queue_key,
 )
-from subagents.models import DELEGATE_TOOL_NAME
+from subagents.models import DELEGATE_TOOL_NAME, SUBAGENT_TOOL_NAMES, WAIT_TOOL_NAME
 from subagents.results import (
     delegate_result_content,
-    end_interrupted_delegate,
-    interrupted_delegate_result,
+    end_interrupted_call,
+    interrupted_call_result,
 )
 from tools import (
     ConnectorToolHandler,
@@ -80,6 +82,9 @@ from tools import (
 )
 from tools.turn_builder import build_turn_tools
 
+if TYPE_CHECKING:
+    from subagents.supervisor import SubagentSupervisor
+
 logger = logging.getLogger(__name__)
 
 
@@ -90,6 +95,36 @@ async def _close_active_stream(
         await stream.aclose()
     except Exception:
         logger.warning("Failed to close active chat stream", exc_info=True)
+
+
+def _drain_progress(subagents: SubagentSupervisor | None) -> list[str]:
+    if subagents is None:
+        return []
+    frames: list[str] = []
+    while not subagents.progress.empty():
+        event = subagents.progress.get_nowait()
+        frames.append(sse_event(event.event_type, event.data))
+    return frames
+
+
+def _unavailable_while_subagents_run(
+    tool_call: ToolUseBlockParam,
+) -> ToolResultBlockParam:
+    return ToolResultBlockParam(
+        type="tool_result",
+        tool_use_id=tool_call["id"],
+        content=[
+            {
+                "type": "text",
+                "text": (
+                    f"{tool_call['name']} can't run while sub-agents are running. "
+                    f"Only {', '.join(sorted(SUBAGENT_TOOL_NAMES))} are available "
+                    "until every sub-agent has finished."
+                ),
+            }
+        ],
+        is_error=True,
+    )
 
 
 _EMPTY_RESPONSE_RECOVERY_PROMPT = (
@@ -429,14 +464,14 @@ def _is_interrupted_placeholder(block: ContentBlockParam) -> bool:
     )
 
 
-async def interrupted_delegate_results(
+async def interrupted_subagent_results(
     messages: list[MessageParam],
     *,
     chat_id: str,
     skip_tool_call_ids: set[str],
     resolved_by: str,
 ) -> dict[str, ToolResultBlockParam]:
-    """Results for `delegate` calls the chat moved past, built from their
+    """Results for sub-agent tool calls the chat moved past, built from their
     sub-agent runs so that finished sub-agents keep their reports. Covers calls
     with no result yet and calls the web app answered with the generic
     interrupted placeholder when the user sent a new message."""
@@ -450,12 +485,12 @@ async def interrupted_delegate_results(
         for tool_use in tool_use_blocks(message):
             tool_call_id = tool_use["id"]
             if (
-                tool_use["name"] != DELEGATE_TOOL_NAME
+                tool_use["name"] not in SUBAGENT_TOOL_NAMES
                 or tool_call_id in skip_tool_call_ids
                 or answered.get(tool_call_id, False)
             ):
                 continue
-            outcomes = await end_interrupted_delegate(
+            outcomes = await end_interrupted_call(
                 chat_id, tool_call_id, resolved_by=resolved_by
             )
             if not outcomes:
@@ -635,7 +670,7 @@ async def _superseded_results(
             continue
         if tool_call["id"] in delegated_ids:
             results.append(
-                await interrupted_delegate_result(
+                await interrupted_call_result(
                     chat_id, tool_call["id"], resolved_by=resolved_by
                 )
             )
@@ -711,14 +746,16 @@ async def execute_tool_with_progress(
     registry: ToolRegistry,
     tool_call: ToolUseBlockParam,
     context: ToolContext,
+    progress: asyncio.Queue[ToolProgressEvent] | None = None,
 ) -> AsyncIterator[str | ToolResult]:
     """Run one tool call, yielding the SSE frames of any progress it reports
     while it runs, then its result.
 
-    Long-running tools such as ``delegate`` would otherwise leave the client
-    with no events for minutes.
+    Long-running tools such as the sub-agent ``wait`` would otherwise leave
+    the client with no events for minutes. ``progress`` is a queue that other
+    work, such as background sub-agents, also reports to.
     """
-    queue: asyncio.Queue[ToolProgressEvent] = asyncio.Queue()
+    queue: asyncio.Queue[ToolProgressEvent] = progress or asyncio.Queue()
     call_context = dataclasses.replace(
         context, tool_call_id=tool_call["id"], emit_progress=queue.put_nowait
     )
@@ -783,6 +820,7 @@ async def prepare_and_stream_chat(
     pending_interventions: list[ToolApproval] | None = None,
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
+    subagents: SubagentSupervisor | None = None,
 ) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
     continue_compaction = asyncio.Event()
@@ -858,39 +896,45 @@ async def prepare_and_stream_chat(
                         original_user_query = " ".join(text_parts)
                         break
 
-        async for event in stream_generator(
-            chat_id,
-            redis_client,
-            prepared_messages,
-            llm_provider,
-            chat_user_id,
-            tool_user_id=tool_user_id,
-            user_email=user_email,
-            user_groups=user_groups,
-            user_configuration=user_configuration,
-            tool_skip_perm=tool_skip_perm,
-            system_prompt=system_prompt,
-            registry=registry,
-            always_on_handlers=always_on_handlers,
-            connector_handler=connector_handler,
-            loaded_toolsets=loaded_toolsets,
-            compactor=compactor,
-            latest_compaction_summary=(
-                latest_compaction.summary if latest_compaction else None
-            ),
-            summarizer_context_window_tokens=summarizer_context.tokens,
-            model_context_window_tokens=prepared.model_context.tokens,
-            memory_provider=memory_provider,
-            memory_write_key=memory_write_key,
-            effective_mode=effective_mode,
-            approvals_repo=approvals_repo,
-            pending_interventions=pending_interventions,
-            original_user_query=original_user_query,
-            model_record_id=model_record_id,
-            model_name=model_name,
-            transform_steering_message=transform_steering_message,
-        ):
-            yield event
+        # Closing the loop's generator right away, rather than when Python
+        # finalizes it, is what stops its sub-agents on Stop.
+        async with contextlib.aclosing(
+            stream_generator(
+                chat_id,
+                redis_client,
+                prepared_messages,
+                llm_provider,
+                chat_user_id,
+                tool_user_id=tool_user_id,
+                user_email=user_email,
+                user_groups=user_groups,
+                user_configuration=user_configuration,
+                tool_skip_perm=tool_skip_perm,
+                system_prompt=system_prompt,
+                registry=registry,
+                always_on_handlers=always_on_handlers,
+                connector_handler=connector_handler,
+                loaded_toolsets=loaded_toolsets,
+                compactor=compactor,
+                latest_compaction_summary=(
+                    latest_compaction.summary if latest_compaction else None
+                ),
+                summarizer_context_window_tokens=summarizer_context.tokens,
+                model_context_window_tokens=prepared.model_context.tokens,
+                memory_provider=memory_provider,
+                memory_write_key=memory_write_key,
+                effective_mode=effective_mode,
+                approvals_repo=approvals_repo,
+                pending_interventions=pending_interventions,
+                original_user_query=original_user_query,
+                model_record_id=model_record_id,
+                model_name=model_name,
+                transform_steering_message=transform_steering_message,
+                subagents=subagents,
+            )
+        ) as events:
+            async for event in events:
+                yield event
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -954,14 +998,26 @@ async def stream_generator(
     accept_steering: bool = True,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
     agent_run_id: str | None = None,
-) -> AsyncIterator[str]:
+    subagents: SubagentSupervisor | None = None,
+    inbox: Callable[[], list[MessageParam]] | None = None,
+) -> AsyncGenerator[str, None]:
     """Core agent loop: yields SSE event strings.
 
     Chats and their sub-agents both run on this loop. A sub-agent shares its
     chat's cancel flag but never takes the chat's steering messages or closes
     the chat's run, so it passes ``accept_steering=False``.
+
+    ``subagents`` runs the chat's sub-agents in the background. While any is
+    live, the model only gets the sub-agent tools, and it can't end its turn
+    until it has waited for all of them.
+
+    ``inbox`` gives a sub-agent the main agent's messages, which the loop adds
+    to the conversation before each model call.
     """
     steering_redis = redis_client if accept_steering else None
+    # Paused sub-agents stay paused only when the run ends to wait for the
+    # user; then the user's answer continues them.
+    paused_for_user = False
     active_stream: (
         AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]
         | None
@@ -1252,6 +1308,9 @@ async def stream_generator(
                 turn_iterations += 1
                 model_iteration += 1
                 logger.info("Model iteration %s/%s", model_iteration, iteration_limit)
+                for message in inbox() if inbox is not None else []:
+                    conversation_messages.append(message)
+                    yield sse_event("save_message", message)
                 conversation_messages = coalesce_adjacent_tool_result_messages(
                     conversation_messages
                 )
@@ -1262,6 +1321,12 @@ async def stream_generator(
                     connector_handler,
                     loaded_toolsets,
                 )
+                if subagents is not None and subagents.is_live():
+                    turn_tools = [
+                        tool
+                        for tool in turn_tools
+                        if tool["name"] in SUBAGENT_TOOL_NAMES
+                    ]
 
                 logger.info("Sending request to LLM provider")
 
@@ -1291,6 +1356,8 @@ async def stream_generator(
                 cancelled = False
                 last_cancel_check_at = 0.0
                 async for event in stream:
+                    for frame in _drain_progress(subagents):
+                        yield frame
                     if isinstance(event, CompactionStart):
                         yield sse_event("compaction_start", {})
                         continue
@@ -1552,6 +1619,23 @@ async def stream_generator(
                     for pending_sse in pending_message_sses:
                         yield pending_sse
                     pending_message_sses.clear()
+                if (
+                    not tool_calls
+                    and subagents is not None
+                    and subagents.needs_wait()
+                    and not await _queued_steering_messages(steering_redis, chat_id)
+                ):
+                    # The model can't end its turn while sub-agents run, so the
+                    # loop waits for them on its behalf. A real tool call keeps
+                    # the stored conversation alternating between roles.
+                    auto_wait = ToolUseBlockParam(
+                        type="tool_use",
+                        id=f"toolu_{uuid.uuid4().hex}",
+                        name=WAIT_TOOL_NAME,
+                        input="",
+                    )
+                    content_blocks.append(auto_wait)
+                    tool_calls = [auto_wait]
                 parse_errors = parse_tool_call_inputs(
                     cast(list[ToolUseBlockParam], tool_calls)
                 )
@@ -1565,6 +1649,14 @@ async def stream_generator(
                 content_blocks_finalized = True
 
                 if not tool_calls:
+                    # A message that arrived during the last model call gets
+                    # one more turn instead of being left unread.
+                    unread = inbox() if inbox is not None else []
+                    if unread:
+                        for message in unread:
+                            conversation_messages.append(message)
+                            yield sse_event("save_message", message)
+                        continue
                     logger.info(
                         f"No tool calls in iteration {model_iteration}, checking for steering"
                     )
@@ -1584,6 +1676,19 @@ async def stream_generator(
             if await is_run_cancelled(redis_client, chat_id):
                 logger.info(f"Run cancelled before tool execution for chat {chat_id}")
                 break
+
+            if subagents is not None and (
+                subagents.is_live()
+                or any(call["name"] == DELEGATE_TOOL_NAME for call in tool_calls)
+            ):
+                for tool_call in tool_calls:
+                    if (
+                        tool_call["name"] not in SUBAGENT_TOOL_NAMES
+                        and tool_call["id"] not in parse_errors_by_tool_call_id
+                    ):
+                        parse_errors_by_tool_call_id[tool_call["id"]] = (
+                            _unavailable_while_subagents_run(tool_call)
+                        )
 
             # Preflight credentials before asking for user approval. This keeps
             # blocked write tools from showing an approval card before the user
@@ -1722,7 +1827,10 @@ async def stream_generator(
 
                 result: ToolResult | None = None
                 async for item in execute_tool_with_progress(
-                    registry, tool_call, context
+                    registry,
+                    tool_call,
+                    context,
+                    subagents.progress if subagents is not None else None,
                 ):
                     if isinstance(item, ToolResult):
                         result = item
@@ -1850,6 +1958,7 @@ async def stream_generator(
                 continue
 
             if blocked_for_intervention:
+                paused_for_user = True
                 if oauth_required:
                     for oauth_intervention in oauth_required:
                         yield sse_event(
@@ -1876,6 +1985,13 @@ async def stream_generator(
                     yield steering_event
         else:
             hit_iteration_limit = True
+
+        if subagents is not None:
+            # Whatever ended the turn, nothing may keep running unseen.
+            await subagents.stop_all()
+            await subagents.end_paused()
+            for frame in _drain_progress(subagents):
+                yield frame
 
         # ----- Memory write (fire-and-forget) ----------------------------------
         if (
@@ -1953,3 +2069,8 @@ async def stream_generator(
         # creates a dedicated error row for it under the current parent.
         yield save_error_sse(e, partial_message=partial)
         yield stream_error_sse(e)
+    finally:
+        if subagents is not None:
+            await subagents.stop_all()
+            if not paused_for_user:
+                await subagents.end_paused()

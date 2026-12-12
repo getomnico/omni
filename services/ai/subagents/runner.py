@@ -24,6 +24,7 @@ from anthropic.types import (
 
 from config import (
     SUBAGENT_MAX_ITERATIONS,
+    SUBAGENT_MAX_MESSAGE_CHARS,
     SUBAGENT_MAX_REPORT_WORDS,
     SUBAGENT_TIMEOUT_SECONDS,
 )
@@ -39,8 +40,10 @@ from services.usage import UsagePurpose
 from streaming.generate import stream_generator
 from streaming.persist import EndOfStreamReason, sse_event_data, sse_event_type
 from streaming.run import is_run_cancelled
+from subagents.channel import MainAgentChannel, MainAgentToolHandler
 from subagents.models import (
-    DELEGATE_TOOL_NAME,
+    MESSAGE_MAIN_AGENT_TOOL_NAME,
+    SUBAGENT_TOOL_NAMES,
     SubagentOutcome,
     SubagentRun,
     SubagentStatus,
@@ -87,7 +90,7 @@ class SubagentToolset:
         return [
             tool
             for tool in tools
-            if tool["name"] != DELEGATE_TOOL_NAME
+            if tool["name"] not in SUBAGENT_TOOL_NAMES
             and (
                 allowed_tools is None
                 or tool["name"] in allowed_tools
@@ -98,15 +101,25 @@ class SubagentToolset:
 
 class _SubagentToolList:
     """Stands in for the loop's always-on handlers so that each turn offers
-    only the sub-agent's tools: never `delegate`, and only the allowlist when
-    one was given."""
+    only the sub-agent's tools: never the main agent's sub-agent tools, only
+    the allowlist when one was given, and always the tools for talking to the
+    main agent."""
 
-    def __init__(self, toolset: SubagentToolset, allowed_tools: set[str] | None):
+    def __init__(
+        self,
+        toolset: SubagentToolset,
+        allowed_tools: set[str] | None,
+        main_agent_tools: MainAgentToolHandler,
+    ):
         self._toolset = toolset
         self._allowed_tools = allowed_tools
+        self._main_agent_tools = main_agent_tools
 
     def get_tools(self) -> list[ToolParam]:
-        return self._toolset.turn_tools(self._allowed_tools)
+        return [
+            *self._toolset.turn_tools(self._allowed_tools),
+            *self._main_agent_tools.get_tools(),
+        ]
 
     def can_handle(self, tool_name: str) -> bool:
         return False
@@ -126,11 +139,15 @@ class _SubagentToolRegistry(ToolRegistry):
     pauses the sub-agent until the user answers."""
 
     def __init__(
-        self, toolset: SubagentToolset, allowed_tools: set[str] | None
+        self,
+        toolset: SubagentToolset,
+        allowed_tools: set[str] | None,
+        main_agent_tools: MainAgentToolHandler,
     ) -> None:
         super().__init__()
         self._toolset = toolset
         self._allowed_tools = allowed_tools
+        self._main_agent_tools = main_agent_tools
 
     def _available(self, tool_name: str) -> bool:
         return tool_name in {
@@ -152,6 +169,8 @@ class _SubagentToolRegistry(ToolRegistry):
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
     ) -> ToolResult:
+        if self._main_agent_tools.can_handle(tool_name):
+            return await self._main_agent_tools.execute(tool_name, tool_input, context)
         if not self._available(tool_name):
             return _error_result(f"Tool {tool_name} is not available to you.")
         return await self._toolset.registry.execute(tool_name, tool_input, context)
@@ -199,6 +218,7 @@ class SubagentRunner:
         compactor: ConversationCompactor,
         approvals_repo: ToolApprovalsRepository,
         redis_client: object | None,
+        channel: MainAgentChannel,
         pending_interventions: list[ToolApproval] | None = None,
     ) -> None:
         self.run = run
@@ -213,6 +233,7 @@ class SubagentRunner:
         self.compactor = compactor
         self.approvals_repo = approvals_repo
         self.redis_client = redis_client
+        self.channel = channel
         self.pending_interventions = pending_interventions
 
     async def execute(self) -> SubagentOutcome:
@@ -225,7 +246,14 @@ class SubagentRunner:
             base_output_tokens=self.run.output_tokens,
         )
         try:
-            async with asyncio.timeout(SUBAGENT_TIMEOUT_SECONDS):
+            async with asyncio.timeout(SUBAGENT_TIMEOUT_SECONDS) as deadline:
+
+                def extend_deadline(seconds: float) -> None:
+                    when = deadline.when()
+                    if when is not None:
+                        deadline.reschedule(when + seconds)
+
+                self.channel.on_waited = extend_deadline
                 await self._run_loop(state)
         except TimeoutError:
             state.status = SubagentStatus.PARTIAL
@@ -316,6 +344,7 @@ class SubagentRunner:
         summarizer_context = (
             await self.compactor.llm_provider.get_context_window_tokens()
         )
+        main_agent_tools = MainAgentToolHandler(self.channel)
         frames = stream_generator(
             self.run.chat_id,
             self.redis_client,
@@ -328,8 +357,12 @@ class SubagentRunner:
             user_configuration=context.user_configuration,
             tool_skip_perm=context.skip_permission_check,
             system_prompt=self.system_prompt,
-            registry=_SubagentToolRegistry(self.toolset, self.allowed_tools),
-            always_on_handlers=[_SubagentToolList(self.toolset, self.allowed_tools)],
+            registry=_SubagentToolRegistry(
+                self.toolset, self.allowed_tools, main_agent_tools
+            ),
+            always_on_handlers=[
+                _SubagentToolList(self.toolset, self.allowed_tools, main_agent_tools)
+            ],
             connector_handler=None,
             loaded_toolsets=self.toolset.loaded_tools,
             compactor=self.compactor,
@@ -344,6 +377,7 @@ class SubagentRunner:
             accept_steering=False,
             usage_purpose=UsagePurpose.SUBAGENT,
             agent_run_id=self.run.id,
+            inbox=self.channel.inbox_messages,
         )
         try:
             async for frame in frames:
@@ -495,6 +529,13 @@ def _shorten(text: str) -> str:
 
 def _input_summary(tool_call: ToolUseBlockParam) -> str:
     tool_input = tool_call["input"]
+    if tool_call["name"] == MESSAGE_MAIN_AGENT_TOOL_NAME and isinstance(
+        tool_input, dict
+    ):
+        # The chat shows a sub-agent's message in full, not as a summary.
+        text = tool_input.get("text")
+        if isinstance(text, str):
+            return text[:SUBAGENT_MAX_MESSAGE_CHARS]
     if isinstance(tool_input, dict):
         for key in _SUMMARY_INPUT_KEYS:
             value = tool_input.get(key)
