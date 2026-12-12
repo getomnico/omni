@@ -166,8 +166,8 @@
                     </Card.Title>
                     <Card.Description class="mt-1">
                         {#if isNoSync}
-                            Enable Salesforce native read actions for this organization. No Salesforce data
-                            is synced or indexed.
+                            Enable Salesforce native read actions for this organization. No
+                            Salesforce data is synced or indexed.
                         {:else}
                             Index accounts, contacts, opportunities, leads, cases, and tasks from
                             Salesforce

@@ -3,6 +3,7 @@ import { getConfig } from '$lib/server/config'
 import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
+import { listDeliveryModes } from '$lib/server/db/connectors'
 import {
     callbackUrl,
     clientConfigProviderForSource,
@@ -335,8 +336,16 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.warn('Failed to fetch MCP tab data', error)
     }
 
+    // An extension pushes data into a push source, so it has no sync or
+    // settings here.
+    const deliveryModes = await listDeliveryModes()
+    const pushSourceIds = connectedSources
+        .filter((source) => deliveryModes.get(source.sourceType) === 'push')
+        .map((source) => source.id)
+
     return {
         connectedSources,
+        pushSourceIds,
         latestSyncRuns,
         sourceHealth,
         availableIntegrations,

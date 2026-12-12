@@ -97,6 +97,9 @@ impl SyncManager {
         }
 
         // Only pull connectors are synced; push types (e.g. SCIM) receive their data.
+        // Every path that starts a sync (scheduler, "Sync now", sync on create)
+        // comes through here. A push source's owner opens a short run through
+        // /sdk/sync/create for each batch and sends events like a connector.
         let delivery_mode = ConnectorRegistryRepository::new(self.pool.clone())
             .find_delivery_mode(&source.source_type)
             .await

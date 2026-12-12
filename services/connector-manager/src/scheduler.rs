@@ -93,7 +93,7 @@ impl Scheduler {
         }
     }
 
-    async fn tick(&self) {
+    pub async fn tick(&self) {
         debug!("Scheduler tick");
 
         self.run_phase("ensure_realtime_running", self.ensure_realtime_running())

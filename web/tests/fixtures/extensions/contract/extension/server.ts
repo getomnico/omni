@@ -12,6 +12,14 @@ import {
     UserEmailTakenError,
     UserNotFoundError,
 } from '$lib/server/users'
+import {
+    createPushSource,
+    deletePushSource,
+    pushPersonEvents,
+    PushSourceNotFoundError,
+    type PersonSyncRecord,
+} from '$lib/server/sources/push-sources'
+import { registerPushConnector } from '$lib/server/db/connectors'
 import type { ContractChatData } from './chat-data'
 
 const handle: Handle = async ({ event, resolve }) => {
@@ -68,6 +76,41 @@ const handle: Handle = async ({ event, resolve }) => {
             }
             throw err
         }
+    }
+
+    if (pathname === '/api/extensions/contract/directory' && event.request.method === 'POST') {
+        const user = event.locals.user
+        if (user?.role !== 'admin') {
+            return json({ error: 'Forbidden' }, { status: 403 })
+        }
+        await registerPushConnector({
+            id: 'contract_directory',
+            displayName: 'Contract directory',
+            sourceTypes: [{ slug: 'contract_directory' }],
+        })
+        const source = await createPushSource({
+            name: 'Contract: directory',
+            sourceType: 'contract_directory',
+            config: { vendor: 'contract' },
+            actor: userActor(user),
+        })
+        const person: PersonSyncRecord = {
+            external_id: 'contract-1',
+            email: 'directory@example.com',
+            display_name: 'Directory Person',
+            department: 'Engineering',
+            is_active: true,
+            directory_tier: 'identity_provider',
+        }
+        try {
+            await pushPersonEvents(source.id, { upserts: [person] })
+            await pushPersonEvents(source.id, { deletedEmails: [person.email] })
+        } finally {
+            await deletePushSource(source.id).catch((err: unknown) => {
+                if (!(err instanceof PushSourceNotFoundError)) throw err
+            })
+        }
+        return json({ sourceId: source.id })
     }
 
     return resolve(event)

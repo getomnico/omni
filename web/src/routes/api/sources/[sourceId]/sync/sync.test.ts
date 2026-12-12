@@ -7,9 +7,11 @@ vi.mock('$lib/server/config', () => ({
     getConfig: () => ({ services: { connectorManagerUrl: 'http://connector.test' } }),
 }))
 vi.mock('$lib/server/logger', () => ({ logger: { error: vi.fn() } }))
+vi.mock('$lib/server/db/connectors', () => ({ getSourceTypeOwner: vi.fn() }))
 
 const { POST } = await import('./+server')
 const { sourcesRepository } = await import('$lib/server/repositories/sources')
+const { getSourceTypeOwner } = await import('$lib/server/db/connectors')
 
 function makeEvent(user: { id: string; role: 'admin' | 'member' } | null, fetch = vi.fn()) {
     return {
@@ -60,6 +62,28 @@ describe('POST /api/sources/[sourceId]/sync', () => {
         const ctx = makeEvent({ id: 'other-user', role: 'member' })
 
         expect(await statusOf(POST(ctx))).toBe(403)
+        expect(ctx.fetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses to sync a push source without calling the connector manager', async () => {
+        vi.mocked(sourcesRepository.getById).mockResolvedValue({
+            id: 'source-1',
+            isDeleted: false,
+            createdBy: 'admin-1',
+            scope: 'org',
+            sourceType: 'scim',
+            integrationType: 'connector',
+            config: {},
+        } as never)
+        vi.mocked(getSourceTypeOwner).mockResolvedValue({
+            slug: 'scim',
+            connectorId: 'scim',
+            deliveryMode: 'push',
+            defaultSyncIntervalSeconds: null,
+        })
+        const ctx = makeEvent({ id: 'admin-1', role: 'admin' })
+
+        expect(await statusOf(POST(ctx))).toBe(400)
         expect(ctx.fetch).not.toHaveBeenCalled()
     })
 })
