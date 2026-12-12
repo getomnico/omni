@@ -13,11 +13,23 @@ function updateMenuItems(): MenuItemConstructorOptions[] {
     }
 }
 
-export function buildMenu(): Menu {
+/** onSignOut adds Sign out to the File menu, for an app signed in through Omni Cloud. */
+export function buildMenu(options: { onSignOut?: () => void } = {}): Menu {
     const isMac = process.platform === 'darwin';
     const template: MenuItemConstructorOptions[] = [
         ...(isMac ? [{ role: 'appMenu' as const }] : []),
-        { role: 'fileMenu' },
+        {
+            label: 'File',
+            submenu: [
+                ...(options.onSignOut
+                    ? [
+                          { label: 'Sign out', click: options.onSignOut },
+                          { type: 'separator' as const },
+                      ]
+                    : []),
+                isMac ? { role: 'close' as const } : { role: 'quit' as const },
+            ],
+        },
         { role: 'editMenu' },
         {
             label: 'View',

@@ -2,9 +2,24 @@
 
 An Electron app that opens one Omni workspace in its own window. It's a thin shell around the web app: everything you see comes from the workspace.
 
-## Pointing it at a workspace
+## Signing in
 
-Sign-in isn't built yet, so for now the workspace address is a setting. The app reads it from, in order:
+By default the app signs in through Omni Cloud:
+
+1. "Sign in" opens the system browser at Omni Cloud's `/desktop` page. The app listens on `127.0.0.1` on a random port for the answer, for up to 5 minutes. The request carries a PKCE (S256) challenge and a random `state`.
+2. The user picks a workspace. Omni Cloud wakes it if it's asleep, and the workspace asks the user to allow the device.
+3. The workspace sends the browser back to the app with a one-time code, the `state` and `iss`, the workspace's address. The app only accepts `iss` of the form `https://<slug>.<base domain>`.
+4. The app trades the code for a device token at `<workspace>/api/desktop/token`. The token is stored encrypted with Electron's `safeStorage` (Keychain, DPAPI or the Linux secret store). The workspace address and slug go in `account.json` in the app's data folder.
+
+On every launch the app asks Omni Cloud for the workspace's status (`/wake/<slug>/status`, which also wakes it if it's asleep), then gets a session from `/api/desktop/session` and opens the workspace. If the workspace later sends the window to its login page, the app gets a new session the same way. If the device was revoked, the app forgets it and shows "Sign in" again. File → Sign out revokes the device at the workspace (`DELETE /api/desktop/device`) and forgets it.
+
+On Linux the app needs a secret store such as GNOME Keyring or KWallet to keep the token. Without one, sign-in stops with a message.
+
+For development, `OMNI_CLOUD_URL` sets the Cloud address (default `https://app.cloud.getomni.co`) and `OMNI_CLOUD_BASE_DOMAIN` the workspaces' domain (default `cloud.getomni.co`). With the base domain `localhost`, `iss` may use http and a port, such as `http://acme.localhost:3000`.
+
+## Pointing it at a workspace by hand
+
+To skip Omni Cloud, for a self-hosted workspace or local development, set the workspace address. The app reads it from, in order:
 
 1. The `OMNI_WORKSPACE_URL` environment variable.
 2. `workspaceUrl` in `settings.json` in the app's data folder:
@@ -16,7 +31,7 @@ Sign-in isn't built yet, so for now the workspace address is a setting. The app 
 { "workspaceUrl": "https://omni.example.com" }
 ```
 
-The address must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `[::1]`, for local development. With no address set, the app shows a page explaining where to set one.
+The address must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `[::1]`, for local development. The workspace's own login page is used then.
 
 ## Running it
 
@@ -25,6 +40,14 @@ cd desktop
 npm ci
 OMNI_WORKSPACE_URL=http://localhost:3000 npm start
 ```
+
+## Tests
+
+```bash
+npm test
+```
+
+These cover PKCE, the `iss` check and the loopback listener.
 
 ## Building installers
 

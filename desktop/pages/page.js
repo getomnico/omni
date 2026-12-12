@@ -33,3 +33,16 @@ document.getElementById('retry')?.addEventListener('click', retry);
 if (document.body.dataset.retryWhenOnline === 'true') {
     window.addEventListener('online', retry);
 }
+
+for (const el of document.querySelectorAll('[data-show-if]')) {
+    el.hidden = params.get(el.dataset.showIf) === null;
+}
+for (const el of document.querySelectorAll('[data-hide-if]')) {
+    el.hidden = params.get(el.dataset.hideIf) !== null;
+}
+if (params.get('title') !== null) document.title = params.get('title');
+
+// Bundled pages talk to the app through window.omniShell, which the preload only gives file: pages.
+for (const el of document.querySelectorAll('[data-action]')) {
+    el.addEventListener('click', () => window.omniShell?.action(el.dataset.action));
+}

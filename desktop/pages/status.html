@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; style-src 'self'; script-src 'self'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="stylesheet" href="page.css" />
+        <title>Omni</title>
+    </head>
+    <body>
+        <main>
+            <h1 data-param="title"><span data-value></span></h1>
+            <p data-param="message"></p>
+            <div class="spinner" data-show-if="spinner" role="status" aria-label="Loading"></div>
+            <div class="actions">
+                <button type="button" data-action="retry" data-show-if="retry">Try again</button>
+                <button
+                    type="button"
+                    data-action="sign-out"
+                    data-show-if="signOut"
+                    class="secondary"
+                >
+                    Sign out
+                </button>
+            </div>
+        </main>
+        <script src="page.js"></script>
+    </body>
+</html>

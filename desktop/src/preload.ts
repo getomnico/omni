@@ -35,3 +35,14 @@ if (workspaceOrigin !== null && appVersion !== null && window.location.origin ==
         },
     });
 }
+
+const SHELL_ACTIONS = new Set(['sign-in', 'retry', 'sign-out']);
+
+// The app's own bundled pages (sign-in, waking, errors) get a way to ask the app to act. Nothing else does.
+if (window.location.protocol === 'file:') {
+    contextBridge.exposeInMainWorld('omniShell', {
+        action: (name: string) => {
+            if (SHELL_ACTIONS.has(name)) ipcRenderer.send('omni-shell', name);
+        },
+    });
+}
