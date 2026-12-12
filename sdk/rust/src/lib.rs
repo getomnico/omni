@@ -24,7 +24,7 @@ pub use shared::models::DocumentAttributes;
 pub use shared::models::{
     AccessMode, ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType,
     ConnectorEvent, ConnectorManifest, ConnectorSkillDefinition, ConnectorSourceCapabilities,
-    DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
+    DirectoryTier, DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
     McpResourceDefinition, OAuthCredentialFlow, OAuthCredentialValidationRequest,
     OAuthCredentialValidationResponse, OAuthSourceBinding, PersonSyncRecord, SearchOperator,
     ServiceCredential, ServiceProvider, Source, SourceTypeAliases, SyncRun, SyncStatus, SyncType,

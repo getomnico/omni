@@ -870,6 +870,7 @@ async fn test_source_cleanup_queues_people_deactivation_before_source_deletion()
                     top_department: None,
                     manager_external_id: None,
                     source_updated_at: None,
+                    directory_tier: None,
                 },
             },
         )
@@ -1638,6 +1639,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
                 top_department: None,
                 manager_external_id: None,
                 source_updated_at: None,
+                directory_tier: None,
             },
         })
         .await;
@@ -1673,6 +1675,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
                 top_department: None,
                 manager_external_id: None,
                 source_updated_at: None,
+                directory_tier: None,
             },
         })
         .await;
