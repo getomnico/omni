@@ -15,6 +15,8 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import type { SyncRun } from '$lib/server/db/schema'
 import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
+import type { ConnectorSetupInfo } from '$lib/connector-setup'
+import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
 
@@ -113,6 +115,11 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
         createdAt: new Date(run.created_at as string),
         updatedAt: new Date(run.updated_at as string),
     }
+}
+
+async function buildConnectorCards(connectorIds: string[]): Promise<ConnectorSetupInfo[]> {
+    const catalog = await loadConnectorCatalog()
+    return connectorIds.flatMap((id) => catalog.connectors.filter((c) => c.id === id))
 }
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
@@ -305,6 +312,13 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.error('Failed to fetch connector manager data', error)
     }
 
+    const connectorCards = await buildConnectorCards(
+        availableIntegrations.map((integration) => integration.id),
+    ).catch((error) => {
+        locals.logger.error('Failed to build connector cards', error)
+        return []
+    })
+
     // Load MCP tab data
     const mcpTab: {
         sources: {
@@ -349,6 +363,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         latestSyncRuns,
         sourceHealth,
         availableIntegrations,
+        connectorCards,
         oauthProviders,
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),

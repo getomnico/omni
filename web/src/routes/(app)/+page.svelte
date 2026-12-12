@@ -10,6 +10,7 @@
     import type { MentionedDocument } from '$lib/types/message'
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import { toast } from 'svelte-sonner'
+    import FirstRunChecklist from '$lib/components/first-run-checklist.svelte'
 
     let { data }: PageProps = $props()
 
@@ -29,6 +30,7 @@
     }
     let pendingUploads = $state<PendingUpload[]>([])
     let uploadInputEl: HTMLInputElement | undefined = $state()
+    let userInputEl: UserInput | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
 
@@ -233,6 +235,7 @@
                 class="hidden"
                 onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
             <UserInput
+                bind:this={userInputEl}
                 bind:value={searchQuery}
                 bind:inputMode
                 bind:mentionedDocs
@@ -266,6 +269,10 @@
                     setPreferredModelId(id)
                 }} />
         </div>
+
+        {#if data.setupChecklist}
+            <FirstRunChecklist checklist={data.setupChecklist} onAsk={() => userInputEl?.focus()} />
+        {/if}
 
         <!-- Suggested Questions -->
         {#if data.suggestedQuestions && data.suggestedQuestions.length > 0}

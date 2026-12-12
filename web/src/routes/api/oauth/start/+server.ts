@@ -3,6 +3,9 @@ import type { RequestHandler } from './$types'
 import { getSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { SourceType } from '$lib/types'
+import { individualConnectBlock } from '$lib/connector-setup'
+import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import {
     generateAuthUrl,
     generateAuthUrlForOrgSource,
@@ -168,6 +171,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
         if (!(await isProviderConfigured(config.provider, config))) {
             throw error(412, oauthClientNotConfiguredMessage(config.provider))
         }
+
+        const { info } = await loadConnectorSetupForSourceType(sourceTypes[0])
+        const block = individualConnectBlock({
+            requestedSourceTypes: sourceTypes,
+            info,
+            oauthConfigured: true,
+            orgSources: await sourcesRepository.getOrgWide(),
+            email: locals.user.email,
+        })
+        if (block) throw error(block.kind === 'covered' ? 409 : 403, block.message)
 
         const { url: authUrl } = await generateAuthUrl({
             flow: { type: 'connect_source', sourceTypes, returnTo },

@@ -70,6 +70,7 @@
     import NextcloudConnectorSetup from '$lib/components/nextcloud-connector-setup.svelte'
     import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
+    import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
@@ -184,15 +185,14 @@
 
     let activeSetup = $state<string | null>(null)
 
-    function handleConnect(integrationId: string) {
-        // Without domain-wide delegation, the only org-level step for Google is
-        // registering the OAuth app that users connect through.
-        if (integrationId === 'google' && !data.googleDwdEnabled) {
-            activeOAuthProvider =
-                data.oauthProviders.find((provider) => provider.provider === 'google') ?? null
-            return
-        }
-        activeSetup = integrationId
+    function setUpOrg(card: ConnectorCard) {
+        activeSetup = card.id
+    }
+
+    function scopesForProvider(provider: string): string[] {
+        return (
+            data.connectorCards.find((card) => card.oauthProvider === provider)?.oauthScopes ?? []
+        )
     }
 
     function usesDomainWideDelegation(sourceType: string): boolean {
@@ -626,71 +626,67 @@
                     </div>
                 {/if}
 
-                <!-- Available Integrations Section -->
+                <!-- Connectors -->
                 <div class="space-y-4">
                     <div>
-                        <h2 class="text-xl font-semibold">Available Integrations</h2>
+                        <h2 class="text-xl font-semibold">Connectors</h2>
                         <p class="text-muted-foreground text-sm">
-                            Connect apps at the organization level to sync shared data with Omni
+                            Connect an app once and everyone in your organization can search it.
                         </p>
                     </div>
 
                     <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                        {#each data.availableIntegrations as integration (integration.id)}
+                        {#each data.connectorCards as card (card.id)}
                             <Card class="flex flex-col">
                                 <CardHeader>
                                     <CardTitle class="flex items-center gap-3">
-                                        {#if getIntegrationIcon(integration.id)}
+                                        {#if getIntegrationIcon(card.id)}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <img
-                                                    src={getIntegrationIcon(integration.id)}
-                                                    alt={integration.name}
+                                                    src={getIntegrationIcon(card.id)}
+                                                    alt={card.name}
                                                     class="h-6 w-6 object-contain" />
                                             </div>
-                                        {:else if integration.id === 'web'}
+                                        {:else if card.id === 'web'}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <Globe class="h-6 w-6 text-slate-700" />
                                             </div>
-                                        {:else if integration.id === 'filesystem'}
+                                        {:else if card.id === 'filesystem'}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <HardDrive class="h-6 w-6 text-slate-700" />
                                             </div>
-                                        {:else if integration.id === 'imap'}
+                                        {:else if card.id === 'imap'}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <Mail class="h-6 w-6 text-slate-700" />
                                             </div>
-                                        {:else if integration.id === 'paperless_ngx'}
+                                        {:else if card.id === 'paperless_ngx'}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <HardDrive class="h-6 w-6 text-slate-700" />
                                             </div>
-                                        {:else if integration.id === 'nextcloud'}
+                                        {:else if card.id === 'nextcloud'}
                                             <div
                                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
                                                 <Cloud class="h-6 w-6 text-slate-700" />
                                             </div>
                                         {/if}
-                                        <span>{integration.name}</span>
+                                        <span>{card.name}</span>
                                     </CardTitle>
-                                    <CardDescription>
-                                        {integration.id === 'google' && !data.googleDwdEnabled
-                                            ? 'Set up an OAuth app, then each user connects their own Drive and Gmail from their Integrations page.'
-                                            : integration.description}
-                                    </CardDescription>
+                                    <CardDescription>{card.description}</CardDescription>
                                 </CardHeader>
                                 <CardContent class="flex-1" />
-                                <CardFooter class="flex gap-2">
+                                <CardFooter>
                                     <Button
                                         size="sm"
                                         class="cursor-pointer"
-                                        onclick={() => handleConnect(integration.id)}>
-                                        {integration.id === 'google' && !data.googleDwdEnabled
-                                            ? 'Set up OAuth app'
-                                            : 'Connect'}
+                                        disabled={!card.org.available}
+                                        title={card.org.available ? undefined : card.org.reason}
+                                        onclick={() => setUpOrg(card)}>
+                                        Connect
                                     </Button>
                                 </CardFooter>
                             </Card>
@@ -923,6 +919,7 @@
         registrationRequiresInitialAccessToken={activeOAuthProvider.registrationRequiresInitialAccessToken}
         config={activeOAuthProvider.config}
         redirectUri={data.oauthRedirectUri}
+        scopes={scopesForProvider(activeOAuthProvider.provider)}
         onSaved={closeOAuthDialog}
         onCancel={closeOAuthDialog} />
 {/if}

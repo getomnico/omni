@@ -308,6 +308,7 @@ export const ConnectorManifestSchema = z.object({
   skills: z.array(ConnectorSkillDefinitionSchema).default([]),
   source_capabilities: z.array(ConnectorSourceCapabilitiesSchema).default([]),
   oauth: OAuthManifestConfigSchema.nullable().optional(),
+  access_modes: z.array(z.enum(['org_wide', 'per_user'])).default([]),
 });
 export type ConnectorManifest = z.infer<typeof ConnectorManifestSchema>;
 

@@ -9,21 +9,32 @@
     interface Props {
         open: boolean
         connectedSourceTypes?: string[]
+        coveredSourceTypes?: string[]
         onSuccess?: () => void
         onCancel?: () => void
     }
 
-    let { open = false, connectedSourceTypes = [], onSuccess, onCancel }: Props = $props()
+    let {
+        open = false,
+        connectedSourceTypes = [],
+        coveredSourceTypes = [],
+        onSuccess,
+        onCancel,
+    }: Props = $props()
 
     let driveAlreadyConnected = $derived(connectedSourceTypes.includes('google_drive'))
     let gmailAlreadyConnected = $derived(connectedSourceTypes.includes('gmail'))
+    let driveCovered = $derived(coveredSourceTypes.includes('google_drive'))
+    let gmailCovered = $derived(coveredSourceTypes.includes('gmail'))
 
     let connectDrive = $state(true)
     let connectGmail = $state(true)
     let isSubmitting = $state(false)
+    let driveSelected = $derived(connectDrive && !driveCovered)
+    let gmailSelected = $derived(connectGmail && !gmailCovered)
 
     async function handleConnect() {
-        if (!connectDrive && !connectGmail) {
+        if (!driveSelected && !gmailSelected) {
             toast.error('Please select at least one service to connect')
             return
         }
@@ -31,8 +42,8 @@
         isSubmitting = true
 
         const serviceTypes = []
-        if (connectDrive) serviceTypes.push('google_drive')
-        if (connectGmail) serviceTypes.push('gmail')
+        if (driveSelected) serviceTypes.push('google_drive')
+        if (gmailSelected) serviceTypes.push('gmail')
 
         window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}`
     }
@@ -56,15 +67,23 @@
 
         <div class="space-y-4 py-4">
             <label
-                class="flex items-center gap-3 rounded-lg border p-3 {driveAlreadyConnected
+                class="flex items-center gap-3 rounded-lg border p-3 {driveAlreadyConnected ||
+                driveCovered
                     ? 'opacity-60'
                     : 'hover:bg-muted/50 cursor-pointer'}">
-                <Checkbox bind:checked={connectDrive} disabled={driveAlreadyConnected} />
+                <Checkbox
+                    bind:checked={connectDrive}
+                    disabled={driveAlreadyConnected || driveCovered} />
                 <img src={googleDriveLogo} alt="Google Drive" class="h-5 w-5" />
                 <div class="flex-1">
                     <div class="flex items-center gap-2">
                         <span class="font-medium">Google Drive</span>
-                        {#if driveAlreadyConnected}
+                        {#if driveCovered}
+                            <span
+                                class="bg-muted text-muted-foreground inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+                                Provided by your organization
+                            </span>
+                        {:else if driveAlreadyConnected}
                             <span
                                 class="inline-flex items-center rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-900/20 dark:text-green-400">
                                 Already connected
@@ -79,15 +98,23 @@
             </label>
 
             <label
-                class="flex items-center gap-3 rounded-lg border p-3 {gmailAlreadyConnected
+                class="flex items-center gap-3 rounded-lg border p-3 {gmailAlreadyConnected ||
+                gmailCovered
                     ? 'opacity-60'
                     : 'hover:bg-muted/50 cursor-pointer'}">
-                <Checkbox bind:checked={connectGmail} disabled={gmailAlreadyConnected} />
+                <Checkbox
+                    bind:checked={connectGmail}
+                    disabled={gmailAlreadyConnected || gmailCovered} />
                 <img src={gmailLogo} alt="Gmail" class="h-5 w-5" />
                 <div class="flex-1">
                     <div class="flex items-center gap-2">
                         <span class="font-medium">Gmail</span>
-                        {#if gmailAlreadyConnected}
+                        {#if gmailCovered}
+                            <span
+                                class="bg-muted text-muted-foreground inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium">
+                                Provided by your organization
+                            </span>
+                        {:else if gmailAlreadyConnected}
                             <span
                                 class="inline-flex items-center rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-900/20 dark:text-green-400">
                                 Already connected
@@ -110,8 +137,9 @@
             <Button
                 onclick={handleConnect}
                 disabled={isSubmitting ||
-                    (!connectDrive && !connectGmail) ||
-                    (driveAlreadyConnected && gmailAlreadyConnected)}
+                    (!driveSelected && !gmailSelected) ||
+                    ((driveAlreadyConnected || driveCovered) &&
+                        (gmailAlreadyConnected || gmailCovered))}
                 class="cursor-pointer">
                 {isSubmitting ? 'Connecting...' : 'Connect with Google'}
             </Button>
