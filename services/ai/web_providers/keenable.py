@@ -13,9 +13,12 @@ from .base import (
 )
 from .registry import API_KEY_AND_BASE_URL, web_search_providers
 
+_MAX_OBJECTIVE_CHARS = 1000  # Keenable rejects longer objectives with a 400
+
 
 class KeenableSearchProvider(WebSearchProvider):
     provider_type = "keenable"
+    supports_objective = True
 
     def __init__(self, api_key: str, base_url: str | None = None) -> None:
         self.api_key = api_key
@@ -23,11 +26,14 @@ class KeenableSearchProvider(WebSearchProvider):
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0))
 
     async def search(self, request: WebSearchRequest) -> WebSearchResponse:
+        body: dict[str, str | int] = {"query": request.query, "max_results": request.limit}
+        if request.objective:
+            body["objective"] = request.objective[:_MAX_OBJECTIVE_CHARS]
         try:
             response = await self.client.post(
                 f"{self.base_url}/v1/search",
                 headers={"X-API-Key": self.api_key, "Content-Type": "application/json"},
-                json={"query": request.query, "max_results": request.limit},
+                json=body,
             )
             response.raise_for_status()
             data = response.json()
