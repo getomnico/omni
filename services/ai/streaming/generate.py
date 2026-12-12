@@ -711,6 +711,7 @@ async def execute_tool_with_progress(
     registry: ToolRegistry,
     tool_call: ToolUseBlockParam,
     context: ToolContext,
+    approval_id: str | None = None,
 ) -> AsyncIterator[str | ToolResult]:
     """Run one tool call, yielding the SSE frames of any progress it reports
     while it runs, then its result.
@@ -720,7 +721,10 @@ async def execute_tool_with_progress(
     """
     queue: asyncio.Queue[ToolProgressEvent] = asyncio.Queue()
     call_context = dataclasses.replace(
-        context, tool_call_id=tool_call["id"], emit_progress=queue.put_nowait
+        context,
+        tool_call_id=tool_call["id"],
+        approval_id=approval_id,
+        emit_progress=queue.put_nowait,
     )
     task = asyncio.create_task(
         registry.execute(
@@ -1722,7 +1726,15 @@ async def stream_generator(
 
                 result: ToolResult | None = None
                 async for item in execute_tool_with_progress(
-                    registry, tool_call, context
+                    registry,
+                    tool_call,
+                    context,
+                    approval_id=(
+                        normal_intervention.id
+                        if normal_intervention is not None
+                        and normal_intervention.status == ToolApprovalStatus.APPROVED
+                        else None
+                    ),
                 ):
                     if isinstance(item, ToolResult):
                         result = item
