@@ -1,9 +1,7 @@
 <script lang="ts">
     import { Button } from '$lib/components/ui/button'
     import type { ApprovalRequiredItem } from '$lib/types/message'
-    import type { SourceType } from '$lib/types'
-    import { approvalActionLabel, compactApproval } from '$lib/utils/approval-display'
-    import { getSourceDisplayName } from '$lib/utils/icons'
+    import { compactApproval, connectorActionTitle } from '$lib/utils/approval-display'
 
     type Props = {
         approvals: ApprovalRequiredItem[]
@@ -11,14 +9,6 @@
     }
 
     let { approvals, onDecide }: Props = $props()
-
-    function actionTitle(toolName: string): string {
-        const label = approvalActionLabel(toolName)
-        const title = label.charAt(0).toUpperCase() + label.slice(1)
-        if (!toolName.includes('__')) return title
-        const connector = toolName.split('__')[0]
-        return `${title} in ${getSourceDisplayName(connector as SourceType) || connector}`
-    }
 </script>
 
 <div
@@ -33,7 +23,7 @@
                     to
                 </div>
                 <div class="text-sm break-words">
-                    {actionTitle(approval.tool_name)}
+                    {connectorActionTitle(approval.tool_name)}
                     {#each details.inline as field (field.label)}
                         <span class="text-muted-foreground mr-1 text-xs">
                             · {field.label}

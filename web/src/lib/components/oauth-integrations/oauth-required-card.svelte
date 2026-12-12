@@ -5,6 +5,8 @@
     import { getSourceIconPath, getSourceDisplayName } from '$lib/utils/icons.js'
     import { SourceType } from '$lib/types.js'
     import type { OAuthRequired } from '$lib/types/message.js'
+    import { approvalActionLabel } from '$lib/utils/approval-display.js'
+    import { OAUTH_RETURN_KEY } from '$lib/utils/oauth-return.js'
 
     type Props = {
         oauthRequired: OAuthRequired
@@ -36,10 +38,7 @@
         }
     })
 
-    const actionLabel = $derived.by(() => {
-        const parts = toolName.split('__')
-        return parts.length > 1 ? parts.slice(1).join('__').replaceAll('_', ' ') : toolName
-    })
+    const actionLabel = $derived(approvalActionLabel(toolName))
 
     const iconPath = $derived(getSourceIconPath(oauthRequired.sourceType))
     const displayName = $derived(
@@ -83,7 +82,9 @@
         url.searchParams.set('chat_id', oauthRequired.chatId)
         const popup = window.open(url.toString(), 'omni_oauth', 'width=560,height=720')
         if (!popup) {
-            // Popup blocked — fall back to full-page redirect.
+            // Popup blocked: go through the flow in this tab, and have the
+            // done page bring the user back to this chat.
+            sessionStorage.setItem(OAUTH_RETURN_KEY, window.location.href)
             window.location.href = url.toString()
         }
     }
@@ -96,7 +97,8 @@
         {/if}
         <div class="min-w-0 flex-1">
             <Card.Title class="text-sm">{displayName}</Card.Title>
-            <Card.Description class="text-xs">{actionLabel}</Card.Description>
+            <Card.Description class="text-xs first-letter:uppercase"
+                >{actionLabel}</Card.Description>
         </div>
         <div
             class="flex items-center gap-1.5 rounded-full bg-blue-100 px-2.5 py-1 dark:bg-blue-950">
@@ -111,11 +113,11 @@
         {#if effectiveProviderConfigured}
             <p class="text-muted-foreground">
                 {#if oauthRequired.subagentTitle}
-                    {oauthRequired.subagentTitle} (sub-agent) needs your authorization for {displayName}.
+                    {oauthRequired.subagentTitle} (sub-agent) needs your {displayName} account to {actionLabel}.
+                    Connect it to continue.
                 {:else}
-                    This action needs your authorization for {displayName}.
+                    Connect your {displayName} account to {actionLabel}.
                 {/if}
-                Connect your account to continue.
             </p>
         {:else}
             <p class="text-muted-foreground">

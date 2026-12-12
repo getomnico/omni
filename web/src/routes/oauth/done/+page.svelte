@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte'
+    import { OAUTH_RETURN_KEY } from '$lib/utils/oauth-return'
 
     let { data } = $props()
 
@@ -15,6 +16,15 @@
             })
             ch.close()
         } catch {}
+        const returnTo = sessionStorage.getItem(OAUTH_RETURN_KEY)
+        if (!window.opener && returnTo) {
+            sessionStorage.removeItem(OAUTH_RETURN_KEY)
+            const target = new URL(returnTo)
+            if (target.origin === window.location.origin) {
+                window.location.replace(target.href)
+                return
+            }
+        }
         setTimeout(() => {
             try {
                 window.close()

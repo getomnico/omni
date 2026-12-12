@@ -1,4 +1,6 @@
+import type { SourceType } from '$lib/types'
 import type { ApprovalRequiredItem } from '$lib/types/message'
+import { getSourceDisplayName } from '$lib/utils/icons'
 
 export type ApprovalInputDisplayField = {
     label: string
@@ -20,6 +22,15 @@ export function humanizeApprovalToken(value: string): string {
 export function approvalActionLabel(toolName: string): string {
     const actionName = toolName.split('__').slice(1).join('__') || toolName
     return humanizeApprovalToken(actionName).toLowerCase()
+}
+
+/** A connector tool as a sentence, e.g. "Add or edit jira issue comment in Jira". */
+export function connectorActionTitle(toolName: string): string {
+    const label = approvalActionLabel(toolName)
+    const title = label.charAt(0).toUpperCase() + label.slice(1)
+    if (!toolName.includes('__')) return title
+    const connector = toolName.split('__')[0]
+    return `${title} in ${getSourceDisplayName(connector as SourceType) || connector}`
 }
 
 function isApprovalRecord(value: unknown): value is Record<string, unknown> {
