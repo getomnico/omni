@@ -50,7 +50,7 @@ from db.documents import DocumentsRepository
 from db.groups import GroupRepository
 from db.models import Source, UserConfiguration, filter_sources_for_user
 from db.users import UsersRepository
-from extensions import UsageDeniedError, enforce_usage_gates
+from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
 from providers import LLMProvider, ProviderError
@@ -271,6 +271,10 @@ async def _build_agent_registry(
     people_handler = PeopleSearchHandler(searcher_tool=app_state.searcher_tool)
     registry.register(people_handler)
     always_on_handlers.append(people_handler)
+
+    for extension_handler in await extension_tool_handlers(app_state):
+        registry.register(extension_handler)
+        always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
         chats_repo=ChatsRepository(),
