@@ -8,7 +8,7 @@ import { AuthType } from '$lib/types'
 export interface RemoteMcpConfig {
     endpoint_url: string
     auth_type?: AuthType.BEARER_TOKEN | AuthType.OAUTH | null
-    write_tools_enabled: boolean
+    read_only: boolean
     destructive_tools_enabled: boolean
 }
 
@@ -589,7 +589,7 @@ export function remoteMcpConfigFromInput(input: {
     return {
         endpoint_url: url.toString(),
         auth_type: authType,
-        write_tools_enabled: input.writeToolsEnabled ?? true,
+        read_only: input.writeToolsEnabled !== true,
         destructive_tools_enabled: input.destructiveToolsEnabled ?? false,
     }
 }

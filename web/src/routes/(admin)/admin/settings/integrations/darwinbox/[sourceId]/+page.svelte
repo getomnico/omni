@@ -9,7 +9,6 @@
     let { data, form }: PageProps = $props()
     const config = data.source.config as DarwinboxSourceConfig
     const authorization = config.authorization ?? {}
-    let readOnly = $state(config.read_only !== false)
     let participantMode = $state<'all' | 'allowlist'>(
         authorization.participant_mode === 'allowlist' ||
             (!authorization.participant_mode && (authorization.participant_emails?.length ?? 0) > 0)
@@ -40,9 +39,6 @@
                     class="rounded border border-red-300 p-3 text-sm whitespace-pre-line text-red-700">
                     {form.message}
                 </div>{/if}
-            <label class="flex cursor-pointer gap-2"
-                ><input name="read_only" type="checkbox" bind:checked={readOnly} /> Read-only mode (prevents
-                all mutations)</label>
             <fieldset class="space-y-2">
                 <legend class="font-medium">Action participants</legend><label
                     class="flex cursor-pointer gap-2"

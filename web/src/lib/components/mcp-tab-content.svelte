@@ -47,7 +47,7 @@
     let sourceType = $state('')
     let authType = $state<string>('')
     let bearerToken = $state('')
-    let writeToolsEnabled = $state(true)
+    let writeToolsEnabled = $state(false)
     let probe = $state<ProbeResult | null>(null)
     let isTesting = $state(false)
     let isCreating = $state(false)
@@ -73,7 +73,7 @@
         sourceType = ''
         authType = ''
         bearerToken = ''
-        writeToolsEnabled = true
+        writeToolsEnabled = false
         probe = null
         isTesting = false
         isCreating = false
@@ -168,7 +168,7 @@
                                 {m ? 'Available' : 'Unavailable'}
                             </Badge>
                             <Badge variant="outline">{authLabel(source.authType)}</Badge>
-                            {#if !source.config.write_tools_enabled}
+                            {#if source.config.read_only !== false}
                                 <Badge variant="outline">Read-only</Badge>
                             {/if}
                         </div>
@@ -268,9 +268,14 @@
                         After creation, configure OAuth and authorize admin access on the edit page.
                     </p>
                 {/if}
-                <label class="flex items-center gap-2 text-sm">
-                    <input type="checkbox" bind:checked={writeToolsEnabled} />
-                    Expose write-capable tools
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-1" bind:checked={writeToolsEnabled} />
+                    <span>
+                        Allow write tools
+                        <span class="text-muted-foreground block text-xs">
+                            Chat still asks each user to approve every write.
+                        </span>
+                    </span>
                 </label>
 
                 {#if probe?.ok}

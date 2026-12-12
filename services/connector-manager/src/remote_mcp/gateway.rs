@@ -32,15 +32,17 @@ pub struct RemoteMcpConfig {
     pub endpoint_url: String,
     #[serde(default)]
     pub auth_type: Option<AuthType>,
-    #[serde(default = "default_write_tools_enabled")]
-    pub write_tools_enabled: bool,
+    /// The source's "Allow write tools" setting, stored inverted. Write tools
+    /// stay off until an admin turns it on.
+    #[serde(default = "default_read_only")]
+    pub read_only: bool,
     /// Tools the server marks `destructiveHint: true` stay hidden unless an
     /// admin turns this on for the source.
     #[serde(default)]
     pub destructive_tools_enabled: bool,
 }
 
-fn default_write_tools_enabled() -> bool {
+fn default_read_only() -> bool {
     true
 }
 
@@ -958,7 +960,7 @@ pub fn build_manifest(
         actions,
         source_type_aliases: vec![],
         search_operators: Vec::new(),
-        read_only: !config.write_tools_enabled,
+        read_only: config.read_only,
         extra_schema: None,
         attributes_schema: None,
         mcp_enabled: true,
@@ -999,7 +1001,7 @@ fn action_from_tool(tool: &JsonValue, config: &RemoteMcpConfig) -> Option<Action
     } else {
         ActionMode::Write
     };
-    if mode == ActionMode::Write && !config.write_tools_enabled {
+    if mode == ActionMode::Write && config.read_only {
         return None;
     }
     if destructive && !read_only && !config.destructive_tools_enabled {
@@ -1299,7 +1301,7 @@ mod tests {
         RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: None,
-            write_tools_enabled,
+            read_only: !write_tools_enabled,
             destructive_tools_enabled,
         }
     }
@@ -1381,11 +1383,11 @@ mod tests {
         let valid = parse_remote_mcp_config(&source(json!({
             "endpoint_url": "https://mcp.example.com/mcp",
             "auth_type": "bearer_token",
-            "write_tools_enabled": false
+            "read_only": false
         })))
         .unwrap();
         assert_eq!(valid.auth_type, Some(AuthType::BearerToken));
-        assert!(!valid.write_tools_enabled);
+        assert!(!valid.read_only);
 
         let err = parse_remote_mcp_config(&source(json!({
             "endpoint_url": "https://mcp.example.com/mcp",
@@ -1400,7 +1402,7 @@ mod tests {
         let cfg = RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: None,
-            write_tools_enabled: true,
+            read_only: false,
             destructive_tools_enabled: false,
         };
         let manifest = build_manifest(
@@ -1424,7 +1426,7 @@ mod tests {
         let cfg = RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::OAuth),
-            write_tools_enabled: true,
+            read_only: false,
             destructive_tools_enabled: false,
         };
         let oauth = json!({
@@ -1514,7 +1516,7 @@ mod tests {
         let cfg = RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: None,
-            write_tools_enabled: true,
+            read_only: false,
             destructive_tools_enabled: false,
         };
         let headers = runtime_auth_headers_from_credentials(
@@ -1534,7 +1536,7 @@ mod tests {
         let cfg = RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::BearerToken),
-            write_tools_enabled: true,
+            read_only: false,
             destructive_tools_enabled: false,
         };
         let org = credential(None, AuthType::BearerToken, json!({"token":"org-token"}));
@@ -1558,7 +1560,7 @@ mod tests {
         let cfg = RemoteMcpConfig {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::OAuth),
-            write_tools_enabled: true,
+            read_only: false,
             destructive_tools_enabled: false,
         };
         let org = credential(

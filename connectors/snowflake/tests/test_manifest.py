@@ -90,7 +90,6 @@ def source_context():
                 "role": "R",
                 "databases": ["D"],
                 "mcp_enabled": True,
-                "write_tools_enabled": True,
                 "read_only": read_only,
                 "mcp_endpoint_url": endpoint,
             },

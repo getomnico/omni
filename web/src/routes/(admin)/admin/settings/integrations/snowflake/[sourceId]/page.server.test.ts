@@ -201,8 +201,6 @@ describe('Snowflake settings route', () => {
             'https://acme.snowflakecomputing.com/api/v2/databases/ANALYTICS/schemas/PUBLIC/mcp-servers/omni',
         )
         form.set('includeTags', 'false')
-        form.set('writeToolsEnabled', 'false')
-        form.set('readOnly', 'true')
         await expect(actions.default?.(event(form))).rejects.toMatchObject({ status: 303 })
         const saved = mocks.updateSourceById.mock.calls[0]?.[1]
         expect(saved.config.private_key).toBe('must-not-be-returned')

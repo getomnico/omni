@@ -29,7 +29,7 @@
     )
     const initialAuthType: string = data.source.authType ?? ''
     const initialWriteToolsEnabled =
-        (data.source.config as Record<string, unknown>).write_tools_enabled !== false
+        (data.source.config as Record<string, unknown>).read_only === false
     const initialDestructiveToolsEnabled =
         (data.source.config as Record<string, unknown>).destructive_tools_enabled === true
 
@@ -228,9 +228,14 @@
                             placeholder="Leave blank to keep existing token" />
                     </div>
                 {/if}
-                <label class="flex items-center gap-2 text-sm">
-                    <input type="checkbox" bind:checked={writeToolsEnabled} />
-                    Expose write-capable tools
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-1" bind:checked={writeToolsEnabled} />
+                    <span>
+                        Allow write tools
+                        <span class="text-muted-foreground block text-xs">
+                            Chat still asks each user to approve every write.
+                        </span>
+                    </span>
                 </label>
                 <label class="flex items-center gap-2 text-sm">
                     <input

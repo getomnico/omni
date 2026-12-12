@@ -23,8 +23,6 @@
     let mcpClientId = $state('')
     let mcpClientSecret = $state('')
     let mcpEnabled = $state(false)
-    let writeToolsEnabled = $state(false)
-    let readOnly = $state(true)
     let syncEnabled = $state(true)
     let submitting = $state(false)
 
@@ -90,8 +88,6 @@
                         mcp_enabled: mcpEnabled,
                         mcp_endpoint_url: mcpEnabled ? mcpEndpoint.trim() : null,
                         oauth_issuer_url: mcpEnabled ? normalizedAccount : null,
-                        write_tools_enabled: mcpEnabled && writeToolsEnabled,
-                        read_only: !mcpEnabled || readOnly,
                     },
                 }),
             })
@@ -210,13 +206,6 @@
                 <Input id="snowflake-client-id" bind:value={mcpClientId} />
                 <Label for="snowflake-client-secret">OAuth client secret</Label>
                 <Input id="snowflake-client-secret" type="password" bind:value={mcpClientSecret} />
-                <label class="flex items-center gap-2 text-sm"
-                    ><input type="checkbox" bind:checked={writeToolsEnabled} /> Enable write-capable MCP
-                    tools</label>
-                {#if writeToolsEnabled}
-                    <label class="flex items-center gap-2 text-sm"
-                        ><input type="checkbox" bind:checked={readOnly} /> Keep source read-only</label>
-                {/if}
                 <p class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
                     Snowflake MCP tools have not been discovered. Connect Snowflake and discover
                     tools using a user OAuth credential.

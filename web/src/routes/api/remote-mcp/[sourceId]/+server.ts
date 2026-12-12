@@ -139,10 +139,7 @@ export const PUT: RequestHandler = async ({ params, request, locals, fetch }) =>
             body.endpointUrl ?? body.endpoint_url ?? existingConfig.endpoint_url ?? '',
         ),
         authType: body.authType ?? body.auth_type ?? existingConfig.auth_type ?? null,
-        writeToolsEnabled:
-            body.writeToolsEnabled ??
-            body.write_tools_enabled ??
-            existingConfig.write_tools_enabled,
+        writeToolsEnabled: body.writeToolsEnabled ?? existingConfig.read_only === false,
         destructiveToolsEnabled:
             body.destructiveToolsEnabled ??
             body.destructive_tools_enabled ??
