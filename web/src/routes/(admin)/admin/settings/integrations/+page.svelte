@@ -104,13 +104,10 @@
     let sourceHealth = $state<Map<SourceId, 'healthy' | 'unhealthy'>>(data.sourceHealth)
     let documentCounts = $state<Record<SourceId, number>>({})
     let eventSource = $state<EventSource | null>(null)
-    let activeTab = $state(
-        page.url.searchParams.get('tab') === 'oauth'
-            ? 'oauth'
-            : page.url.searchParams.get('tab') === 'mcp'
-              ? 'mcp'
-              : 'sources',
-    )
+    const activeTab = $derived.by(() => {
+        const tab = page.url.searchParams.get('tab')
+        return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
+    })
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
     let redirectUriCopied = $state(false)
     const googleAdsOAuthConfigured = $derived(
@@ -306,30 +303,7 @@
             </p>
         </div>
 
-        <Tabs.Root bind:value={activeTab}>
-            <div class="mb-6 border-b pb-2">
-                <Tabs.List
-                    variant="line"
-                    class="w-full max-w-md gap-6 p-0"
-                    aria-label="Integration settings">
-                    <Tabs.Trigger
-                        value="sources"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        Sources
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="oauth"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        OAuth Apps
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="mcp"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        MCP
-                    </Tabs.Trigger>
-                </Tabs.List>
-            </div>
-
+        <Tabs.Root value={activeTab}>
             <Tabs.Content value="sources" class="space-y-8">
                 <!-- Connected Sources Section -->
                 <div class="space-y-4">
