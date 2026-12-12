@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { buildMenu, attachContextMenu } from './menu';
 import { isWorkspaceUrl, lockNavigation, openInSystemBrowser } from './navigation';
 import { restrictPermissions } from './permissions';
+import { startUpdater } from './updater';
 import { loadWindowState, trackWindowState } from './window-state';
 import { loadWorkspace, settingsPath, Workspace, WorkspaceConfigError } from './workspace';
 
@@ -112,6 +113,7 @@ function start(): void {
         });
     };
     openMainWindow();
+    startUpdater(() => Menu.setApplicationMenu(buildMenu()));
 
     // macOS keeps the app running with no windows; clicking the dock icon brings one back.
     app.on('activate', () => {
