@@ -83,9 +83,9 @@
         },
         checklist.finalStep.kind === 'sign_in'
             ? {
-                  label: 'Let your team sign in',
-                  hint: 'Turn on Okta or Entra sign-in for your team.',
-                  cta: 'Set up sign-in',
+                  label: 'Set up SSO',
+                  hint: 'Turn on Okta or Entra so your team can sign in.',
+                  cta: 'Set up SSO',
                   href: '/admin/settings/authentication',
                   icon: Users,
                   done: checklist.finalStep.done,
