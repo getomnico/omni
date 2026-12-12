@@ -1,10 +1,18 @@
+<script lang="ts" module>
+    export interface SetupChecklist {
+        modelProvider: boolean
+        connector: boolean
+        team: { kind: 'sign_in' | 'add_users'; done: boolean }
+    }
+</script>
+
 <script lang="ts">
     import { Button } from '$lib/components/ui/button'
     import { ArrowRight, Check, ChevronRight, Cpu, Plug, Users, X } from '@lucide/svelte'
     import { onMount, type Component } from 'svelte'
 
     interface Props {
-        checklist: { modelProvider: boolean; connector: boolean; teamSignIn: boolean }
+        checklist: SetupChecklist
     }
 
     let { checklist }: Props = $props()
@@ -62,14 +70,23 @@
             icon: Plug,
             done: checklist.connector,
         },
-        {
-            label: 'Let your team sign in',
-            hint: 'Turn on Okta, Entra or Google sign-in for your team.',
-            cta: 'Set up sign-in',
-            href: '/admin/settings/authentication',
-            icon: Users,
-            done: checklist.teamSignIn,
-        },
+        checklist.team.kind === 'sign_in'
+            ? {
+                  label: 'Let your team sign in',
+                  hint: 'Turn on Okta or Entra sign-in for your team.',
+                  cta: 'Set up sign-in',
+                  href: '/admin/settings/authentication',
+                  icon: Users,
+                  done: checklist.team.done,
+              }
+            : {
+                  label: 'Add your team',
+                  hint: 'Create accounts for the people who will use Omni.',
+                  cta: 'Add people',
+                  href: '/admin/settings/user-management',
+                  icon: Users,
+                  done: checklist.team.done,
+              },
     ])
 
     const doneCount = $derived(steps.filter((step) => step.done).length)

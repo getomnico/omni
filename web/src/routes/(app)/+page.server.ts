@@ -7,11 +7,11 @@ import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listActiveProviders, listAllActiveModels } from '$lib/server/db/model-providers'
 import { sourcesRepository } from '$lib/server/repositories/sources'
-import {
-    getEntraAuthConfig,
-    getGoogleAuthConfig,
-    getOktaAuthConfig,
-} from '$lib/server/db/auth-providers'
+import { getEntraAuthConfig, getOktaAuthConfig } from '$lib/server/db/auth-providers'
+import { userRepository } from '$lib/server/db/users'
+import { loadOktaOAuthService } from '$lib/server/oauth/okta'
+import { loadEntraOAuthService } from '$lib/server/oauth/entra'
+import type { SetupChecklist } from '$lib/components/first-run-checklist.svelte'
 import { supportsDataSync } from '$lib/types'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
@@ -92,26 +92,28 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         routing: modelRouting(aiModels, m.id),
     }))
 
-    let setupChecklist: {
-        modelProvider: boolean
-        connector: boolean
-        teamSignIn: boolean
-    } | null = null
+    let setupChecklist: SetupChecklist | null = null
     if (locals.user?.role === 'admin') {
-        const [providers, orgSources, google, okta, entra] = await Promise.all([
+        const [providers, orgSources, ssoAvailable] = await Promise.all([
             listActiveProviders(),
             sourcesRepository.getOrgWide(),
-            getGoogleAuthConfig(),
-            getOktaAuthConfig(),
-            getEntraAuthConfig(),
+            Promise.all([loadOktaOAuthService(), loadEntraOAuthService()]).then((services) =>
+                services.some((service: unknown) => service !== null),
+            ),
         ])
-        const syncedOrgSources = orgSources.filter((source) =>
-            supportsDataSync(source.integrationType),
-        )
+        // Community builds have no SSO, so their last step is adding people by hand.
+        const team: SetupChecklist['team'] = ssoAvailable
+            ? {
+                  kind: 'sign_in',
+                  done: (await Promise.all([getOktaAuthConfig(), getEntraAuthConfig()])).some(
+                      (config) => config?.enabled === true,
+                  ),
+              }
+            : { kind: 'add_users', done: (await userRepository.getUserCount()) > 1 }
         setupChecklist = {
             modelProvider: providers.length > 0,
-            connector: syncedOrgSources.length > 0,
-            teamSignIn: [google, okta, entra].some((config) => config?.enabled === true),
+            connector: orgSources.some((source) => supportsDataSync(source.integrationType)),
+            team,
         }
     }
 
