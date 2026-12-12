@@ -1,7 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte'
     import { Button } from '$lib/components/ui/button'
-    import * as Card from '$lib/components/ui/card'
     import { getSourceIconPath, getSourceDisplayName } from '$lib/utils/icons.js'
     import { SourceType } from '$lib/types.js'
     import type { OAuthRequired } from '$lib/types/message.js'
@@ -90,56 +89,35 @@
     }
 </script>
 
-<Card.Root class="not-prose gap-0 overflow-hidden py-0">
-    <Card.Header class="flex items-start gap-3 border-b px-5 py-3 [.border-b]:py-3">
+<div
+    class="dark:bg-card not-prose mt-3 rounded-[10px] border bg-white px-3.5 py-3 shadow-xs"
+    data-testid="oauth-required">
+    <div class="text-muted-foreground mb-0.5 text-xs">
+        {oauthRequired.subagentTitle ? `${oauthRequired.subagentTitle} (sub-agent)` : 'Omni'} needs your
+        {displayName} account to
+    </div>
+    <div class="flex items-center gap-2 text-sm break-words">
         {#if iconPath}
-            <img src={iconPath} alt={displayName} class="h-7 w-7" />
+            <img src={iconPath} alt={displayName} class="h-4 w-4 shrink-0" />
         {/if}
-        <div class="min-w-0 flex-1">
-            <Card.Title class="text-sm">{displayName}</Card.Title>
-            <Card.Description class="text-xs first-letter:uppercase"
-                >{actionLabel}</Card.Description>
-        </div>
-        <div
-            class="flex items-center gap-1.5 rounded-full bg-blue-100 px-2.5 py-1 dark:bg-blue-950">
-            <span class="h-1.5 w-1.5 rounded-full bg-blue-500"></span>
-            <span class="text-[11px] font-medium text-blue-700 dark:text-blue-400">
-                Connection required
-            </span>
-        </div>
-    </Card.Header>
-
-    <Card.Content class="px-5 py-4 text-sm">
-        {#if effectiveProviderConfigured}
-            <p class="text-muted-foreground">
-                {#if oauthRequired.subagentTitle}
-                    {oauthRequired.subagentTitle} (sub-agent) needs your {displayName} account to {actionLabel}.
-                    Connect it to continue.
-                {:else}
-                    Connect your {displayName} account to {actionLabel}.
-                {/if}
-            </p>
-        {:else}
-            <p class="text-muted-foreground">
-                An admin must finish setting up the {displayName} integration before this action can run.
-            </p>
-            {#if isAdmin}
-                <p class="mt-2">
-                    <a
-                        href="/admin/settings/integrations?tab=oauth"
-                        class="text-primary underline underline-offset-2">
-                        Configure OAuth Apps
-                    </a>
-                </p>
-            {/if}
-        {/if}
-    </Card.Content>
-
+        <span class="first-letter:uppercase">{actionLabel}</span>
+    </div>
     {#if effectiveProviderConfigured}
-        <Card.Footer class="bg-muted/50 justify-end gap-2 border-t px-3 py-3 [.border-t]:py-3">
-            <Button size="sm" variant="default" class="cursor-pointer" onclick={startConnect}>
+        <div class="mt-2.5 flex flex-wrap gap-2">
+            <Button size="sm" class="cursor-pointer text-[13px]" onclick={startConnect}>
                 Connect {displayName}
             </Button>
-        </Card.Footer>
+        </div>
+    {:else}
+        <p class="text-muted-foreground mt-2 text-xs">
+            An admin must finish setting up the {displayName} integration before this action can run.
+            {#if isAdmin}
+                <a
+                    href="/admin/settings/integrations?tab=oauth"
+                    class="text-primary underline underline-offset-2">
+                    Configure OAuth Apps
+                </a>
+            {/if}
+        </p>
     {/if}
-</Card.Root>
+</div>
