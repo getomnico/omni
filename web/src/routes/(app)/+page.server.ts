@@ -7,7 +7,11 @@ import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listActiveProviders, listAllActiveModels } from '$lib/server/db/model-providers'
 import { sourcesRepository } from '$lib/server/repositories/sources'
-import { chatRepository } from '$lib/server/db/chats.js'
+import {
+    getEntraAuthConfig,
+    getGoogleAuthConfig,
+    getOktaAuthConfig,
+} from '$lib/server/db/auth-providers'
 import { supportsDataSync } from '$lib/types'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
@@ -91,13 +95,15 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     let setupChecklist: {
         modelProvider: boolean
         connector: boolean
-        firstQuestion: boolean
+        teamSignIn: boolean
     } | null = null
     if (locals.user?.role === 'admin') {
-        const [providers, orgSources, recentChats] = await Promise.all([
+        const [providers, orgSources, google, okta, entra] = await Promise.all([
             listActiveProviders(),
             sourcesRepository.getOrgWide(),
-            chatRepository.getByUserId(locals.user.id, { limit: 1 }),
+            getGoogleAuthConfig(),
+            getOktaAuthConfig(),
+            getEntraAuthConfig(),
         ])
         const syncedOrgSources = orgSources.filter((source) =>
             supportsDataSync(source.integrationType),
@@ -105,7 +111,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         setupChecklist = {
             modelProvider: providers.length > 0,
             connector: syncedOrgSources.length > 0,
-            firstQuestion: recentChats.length > 0,
+            teamSignIn: [google, okta, entra].some((config) => config?.enabled === true),
         }
     }
 

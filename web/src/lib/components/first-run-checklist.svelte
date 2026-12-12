@@ -1,14 +1,13 @@
 <script lang="ts">
     import { Button } from '$lib/components/ui/button'
-    import { ArrowRight, Check, ChevronRight, Cpu, MessageSquare, Plug, X } from '@lucide/svelte'
+    import { ArrowRight, Check, ChevronRight, Cpu, Plug, Users, X } from '@lucide/svelte'
     import { onMount, type Component } from 'svelte'
 
     interface Props {
-        checklist: { modelProvider: boolean; connector: boolean; firstQuestion: boolean }
-        onAsk: () => void
+        checklist: { modelProvider: boolean; connector: boolean; teamSignIn: boolean }
     }
 
-    let { checklist, onAsk }: Props = $props()
+    let { checklist }: Props = $props()
 
     const DISMISSED_KEY = 'omni:setup-checklist-dismissed'
     const STARTED_KEY = 'omni:setup-checklist-started'
@@ -41,7 +40,7 @@
         label: string
         hint: string
         cta: string
-        href: string | null
+        href: string
         icon: Component
         done: boolean
     }
@@ -64,12 +63,12 @@
             done: checklist.connector,
         },
         {
-            label: 'Ask your first question',
-            hint: 'Try a question about your work in the box above.',
-            cta: 'Ask a question',
-            href: null,
-            icon: MessageSquare,
-            done: checklist.firstQuestion,
+            label: 'Let your team sign in',
+            hint: 'Turn on Okta, Entra or Google sign-in for your team.',
+            cta: 'Set up sign-in',
+            href: '/admin/settings/authentication',
+            icon: Users,
+            done: checklist.teamSignIn,
         },
     ])
 
@@ -130,11 +129,8 @@
             {#each steps as step, i (step.label)}
                 {@const active = i === activeIndex}
                 <li>
-                    <svelte:element
-                        this={step.href ? 'a' : 'button'}
-                        href={step.href ?? undefined}
-                        type={step.href ? undefined : 'button'}
-                        onclick={step.href ? undefined : onAsk}
+                    <a
+                        href={step.href}
                         aria-current={active ? 'step' : undefined}
                         class={`group hover:bg-muted flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 text-left text-sm transition-colors ${step.done ? 'py-[7px]' : 'py-2.5'} ${active ? 'bg-muted' : ''}`}>
                         <span
@@ -173,7 +169,7 @@
                             <ChevronRight
                                 class="text-muted-foreground size-4 -translate-x-1 opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
                         {/if}
-                    </svelte:element>
+                    </a>
                 </li>
             {/each}
         </ol>
