@@ -73,11 +73,7 @@ async def test_exa_search_success():
     respx.post("https://api.exa.ai/search").mock(
         return_value=Response(
             200,
-            json={
-                "results": [
-                    {"title": "Result", "url": "https://example.com", "text": "Text"}
-                ]
-            },
+            json={"results": [{"title": "Result", "url": "https://example.com", "text": "Text"}]},
         )
     )
     provider = ExaSearchProvider(api_key="key")
@@ -116,11 +112,7 @@ async def test_exa_fetch_success():
     respx.post("https://api.exa.ai/contents").mock(
         return_value=Response(
             200,
-            json={
-                "results": [
-                    {"url": "https://example.com", "title": "Page", "text": "Body"}
-                ]
-            },
+            json={"results": [{"url": "https://example.com", "title": "Page", "text": "Body"}]},
         )
     )
     provider = ExaFetchProvider(api_key="key")
@@ -145,11 +137,7 @@ async def test_keenable_search_success():
                         "snippet": "x" * 800,
                     },
                     {"title": "", "url": "https://example.org"},
-                    {
-                        "title": "Second",
-                        "url": "https://example.net",
-                        "description": "Desc",
-                    },
+                    {"title": "Second", "url": "https://example.net", "description": "Desc"},
                 ]
             },
         )
@@ -161,10 +149,7 @@ async def test_keenable_search_success():
     request = route.calls.last.request
     assert request.headers["X-API-Key"] == "key"
     assert json.loads(request.content) == {"query": "query", "max_results": 3}
-    assert [r.url for r in response.results] == [
-        "https://example.com",
-        "https://example.net",
-    ]
+    assert [r.url for r in response.results] == ["https://example.com", "https://example.net"]
     assert len(response.results[0].snippet) == 500
     assert response.results[1].snippet == "Desc"
     assert response.provider == "keenable"
@@ -203,9 +188,6 @@ async def test_keenable_search_http_error():
 
 
 def test_factory_creates_keenable_and_requires_key():
-    assert isinstance(
-        create_web_search_provider("keenable", {"apiKey": "key"}),
-        KeenableSearchProvider,
-    )
+    assert isinstance(create_web_search_provider("keenable", {"apiKey": "key"}), KeenableSearchProvider)
     with pytest.raises(ValueError):
         create_web_search_provider("keenable", {})

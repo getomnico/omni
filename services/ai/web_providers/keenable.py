@@ -26,10 +26,7 @@ class KeenableSearchProvider(WebSearchProvider):
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0))
 
     async def search(self, request: WebSearchRequest) -> WebSearchResponse:
-        body: dict[str, str | int] = {
-            "query": request.query,
-            "max_results": request.limit,
-        }
+        body: dict[str, str | int] = {"query": request.query, "max_results": request.limit}
         if request.objective:
             body["objective"] = request.objective[:_MAX_OBJECTIVE_CHARS]
         try:
@@ -62,15 +59,11 @@ class KeenableSearchProvider(WebSearchProvider):
                     snippet=snippet[:500] if snippet else None,
                 )
             )
-        return WebSearchResponse(
-            query=request.query, results=results, provider=self.provider_type
-        )
+        return WebSearchResponse(query=request.query, results=results, provider=self.provider_type)
 
     async def health_check(self) -> bool:
         try:
-            response = await self.search(
-                WebSearchRequest(query="connection test", limit=1)
-            )
+            response = await self.search(WebSearchRequest(query="connection test", limit=1))
             return bool(response.results)
         except Exception:
             return False
@@ -83,12 +76,9 @@ web_search_providers.register(
         description="Web search from the Keenable index. Queries are logged on its default data policy.",
         fields=API_KEY_AND_BASE_URL,
         tier=ProviderTier.COMMUNITY,
-        maintainer=ProviderMaintainer(
-            name="Keenable", contact="https://github.com/KGKallasmaa"
-        ),
+        maintainer=ProviderMaintainer(name="Keenable", contact="https://github.com/KGKallasmaa"),
         factory=lambda config: KeenableSearchProvider(
-            api_key=config.require_str("apiKey"),
-            base_url=config.optional_str("baseUrl"),
+            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
         ),
     )
 )
