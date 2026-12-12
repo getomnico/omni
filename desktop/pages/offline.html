@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; style-src 'self'; script-src 'self'" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="stylesheet" href="page.css" />
+        <title>You're offline</title>
+    </head>
+    <body data-retry-when-online="true">
+        <main>
+            <h1>You're offline</h1>
+            <p>Omni needs an internet connection. Check your connection and try again.</p>
+            <button id="retry" type="button">Try again</button>
+        </main>
+        <script src="page.js"></script>
+    </body>
+</html>

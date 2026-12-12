@@ -1,0 +1,49 @@
+import { app, BrowserWindow, Menu, MenuItemConstructorOptions } from 'electron';
+
+export function buildMenu(): Menu {
+    const isMac = process.platform === 'darwin';
+    const template: MenuItemConstructorOptions[] = [
+        ...(isMac ? [{ role: 'appMenu' as const }] : []),
+        { role: 'fileMenu' },
+        { role: 'editMenu' },
+        {
+            label: 'View',
+            submenu: [
+                { role: 'reload' },
+                { role: 'forceReload' },
+                ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }]),
+                { type: 'separator' },
+                { role: 'resetZoom' },
+                { role: 'zoomIn' },
+                { role: 'zoomOut' },
+                { type: 'separator' },
+                { role: 'togglefullscreen' },
+            ],
+        },
+        { role: 'windowMenu' },
+    ];
+    return Menu.buildFromTemplate(template);
+}
+
+/** Electron shows no context menu by default; give text fields the usual edit actions. */
+export function attachContextMenu(win: BrowserWindow): void {
+    win.webContents.on('context-menu', (_event, params) => {
+        const { editFlags, isEditable, selectionText } = params;
+        const items: MenuItemConstructorOptions[] = [];
+        if (isEditable) {
+            items.push(
+                { role: 'undo', enabled: editFlags.canUndo },
+                { role: 'redo', enabled: editFlags.canRedo },
+                { type: 'separator' },
+                { role: 'cut', enabled: editFlags.canCut },
+                { role: 'copy', enabled: editFlags.canCopy },
+                { role: 'paste', enabled: editFlags.canPaste },
+                { type: 'separator' },
+                { role: 'selectAll', enabled: editFlags.canSelectAll },
+            );
+        } else if (selectionText.trim().length > 0) {
+            items.push({ role: 'copy' });
+        }
+        if (items.length > 0) Menu.buildFromTemplate(items).popup({ window: win });
+    });
+}

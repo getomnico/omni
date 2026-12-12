@@ -1,0 +1,30 @@
+{
+  "name": "omni-desktop",
+  "productName": "Omni",
+  "version": "0.1.0",
+  "description": "Omni desktop app",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Omni",
+    "email": "hello@getomni.co"
+  },
+  "homepage": "https://getomni.co",
+  "desktopName": "omni.desktop",
+  "private": true,
+  "main": "out/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "dist": "npm run build && electron-builder --linux --win --mac",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "typescript": "^5.9.0"
+  }
+}
