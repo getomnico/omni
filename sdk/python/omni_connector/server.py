@@ -2,7 +2,6 @@ import asyncio
 import base64
 import json
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -15,7 +14,6 @@ from .client import SdkClient
 from .config import SdkConfig
 from .context import SyncContext
 from .exceptions import SdkClientError
-from .mcp_config import MCP_AUTH_REQUIRED_MESSAGE, MCP_AUTH_STATUS_FILE_ENV
 from .models import (
     ActionRequest,
     CancelRequest,
@@ -63,59 +61,8 @@ class ConnectorServer:
         return self._sdk_client
 
 
-def create_app(
-    connector: "Connector", config: SdkConfig | None = None
-) -> FastAPI:
+def create_app(connector: "Connector", config: SdkConfig | None = None) -> FastAPI:
     """Create FastAPI app for a connector."""
-
-    def mcp_auth_required_response(
-        credentials: dict[str, Any],
-        message: str,
-        *,
-        source_id: str | None = None,
-        source_type: str | None = None,
-        auth: dict[str, Any] | None = None,
-    ) -> JSONResponse | None:
-        status_file = None
-        if auth:
-            env = auth.get("env")
-            if isinstance(env, dict):
-                status_file = env.get(MCP_AUTH_STATUS_FILE_ENV)
-        marker_auth = False
-        if isinstance(status_file, str) and status_file:
-            try:
-                with open(status_file, encoding="utf-8") as marker:
-                    marker_auth = marker.read().strip() == "needs_user_auth"
-                # The marker is a short-lived per-attempt temp file; consume
-                # it after reading so failed authentications do not accumulate
-                # in the connector container.
-                os.unlink(status_file)
-            except OSError:
-                pass
-        if message == MCP_AUTH_REQUIRED_MESSAGE:
-            marker_auth = True
-        if not connector.mcp_authentication_error(message) and not marker_auth:
-            return None
-        resolved_source_id = source_id or credentials.get("source_id")
-        resolved_source_type = source_type or (
-            connector.source_types[0] if connector.source_types else None
-        )
-        if not isinstance(resolved_source_id, str) or not resolved_source_id:
-            return None
-        if not isinstance(resolved_source_type, str) or not resolved_source_type:
-            return None
-        oauth_config = connector.oauth_config()
-        provider = oauth_config.provider if oauth_config is not None else None
-        return JSONResponse(
-            status_code=status.HTTP_412_PRECONDITION_FAILED,
-            content={
-                "error": "needs_user_auth",
-                "source_id": resolved_source_id,
-                "source_type": resolved_source_type,
-                "provider": provider,
-                "oauth_start_url": f"/api/oauth/start?source_id={resolved_source_id}",
-            },
-        )
 
     config_from_env = config is None
     config = config or SdkConfig.from_env()
@@ -163,7 +110,9 @@ def create_app(
                 server._sdk_client = None
                 connector_url = runtime_config.connector_url
             except ValueError:
-                logger.warning("Using connector SDK configuration captured at app creation")
+                logger.warning(
+                    "Using connector SDK configuration captured at app creation"
+                )
 
         async def registration_loop() -> None:
             nonlocal connector_url
@@ -208,7 +157,9 @@ def create_app(
     @app.get("/manifest")
     async def manifest(request: Request) -> dict[str, Any]:
         try:
-            source_context, credentials, force_refresh = manifest_request_context(request)
+            source_context, credentials, force_refresh = manifest_request_context(
+                request
+            )
             if source_context is None:
                 m = await connector.get_manifest(connector_url=connector_url)
             else:
@@ -247,11 +198,7 @@ def create_app(
                         "OAuth credential validation returned an invalid source binding"
                     )
             return JSONResponse(
-                content={
-                    "source_binding": (
-                        dict(binding) if binding else None
-                    )
-                }
+                content={"source_binding": (dict(binding) if binding else None)}
             )
         except Exception as exc:
             logger.warning("OAuth credential validation failed", exc_info=True)
@@ -434,80 +381,11 @@ def create_app(
     async def execute_action(request: ActionRequest) -> Response:
         logger.info("Action requested: %s", request.action)
 
-        # Native action names are reserved. Only a cached, explicitly
-        # discovered MCP action may enter the MCP branch; an MCP auth failure
-        # must never fall through and execute a native action with different
-        # authorization semantics.
-        adapter = connector.mcp_adapter_for_source(request.source)
-        native_action_names = {action.name for action in connector.actions}
-        if adapter is not None and request.action not in native_action_names:
-            if not connector.mcp_action_allowed(request.action, request.source):
-                return JSONResponse(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    content={"error": "MCP action is disabled by source policy"},
-                )
-            try:
-                mcp_action_names = await connector.mcp_action_names_for_source(
-                    request.source
-                )
-            except Exception:
-                logger.warning("Failed to identify MCP action", exc_info=True)
-                return JSONResponse(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    content={"error": "MCP catalog is unavailable"},
-                )
-            if request.action not in mcp_action_names:
-                return JSONResponse(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    content={"error": "Action is not in the connector catalog"},
-                )
-
-            auth: dict[str, Any] = {}
-            try:
-                auth = connector._prepare_mcp_auth(request.credentials)
-                arguments = connector.prepare_mcp_tool_arguments(
-                    request.action, request.params
-                )
-                response = await adapter.execute_tool(
-                    request.action, arguments, **auth
-                )
-                if response.status != "success" and response.error:
-                    auth_response = mcp_auth_required_response(
-                        request.credentials,
-                        response.error,
-                        source_id=(request.source.id if request.source else None),
-                        source_type=(
-                            request.source.source_type if request.source else None
-                        ),
-                        auth=auth,
-                    )
-                    if auth_response is not None:
-                        return auth_response
-                status_code = (
-                    status.HTTP_200_OK
-                    if response.status == "success"
-                    else status.HTTP_400_BAD_REQUEST
-                )
-                return JSONResponse(
-                    content=response.model_dump(), status_code=status_code
-                )
-            except Exception as e:
-                auth_response = mcp_auth_required_response(
-                    request.credentials,
-                    str(e),
-                    source_id=(request.source.id if request.source else None),
-                    source_type=(
-                        request.source.source_type if request.source else None
-                    ),
-                    auth=auth,
-                )
-                if auth_response is not None:
-                    return auth_response
-                logger.warning("MCP action execution failed", exc_info=True)
-                return JSONResponse(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    content={"error": "MCP action execution failed"},
-                )
+        mcp_response = await connector.execute_mcp_action(
+            request.action, request.params, request.credentials, request.source
+        )
+        if mcp_response is not None:
+            return mcp_response
 
         if (
             request.source is not None
@@ -532,7 +410,9 @@ def create_app(
 
     @app.post("/resource")
     async def read_resource(request: ResourceRequest) -> JSONResponse:
-        adapter = connector.mcp_adapter_for_credentials(request.credentials, request.source)
+        adapter = connector.mcp_adapter_for_credentials(
+            request.credentials, request.source
+        )
         if adapter is None:
             return JSONResponse(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -545,7 +425,7 @@ def create_app(
             result = await adapter.read_resource(request.uri, **auth)
             return JSONResponse(status_code=status.HTTP_200_OK, content=result)
         except Exception as e:
-            auth_response = mcp_auth_required_response(
+            auth_response = connector._mcp_auth_required_response(
                 request.credentials, str(e), auth=auth
             )
             if auth_response is not None:
@@ -558,7 +438,9 @@ def create_app(
 
     @app.post("/prompt")
     async def get_prompt(request: PromptRequest) -> JSONResponse:
-        adapter = connector.mcp_adapter_for_credentials(request.credentials, request.source)
+        adapter = connector.mcp_adapter_for_credentials(
+            request.credentials, request.source
+        )
         if adapter is None:
             return JSONResponse(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -571,7 +453,7 @@ def create_app(
             result = await adapter.get_prompt(request.name, request.arguments, **auth)
             return JSONResponse(status_code=status.HTTP_200_OK, content=result)
         except Exception as e:
-            auth_response = mcp_auth_required_response(
+            auth_response = connector._mcp_auth_required_response(
                 request.credentials, str(e), auth=auth
             )
             if auth_response is not None:
@@ -664,7 +546,7 @@ def create_app(
                 ).model_dump(),
             )
         except Exception as e:
-            auth_response = mcp_auth_required_response(
+            auth_response = connector._mcp_auth_required_response(
                 request.credentials, str(e), auth=auth
             )
             if auth_response is not None:

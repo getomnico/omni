@@ -134,9 +134,11 @@ impl<C: Connector> ServerState<C> {
     fn mcp_adapter(&self) -> Option<&Arc<McpAdapter>> {
         self.mcp_adapter
             .get_or_init(|| {
-                self.connector
-                    .mcp_server()
-                    .map(|server| Arc::new(McpAdapter::new(server)))
+                self.connector.mcp_server().map(|server| {
+                    Arc::new(
+                        McpAdapter::new(server).with_tool_policy(self.connector.mcp_tool_policy()),
+                    )
+                })
             })
             .as_ref()
     }
@@ -785,6 +787,18 @@ where
                             request.action
                         ))
                         .into_response_with_status(StatusCode::BAD_REQUEST));
+                    }
+                    if let Err(error) = state.connector.validate_mcp_action(
+                        &request.action,
+                        &request.params,
+                        request.source.as_ref(),
+                    ) {
+                        info!(
+                            "MCP action '{}' refused by connector validation: {:#}",
+                            request.action, error
+                        );
+                        return Ok(ActionResponse::failure(format!("{error:#}"))
+                            .into_response_with_status(StatusCode::BAD_REQUEST));
                     }
                     let response = adapter
                         .execute_tool(&request.action, request.params.clone(), env, headers)

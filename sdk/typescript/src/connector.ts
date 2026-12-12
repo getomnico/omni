@@ -1,6 +1,7 @@
 import type { SyncContext } from './context.js';
 import type { McpAdapter, McpServer } from './mcp-adapter.js';
 import { MCP_AUTH_REQUIRED_MESSAGE } from './mcp-adapter.js';
+import type { McpToolPolicy } from './mcp-tool-policy.js';
 import type {
   ConnectorManifest,
   ActionDefinition,
@@ -76,6 +77,27 @@ export abstract class Connector<
     return undefined;
   }
 
+  /**
+   * Which MCP tools this connector exposes, and with which mode. Override to
+   * restrict the tool list, hide tools, allow tools the server marks
+   * destructive, or fix the read/write mode of tools a vendor marks wrong.
+   */
+  get mcpToolPolicy(): McpToolPolicy {
+    return {};
+  }
+
+  /**
+   * Refuse an MCP tool call before it reaches the MCP server. Called with the
+   * agent's arguments and the trusted source row before every MCP tool
+   * dispatch. Throw to refuse the call; the error message is returned to the
+   * caller as a 400 action failure.
+   */
+  validateMcpAction(
+    _action: string,
+    _params: Record<string, unknown>,
+    _source: Source | undefined
+  ): void {}
+
   async getMcpAdapter(): Promise<McpAdapter | undefined> {
     if (this._mcpAdapter !== null) {
       return this._mcpAdapter as McpAdapter;
@@ -85,7 +107,7 @@ export abstract class Connector<
       return undefined;
     }
     const { McpAdapter } = await import('./mcp-adapter.js');
-    this._mcpAdapter = new McpAdapter(server);
+    this._mcpAdapter = new McpAdapter(server, this.mcpToolPolicy);
     return this._mcpAdapter as McpAdapter;
   }
 
@@ -319,6 +341,13 @@ export abstract class Connector<
             return ActionResponse.failure(
               `Action '${action}' is not allowed: source is read-only`
             ).toResponse(400);
+          }
+          try {
+            this.validateMcpAction(action, params, source);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            logger.info(`MCP action ${action} refused by connector validation: ${message}`);
+            return ActionResponse.failure(message).toResponse(400);
           }
           const response = await adapter.executeTool(action, params, env, headers);
           if (response.status !== 'success' && response.error !== undefined) {
