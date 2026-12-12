@@ -1,6 +1,5 @@
 import { getConfig } from '$lib/server/config'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
-import { sourcesRepository } from '$lib/server/repositories/sources'
 import {
     isAutoManagedOAuthProvider,
     isClientConfigComplete,
@@ -63,9 +62,4 @@ export async function loadConnectorSetupForSourceType(
             ? catalog.configuredProviders.has(info.oauthProvider)
             : false,
     }
-}
-
-export async function countIndividualConnections(sourceTypes: string[]): Promise<number> {
-    const rows = await sourcesRepository.getUserScopeBySourceTypes(sourceTypes)
-    return new Set(rows.filter((row) => row.isActive).map((row) => row.createdBy)).size
 }

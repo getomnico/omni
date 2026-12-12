@@ -70,14 +70,12 @@
     import NextcloudConnectorSetup from '$lib/components/nextcloud-connector-setup.svelte'
     import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
-    import ConnectorSetupFlow, { type FlowStep } from '$lib/components/connector-setup-flow.svelte'
-    import RemoveSourceDialog from './remove-source-dialog.svelte'
-    import type { ConnectorCard } from '$lib/connector-setup'
+    import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
     import { formatDate, getSourceNoun, getStatusColor } from '$lib/utils/sources'
-    import { goto, invalidateAll } from '$app/navigation'
+    import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
     import { SvelteMap } from 'svelte/reactivity'
@@ -187,38 +185,8 @@
 
     let activeSetup = $state<string | null>(null)
 
-    let flowCardId = $state<string | null>(null)
-    let flowStep = $state<FlowStep | null>(null)
-    let removeTarget = $state<{ id: string; name: string } | null>(null)
-    const flowCard = $derived(data.connectorCards.find((card) => card.id === flowCardId) ?? null)
-
-    function cardIsSetUp(card: ConnectorCard): boolean {
-        return card.orgSources.length > 0 || (card.individual.available && card.oauthConfigured)
-    }
-
-    function startFlow(card: ConnectorCard) {
-        flowCardId = card.id
-        if (cardIsSetUp(card)) {
-            flowStep = 'manage'
-        } else {
-            setUpOrg(card)
-        }
-    }
-
     function setUpOrg(card: ConnectorCard) {
-        closeFlow()
         activeSetup = card.id
-    }
-
-    function editOAuthApp(card: ConnectorCard) {
-        activeOAuthProvider =
-            data.oauthProviders.find((provider) => provider.provider === card.oauthProvider) ?? null
-        flowStep = null
-    }
-
-    function closeFlow() {
-        flowCardId = null
-        flowStep = null
     }
 
     function scopesForProvider(provider: string): string[] {
@@ -670,7 +638,6 @@
 
                     <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
                         {#each data.connectorCards as card (card.id)}
-                            {@const setUp = cardIsSetUp(card)}
                             <Card class="flex flex-col">
                                 <CardHeader>
                                     <CardTitle class="flex items-center gap-3">
@@ -712,37 +679,16 @@
                                     </CardTitle>
                                     <CardDescription>{card.description}</CardDescription>
                                 </CardHeader>
-                                <CardContent class="flex-1 text-sm">
-                                    {#if setUp}
-                                        <div class="flex flex-wrap items-center gap-2">
-                                            {#if card.orgSources.length > 0}
-                                                <Badge variant="secondary">Organization</Badge>
-                                            {/if}
-                                            {#if card.individual.available && card.oauthConfigured}
-                                                <Badge variant="secondary">
-                                                    Individual ({card.individualConnections})
-                                                </Badge>
-                                            {/if}
-                                        </div>
-                                    {:else}
-                                        <span class="text-muted-foreground">Not set up</span>
-                                    {/if}
-                                </CardContent>
-                                <CardFooter class="flex gap-2">
+                                <CardContent class="flex-1" />
+                                <CardFooter>
                                     <Button
                                         size="sm"
-                                        variant={setUp ? 'outline' : 'default'}
                                         class="cursor-pointer"
-                                        disabled={!setUp && !card.org.available}
-                                        onclick={() => startFlow(card)}>
-                                        {setUp ? 'Manage' : 'Set up'}
+                                        disabled={!card.org.available}
+                                        title={card.org.available ? undefined : card.org.reason}
+                                        onclick={() => setUpOrg(card)}>
+                                        Connect
                                     </Button>
-                                    {#if !setUp && !card.org.available}
-                                        <span class="text-muted-foreground self-center text-xs">
-                                            People connect their own accounts from Personal →
-                                            Integrations.
-                                        </span>
-                                    {/if}
                                 </CardFooter>
                             </Card>
                         {/each}
@@ -964,29 +910,6 @@
     baseUrl={data.windshiftConfig.base_url ?? ''}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
-
-<ConnectorSetupFlow
-    card={flowCard}
-    step={flowStep}
-    onSetUpOrg={setUpOrg}
-    onEditOAuthApp={editOAuthApp}
-    onEditOrgSource={(sourceId, sourceType) => {
-        closeFlow()
-        goto(getConfigureUrl(sourceType as SourceType, sourceId))
-    }}
-    onRemoveOrgSource={(id, name) => {
-        closeFlow()
-        removeTarget = { id, name }
-    }}
-    onClose={closeFlow} />
-
-{#if removeTarget}
-    <RemoveSourceDialog
-        open={true}
-        sourceId={removeTarget.id}
-        sourceName={removeTarget.name}
-        onClose={() => (removeTarget = null)} />
-{/if}
 
 {#if activeOAuthProvider}
     <OAuthClientConfigDialog

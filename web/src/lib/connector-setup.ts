@@ -40,21 +40,6 @@ export interface ConnectorSetupInfo {
     individual: SetupOffer
 }
 
-export interface ConnectorCard extends ConnectorSetupInfo {
-    /// The OAuth app individual connections go through is ready.
-    oauthConfigured: boolean
-    orgSources: {
-        id: string
-        name: string
-        sourceType: string
-        isActive: boolean
-        filter: string
-    }[]
-    individualConnections: number
-    /// Whether the signed-in admin is already covered by an organization source.
-    youAreCovered: boolean
-}
-
 export interface CoverageSource {
     sourceType: string
     scope: string
