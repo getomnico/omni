@@ -1,5 +1,5 @@
 """A sub-agent whose tool list includes a loader can use the connector tools
-it loads, and approvals still apply to them."""
+it loads and read their connector skills, and approvals still apply."""
 
 from __future__ import annotations
 
@@ -17,7 +17,13 @@ class _MetaTools:
     def get_tools(self) -> list[ToolParam]:
         return [
             ToolParam(name=name, description=name, input_schema={"type": "object"})
-            for name in ("tool_search", "load_tool", "search")
+            for name in (
+                "tool_search",
+                "load_tool",
+                "search",
+                "skill_search",
+                "load_skill",
+            )
         ]
 
 
@@ -61,12 +67,19 @@ def test_tools_loaded_through_an_allowed_loader_are_usable():
     assert {READ_TOOL, WRITE_TOOL} <= names
 
 
+def test_a_sub_agent_that_can_load_tools_can_read_their_skills():
+    toolset = _toolset(set())
+    names = _names(toolset, {"tool_search", "load_tool"})
+    assert {"skill_search", "load_skill"} <= names
+
+
 def test_loaded_tools_stay_filtered_without_a_loader_in_the_list():
     toolset = _toolset({READ_TOOL, WRITE_TOOL})
     names = _names(toolset, {"tool_search", "search"})
     assert READ_TOOL not in names
     assert WRITE_TOOL not in names
     assert "load_tool" not in names
+    assert "load_skill" not in names
 
 
 def test_tools_named_in_the_list_need_no_loader():

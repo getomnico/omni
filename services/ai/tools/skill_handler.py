@@ -25,7 +25,7 @@ from tools.searcher_client import (
 
 logger = logging.getLogger(__name__)
 
-_TOOL_NAMES = {"skill_search", "load_skill"}
+SKILL_TOOL_NAMES = frozenset({"skill_search", "load_skill"})
 _SKILL_FILENAME = "SKILL.md"
 _DEFAULT_LIMIT = 10
 _MAX_LIMIT = 25
@@ -212,7 +212,7 @@ class SkillHandler:
         ]
 
     def can_handle(self, tool_name: str) -> bool:
-        return tool_name in _TOOL_NAMES
+        return tool_name in SKILL_TOOL_NAMES
 
     def requires_approval(self, tool_name: str) -> bool:
         return False
@@ -267,7 +267,9 @@ class SkillHandler:
             is_error=True,
         )
 
-    def _needs_user_auth_payload(self, skill_id: str, response: httpx.Response) -> OAuthRequiredPayload | None:
+    def _needs_user_auth_payload(
+        self, skill_id: str, response: httpx.Response
+    ) -> OAuthRequiredPayload | None:
         """Build the OAuth prompt payload from a 412 needs_user_auth response.
 
         Falls back to the skill's own source identity when the response omits
@@ -289,7 +291,9 @@ class SkillHandler:
         provider = field("provider", None)
         oauth_start_url = field("oauth_start_url", None)
         source_id = field("source_id", skill_record.source_id if skill_record else None)
-        source_type = field("source_type", skill_record.source_type if skill_record else None)
+        source_type = field(
+            "source_type", skill_record.source_type if skill_record else None
+        )
         if provider and oauth_start_url and source_id and source_type:
             return OAuthRequiredPayload(
                 source_id=source_id,
@@ -455,9 +459,7 @@ class SkillHandler:
                 continue
             title = result.data.get("title") or skill_id
             snippet_text = (
-                result.data.get("description")
-                or result.data.get("body")
-                or ""
+                result.data.get("description") or result.data.get("body") or ""
             )
             matches.append((skill_id, title, self._snippet(snippet_text)))
         return matches
