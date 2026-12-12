@@ -21,6 +21,7 @@
     import { ToolApprovalStatus } from '$lib/types/message'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import { cn } from '$lib/utils'
+    import { connectorActionTitle } from '$lib/utils/approval-display'
     import {
         isToolCallComplete,
         isToolCallFailed,
@@ -123,7 +124,7 @@
         connectorSourceType ? getSourceIconPath(connectorSourceType) : null,
     )
     let connectorDisplayName = $derived(
-        isConnectorAction ? toolName.replace('__', ' > ') : toolName,
+        isConnectorAction ? connectorActionTitle(toolName) : toolName,
     )
     let toolInputKey = $derived(inputKeyForTool(toolName))
 
