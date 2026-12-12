@@ -11,7 +11,7 @@ class GitHubSourceConfig(BaseModel):
     repos: list[str] = Field(default_factory=list)
     orgs: list[str] = Field(default_factory=list)
     users: list[str] = Field(default_factory=list)
-    read_only: bool = False
+    read_only: bool = True
 
     @field_validator("api_url")
     @classmethod

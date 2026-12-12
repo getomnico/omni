@@ -6,6 +6,7 @@ interface ConnectorManagerSourceOverview {
     source: Record<string, unknown>
     health: 'healthy' | 'unhealthy'
     sync_runs: Record<string, string | number | null>[]
+    has_write_tools: boolean
 }
 
 function mapSource(source: Record<string, unknown>): Source {
@@ -51,6 +52,7 @@ export const load: LayoutServerLoad = async ({ params }) => {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            hasWriteTools: false,
         }
     }
 
@@ -68,6 +70,7 @@ export const load: LayoutServerLoad = async ({ params }) => {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            hasWriteTools: false,
         }
     }
 
@@ -77,5 +80,6 @@ export const load: LayoutServerLoad = async ({ params }) => {
         source: mapSource(overview.source),
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
+        hasWriteTools: overview.has_write_tools,
     }
 }

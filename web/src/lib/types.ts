@@ -211,7 +211,6 @@ export interface SnowflakeSourceConfig {
     sync_enabled: boolean
     mcp_endpoint_url?: string | null
     mcp_enabled: boolean
-    write_tools_enabled: boolean
     include_tags?: boolean
     read_only?: boolean
 }
