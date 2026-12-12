@@ -24,6 +24,7 @@ from anthropic.types import (
 
 from config import (
     SUBAGENT_MAX_ITERATIONS,
+    SUBAGENT_MAX_MESSAGE_CHARS,
     SUBAGENT_MAX_REPORT_WORDS,
     SUBAGENT_TIMEOUT_SECONDS,
 )
@@ -41,6 +42,7 @@ from streaming.persist import EndOfStreamReason, sse_event_data, sse_event_type
 from streaming.run import is_run_cancelled
 from subagents.channel import MainAgentChannel, MainAgentToolHandler
 from subagents.models import (
+    MESSAGE_MAIN_AGENT_TOOL_NAME,
     SUBAGENT_TOOL_NAMES,
     SubagentOutcome,
     SubagentRun,
@@ -527,6 +529,13 @@ def _shorten(text: str) -> str:
 
 def _input_summary(tool_call: ToolUseBlockParam) -> str:
     tool_input = tool_call["input"]
+    if tool_call["name"] == MESSAGE_MAIN_AGENT_TOOL_NAME and isinstance(
+        tool_input, dict
+    ):
+        # The chat shows a sub-agent's message in full, not as a summary.
+        text = tool_input.get("text")
+        if isinstance(text, str):
+            return text[:SUBAGENT_MAX_MESSAGE_CHARS]
     if isinstance(tool_input, dict):
         for key in _SUMMARY_INPUT_KEYS:
             value = tool_input.get(key)

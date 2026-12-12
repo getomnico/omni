@@ -9,6 +9,7 @@ import {
     delegateLabel,
     delegateMeta,
     mergeSubagentRuns,
+    messageText,
     settleSubagentRun,
     subagentLineText,
     type LiveSubagent,
@@ -60,6 +61,37 @@ function storedRun(overrides: Partial<SubagentRunView>): SubagentRunView {
 }
 
 describe('sub-agent progress', () => {
+    it('shows the message text and that it is waiting for the main agent', () => {
+        const [run] = mergeSubagentRuns(
+            [],
+            replay([
+                started,
+                [
+                    'subagent_step',
+                    {
+                        kind: 'tool_call',
+                        tool_use_id: 't1',
+                        tool_name: 'message_main_agent',
+                        summary: 'Which region?',
+                    },
+                ],
+                ['subagent_step', { kind: 'tool_result', tool_use_id: 't1', summary: 'Sent.' }],
+                [
+                    'subagent_step',
+                    {
+                        kind: 'tool_call',
+                        tool_use_id: 't2',
+                        tool_name: 'wait_for_main_agent',
+                        summary: '{}',
+                    },
+                ],
+                ['subagent_message', { text: 'Use EU.' }],
+            ]),
+        )
+        expect(messageText(run.steps[0])).toBe('Which region?')
+        expect(subagentLineText(run)).toBe('Waiting for the main agent')
+    })
+
     it('shows the current step while running', () => {
         const [run] = mergeSubagentRuns([], replay([started, searchCall]))
         expect(subagentLineText(run)).toBe('Searching for "Acme renewal"')

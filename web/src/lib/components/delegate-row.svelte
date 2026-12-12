@@ -10,7 +10,11 @@
         X,
     } from '@lucide/svelte'
     import type { ToolMessageContent } from '$lib/types/message'
-    import type { SubagentRunView, SubagentStatus } from '$lib/types/subagent'
+    import {
+        MESSAGE_MAIN_AGENT_TOOL_NAME,
+        type SubagentRunView,
+        type SubagentStatus,
+    } from '$lib/types/subagent'
     import { cn } from '$lib/utils'
     import { isToolCallFailed } from '$lib/utils/tool-call-display'
     import {
@@ -18,11 +22,13 @@
         delegateMeta,
         elapsedMs,
         formatClock,
+        messageText,
         settleSubagentRun,
         subagentLineText,
     } from '$lib/utils/subagents'
     import ToolMessage from './tool-message.svelte'
     import MarkdownMessage from './markdown-message.svelte'
+    import AgentMessage from './agent-message.svelte'
 
     type Props = {
         message: ToolMessageContent
@@ -144,10 +150,22 @@
                     {#if expanded}
                         <div class="border-border mb-2 ml-[7px] border-l pl-5">
                             {#each run.steps as step (step.toolUse.id)}
-                                <ToolMessage
-                                    messages={[step]}
-                                    isStreaming={isStreaming && run.status === 'running'}
-                                    showOAuthCard={false} />
+                                {@const text =
+                                    step.toolUse.name === MESSAGE_MAIN_AGENT_TOOL_NAME
+                                        ? messageText(step)
+                                        : null}
+                                {#if text !== null}
+                                    <AgentMessage
+                                        label="To the main agent"
+                                        {text}
+                                        failed={isToolCallFailed(step)}
+                                        error={step.actionResult?.text ?? null} />
+                                {:else}
+                                    <ToolMessage
+                                        messages={[step]}
+                                        isStreaming={isStreaming && run.status === 'running'}
+                                        showOAuthCard={false} />
+                                {/if}
                             {/each}
                             {#if run.status === 'failed' && run.error}
                                 <div class="bg-muted/50 mt-1.5 rounded-lg px-3 py-2.5 text-[13px]">
