@@ -30,9 +30,9 @@ OMNI_WORKSPACE_URL=http://localhost:3000 npm start
 
 ```bash
 npm run dist        # all three platforms
-npm run dist:linux  # AppImage
+npm run dist:linux  # AppImage and deb
 npm run dist:win    # NSIS installer
-npm run dist:mac    # DMG
+npm run dist:mac    # DMG and zip
 ```
 
 Builds land in `release/` and are unsigned.
@@ -49,3 +49,7 @@ Builds land in `release/` and are unsigned.
 - `window.omniDesktop` is only there on pages from the workspace's origin. It has the app version and platform, `openExternal(url)` for opening https links or links on the workspace in the system browser (used for connector sign-in, since providers refuse embedded windows), plus placeholders for connector sign-in, local tools and folder picking, which reject until those are built.
 - If the workspace can't be loaded, it shows a "You're offline" or "Can't reach your workspace" page with a button to try again.
 - Window size and position are remembered. Opening the app a second time focuses the existing window.
+
+## Releases and updates
+
+Tagged releases are built by CI and the app updates itself. See [RELEASING.md](RELEASING.md).

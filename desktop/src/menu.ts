@@ -1,4 +1,17 @@
 import { app, BrowserWindow, Menu, MenuItemConstructorOptions } from 'electron';
+import { getUpdateState, openReleasePage, restartToUpdate } from './updater';
+
+function updateMenuItems(): MenuItemConstructorOptions[] {
+    const update = getUpdateState();
+    switch (update.kind) {
+        case 'ready':
+            return [{ label: 'Restart to update', click: restartToUpdate }];
+        case 'manual':
+            return [{ label: `New version available (${update.version})`, click: openReleasePage }];
+        case 'none':
+            return [];
+    }
+}
 
 export function buildMenu(): Menu {
     const isMac = process.platform === 'darwin';
@@ -21,6 +34,7 @@ export function buildMenu(): Menu {
             ],
         },
         { role: 'windowMenu' },
+        ...updateMenuItems(),
     ];
     return Menu.buildFromTemplate(template);
 }

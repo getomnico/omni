@@ -13,10 +13,16 @@ mac:
   target:
     - target: dmg
       arch: [universal]
+    - target: zip
+      arch: [universal]
   category: public.app-category.productivity
   identity: null
 dmg:
   artifactName: Omni-${version}-mac.${ext}
+publish:
+  provider: github
+  owner: getomnico
+  repo: omni
 win:
   target:
     - target: nsis
@@ -29,7 +35,9 @@ linux:
   target:
     - target: AppImage
       arch: [x64]
+    - target: deb
+      arch: [x64]
   category: Office
   executableName: omni
   syncDesktopName: true
-  artifactName: Omni-${version}.${ext}
+  artifactName: Omni-${version}-linux.${ext}
