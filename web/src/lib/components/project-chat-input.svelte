@@ -5,6 +5,16 @@
     import { toast } from 'svelte-sonner'
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
+    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
+    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
+    import {
+        attachChatFolder,
+        folderBridge,
+        listAttachableFolders,
+        projectDefaultRootId,
+        setProjectDefaultRootId,
+        type AttachableFolder,
+    } from '$lib/desktop/folders'
     import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
     import { newChatModelFields } from '$lib/model-selection'
     import type { MentionedDocument } from '$lib/types/message'
@@ -30,6 +40,7 @@
     let mentionedDocs = $state<MentionedDocument[]>([])
     let uploads = $state<PendingUpload[]>([])
     let uploadInput = $state<HTMLInputElement>()
+    let pendingFolder = $state<AttachableFolder | null>(null)
     let submitting = $state(false)
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
@@ -40,6 +51,21 @@
             !uploads.some((u) => u.uploading) &&
             (value.trim().length > 0 || mentionedDocs.length > 0 || uploads.length > 0),
     )
+
+    $effect(() => {
+        const defaultRootId = folderBridge() ? projectDefaultRootId(projectId) : null
+        if (defaultRootId === null) return
+        listAttachableFolders()
+            .then((folders) => {
+                pendingFolder ??= folders.find((f) => f.rootId === defaultRootId) ?? null
+            })
+            .catch((error) => console.error('Failed to load the default folder', error))
+    })
+
+    function chooseFolder(folder: AttachableFolder | null) {
+        pendingFolder = folder
+        setProjectDefaultRootId(projectId, folder?.rootId ?? null)
+    }
 
     async function attachFiles(files: FileList | null) {
         if (!files || disabled || submitting || messageSent) return
@@ -76,6 +102,15 @@
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
+                if (pendingFolder) {
+                    try {
+                        await attachChatFolder(createdChatId, pendingFolder)
+                    } catch (error) {
+                        toast.error(
+                            error instanceof Error ? error.message : 'Could not attach the folder',
+                        )
+                    }
+                }
             }
             if (!messageSent) {
                 const response = await fetch(`/api/chat/${createdChatId}/messages`, {
@@ -114,7 +149,14 @@
     aria-label="Attach files"
     onchange={(event) => attachFiles(event.currentTarget.files)} />
 
+{#snippet folderControl()}
+    <LocalFolderPicker selectedRootId={pendingFolder?.rootId ?? null} onSelect={chooseFolder} />
+{/snippet}
+
 {#snippet attachments()}
+    {#if pendingFolder}
+        <LocalFolderChip label={pendingFolder.label} onDetach={() => chooseFolder(null)} />
+    {/if}
     {#if uploads.length > 0}
         <div class="flex flex-wrap gap-2">
             {#each uploads as upload (upload.id)}
@@ -141,6 +183,7 @@
         onAttachClick={() => uploadInput?.click()}
         onFilesDropped={attachFiles}
         {attachments}
+        {folderControl}
         {models}
         {autoAvailable}
         {selectedModelId}
