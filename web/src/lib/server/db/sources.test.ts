@@ -104,7 +104,7 @@ describe('migration 128', () => {
     const migration = fs.readFileSync(
         path.resolve(
             __dirname,
-            '../../../../../services/migrations/128_fold_write_tool_flags_into_read_only.sql',
+            '../../../../../services/migrations/129_fold_write_tool_flags_into_read_only.sql',
         ),
         'utf-8',
     )
