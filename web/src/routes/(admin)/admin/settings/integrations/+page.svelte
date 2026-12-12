@@ -8,6 +8,7 @@
         CardFooter,
     } from '$lib/components/ui/card'
     import { Button } from '$lib/components/ui/button'
+    import ConnectorListItem from '$lib/components/connectors/connector-list-item.svelte'
     import * as ButtonGroup from '$lib/components/ui/button-group/index.js'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import * as Popover from '$lib/components/ui/popover'
@@ -46,6 +47,7 @@
         HardDrive,
         KeyRound,
         Mail,
+        Plug,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import GoogleWorkspaceSetup from '$lib/components/google-workspace-setup.svelte'
@@ -104,13 +106,10 @@
     let sourceHealth = $state<Map<SourceId, 'healthy' | 'unhealthy'>>(data.sourceHealth)
     let documentCounts = $state<Record<SourceId, number>>({})
     let eventSource = $state<EventSource | null>(null)
-    let activeTab = $state(
-        page.url.searchParams.get('tab') === 'oauth'
-            ? 'oauth'
-            : page.url.searchParams.get('tab') === 'mcp'
-              ? 'mcp'
-              : 'sources',
-    )
+    const activeTab = $derived.by(() => {
+        const tab = page.url.searchParams.get('tab')
+        return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
+    })
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
     let redirectUriCopied = $state(false)
     const googleAdsOAuthConfigured = $derived(
@@ -268,6 +267,14 @@
         slack: slackLogo,
     }
 
+    const connectorFallbackIcons: Record<string, typeof Plug> = {
+        web: Globe,
+        filesystem: HardDrive,
+        imap: Mail,
+        paperless_ngx: HardDrive,
+        nextcloud: Cloud,
+    }
+
     function getIntegrationIcon(integrationId: string): string | null {
         return integrationIcons[integrationId] ?? null
     }
@@ -306,30 +313,7 @@
             </p>
         </div>
 
-        <Tabs.Root bind:value={activeTab}>
-            <div class="mb-6 border-b pb-2">
-                <Tabs.List
-                    variant="line"
-                    class="w-full max-w-md gap-6 p-0"
-                    aria-label="Integration settings">
-                    <Tabs.Trigger
-                        value="sources"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        Sources
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="oauth"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        OAuth Apps
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="mcp"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        MCP
-                    </Tabs.Trigger>
-                </Tabs.List>
-            </div>
-
+        <Tabs.Root value={activeTab}>
             <Tabs.Content value="sources" class="space-y-8">
                 <!-- Connected Sources Section -->
                 <div class="space-y-4">
@@ -635,63 +619,20 @@
                         </p>
                     </div>
 
-                    <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                    <ul class="-mx-3 grid gap-x-8 gap-y-1 sm:grid-cols-2">
                         {#each data.connectorCards as card (card.id)}
-                            <Card class="flex flex-col">
-                                <CardHeader>
-                                    <CardTitle class="flex items-center gap-3">
-                                        {#if getIntegrationIcon(card.id)}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <img
-                                                    src={getIntegrationIcon(card.id)}
-                                                    alt={card.name}
-                                                    class="h-6 w-6 object-contain" />
-                                            </div>
-                                        {:else if card.id === 'web'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Globe class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if card.id === 'filesystem'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <HardDrive class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if card.id === 'imap'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Mail class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if card.id === 'paperless_ngx'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <HardDrive class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if card.id === 'nextcloud'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Cloud class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {/if}
-                                        <span>{card.name}</span>
-                                    </CardTitle>
-                                    <CardDescription>{card.description}</CardDescription>
-                                </CardHeader>
-                                <CardContent class="flex-1" />
-                                <CardFooter>
-                                    <Button
-                                        size="sm"
-                                        class="cursor-pointer"
-                                        disabled={!card.org.available}
-                                        title={card.org.available ? undefined : card.org.reason}
-                                        onclick={() => setUpOrg(card)}>
-                                        Connect
-                                    </Button>
-                                </CardFooter>
-                            </Card>
+                            <li>
+                                <ConnectorListItem
+                                    name={card.name}
+                                    description={card.description}
+                                    icon={getIntegrationIcon(card.id)}
+                                    fallbackIcon={connectorFallbackIcons[card.id] ?? Plug}
+                                    disabled={!card.org.available}
+                                    title={card.org.available ? undefined : card.org.reason}
+                                    onclick={() => setUpOrg(card)} />
+                            </li>
                         {/each}
-                    </div>
+                    </ul>
                 </div>
             </Tabs.Content>
 

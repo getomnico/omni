@@ -187,9 +187,7 @@ class GoogleAdsConnector(Connector):
 
     @property
     def description(self) -> str:
-        return (
-            "Index Google Ads account structure and run live campaign analysis reports"
-        )
+        return "Search accounts and run campaign reports"
 
     @property
     def sync_modes(self) -> list[str]:

@@ -1245,7 +1245,7 @@ impl Connector for GoogleConnector {
     }
 
     fn description(&self) -> Option<String> {
-        Some("Connect to Google Drive, Docs, Gmail, Google Chat, and more".to_string())
+        Some("Search Drive, Docs, Gmail and Chat".to_string())
     }
 
     fn access_modes(&self) -> Vec<AccessMode> {

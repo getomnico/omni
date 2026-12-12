@@ -82,7 +82,7 @@ class MicrosoftConnector(Connector):
 
     @property
     def description(self) -> str:
-        return "Connect to OneDrive, SharePoint, Outlook mail, calendar, and Teams"
+        return "Search OneDrive, SharePoint, Outlook and Teams"
 
     @property
     def sync_modes(self) -> list[str]:

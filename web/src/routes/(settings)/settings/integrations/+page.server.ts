@@ -122,13 +122,22 @@ export const load: PageServerLoad = async ({ locals }) => {
             connector.sourceTypes.map((sourceType) => [sourceType, connector.id] as const),
         ),
     )
-    const providedByOrgMap = new Map<string, { name: string; sourceType: string }>()
+    const connectorDescriptionBySourceType = new Map(
+        connectors.flatMap((connector) =>
+            connector.sourceTypes.map((sourceType) => [sourceType, connector.description] as const),
+        ),
+    )
+    const providedByOrgMap = new Map<
+        string,
+        { name: string; description: string | undefined; sourceType: string }
+    >()
     for (const source of orgSources) {
         if (!orgSourceCoversUser(source, email)) continue
         const key = connectorIdBySourceType.get(source.sourceType) ?? source.id
         if (providedByOrgMap.has(key)) continue
         providedByOrgMap.set(key, {
             name: connectorNameBySourceType.get(source.sourceType) ?? source.name,
+            description: connectorDescriptionBySourceType.get(source.sourceType),
             sourceType: source.sourceType,
         })
     }
