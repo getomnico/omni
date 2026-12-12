@@ -969,8 +969,8 @@ impl Connector for RejectingHttpMcpConnector {
         "0.0.0"
     }
 
-    fn source_types(&self) -> Vec<SourceType> {
-        vec![SourceType::Web]
+    fn source_types(&self) -> Vec<String> {
+        vec!["web".to_string()]
     }
 
     fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
