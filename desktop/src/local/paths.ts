@@ -8,6 +8,10 @@ export interface Grant {
     label: string;
     readOnly: boolean;
     allowEnvFiles: boolean;
+    /** Whether the assistant may ask to run commands here. Never on a read-only folder. */
+    allowCommands: boolean;
+    /** Command prefixes the user chose to always allow here, such as "npm test". */
+    commandPrefixes: string[];
 }
 
 /** A refusal or failure the model should see. The message is shown as the tool's error. */

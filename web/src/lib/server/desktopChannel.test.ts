@@ -229,6 +229,17 @@ describe('device channel', () => {
         await channel.cancel()
     })
 
+    it('relays a cancel to the device', async () => {
+        const device = await createDevice()
+        const channel = await openChannel(device)
+        await redis.publish(
+            keys.deviceChannelKey(device.id),
+            JSON.stringify({ type: 'tool_cancel', request_id: 'req-1' }),
+        )
+        expect(await channel.next()).toEqual({ event: 'tool_cancel', data: { id: 'req-1' } })
+        await channel.cancel()
+    })
+
     it('turns away results from another device or for unknown requests', async () => {
         const device = await createDevice()
         const other = await createDevice()
@@ -310,11 +321,56 @@ describe('device channel', () => {
         const channel = await openChannel(device)
         expect(await keys.getDeviceRoots(device.id)).toEqual([])
         const response = await putRoots(device, [
-            { root_id: 'root-1', label: 'notes', read_only: false },
+            {
+                root_id: 'root-1',
+                label: 'notes',
+                read_only: false,
+                allow_commands: false,
+                command_prefixes: [],
+            },
         ])
         expect(response.status).toBe(204)
         expect(await keys.getDeviceRoots(device.id)).toEqual([
-            { rootId: 'root-1', label: 'notes', readOnly: false },
+            {
+                rootId: 'root-1',
+                label: 'notes',
+                readOnly: false,
+                allowCommands: false,
+                commandPrefixes: [],
+            },
+        ])
+
+        await putRoots(device, [
+            {
+                root_id: 'root-1',
+                label: 'notes',
+                read_only: false,
+                allow_commands: true,
+                command_prefixes: ['npm test'],
+            },
+            {
+                root_id: 'root-2',
+                label: 'docs',
+                read_only: true,
+                allow_commands: true,
+                command_prefixes: ['git status'],
+            },
+        ])
+        expect(await keys.getDeviceRoots(device.id)).toEqual([
+            {
+                rootId: 'root-1',
+                label: 'notes',
+                readOnly: false,
+                allowCommands: true,
+                commandPrefixes: ['npm test'],
+            },
+            {
+                rootId: 'root-2',
+                label: 'docs',
+                readOnly: true,
+                allowCommands: false,
+                commandPrefixes: [],
+            },
         ])
 
         await channel.cancel()
@@ -325,11 +381,42 @@ describe('device channel', () => {
     it('validates roots', async () => {
         const device = await createDevice()
         const bad = [
-            [{ root_id: '', label: 'x', read_only: false }],
-            [{ root_id: 'a', label: 'x' }],
             [
-                { root_id: 'a', label: 'x', read_only: false },
-                { root_id: 'a', label: 'y', read_only: false },
+                {
+                    root_id: '',
+                    label: 'x',
+                    read_only: false,
+                    allow_commands: false,
+                    command_prefixes: [],
+                },
+            ],
+            [{ root_id: 'a', label: 'x' }],
+            [{ root_id: 'a', label: 'x', read_only: false, command_prefixes: [] }],
+            [{ root_id: 'a', label: 'x', read_only: false, allow_commands: true }],
+            [
+                {
+                    root_id: 'a',
+                    label: 'x',
+                    read_only: false,
+                    allow_commands: true,
+                    command_prefixes: [''],
+                },
+            ],
+            [
+                {
+                    root_id: 'a',
+                    label: 'x',
+                    read_only: false,
+                    allow_commands: false,
+                    command_prefixes: [],
+                },
+                {
+                    root_id: 'a',
+                    label: 'y',
+                    read_only: false,
+                    allow_commands: false,
+                    command_prefixes: [],
+                },
             ],
         ]
         for (const roots of bad) {
@@ -343,7 +430,15 @@ describe('chat folders', () => {
         const chatId = await createTestChat(db, userId)
         const device = await createDevice()
         const channel = await openChannel(device)
-        await putRoots(device, [{ root_id: 'root-1', label: 'notes', read_only: false }])
+        await putRoots(device, [
+            {
+                root_id: 'root-1',
+                label: 'notes',
+                read_only: false,
+                allow_commands: false,
+                command_prefixes: [],
+            },
+        ])
 
         const listed = await foldersRoute.GET(
             sessionEvent('/api/local-folders', 'GET', {}) as never,
