@@ -17,12 +17,14 @@ import {
     type DeviceSummary,
 } from '$lib/server/db/devices'
 import { getConfig } from '$lib/server/config'
-import { rateLimit } from '$lib/server/rateLimit'
+import { isRateLimited, rateLimit } from '$lib/server/rateLimit'
+import { publishClose } from '$lib/server/desktopChannel'
 import { getUserConfiguration } from '$lib/server/db/userConfiguration'
 import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
 
 export const DEVICE_TOKEN_PREFIX = 'omnid_'
 export const DESKTOP_CODE_TTL_SECONDS = 60
+const DEVICE_AUTH_FAILURE_LIMIT = 30
 const LAST_SEEN_INTERVAL_MS = 60 * 60 * 1000
 const MAX_DEVICE_NAME_LENGTH = 100
 const MAX_STATE_LENGTH = 512
@@ -229,14 +231,17 @@ export function isDesktopDeviceRequest(event: RequestEvent): boolean {
 }
 
 export const handleDesktopDeviceAuth: Handle = async ({ event, resolve }) => {
-    const rl = await rateLimit(`${event.getClientAddress()}:desktop-device-auth`, 30, 60)
-    if (!rl.success) {
+    // Only failed attempts count: a working device posts a result for every
+    // local tool call, which can pass any small per-minute limit.
+    const rateLimitKey = `${event.getClientAddress()}:desktop-device-auth`
+    if (isRateLimited(rateLimitKey, DEVICE_AUTH_FAILURE_LIMIT, 60)) {
         return json({ error: 'Too many requests' }, { status: 429 })
     }
 
     const token = event.request.headers.get('authorization')?.slice('Bearer '.length)
     const result = token ? await authenticateDeviceToken(token) : null
     if (!result) {
+        await rateLimit(rateLimitKey, DEVICE_AUTH_FAILURE_LIMIT, 60)
         return json({ error: 'Invalid or revoked device token' }, { status: 401 })
     }
 
@@ -273,6 +278,7 @@ export async function revokeDesktopDevice(deviceId: string, userId: string): Pro
     const revoked = await deviceRepository.revoke(deviceId, userId)
     if (revoked) {
         await invalidateDeviceSessions(deviceId)
+        await publishClose(deviceId, 'revoked', null)
     }
     return revoked
 }

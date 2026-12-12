@@ -40,6 +40,8 @@ class ToolContext:
     skip_permission_check: bool = False
     # Set per call by the agent loop.
     tool_call_id: str | None = None
+    # The user's approval of this call, when it needed one.
+    approval_id: str | None = None
     emit_progress: ToolProgressSink | None = None
 
 
