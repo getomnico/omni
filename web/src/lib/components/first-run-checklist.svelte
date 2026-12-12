@@ -1,13 +1,14 @@
 <script lang="ts">
     import { Button } from '$lib/components/ui/button'
-    import { ArrowRight, Check, ChevronRight, Cpu, Plug, User, X } from '@lucide/svelte'
+    import { ArrowRight, Check, ChevronRight, Cpu, MessageSquare, Plug, X } from '@lucide/svelte'
     import { onMount, type Component } from 'svelte'
 
     interface Props {
-        checklist: { modelProvider: boolean; connector: boolean; account: boolean }
+        checklist: { modelProvider: boolean; connector: boolean; firstQuestion: boolean }
+        onAsk: () => void
     }
 
-    let { checklist }: Props = $props()
+    let { checklist, onAsk }: Props = $props()
 
     const DISMISSED_KEY = 'omni:setup-checklist-dismissed'
     const STARTED_KEY = 'omni:setup-checklist-started'
@@ -40,7 +41,7 @@
         label: string
         hint: string
         cta: string
-        href: string
+        href: string | null
         icon: Component
         done: boolean
     }
@@ -63,12 +64,12 @@
             done: checklist.connector,
         },
         {
-            label: 'Connect your account',
-            hint: 'Add your own accounts so Omni can search them.',
-            cta: 'Connect account',
-            href: '/settings/integrations',
-            icon: User,
-            done: checklist.account,
+            label: 'Ask your first question',
+            hint: 'Try a question about your work in the box above.',
+            cta: 'Ask a question',
+            href: null,
+            icon: MessageSquare,
+            done: checklist.firstQuestion,
         },
     ])
 
@@ -89,7 +90,7 @@
                 </h2>
                 <p class="text-muted-foreground text-[13px]">
                     {complete
-                        ? 'Ask a question above to try it.'
+                        ? 'Everything is ready to use.'
                         : 'Three steps to get your first answers.'}
                 </p>
             </div>
@@ -129,10 +130,13 @@
             {#each steps as step, i (step.label)}
                 {@const active = i === activeIndex}
                 <li>
-                    <a
-                        href={step.href}
+                    <svelte:element
+                        this={step.href ? 'a' : 'button'}
+                        href={step.href ?? undefined}
+                        type={step.href ? undefined : 'button'}
+                        onclick={step.href ? undefined : onAsk}
                         aria-current={active ? 'step' : undefined}
-                        class={`group hover:bg-muted flex items-center gap-3 rounded-lg px-2 text-sm transition-colors ${step.done ? 'py-[7px]' : 'py-2.5'} ${active ? 'bg-muted' : ''}`}>
+                        class={`group hover:bg-muted flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 text-left text-sm transition-colors ${step.done ? 'py-[7px]' : 'py-2.5'} ${active ? 'bg-muted' : ''}`}>
                         <span
                             class={`flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold tabular-nums ${
                                 step.done
@@ -169,7 +173,7 @@
                             <ChevronRight
                                 class="text-muted-foreground size-4 -translate-x-1 opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
                         {/if}
-                    </a>
+                    </svelte:element>
                 </li>
             {/each}
         </ol>

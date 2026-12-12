@@ -7,7 +7,7 @@ import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listActiveProviders, listAllActiveModels } from '$lib/server/db/model-providers'
 import { sourcesRepository } from '$lib/server/repositories/sources'
-import { orgSourceCoversUser } from '$lib/connector-setup'
+import { chatRepository } from '$lib/server/db/chats.js'
 import { supportsDataSync } from '$lib/types'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
@@ -88,13 +88,16 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         routing: modelRouting(aiModels, m.id),
     }))
 
-    let setupChecklist: { modelProvider: boolean; connector: boolean; account: boolean } | null =
-        null
+    let setupChecklist: {
+        modelProvider: boolean
+        connector: boolean
+        firstQuestion: boolean
+    } | null = null
     if (locals.user?.role === 'admin') {
-        const [providers, orgSources, ownSources] = await Promise.all([
+        const [providers, orgSources, recentChats] = await Promise.all([
             listActiveProviders(),
             sourcesRepository.getOrgWide(),
-            sourcesRepository.getByUserId(locals.user.id),
+            chatRepository.getByUserId(locals.user.id, { limit: 1 }),
         ])
         const syncedOrgSources = orgSources.filter((source) =>
             supportsDataSync(source.integrationType),
@@ -102,9 +105,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         setupChecklist = {
             modelProvider: providers.length > 0,
             connector: syncedOrgSources.length > 0,
-            account:
-                ownSources.length > 0 ||
-                syncedOrgSources.some((source) => orgSourceCoversUser(source, locals.user!.email)),
+            firstQuestion: recentChats.length > 0,
         }
     }
 
