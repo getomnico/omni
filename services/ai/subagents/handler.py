@@ -45,6 +45,7 @@ from subagents.results import (
 from subagents.runner import SubagentRunner, SubagentToolset
 from tools import ToolContext, ToolProgressEvent, ToolProgressSink, ToolResult
 from tools.connector_handler import ToolsetSummary
+from tools.meta_handler import loaded_tools_from_history
 
 logger = logging.getLogger(__name__)
 
@@ -458,9 +459,17 @@ class DelegateToolHandler:
         loaded: set[str] = set()
         built = await deps.build_tools(loaded)
         connector_handler = built.toolset.connector_handler
-        if item.allowed_tools is not None and connector_handler is not None:
+        if connector_handler is not None:
+            if item.allowed_tools is not None:
+                loaded.update(
+                    name
+                    for name in item.allowed_tools
+                    if name in connector_handler.actions
+                )
+            # A resumed sub-agent must still offer the tools it loaded before
+            # it paused, or the call the user just approved can't run.
             loaded.update(
-                name for name in item.allowed_tools if name in connector_handler.actions
+                loaded_tools_from_history(item.run.transcript, connector_handler)
             )
         system_prompt = build_subagent_system_prompt(
             [s for s in built.sources if s.is_active and not s.is_deleted],

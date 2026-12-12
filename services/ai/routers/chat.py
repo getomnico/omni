@@ -21,8 +21,6 @@ from anthropic.types import (
     ContentBlockParam,
     MessageParam,
     TextBlockParam,
-    ToolResultBlockParam,
-    ToolUseBlockParam,
 )
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -95,7 +93,6 @@ from streaming.generate import (
     active_path_tool_call_ids,
     drop_empty_assistant_messages,
     interrupted_delegate_results,
-    message_content_blocks,
     prepare_and_stream_chat,
     repair_interrupted_tool_calls,
     resumable_batch_ids_for_interventions,
@@ -148,7 +145,11 @@ from tools.connector_handler import (
     fetch_active_sources_from_connector_manager,
 )
 from tools.mcp_capability_handler import McpCapabilityHandler
-from tools.meta_handler import MetaToolHandler, OnLoad, exact_tool_names_for_query
+from tools.meta_handler import (
+    MetaToolHandler,
+    OnLoad,
+    loaded_tools_from_history,
+)
 from tools.omni_tool_result import OAuthRequiredPayload
 from tools.sandbox_handler import SandboxToolHandler
 from tools.search_handler import fetch_operator_values
@@ -244,67 +245,6 @@ class RegistryResult:
     sources: list[Source]
     search_operators: list[SearchOperator]
     sources_fetch_succeeded: bool = False
-
-
-def _loaded_tools_from_history(
-    messages: list[MessageParam], connector_handler: ConnectorToolHandler
-) -> set[str]:
-    tool_calls: dict[str, ToolUseBlockParam] = {}
-    loaded: set[str] = set()
-
-    for message in messages:
-        for block in message_content_blocks(message):
-            match block["type"]:
-                case "tool_use":
-                    tool_use = cast(ToolUseBlockParam, block)
-                    tool_calls[tool_use["id"]] = tool_use
-                case "tool_result":
-                    tool_result = cast(ToolResultBlockParam, block)
-                    if tool_result.get("is_error", False):
-                        continue
-                    call = tool_calls.get(tool_result["tool_use_id"])
-                    if call is None:
-                        continue
-                    loaded.update(
-                        _loaded_tools_from_meta_call(
-                            call["name"], call["input"], connector_handler
-                        )
-                    )
-                case _:
-                    continue
-
-    return loaded
-
-
-def _loaded_tools_from_meta_call(
-    tool_name: str,
-    tool_input: dict[str, object],
-    connector_handler: ConnectorToolHandler,
-) -> set[str]:
-    if tool_name == "tool_search":
-        query = tool_input.get("query")
-        if isinstance(query, str):
-            return exact_tool_names_for_query(query, connector_handler.actions)
-    if tool_name == "load_tool":
-        requested = tool_input.get("tool_name")
-        if isinstance(requested, str) and requested in connector_handler.actions:
-            return {requested}
-    if tool_name == "load_tool_set":
-        source_id = tool_input.get("source_id")
-        if isinstance(source_id, str) and source_id:
-            return {
-                name
-                for name, action in connector_handler.actions.items()
-                if action.source_id == source_id
-            }
-        source_type = tool_input.get("source_type")
-        if isinstance(source_type, str) and source_type:
-            return {
-                name
-                for name, action in connector_handler.actions.items()
-                if action.source_type == source_type
-            }
-    return set()
 
 
 def _loaded_source_ids(
@@ -1092,7 +1032,7 @@ class StreamChatHandler:
             )
             if build_result.connector_handler is not None:
                 loaded_toolsets.update(
-                    _loaded_tools_from_history(messages, build_result.connector_handler)
+                    loaded_tools_from_history(messages, build_result.connector_handler)
                 )
             registry = build_result.registry
 
