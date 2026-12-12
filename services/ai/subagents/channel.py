@@ -1,7 +1,7 @@
 """Messages between the main agent and one of its sub-agents.
 
 Both sides send plain text and move on. Either side can also wait: the main
-agent with `wait_for_subagents`, a sub-agent with `wait_for_main_agent`.
+agent and a sub-agent each with their own `wait` tool.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from subagents.models import (
     MESSAGE_MAIN_AGENT_TOOL_NAME,
     WAIT_FOR_MAIN_AGENT_TOOL_NAME,
     MessageMainAgentInput,
-    WaitInput,
+    ReplyWaitInput,
 )
 from tools import ToolContext, ToolResult
 
@@ -183,7 +183,7 @@ class MainAgentToolHandler:
                 parsed = MessageMainAgentInput.model_validate(tool_input)
                 self.channel.send_to_main(parsed.text)
                 return _text("Sent.")
-            wait = WaitInput.model_validate(tool_input)
+            wait = ReplyWaitInput.model_validate(tool_input)
         except ValidationError as error:
             return _text(f"Invalid {tool_name} input: {error}", is_error=True)
         except MessageLimitError as error:

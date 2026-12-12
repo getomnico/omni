@@ -296,23 +296,21 @@ async def reports(chat_id: str) -> dict[str, Any]:
         except AssertionError:
             continue
         content.extend(result["content"])
-        if call["name"] == "wait_for_subagents":
+        if call["name"] == "wait":
             errors.append(bool(result.get("is_error")))
     return {"content": content, "is_error": any(errors)}
 
 
 async def unanswered_wait_id(chat_id: str) -> str:
     calls = [
-        call
-        for call in await subagent_tool_calls(chat_id)
-        if call["name"] == "wait_for_subagents"
+        call for call in await subagent_tool_calls(chat_id) if call["name"] == "wait"
     ]
     last = calls[-1]
     try:
         await delegate_result(chat_id, last["id"])
     except AssertionError:
         return last["id"]
-    raise AssertionError("The last wait_for_subagents call has a result")
+    raise AssertionError("The last wait call has a result")
 
 
 def result_text(result: dict[str, Any]) -> str:
@@ -433,7 +431,11 @@ class TestDelegate:
             first_call = llm.calls_for(key)[0]
             assert first_call["messages"][0] == {"role": "user", "content": key}
             assert "delegate" not in tool_names(first_call)
-            assert "wait_for_subagents" not in tool_names(first_call)
+            # A sub-agent's wait is its own: it waits on the main agent.
+            [own_wait] = [
+                tool for tool in first_call["tools"] if tool["name"] == "wait"
+            ]
+            assert "main agent" in own_wait["description"]
 
         runs = await runs_by_title(chat_id)
         delegate_message = next(
@@ -588,8 +590,8 @@ class TestDelegate:
         # A sub-agent can always talk to the main agent.
         assert tool_names(calls[0]) == [
             "search",
-            "message_main_agent",
-            "wait_for_main_agent",
+            "send_message",
+            "wait",
         ]
         tool_result = calls[1]["messages"][-1]["content"][0]
         assert tool_result["is_error"] is True
@@ -749,7 +751,7 @@ class TestDelegate:
 
 
 def wait(tool_id: str, **tool_input: Any) -> Step:
-    return tool("wait_for_subagents", tool_input, tool_id)
+    return tool("wait", tool_input, tool_id)
 
 
 def releasing(event: asyncio.Event, step: Step) -> Step:
@@ -762,7 +764,7 @@ def releasing(event: asyncio.Event, step: Step) -> Step:
     return run
 
 
-SUBAGENT_TOOLS = {"delegate", "wait_for_subagents", "message_subagent"}
+SUBAGENT_TOOLS = {"delegate", "wait", "send_message"}
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")
@@ -810,6 +812,79 @@ class TestBackgroundSubagents:
         assert set(tool_names(main_calls[2])) == SUBAGENT_TOOLS
         assert "search" in tool_names(main_calls[3])
         assert "search" in tool_names(main_calls[0])
+
+    async def test_wait_can_name_the_subagents_it_waits_on(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        slow = asyncio.Event()
+        llm = ScriptedLLM(model_id, {})
+
+        def wait_on_slow() -> Iterable[MessageStreamEvent]:
+            history = json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+            match = re.search(r"- Slow \(([^)]+)\)", history)
+            assert match is not None
+            return tool_call_events(
+                {"subagent_ids": [match.group(1)]}, tool_name="wait", tool_id="toolu_w1"
+            )
+
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "Fast", "instructions": "Be quick"},
+                        {"title": "Slow", "instructions": "Take a while"},
+                    ),
+                    wait_on_slow,
+                    text("Both are done."),
+                ],
+                "Be quick": [text("Fast report.")],
+                "Take a while": [text("Slow report.")],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+        llm.hold = {"Take a while": slow}
+
+        async def release_slow_after_fast_finishes() -> None:
+            await llm.started["Be quick"].wait()
+            await asyncio.sleep(0.5)
+            slow.set()
+
+        releaser = asyncio.create_task(release_slow_after_fast_finishes())
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+        await releaser
+
+        assert end_reason(events) == "completed"
+        # Fast finishing first didn't end a wait that named only Slow, and the
+        # result still carries Fast's report.
+        result = result_text(await delegate_result(chat_id, "toolu_w1"))
+        assert "Slow report." in result
+        assert "Fast report." in result
+        assert len(llm.calls_for(MAIN)) == 3
+
+    async def test_wait_on_an_unknown_subagent_is_refused(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Only", "instructions": "do it"}),
+                    wait("toolu_bad", subagent_ids=["nope"]),
+                    wait("toolu_w1"),
+                    text("Done."),
+                ],
+                "do it": [text("The report.")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        refused = await delegate_result(chat_id, "toolu_bad")
+        assert refused["is_error"] is True
+        assert "No sub-agent has the id nope" in result_text(refused)
+        assert "The report." in result_text(await delegate_result(chat_id, "toolu_w1"))
 
     async def test_other_tools_are_refused_while_subagents_run(
         self, seeded_chat, redis_client
@@ -932,7 +1007,7 @@ class TestBackgroundSubagents:
         [auto_wait] = [
             block for block in early["content"] if block["type"] == "tool_use"
         ]
-        assert auto_wait["name"] == "wait_for_subagents"
+        assert auto_wait["name"] == "wait"
         assert "The report." in result_text(
             await delegate_result(chat_id, auto_wait["id"])
         )
@@ -981,8 +1056,8 @@ class TestBackgroundSubagents:
         assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w2"))
 
 
-def message_subagent(llm: ScriptedLLM, title: str, text: str, tool_id: str) -> Step:
-    """A main-agent `message_subagent` call to the sub-agent with this title,
+def send_message_to(llm: ScriptedLLM, title: str, text: str, tool_id: str) -> Step:
+    """A main-agent `send_message` call to the sub-agent with this title,
     using the id the main agent was told when it started."""
 
     def run() -> Iterable[MessageStreamEvent]:
@@ -990,8 +1065,8 @@ def message_subagent(llm: ScriptedLLM, title: str, text: str, tool_id: str) -> S
         match = re.search(rf"- {re.escape(title)} \(([^)]+)\)", history)
         assert match is not None, f"No id for {title} in the main agent's history"
         return tool_call_events(
-            {"subagent": match.group(1), "text": text},
-            tool_name="message_subagent",
+            {"subagent_id": match.group(1), "text": text},
+            tool_name="send_message",
             tool_id=tool_id,
         )
 
@@ -1010,13 +1085,13 @@ class TestMessages:
                 MAIN: [
                     delegate({"title": "Ask", "instructions": "Ask first"}),
                     wait("toolu_w1"),
-                    message_subagent(llm, "Ask", "Use the EU numbers.", "toolu_ms"),
+                    send_message_to(llm, "Ask", "Use the EU numbers.", "toolu_ms"),
                     wait("toolu_w2"),
                     text("Done."),
                 ],
                 "Ask first": [
-                    tool("message_main_agent", {"text": "Which region?"}, "toolu_q"),
-                    tool("wait_for_main_agent", {}, "toolu_wm"),
+                    tool("send_message", {"text": "Which region?"}, "toolu_q"),
+                    tool("wait", {}, "toolu_wm"),
                     text("EU report."),
                 ],
             }
@@ -1051,12 +1126,12 @@ class TestMessages:
                 MAIN: [
                     delegate({"title": "Blocked", "instructions": "Need a go"}),
                     wait("toolu_w1"),
-                    message_subagent(llm, "Blocked", "Go ahead.", "toolu_ms"),
+                    send_message_to(llm, "Blocked", "Go ahead.", "toolu_ms"),
                     wait("toolu_w2"),
                     text("Done."),
                 ],
                 "Need a go": [
-                    tool("wait_for_main_agent", {"timeout_seconds": 20}, "toolu_wm"),
+                    tool("wait", {"timeout_seconds": 20}, "toolu_wm"),
                     text("Went ahead."),
                 ],
             }
@@ -1082,7 +1157,7 @@ class TestMessages:
             {
                 MAIN: [
                     delegate({"title": "Look", "instructions": "Look it up"}),
-                    message_subagent(llm, "Look", "Focus on Globex.", "toolu_ms"),
+                    send_message_to(llm, "Look", "Focus on Globex.", "toolu_ms"),
                     releasing(hold, wait("toolu_w1")),
                     text("Done."),
                 ],
@@ -1100,7 +1175,7 @@ class TestMessages:
             "role": "user",
             "content": "Message from the main agent:\n\nFocus on Globex.",
         } in second["messages"]
-        assert "message_main_agent" in tool_names(second)
+        assert "send_message" in tool_names(second)
         assert "Globex report." in result_text(
             await delegate_result(chat_id, "toolu_w1")
         )
@@ -1115,12 +1190,12 @@ class TestMessages:
                 MAIN: [
                     delegate({"title": "Quick", "instructions": "be quick"}),
                     tool(
-                        "message_subagent",
-                        {"subagent": "nope", "text": "hi"},
+                        "send_message",
+                        {"subagent_id": "nope", "text": "hi"},
                         "toolu_unknown",
                     ),
                     wait("toolu_w1"),
-                    message_subagent(llm, "Quick", "One more thing", "toolu_late"),
+                    send_message_to(llm, "Quick", "One more thing", "toolu_late"),
                     text("Done."),
                 ],
                 "be quick": [text("Quick report.")],
@@ -1148,8 +1223,8 @@ class TestMessages:
             {
                 MAIN: [
                     delegate({"title": "Held", "instructions": "Wait here"}),
-                    message_subagent(llm, "Held", "First", "toolu_m1"),
-                    message_subagent(llm, "Held", "Second", "toolu_m2"),
+                    send_message_to(llm, "Held", "First", "toolu_m1"),
+                    send_message_to(llm, "Held", "Second", "toolu_m2"),
                     releasing(hold, wait("toolu_w1")),
                     text("Done."),
                 ],
@@ -1439,7 +1514,7 @@ class TestApprovalsInSubagents:
                         "content": [
                             {
                                 "type": "text",
-                                "text": "Tool call wait_for_subagents did not complete because the previous response was interrupted. Treat this tool call as failed and retry it if the result is still needed.",
+                                "text": "Tool call wait did not complete because the previous response was interrupted. Treat this tool call as failed and retry it if the result is still needed.",
                             }
                         ],
                         "is_error": True,

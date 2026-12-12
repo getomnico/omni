@@ -1,5 +1,5 @@
 """The main agent's sub-agent tools: `delegate` starts sub-agents in the
-background and `wait_for_subagents` collects their reports."""
+background and `wait` collects their reports."""
 
 from __future__ import annotations
 
@@ -53,13 +53,13 @@ def _delegate_description(
         "as researching each of several customers or comparing several documents. "
         "Don't use it for a single lookup or for steps that depend on each other's "
         "results.\n\n"
-        "This returns as soon as the sub-agents have started. Then call "
-        "wait_for_subagents to get their reports: it returns each time one "
-        "finishes or sends you a message, so you can act on a report or start "
-        "more work while the rest run. Send a running sub-agent a message with "
-        "message_subagent, for example to answer its question or change its "
-        "direction. Until every sub-agent has finished you can only use these "
-        "sub-agent tools, and you can't give your final answer.\n\n"
+        "This returns as soon as the sub-agents have started. Then call wait "
+        "to get their reports: it returns each time one finishes or sends you "
+        "a message, so you can act on a report or start more work while the "
+        "rest run. Send a running sub-agent a message with send_message, for "
+        "example to answer its question or change its direction. Until every "
+        "sub-agent has finished you can only use delegate, send_message and "
+        "wait, and you can't give your final answer.\n\n"
         "Sub-agents can't see this conversation. Write each task's instructions as "
         "a complete brief: the goal, every detail it needs (names, dates, IDs, "
         "links) and what its report should contain.\n\n"
@@ -76,12 +76,13 @@ def _delegate_description(
 
 
 _WAIT_DESCRIPTION = (
-    "Wait for the sub-agents you started with delegate. Returns when a sub-agent "
-    "finishes, sends you a message or starts waiting for one, when the user "
-    "sends a new message, or after `timeout_seconds`. The result has the "
-    "sub-agents' messages, the reports of the ones that finished since your "
-    "last call, and the state of the rest. Pass `timeout_seconds: 0` to check "
-    "without waiting."
+    "Wait for the sub-agents you started with delegate. Returns when one of "
+    "them finishes, sends you a message or starts waiting for one, when the "
+    "user sends a new message, or after `timeout_seconds`. List "
+    "`subagent_ids` to wait only on those sub-agents; leave it out to wait on "
+    "all of them. The result has every sub-agent's new messages, the reports "
+    "of the ones that finished since your last call, and the state of the "
+    "rest. Pass `timeout_seconds: 0` to check without waiting."
 )
 
 _MESSAGE_DESCRIPTION = (
@@ -146,13 +147,13 @@ class DelegateToolHandler:
                 "input_schema": {
                     "type": "object",
                     "properties": {
-                        "subagent": {
+                        "subagent_id": {
                             "type": "string",
-                            "description": "The sub-agent's id, as delegate and wait_for_subagents list it.",
+                            "description": "The sub-agent's id, as delegate and wait list it.",
                         },
                         "text": {"type": "string"},
                     },
-                    "required": ["subagent", "text"],
+                    "required": ["subagent_id", "text"],
                 },
             },
             {
@@ -161,12 +162,17 @@ class DelegateToolHandler:
                 "input_schema": {
                     "type": "object",
                     "properties": {
+                        "subagent_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Sub-agents to wait on. Leave it out to wait on all of them.",
+                        },
                         "timeout_seconds": {
                             "type": "number",
                             "minimum": 0,
                             "maximum": MAX_WAIT_SECONDS,
                             "description": "Longest to wait, in seconds. Leave it out to wait until a sub-agent finishes.",
-                        }
+                        },
                     },
                 },
             },
@@ -190,8 +196,8 @@ class DelegateToolHandler:
             try:
                 parsed = MessageSubagentInput.model_validate(tool_input)
             except ValidationError as error:
-                return _error(f"Invalid message_subagent input: {error}")
-            return self.supervisor.message(parsed.subagent.strip(), parsed.text)
+                return _error(f"Invalid {tool_name} input: {error}")
+            return self.supervisor.message(parsed.subagent_id.strip(), parsed.text)
         return await self._delegate(tool_input, tool_call_id, context)
 
     async def _wait(
@@ -200,12 +206,17 @@ class DelegateToolHandler:
         try:
             parsed = WaitInput.model_validate(tool_input)
         except ValidationError as error:
-            return _error(f"Invalid wait_for_subagents input: {error}")
+            return _error(f"Invalid {WAIT_TOOL_NAME} input: {error}")
         timeout = parsed.timeout_seconds
         if timeout is not None:
             timeout = min(timeout, MAX_WAIT_SECONDS)
         await self.supervisor.adopt(tool_call_id, context)
-        return await self.supervisor.wait(tool_call_id, timeout)
+        subagent_ids = (
+            None
+            if parsed.subagent_ids is None
+            else {run_id.strip() for run_id in parsed.subagent_ids}
+        )
+        return await self.supervisor.wait(tool_call_id, timeout, subagent_ids)
 
     async def _delegate(
         self, tool_input: dict, tool_call_id: str, context: ToolContext
@@ -243,7 +254,7 @@ class DelegateToolHandler:
         lines = [f"Started {len(planned)} sub-agent(s):"]
         lines.extend(f"- {item.run.title} ({item.run.id})" for item in planned)
         lines.append("")
-        lines.append("Call wait_for_subagents to get their reports.")
+        lines.append("Call wait to get their reports.")
         return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
 
     async def _plan(

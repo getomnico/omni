@@ -11,7 +11,7 @@
     } from '@lucide/svelte'
     import type { ToolMessageContent } from '$lib/types/message'
     import {
-        MESSAGE_MAIN_AGENT_TOOL_NAME,
+        SEND_MESSAGE_TOOL_NAME,
         type SubagentRunView,
         type SubagentStatus,
     } from '$lib/types/subagent'
@@ -151,7 +151,7 @@
                         <div class="border-border mb-2 ml-[7px] border-l pl-5">
                             {#each run.steps as step (step.toolUse.id)}
                                 {@const text =
-                                    step.toolUse.name === MESSAGE_MAIN_AGENT_TOOL_NAME
+                                    step.toolUse.name === SEND_MESSAGE_TOOL_NAME
                                         ? messageText(step)
                                         : null}
                                 {#if text !== null}

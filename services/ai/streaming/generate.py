@@ -751,7 +751,7 @@ async def execute_tool_with_progress(
     """Run one tool call, yielding the SSE frames of any progress it reports
     while it runs, then its result.
 
-    Long-running tools such as ``wait_for_subagents`` would otherwise leave
+    Long-running tools such as the sub-agent ``wait`` would otherwise leave
     the client with no events for minutes. ``progress`` is a queue that other
     work, such as background sub-agents, also reports to.
     """

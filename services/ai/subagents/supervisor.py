@@ -1,7 +1,7 @@
 """Runs a chat's sub-agents in the background for the length of a chat run.
 
 `delegate` starts sub-agents here and returns at once, and
-`wait_for_subagents` waits here for them. The supervisor belongs to the chat
+the main agent's `wait` waits here for them. The supervisor belongs to the chat
 run, not to a tool call, so sub-agents keep running while the main agent
 thinks and calls other tools.
 """
@@ -190,19 +190,35 @@ class SubagentSupervisor:
         self.start(to_continue, context)
 
     async def wait(
-        self, tool_call_id: str, timeout_seconds: float | None
+        self,
+        tool_call_id: str,
+        timeout_seconds: float | None,
+        subagent_ids: set[str] | None = None,
     ) -> ToolResult:
-        """Wait until a sub-agent finishes, the user sends a message, or the
-        timeout passes. When nothing runs any more and some sub-agents wait
-        for the user, end the chat run for them; running this call again
-        later continues them."""
+        """Wait until a sub-agent finishes or has news, the user sends a
+        message, or the timeout passes. With `subagent_ids`, only those
+        sub-agents end the wait, though the result has every sub-agent's news.
+        When nothing runs any more and some sub-agents wait for the user, end
+        the chat run for them; running this call again later continues them."""
+        if subagent_ids is not None:
+            unknown = sorted(subagent_ids - self._tracked.keys())
+            if unknown:
+                return self._unknown_ids_error(unknown)
         loop = asyncio.get_running_loop()
         deadline = None if timeout_seconds is None else loop.time() + timeout_seconds
         while True:
             self._changed.clear()
-            if any(item.has_news for item in self._tracked.values()):
+            watched = [
+                item
+                for run_id, item in self._tracked.items()
+                if subagent_ids is None or run_id in subagent_ids
+            ]
+            if any(item.has_news for item in watched):
                 return self._deliver(user_message_waiting=False)
-            if not any(item.running for item in self._tracked.values()):
+            if not any(item.running for item in watched):
+                if any(item.running for item in self._tracked.values()):
+                    # The listed sub-agents are done; the others still run.
+                    return self._deliver(user_message_waiting=False)
                 paused = [item for item in self._tracked.values() if item.paused]
                 if paused:
                     return await self._pause_for_user(tool_call_id, paused)
@@ -225,14 +241,7 @@ class SubagentSupervisor:
         """Send a running sub-agent a message from the main agent."""
         item = self._tracked.get(subagent)
         if item is None:
-            known = ", ".join(
-                f"{tracked.planned.run.title} ({run_id})"
-                for run_id, tracked in self._tracked.items()
-            )
-            return _error(
-                f"No sub-agent has the id {subagent}. Sub-agents in this chat: "
-                f"{known or 'none'}."
-            )
+            return self._unknown_ids_error([subagent])
         if not item.running:
             return _error(
                 f"{item.planned.run.title} isn't running, so it can't read "
@@ -251,6 +260,16 @@ class SubagentSupervisor:
             },
         )
         return ToolResult(content=[{"type": "text", "text": "Sent."}])
+
+    def _unknown_ids_error(self, run_ids: list[str]) -> ToolResult:
+        known = ", ".join(
+            f"{tracked.planned.run.title} ({run_id})"
+            for run_id, tracked in self._tracked.items()
+        )
+        return _error(
+            f"No sub-agent has the id {', '.join(run_ids)}. Sub-agents in this "
+            f"chat: {known or 'none'}."
+        )
 
     def _track(
         self, planned: PlannedSubagent, outcome: SubagentOutcome | None = None

@@ -1,8 +1,8 @@
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { ToolMessageContent } from '$lib/types/message'
 import {
-    MESSAGE_MAIN_AGENT_TOOL_NAME,
-    WAIT_FOR_MAIN_AGENT_TOOL_NAME,
+    SEND_MESSAGE_TOOL_NAME,
+    WAIT_TOOL_NAME,
     type SubagentRunView,
     type SubagentStatus,
     type SubagentStreamEvent,
@@ -121,7 +121,7 @@ export function applySubagentEvent(
         }
     }
     // Messages from the main agent are shown from the main agent's own
-    // message_subagent call, so they don't change the run.
+    // send_message call, so they don't change the run.
     if (event.type === 'subagent_message') return live
     if (event.type === 'subagent_finished') {
         return {
@@ -293,9 +293,9 @@ function stepText(step: ToolMessageContent): string {
         case 'write_file':
         case 'edit_file':
             return detail ? `Writing ${detail}` : 'Writing a file'
-        case MESSAGE_MAIN_AGENT_TOOL_NAME:
+        case SEND_MESSAGE_TOOL_NAME:
             return 'Messaging the main agent'
-        case WAIT_FOR_MAIN_AGENT_TOOL_NAME:
+        case WAIT_TOOL_NAME:
             return 'Waiting for the main agent'
         default: {
             const words = name.replaceAll('_', ' ')

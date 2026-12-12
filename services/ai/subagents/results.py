@@ -182,7 +182,7 @@ def wait_result_content(
     *,
     user_message_waiting: bool,
 ) -> list[TextBlockParam | SearchResultBlockParam]:
-    """A `wait_for_subagents` result: what sub-agents sent and the reports of
+    """A `wait` result: what sub-agents sent and the reports of
     the ones that finished since the last wait, then the state of the rest."""
     content: list[TextBlockParam | SearchResultBlockParam] = []
     if messages:
@@ -239,8 +239,8 @@ def wait_result_content(
             lines.append(f"- {line.title} ({line.run_id}): {state}")
         lines.append("")
         lines.append(
-            "Send a sub-agent a message with message_subagent, and call "
-            "wait_for_subagents to get the rest. Until every sub-agent has "
+            "Send a sub-agent a message with send_message, and call wait to "
+            "get the rest. Until every sub-agent has "
             "finished you can only use the sub-agent tools."
         )
         content.append(TextBlockParam(type="text", text="\n".join(lines)))

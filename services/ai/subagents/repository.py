@@ -261,7 +261,7 @@ class SubagentRunsRepository:
             )
 
     async def list_for_call(self, chat_id: str, tool_call_id: str) -> list[SubagentRun]:
-        """Runs the chat's tool call waits on: the ones a `wait_for_subagents`
+        """Runs the chat's tool call waits on: the ones a `wait`
         call paused on, or else the ones its `delegate` call started."""
         pool = await self._get_pool()
         async with pool.acquire() as conn:

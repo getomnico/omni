@@ -1,12 +1,10 @@
 import type { ToolMessageContent } from './message'
 
 export const DELEGATE_TOOL_NAME = 'delegate'
+// The main agent and its sub-agents talk with the same two tools.
+export const SEND_MESSAGE_TOOL_NAME = 'send_message'
 // The delegate row shows what a wait brings back, so waits get no row of their own.
-export const WAIT_TOOL_NAME = 'wait_for_subagents'
-export const MESSAGE_SUBAGENT_TOOL_NAME = 'message_subagent'
-// A sub-agent's tools for talking to the main agent.
-export const MESSAGE_MAIN_AGENT_TOOL_NAME = 'message_main_agent'
-export const WAIT_FOR_MAIN_AGENT_TOOL_NAME = 'wait_for_main_agent'
+export const WAIT_TOOL_NAME = 'wait'
 
 const SUBAGENT_STATUSES = [
     'running',

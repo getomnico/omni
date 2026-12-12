@@ -71,7 +71,7 @@ describe('sub-agent progress', () => {
                     {
                         kind: 'tool_call',
                         tool_use_id: 't1',
-                        tool_name: 'message_main_agent',
+                        tool_name: 'send_message',
                         summary: 'Which region?',
                     },
                 ],
@@ -81,7 +81,7 @@ describe('sub-agent progress', () => {
                     {
                         kind: 'tool_call',
                         tool_use_id: 't2',
-                        tool_name: 'wait_for_main_agent',
+                        tool_name: 'wait',
                         summary: '{}',
                     },
                 ],

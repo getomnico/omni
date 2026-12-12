@@ -401,7 +401,7 @@ export const agentRuns = pgTable('agent_runs', {
     // Sub-agent runs: the chat and the `delegate` tool call that started them.
     chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
     toolCallId: text('tool_call_id'),
-    // The `wait_for_subagents` call that ended the chat run while this run
+    // The sub-agent `wait` call that ended the chat run while this run
     // waited for the user.
     waitingToolCallId: text('waiting_tool_call_id'),
     taskIndex: integer('task_index'),

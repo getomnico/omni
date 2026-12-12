@@ -7,7 +7,7 @@
     import DelegateRow from './delegate-row.svelte'
     import {
         DELEGATE_TOOL_NAME,
-        MESSAGE_SUBAGENT_TOOL_NAME,
+        SEND_MESSAGE_TOOL_NAME,
         WAIT_TOOL_NAME,
         type SubagentRunView,
     } from '$lib/types/subagent'
@@ -148,7 +148,7 @@
 
     function messageLabel(message: ToolMessageContent): string {
         const input = message.toolUse.input as Record<string, unknown> | null
-        const run = subagentRuns.find((run) => run.runId === input?.subagent)
+        const run = subagentRuns.find((run) => run.runId === input?.subagent_id)
         return run ? `To ${run.title}` : 'To a sub-agent'
     }
 
@@ -174,7 +174,7 @@
                         <DelegateRow {message} runs={subagentRuns} {isStreaming} />
                     </div>
                 {/each}
-            {:else if item.group.toolName === MESSAGE_SUBAGENT_TOOL_NAME}
+            {:else if item.group.toolName === SEND_MESSAGE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
                     {@const text = messageText(message)}
                     {#if text !== null}

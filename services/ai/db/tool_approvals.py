@@ -41,7 +41,7 @@ class ToolApproval:
     provider: str | None
     oauth_start_url: str | None
     # Set when a sub-agent asked for this. The sub-agent's own tool call is
-    # `tool_call_id`; the chat waits on its `wait_for_subagents` call, or on
+    # `tool_call_id`; the chat waits on its sub-agent `wait` call, or on
     # the `delegate` call that started the sub-agent.
     agent_run_id: str | None = None
     delegate_tool_call_id: str | None = None
