@@ -100,6 +100,10 @@ pub struct McpToolPolicy {
     pub hidden_tools: HashSet<String>,
     pub allowed_destructive_tools: HashSet<String>,
     pub mode_overrides: HashMap<String, ActionMode>,
+    /// Limits a tool to some of the connector's source types, for servers
+    /// that serve several products from one tool list. Tools not listed
+    /// apply to every source type.
+    pub tool_source_types: HashMap<String, Vec<String>>,
 }
 
 impl McpToolPolicy {
@@ -181,6 +185,12 @@ impl McpAdapter {
             .is_some_and(|actions| actions.iter().any(|action| action.name == name))
     }
 
+    async fn cache_actions(&self, actions: Vec<ActionDefinition>) {
+        let mut cached = self.cached_actions.write().await;
+        let merged = merge_catalog(cached.take().unwrap_or_default(), actions);
+        *cached = Some(merged);
+    }
+
     pub fn with_tool_policy(mut self, tool_policy: McpToolPolicy) -> Self {
         self.tool_policy = tool_policy;
         self
@@ -254,7 +264,7 @@ impl McpAdapter {
             resources.len(),
             prompts.len()
         );
-        *self.cached_actions.write().await = Some(actions);
+        self.cache_actions(actions).await;
         *self.cached_resources.write().await = Some(resources);
         *self.cached_prompts.write().await = Some(prompts);
         Ok(())
@@ -268,7 +278,7 @@ impl McpAdapter {
         let client = self.connect(env, headers).await?;
         let actions = fetch_actions(&client, &self.tool_policy).await?;
         let _ = client.cancel().await;
-        *self.cached_actions.write().await = Some(actions.clone());
+        self.cache_actions(actions.clone()).await;
         Ok(actions)
     }
 
@@ -284,7 +294,7 @@ impl McpAdapter {
             Ok(client) => {
                 let actions = fetch_actions(&client, &self.tool_policy).await?;
                 let _ = client.cancel().await;
-                *self.cached_actions.write().await = Some(actions.clone());
+                self.cache_actions(actions.clone()).await;
                 Ok(actions)
             }
             Err(err) => {
@@ -603,6 +613,33 @@ fn type_of(v: &JsonValue) -> &'static str {
     }
 }
 
+/// A newly fetched tool list replaces the cached one, except for cached tools
+/// limited to source types the new list has no tools for. A server like Rovo
+/// lists only the products the user's token covers, so discovering with a
+/// Confluence token must not drop the Jira tools found with a Jira token.
+fn merge_catalog(
+    cached: Vec<ActionDefinition>,
+    fetched: Vec<ActionDefinition>,
+) -> Vec<ActionDefinition> {
+    let covered: HashSet<&String> = fetched
+        .iter()
+        .flat_map(|action| action.source_types.iter())
+        .collect();
+    let fetched_names: HashSet<&String> = fetched.iter().map(|action| &action.name).collect();
+    let kept: Vec<ActionDefinition> = cached
+        .into_iter()
+        .filter(|action| {
+            !action.source_types.is_empty()
+                && !fetched_names.contains(&action.name)
+                && action
+                    .source_types
+                    .iter()
+                    .all(|source_type| !covered.contains(source_type))
+        })
+        .collect();
+    fetched.into_iter().chain(kept).collect()
+}
+
 async fn fetch_actions(
     client: &RmcpClient,
     tool_policy: &McpToolPolicy,
@@ -635,7 +672,11 @@ fn tool_to_action(
         credential_scope: ActionCredentialScope::User,
         // Rust MCP adapter does not extract tool-level scope metadata yet.
         required_scopes: None,
-        source_types: Vec::new(),
+        source_types: tool_policy
+            .tool_source_types
+            .get(tool.name.as_ref())
+            .cloned()
+            .unwrap_or_default(),
         admin_only: false,
         actor_scoped: false,
         hidden: false,
@@ -696,4 +737,55 @@ async fn fetch_prompts(client: &RmcpClient) -> Result<Vec<McpPromptDefinition>> 
         });
     }
     Ok(definitions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(name: &str, source_types: &[&str]) -> ActionDefinition {
+        ActionDefinition {
+            name: name.to_string(),
+            description: String::new(),
+            input_schema: serde_json::json!({}),
+            mode: ActionMode::Read,
+            credential_scope: ActionCredentialScope::User,
+            required_scopes: None,
+            source_types: source_types.iter().map(|s| s.to_string()).collect(),
+            admin_only: false,
+            actor_scoped: false,
+            hidden: false,
+            origin: ActionOrigin::Mcp,
+        }
+    }
+
+    fn names(actions: &[ActionDefinition]) -> Vec<&str> {
+        let mut names: Vec<&str> = actions.iter().map(|a| a.name.as_str()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_catalog_for_one_product_keeps_the_other_products_tools() {
+        let cached = vec![
+            action("getJiraIssue", &["jira"]),
+            action("getConfluenceContent", &["confluence"]),
+            action("userInfo", &[]),
+        ];
+        let fetched = vec![
+            action("searchConfluence", &["confluence"]),
+            action("userInfo", &[]),
+        ];
+        assert_eq!(
+            names(&merge_catalog(cached, fetched)),
+            vec!["getJiraIssue", "searchConfluence", "userInfo"]
+        );
+    }
+
+    #[test]
+    fn untagged_tools_are_replaced_by_the_new_catalog() {
+        let cached = vec![action("removed", &[]), action("kept", &[])];
+        let fetched = vec![action("kept", &[])];
+        assert_eq!(names(&merge_catalog(cached, fetched)), vec!["kept"]);
+    }
 }

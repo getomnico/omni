@@ -120,9 +120,25 @@ impl AtlassianConnector {
             .chain(write)
             .map(|(name, mode)| (name.to_string(), mode))
             .collect();
+        // Rovo serves Jira and Confluence from one tool list, but each
+        // source's credential only carries its own product's scopes.
+        let tool_source_types = mode_overrides
+            .keys()
+            .filter_map(|name| {
+                let product = if name.contains("Jira") {
+                    "jira"
+                } else if name.contains("Confluence") {
+                    "confluence"
+                } else {
+                    return None;
+                };
+                Some((name.clone(), vec![product.to_string()]))
+            })
+            .collect();
         McpToolPolicy {
             allowed_tools: Some(mode_overrides.keys().cloned().collect::<HashSet<_>>()),
             mode_overrides,
+            tool_source_types,
             ..Default::default()
         }
     }
@@ -568,5 +584,17 @@ mod tests {
             .to_string()
             .contains("per-user OAuth access_token")
         );
+    }
+
+    #[test]
+    fn rovo_tools_belong_to_their_own_product() {
+        let policy = AtlassianConnector::rovo_tool_policy();
+        let product = |tool: &str| policy.tool_source_types.get(tool).cloned();
+        assert_eq!(product("createJiraIssue"), Some(vec!["jira".to_string()]));
+        assert_eq!(
+            product("createConfluenceContent"),
+            Some(vec!["confluence".to_string()])
+        );
+        assert_eq!(product("atlassianUserInfo"), None);
     }
 }
