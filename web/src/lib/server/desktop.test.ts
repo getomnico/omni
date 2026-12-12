@@ -181,6 +181,7 @@ describe('desktop sign-in', () => {
         const location = await allow(challenge)
         expect(location.origin + location.pathname).toBe(REDIRECT_URI)
         expect(location.searchParams.get('state')).toBe('state-123')
+        expect(location.searchParams.get('iss')).toBe('http://localhost:3000')
         const code = location.searchParams.get('code')!
 
         const token = await exchange(code, verifier)
@@ -232,6 +233,7 @@ describe('desktop sign-in', () => {
         const location = new URL(result.location)
         expect(location.searchParams.get('error')).toBe('access_denied')
         expect(location.searchParams.get('state')).toBe('state-123')
+        expect(location.searchParams.get('iss')).toBe('http://localhost:3000')
         expect(location.searchParams.has('code')).toBe(false)
     })
 
