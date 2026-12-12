@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -280,8 +281,7 @@ async def subagent_tool_calls(chat_id: str) -> list[dict[str, Any]]:
         calls.extend(
             block
             for block in content
-            if block.get("type") == "tool_use"
-            and block["name"] in ("delegate", "wait_for_subagents")
+            if block.get("type") == "tool_use" and block["name"] in SUBAGENT_TOOLS
         )
     return calls
 
@@ -585,7 +585,12 @@ class TestDelegate:
         await run_chat(llm, redis_client, model_id, chat_id)
 
         calls = llm.calls_for("Only search")
-        assert tool_names(calls[0]) == ["search"]
+        # A sub-agent can always talk to the main agent.
+        assert tool_names(calls[0]) == [
+            "search",
+            "message_main_agent",
+            "wait_for_main_agent",
+        ]
         tool_result = calls[1]["messages"][-1]["content"][0]
         assert tool_result["is_error"] is True
         assert "not available" in tool_result["content"][0]["text"]
@@ -757,7 +762,7 @@ def releasing(event: asyncio.Event, step: Step) -> Step:
     return run
 
 
-SUBAGENT_TOOLS = {"delegate", "wait_for_subagents"}
+SUBAGENT_TOOLS = {"delegate", "wait_for_subagents", "message_subagent"}
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")
@@ -854,7 +859,7 @@ class TestBackgroundSubagents:
         await run_chat(llm, redis_client, model_id, chat_id)
 
         status = result_text(await delegate_result(chat_id, "toolu_w0"))
-        assert "No sub-agent finished in that time." in status
+        assert "Nothing new in that time." in status
         assert "- Held (" in status
         assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w1"))
 
@@ -974,6 +979,192 @@ class TestBackgroundSubagents:
         third_call = json.dumps(llm.calls_for(MAIN)[2]["messages"])
         assert "Also check Globex" in third_call
         assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w2"))
+
+
+def message_subagent(llm: ScriptedLLM, title: str, text: str, tool_id: str) -> Step:
+    """A main-agent `message_subagent` call to the sub-agent with this title,
+    using the id the main agent was told when it started."""
+
+    def run() -> Iterable[MessageStreamEvent]:
+        history = json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+        match = re.search(rf"- {re.escape(title)} \(([^)]+)\)", history)
+        assert match is not None, f"No id for {title} in the main agent's history"
+        return tool_call_events(
+            {"subagent": match.group(1), "text": text},
+            tool_name="message_subagent",
+            tool_id=tool_id,
+        )
+
+    return run
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestMessages:
+    async def test_subagent_question_wakes_the_main_agent_and_gets_an_answer(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, {})
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate({"title": "Ask", "instructions": "Ask first"}),
+                    wait("toolu_w1"),
+                    message_subagent(llm, "Ask", "Use the EU numbers.", "toolu_ms"),
+                    wait("toolu_w2"),
+                    text("Done."),
+                ],
+                "Ask first": [
+                    tool("message_main_agent", {"text": "Which region?"}, "toolu_q"),
+                    tool("wait_for_main_agent", {}, "toolu_wm"),
+                    text("EU report."),
+                ],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        woke = result_text(await delegate_result(chat_id, "toolu_w1"))
+        assert "## Message from Ask (" in woke
+        assert "Which region?" in woke
+        sent = await delegate_result(chat_id, "toolu_ms")
+        assert sent["is_error"] is False
+        assert "Use the EU numbers." in json.dumps(
+            llm.calls_for("Ask first")[-1]["messages"]
+        )
+        assert "EU report." in result_text(await delegate_result(chat_id, "toolu_w2"))
+        assert [
+            json.loads(data)["text"]
+            for kind, data, _ in events
+            if kind == "subagent_message"
+        ] == ["Use the EU numbers."]
+
+    async def test_main_agent_learns_a_subagent_is_waiting_for_it(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, {})
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate({"title": "Blocked", "instructions": "Need a go"}),
+                    wait("toolu_w1"),
+                    message_subagent(llm, "Blocked", "Go ahead.", "toolu_ms"),
+                    wait("toolu_w2"),
+                    text("Done."),
+                ],
+                "Need a go": [
+                    tool("wait_for_main_agent", {"timeout_seconds": 20}, "toolu_wm"),
+                    text("Went ahead."),
+                ],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        woke = result_text(await delegate_result(chat_id, "toolu_w1"))
+        assert "- Blocked (" in woke
+        assert "waiting for a message from you" in woke
+        reply = llm.calls_for("Need a go")[1]["messages"][-1]["content"][0]
+        assert "Go ahead." in json.dumps(reply)
+        assert "Went ahead." in result_text(await delegate_result(chat_id, "toolu_w2"))
+
+    async def test_message_reaches_a_subagent_between_steps(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(model_id, {})
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate({"title": "Look", "instructions": "Look it up"}),
+                    message_subagent(llm, "Look", "Focus on Globex.", "toolu_ms"),
+                    releasing(hold, wait("toolu_w1")),
+                    text("Done."),
+                ],
+                "Look it up": [search("acme", "toolu_a1"), text("Globex report.")],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+        llm.hold = {"Look it up": hold}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        first, second = llm.calls_for("Look it up")
+        assert "Focus on Globex." not in json.dumps(first["messages"])
+        assert {
+            "role": "user",
+            "content": "Message from the main agent:\n\nFocus on Globex.",
+        } in second["messages"]
+        assert "message_main_agent" in tool_names(second)
+        assert "Globex report." in result_text(
+            await delegate_result(chat_id, "toolu_w1")
+        )
+
+    async def test_message_to_an_unknown_or_finished_subagent_is_refused(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(model_id, {})
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate({"title": "Quick", "instructions": "be quick"}),
+                    tool(
+                        "message_subagent",
+                        {"subagent": "nope", "text": "hi"},
+                        "toolu_unknown",
+                    ),
+                    wait("toolu_w1"),
+                    message_subagent(llm, "Quick", "One more thing", "toolu_late"),
+                    text("Done."),
+                ],
+                "be quick": [text("Quick report.")],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        unknown = await delegate_result(chat_id, "toolu_unknown")
+        assert unknown["is_error"] is True
+        assert "No sub-agent has the id nope" in result_text(unknown)
+        late = await delegate_result(chat_id, "toolu_late")
+        assert late["is_error"] is True
+        assert "isn't running" in result_text(late)
+
+    async def test_messages_per_subagent_are_limited(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.channel.SUBAGENT_MAX_MESSAGES", 1)
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(model_id, {})
+        llm.scripts.update(
+            {
+                MAIN: [
+                    delegate({"title": "Held", "instructions": "Wait here"}),
+                    message_subagent(llm, "Held", "First", "toolu_m1"),
+                    message_subagent(llm, "Held", "Second", "toolu_m2"),
+                    releasing(hold, wait("toolu_w1")),
+                    text("Done."),
+                ],
+                "Wait here": [text("Held report.")],
+            }
+        )
+        llm.started = {key: asyncio.Event() for key in llm.scripts}
+        llm.hold = {"Wait here": hold}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert (await delegate_result(chat_id, "toolu_m1"))["is_error"] is False
+        refused = await delegate_result(chat_id, "toolu_m2")
+        assert refused["is_error"] is True
+        assert "which is the limit" in result_text(refused)
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")

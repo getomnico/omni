@@ -11,8 +11,18 @@ from db.tool_approvals import ToolApproval
 
 DELEGATE_TOOL_NAME = "delegate"
 WAIT_TOOL_NAME = "wait_for_subagents"
+MESSAGE_SUBAGENT_TOOL_NAME = "message_subagent"
 # The only tools the main agent may use while any sub-agent is live.
-SUBAGENT_TOOL_NAMES = frozenset({DELEGATE_TOOL_NAME, WAIT_TOOL_NAME})
+SUBAGENT_TOOL_NAMES = frozenset(
+    {DELEGATE_TOOL_NAME, WAIT_TOOL_NAME, MESSAGE_SUBAGENT_TOOL_NAME}
+)
+
+# A sub-agent's side of the conversation with the main agent.
+MESSAGE_MAIN_AGENT_TOOL_NAME = "message_main_agent"
+WAIT_FOR_MAIN_AGENT_TOOL_NAME = "wait_for_main_agent"
+MAIN_AGENT_TOOL_NAMES = frozenset(
+    {MESSAGE_MAIN_AGENT_TOOL_NAME, WAIT_FOR_MAIN_AGENT_TOOL_NAME}
+)
 
 
 class SubagentStatus(StrEnum):
@@ -45,6 +55,15 @@ class DelegateInput(BaseModel):
 
 class WaitInput(BaseModel):
     timeout_seconds: float | None = Field(default=None, ge=0)
+
+
+class MessageSubagentInput(BaseModel):
+    subagent: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class MessageMainAgentInput(BaseModel):
+    text: str = Field(min_length=1)
 
 
 @dataclass

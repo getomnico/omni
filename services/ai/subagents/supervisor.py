@@ -18,11 +18,13 @@ from config import SUBAGENT_MAX_CONCURRENT, SUBAGENT_MAX_REPORT_WORDS
 from db.tool_approvals import ToolApproval, ToolApprovalStatus
 from prompts import build_subagent_system_prompt
 from provider_cache import ResolvedModel
+from subagents.channel import MainAgentChannel, MessageLimitError
 from subagents.dependencies import DelegateDependencies
 from subagents.models import SubagentOutcome, SubagentRun, SubagentStatus
 from subagents.repository import INTERRUPTED_ERROR
 from subagents.results import (
     ACTIVE_APPROVAL_STATUSES,
+    SubagentMessage,
     SubagentStatusLine,
     outcome_from_run,
     stop_waiting_run,
@@ -37,6 +39,10 @@ logger = logging.getLogger(__name__)
 STOPPED_BY_USER_ERROR = "Stopped by the user."
 
 
+def _error(message: str) -> ToolResult:
+    return ToolResult(content=[{"type": "text", "text": message}], is_error=True)
+
+
 @dataclass
 class PlannedSubagent:
     model: ResolvedModel
@@ -49,6 +55,7 @@ class PlannedSubagent:
 @dataclass
 class _Tracked:
     planned: PlannedSubagent
+    channel: MainAgentChannel
     task: asyncio.Task[SubagentOutcome] | None = None
     outcome: SubagentOutcome | None = None
     delivered: bool = False
@@ -68,6 +75,15 @@ class _Tracked:
     @property
     def undelivered(self) -> bool:
         return self.outcome is not None and not self.paused and not self.delivered
+
+    @property
+    def has_news(self) -> bool:
+        """Whether the main agent's wait should return for this sub-agent."""
+        return (
+            self.undelivered
+            or bool(self.channel.outbox)
+            or (self.channel.waiting and not self.channel.waiting_announced)
+        )
 
 
 @dataclass
@@ -98,8 +114,7 @@ class SubagentSupervisor:
     def start(self, planned: list[PlannedSubagent], context: ToolContext) -> None:
         for item in planned:
             self._emit_started(item)
-            tracked = _Tracked(planned=item)
-            self._tracked[item.run.id] = tracked
+            tracked = self._track(item)
             tracked.task = asyncio.create_task(self._run_one(tracked, context))
         if self._watcher is None or self._watcher.done():
             self._watcher = asyncio.create_task(self._cancel_when_stopped())
@@ -134,26 +149,24 @@ class SubagentSupervisor:
                 run.status = SubagentStatus.FAILED
                 run.error = INTERRUPTED_ERROR
             if run.status != SubagentStatus.WAITING_FOR_APPROVAL:
-                self._tracked[run.id] = _Tracked(
-                    planned=planned, outcome=outcome_from_run(run)
-                )
+                self._track(planned, outcome=outcome_from_run(run))
                 continue
             interventions = await self.deps.approvals_repo.list_for_run(
                 run.id, ACTIVE_APPROVAL_STATUSES
             )
             if not interventions:
-                self._tracked[run.id] = _Tracked(
-                    planned=planned,
-                    outcome=await self._stop_waiting(run, INTERRUPTED_ERROR),
+                self._track(
+                    planned,
+                    await self._stop_waiting(run, INTERRUPTED_ERROR),
                 )
                 continue
             if all(
                 approval.status == ToolApprovalStatus.PENDING
                 for approval in interventions
             ):
-                self._tracked[run.id] = _Tracked(
-                    planned=planned,
-                    outcome=SubagentOutcome(
+                self._track(
+                    planned,
+                    SubagentOutcome(
                         run_id=run.id,
                         title=run.title,
                         model_name=planned.model.model_name,
@@ -181,7 +194,7 @@ class SubagentSupervisor:
         deadline = None if timeout_seconds is None else loop.time() + timeout_seconds
         while True:
             self._changed.clear()
-            if any(item.undelivered for item in self._tracked.values()):
+            if any(item.has_news for item in self._tracked.values()):
                 return self._deliver(user_message_waiting=False)
             if not any(item.running for item in self._tracked.values()):
                 paused = [item for item in self._tracked.values() if item.paused]
@@ -198,6 +211,48 @@ class SubagentSupervisor:
                 step = min(step, remaining)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._changed.wait(), timeout=step)
+
+    def message(self, subagent: str, text: str) -> ToolResult:
+        """Send a running sub-agent a message from the main agent."""
+        item = self._tracked.get(subagent)
+        if item is None:
+            known = ", ".join(
+                f"{tracked.planned.run.title} ({run_id})"
+                for run_id, tracked in self._tracked.items()
+            )
+            return _error(
+                f"No sub-agent has the id {subagent}. Sub-agents in this chat: "
+                f"{known or 'none'}."
+            )
+        if not item.running:
+            return _error(
+                f"{item.planned.run.title} isn't running, so it can't read "
+                "messages any more."
+            )
+        try:
+            item.channel.send_to_subagent(text)
+        except MessageLimitError as error:
+            return _error(str(error))
+        self._emit(
+            "subagent_message",
+            {
+                "tool_call_id": item.planned.run.tool_call_id,
+                "run_id": item.planned.run.id,
+                "text": text,
+            },
+        )
+        return ToolResult(content=[{"type": "text", "text": "Sent."}])
+
+    def _track(
+        self, planned: PlannedSubagent, outcome: SubagentOutcome | None = None
+    ) -> _Tracked:
+        tracked = _Tracked(
+            planned=planned,
+            channel=MainAgentChannel(run_id=planned.run.id, notify=self._changed.set),
+            outcome=outcome,
+        )
+        self._tracked[planned.run.id] = tracked
+        return tracked
 
     async def stop_all(self) -> None:
         """Stop every running sub-agent. Paused ones keep their saved state,
@@ -227,14 +282,21 @@ class SubagentSupervisor:
                 item.outcome = await self._stop_waiting(item.planned.run, reason)
 
     def _deliver(self, *, user_message_waiting: bool) -> ToolResult:
+        messages: list[SubagentMessage] = []
         finished: list[SubagentOutcome] = []
         unfinished: list[SubagentStatusLine] = []
         for item in self._tracked.values():
+            run = item.planned.run
+            messages.extend(
+                SubagentMessage(run_id=run.id, title=run.title, text=text)
+                for text in item.channel.take_outbox()
+            )
             if item.undelivered and item.outcome is not None:
                 item.delivered = True
                 finished.append(item.outcome)
             elif item.running or item.paused:
-                run = item.planned.run
+                if item.channel.waiting:
+                    item.channel.waiting_announced = True
                 unfinished.append(
                     SubagentStatusLine(
                         run_id=run.id,
@@ -245,10 +307,11 @@ class SubagentSupervisor:
                             else SubagentStatus.RUNNING
                         ),
                         activity=item.activity,
+                        waiting_for_you=item.channel.waiting,
                     )
                 )
         content = wait_result_content(
-            finished, unfinished, user_message_waiting=user_message_waiting
+            messages, finished, unfinished, user_message_waiting=user_message_waiting
         )
         all_failed = bool(finished) and all(
             outcome.status == SubagentStatus.FAILED for outcome in finished
@@ -335,7 +398,9 @@ class SubagentSupervisor:
 
         try:
             async with self._semaphore:
-                runner = await self._build_runner(item, context, emit_step)
+                runner = await self._build_runner(
+                    item, tracked.channel, context, emit_step
+                )
                 outcome = await runner.execute()
         except asyncio.CancelledError:
             task = asyncio.current_task()
@@ -378,6 +443,7 @@ class SubagentSupervisor:
     async def _build_runner(
         self,
         item: PlannedSubagent,
+        channel: MainAgentChannel,
         context: ToolContext,
         emit_step: StepEmitter,
     ) -> SubagentRunner:
@@ -421,6 +487,7 @@ class SubagentSupervisor:
             compactor=deps.compactor,
             approvals_repo=deps.approvals_repo,
             redis_client=deps.redis_client,
+            channel=channel,
             pending_interventions=item.interventions,
         )
 

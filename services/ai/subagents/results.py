@@ -165,17 +165,37 @@ class SubagentStatusLine:
     title: str
     status: SubagentStatus
     activity: str | None
+    waiting_for_you: bool
+
+
+@dataclass
+class SubagentMessage:
+    run_id: str
+    title: str
+    text: str
 
 
 def wait_result_content(
+    messages: list[SubagentMessage],
     finished: list[SubagentOutcome],
     unfinished: list[SubagentStatusLine],
     *,
     user_message_waiting: bool,
 ) -> list[TextBlockParam | SearchResultBlockParam]:
-    """A `wait_for_subagents` result: the reports of sub-agents that finished
-    since the last one, then the state of the rest."""
+    """A `wait_for_subagents` result: what sub-agents sent and the reports of
+    the ones that finished since the last wait, then the state of the rest."""
     content: list[TextBlockParam | SearchResultBlockParam] = []
+    if messages:
+        content.append(
+            TextBlockParam(
+                type="text",
+                text="\n\n".join(
+                    f"## Message from {message.title} ({message.run_id})\n\n"
+                    f"{message.text}"
+                    for message in messages
+                ),
+            )
+        )
     if finished:
         content.append(
             TextBlockParam(
@@ -189,33 +209,41 @@ def wait_result_content(
         )
         for outcome in finished:
             content.extend(_report_blocks(f"Sub-agent {outcome.run_id}", outcome))
-    elif user_message_waiting:
+    if user_message_waiting:
         content.append(
             TextBlockParam(
                 type="text",
                 text="The user sent a new message, which follows this result.",
             )
         )
-    else:
+    if not content:
         content.append(
-            TextBlockParam(type="text", text="No sub-agent finished in that time.")
+            TextBlockParam(
+                type="text",
+                text=(
+                    "Nothing new in that time."
+                    if unfinished
+                    else "No sub-agents are running."
+                ),
+            )
         )
 
     if unfinished:
         lines = ["Still working:"]
         for line in unfinished:
             state = _STATUS_LABELS[line.status]
-            if line.status == SubagentStatus.RUNNING and line.activity:
+            if line.waiting_for_you:
+                state = "waiting for a message from you"
+            elif line.status == SubagentStatus.RUNNING and line.activity:
                 state = f"{state}, last step: {line.activity}"
             lines.append(f"- {line.title} ({line.run_id}): {state}")
         lines.append("")
         lines.append(
-            "Call wait_for_subagents to get the rest. Until every sub-agent "
-            "has finished you can only use delegate and wait_for_subagents."
+            "Send a sub-agent a message with message_subagent, and call "
+            "wait_for_subagents to get the rest. Until every sub-agent has "
+            "finished you can only use the sub-agent tools."
         )
         content.append(TextBlockParam(type="text", text="\n".join(lines)))
-    elif not finished and not user_message_waiting:
-        content = [TextBlockParam(type="text", text="No sub-agents are running.")]
     return content
 
 

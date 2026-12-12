@@ -14,10 +14,12 @@ from provider_cache import ResolvedModel
 from subagents.dependencies import BuiltSubagentTools, DelegateDependencies
 from subagents.models import (
     DELEGATE_TOOL_NAME,
+    MESSAGE_SUBAGENT_TOOL_NAME,
     SUBAGENT_TOOL_NAMES,
     WAIT_TOOL_NAME,
     DelegateInput,
     DelegateTask,
+    MessageSubagentInput,
     WaitInput,
 )
 from subagents.supervisor import PlannedSubagent, SubagentSupervisor
@@ -53,9 +55,11 @@ def _delegate_description(
         "results.\n\n"
         "This returns as soon as the sub-agents have started. Then call "
         "wait_for_subagents to get their reports: it returns each time one "
-        "finishes, so you can act on a report or start more work while the rest "
-        "run. Until every sub-agent has finished you can only use delegate and "
-        "wait_for_subagents, and you can't give your final answer.\n\n"
+        "finishes or sends you a message, so you can act on a report or start "
+        "more work while the rest run. Send a running sub-agent a message with "
+        "message_subagent, for example to answer its question or change its "
+        "direction. Until every sub-agent has finished you can only use these "
+        "sub-agent tools, and you can't give your final answer.\n\n"
         "Sub-agents can't see this conversation. Write each task's instructions as "
         "a complete brief: the goal, every detail it needs (names, dates, IDs, "
         "links) and what its report should contain.\n\n"
@@ -73,9 +77,18 @@ def _delegate_description(
 
 _WAIT_DESCRIPTION = (
     "Wait for the sub-agents you started with delegate. Returns when a sub-agent "
-    "finishes, when the user sends a new message, or after `timeout_seconds`, "
-    "with the reports of the sub-agents that finished since your last call and "
-    "the state of the rest. Pass `timeout_seconds: 0` to check without waiting."
+    "finishes, sends you a message or starts waiting for one, when the user "
+    "sends a new message, or after `timeout_seconds`. The result has the "
+    "sub-agents' messages, the reports of the ones that finished since your "
+    "last call, and the state of the rest. Pass `timeout_seconds: 0` to check "
+    "without waiting."
+)
+
+_MESSAGE_DESCRIPTION = (
+    "Send a running sub-agent a message and carry on without waiting. It reads "
+    "the message before its next step, or right away if it's waiting for you. "
+    "Use it to answer a sub-agent's question, give it details it's missing, or "
+    "change what it's doing."
 )
 
 
@@ -128,6 +141,21 @@ class DelegateToolHandler:
                 },
             },
             {
+                "name": MESSAGE_SUBAGENT_TOOL_NAME,
+                "description": _MESSAGE_DESCRIPTION,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "subagent": {
+                            "type": "string",
+                            "description": "The sub-agent's id, as delegate and wait_for_subagents list it.",
+                        },
+                        "text": {"type": "string"},
+                    },
+                    "required": ["subagent", "text"],
+                },
+            },
+            {
                 "name": WAIT_TOOL_NAME,
                 "description": _WAIT_DESCRIPTION,
                 "input_schema": {
@@ -145,7 +173,7 @@ class DelegateToolHandler:
         ]
 
     def can_handle(self, tool_name: str) -> bool:
-        return tool_name in (DELEGATE_TOOL_NAME, WAIT_TOOL_NAME)
+        return tool_name in SUBAGENT_TOOL_NAMES
 
     def requires_approval(self, tool_name: str) -> bool:
         return False
@@ -158,6 +186,12 @@ class DelegateToolHandler:
             raise ValueError(f"{tool_name} needs the id of its tool call")
         if tool_name == WAIT_TOOL_NAME:
             return await self._wait(tool_input, tool_call_id, context)
+        if tool_name == MESSAGE_SUBAGENT_TOOL_NAME:
+            try:
+                parsed = MessageSubagentInput.model_validate(tool_input)
+            except ValidationError as error:
+                return _error(f"Invalid message_subagent input: {error}")
+            return self.supervisor.message(parsed.subagent.strip(), parsed.text)
         return await self._delegate(tool_input, tool_call_id, context)
 
     async def _wait(

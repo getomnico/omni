@@ -56,6 +56,7 @@ export type SubagentStreamEvent = SubagentEventBase &
               isError: boolean
           }
         | { type: 'subagent_waiting' }
+        | { type: 'subagent_message'; text: string }
         | { type: 'subagent_finished'; status: SubagentStatus; error: string | null }
     )
 
@@ -63,6 +64,7 @@ export const SUBAGENT_EVENT_TYPES = [
     'subagent_started',
     'subagent_step',
     'subagent_waiting',
+    'subagent_message',
     'subagent_finished',
 ] as const
 
@@ -110,6 +112,8 @@ export function parseSubagentEvent(type: SubagentEventType, json: string): Subag
         }
         case 'subagent_waiting':
             return { ...base, type }
+        case 'subagent_message':
+            return { ...base, type, text: stringField(data, 'text') }
         case 'subagent_finished':
             return {
                 ...base,

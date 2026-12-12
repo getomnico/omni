@@ -11,7 +11,7 @@ import dataclasses
 import json
 import logging
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -46,8 +46,8 @@ from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompa
 from services.usage import UsageContext, UsagePurpose, UsageTracker
 from streaming.persist import (
     EndOfStreamReason,
-    OAuthRequiredEvent,
     IterationLimitError,
+    OAuthRequiredEvent,
     OutputLimitError,
     approval_required_event,
     end_of_stream,
@@ -117,7 +117,7 @@ def _unavailable_while_subagents_run(
                 "type": "text",
                 "text": (
                     f"{tool_call['name']} can't run while sub-agents are running. "
-                    f"Only {DELEGATE_TOOL_NAME} and {WAIT_TOOL_NAME} are available "
+                    f"Only {', '.join(sorted(SUBAGENT_TOOL_NAMES))} are available "
                     "until every sub-agent has finished."
                 ),
             }
@@ -993,6 +993,7 @@ async def stream_generator(
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
     agent_run_id: str | None = None,
     subagents: SubagentSupervisor | None = None,
+    inbox: Callable[[], list[MessageParam]] | None = None,
 ) -> AsyncIterator[str]:
     """Core agent loop: yields SSE event strings.
 
@@ -1003,6 +1004,9 @@ async def stream_generator(
     ``subagents`` runs the chat's sub-agents in the background. While any is
     live, the model only gets the sub-agent tools, and it can't end its turn
     until it has waited for all of them.
+
+    ``inbox`` gives a sub-agent the main agent's messages, which the loop adds
+    to the conversation before each model call.
     """
     steering_redis = redis_client if accept_steering else None
     active_stream: (
@@ -1295,6 +1299,9 @@ async def stream_generator(
                 turn_iterations += 1
                 model_iteration += 1
                 logger.info("Model iteration %s/%s", model_iteration, iteration_limit)
+                for message in inbox() if inbox is not None else []:
+                    conversation_messages.append(message)
+                    yield sse_event("save_message", message)
                 conversation_messages = coalesce_adjacent_tool_result_messages(
                     conversation_messages
                 )
@@ -1633,6 +1640,14 @@ async def stream_generator(
                 content_blocks_finalized = True
 
                 if not tool_calls:
+                    # A message that arrived during the last model call gets
+                    # one more turn instead of being left unread.
+                    unread = inbox() if inbox is not None else []
+                    if unread:
+                        for message in unread:
+                            conversation_messages.append(message)
+                            yield sse_event("save_message", message)
+                        continue
                     logger.info(
                         f"No tool calls in iteration {model_iteration}, checking for steering"
                     )

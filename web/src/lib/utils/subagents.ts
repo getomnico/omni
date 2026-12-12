@@ -107,6 +107,9 @@ export function applySubagentEvent(
             },
         }
     }
+    // Messages from the main agent are shown from the main agent's own
+    // message_subagent call, so they don't change the run.
+    if (event.type === 'subagent_message') return live
     if (event.type === 'subagent_finished') {
         return {
             ...live,
