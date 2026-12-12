@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { createTestUser, getTestDb, startTestDb, stopTestDb } from '$lib/server/db/test-setup'
@@ -17,6 +17,7 @@ const { registerPushConnector } = await import('$lib/server/db/connectors')
 const {
     NotAPushSourceTypeError,
     ConnectorManagerRequestError,
+    completeOpenRuns,
     createPushSource,
     deletePushSource,
     pushPersonEvents,
@@ -32,6 +33,7 @@ interface EmittedBatch {
 
 let batches: EmittedBatch[]
 let rejectBatches: boolean
+let refusedCreates: number
 
 // Stands in for the connector manager's SDK endpoints, with the same rules:
 // one running run per source, and events only into a running run.
@@ -40,6 +42,10 @@ async function fakeConnectorManager(input: string | URL | Request, init?: Reques
     const path = String(input).replace('http://cm.test', '')
     const body = JSON.parse(String(init?.body))
     if (path === '/sdk/sync/create') {
+        if (refusedCreates > 0) {
+            refusedCreates--
+            return new Response('Concurrency limit reached, try again later', { status: 409 })
+        }
         const running = await db
             .select()
             .from(schema.syncRuns)
@@ -111,8 +117,13 @@ afterAll(async () => {
 beforeEach(async () => {
     batches = []
     rejectBatches = false
+    refusedCreates = 0
     vi.stubGlobal('fetch', vi.fn(fakeConnectorManager))
     userId = await createTestUser(getTestDb())
+})
+
+afterEach(async () => {
+    await completeOpenRuns()
 })
 
 const actor = () => userActor({ id: userId, email: `test-${userId}@example.com` })
@@ -166,13 +177,15 @@ describe('push sources', () => {
         ).rejects.toThrow('signed-in user')
     })
 
-    it('sends a batch of changes in one run and completes it', async () => {
+    it('sends a batch of changes into a run that stays open until it is completed', async () => {
         const source = await newSource()
 
         await pushPersonEvents(source.id, { upserts: [ada, grace], deletedEmails: ['old@x.com'] })
 
         const [run] = await runsFor(source.id)
-        expect(run).toMatchObject({ status: 'completed', syncType: 'incremental' })
+        expect(run).toMatchObject({ status: 'running', syncType: 'incremental' })
+        await completeOpenRuns()
+        expect((await runsFor(source.id))[0].status).toBe('completed')
         expect(batches).toHaveLength(1)
         expect(batches[0].sync_run_id).toBe(run.id)
         expect(batches[0].events.map((event) => event.type)).toEqual([
@@ -188,39 +201,66 @@ describe('push sources', () => {
         expect(batches[0].events[2]).toMatchObject({ email: 'old@x.com' })
     })
 
-    it('opens a new run for each batch', async () => {
+    it('sends calls that keep coming into one run, and opens a new one after it completes', async () => {
         const source = await newSource()
 
         await pushPersonEvents(source.id, { upserts: [ada] })
+        await Promise.all(
+            [1, 2, 3, 4].map((n) =>
+                pushPersonEvents(source.id, {
+                    upserts: [{ external_id: `emp-${n}`, email: `p${n}@example.com` }],
+                }),
+            ),
+        )
         await pushPersonEvents(source.id, { deletedEmails: [ada.email] })
+        expect(batches).toHaveLength(6)
+        expect(new Set(batches.map((batch) => batch.sync_run_id)).size).toBe(1)
 
+        await completeOpenRuns()
+        await pushPersonEvents(source.id, { upserts: [grace] })
         const runs = await runsFor(source.id)
-        expect(runs.map((run) => run.status)).toEqual(['completed', 'completed'])
+        expect(runs.map((run) => run.status).sort()).toEqual(['completed', 'running'])
         expect(new Set(batches.map((batch) => batch.sync_run_id)).size).toBe(2)
     })
 
-    it('waits for a batch still running for the same source', async () => {
+    it('joins a run already running for the source, such as one another web server opened', async () => {
         const source = await newSource()
-        const blockingRun = ulid()
+        const running = ulid()
         await getTestDb().insert(schema.syncRuns).values({
-            id: blockingRun,
+            id: running,
             sourceId: source.id,
             syncType: 'incremental',
             status: 'running',
         })
-        setTimeout(() => {
-            // Drizzle queries run only when awaited or `.then` is called.
-            void getTestDb()
-                .update(schema.syncRuns)
-                .set({ status: 'completed' })
-                .where(eq(schema.syncRuns.id, blockingRun))
-                .then()
-        }, 200)
 
         await pushPersonEvents(source.id, { upserts: [ada] })
 
+        expect(batches.map((batch) => batch.sync_run_id)).toEqual([running])
+    })
+
+    it('opens a new run when the open one was completed elsewhere', async () => {
+        const source = await newSource()
+        await pushPersonEvents(source.id, { upserts: [ada] })
+        await getTestDb()
+            .update(schema.syncRuns)
+            .set({ status: 'completed' })
+            .where(eq(schema.syncRuns.sourceId, source.id))
+
+        await pushPersonEvents(source.id, { upserts: [grace] })
+
+        expect(batches).toHaveLength(2)
+        expect(batches[1].sync_run_id).not.toBe(batches[0].sync_run_id)
+        expect(batches[1].events[0]).toMatchObject({ person: grace })
+    })
+
+    it('retries while the connector manager is at its sync limit', async () => {
+        const source = await newSource()
+        refusedCreates = 2
+
+        await pushPersonEvents(source.id, { upserts: [ada] })
+
+        expect(refusedCreates).toBe(0)
         expect(batches).toHaveLength(1)
-        expect(batches[0].sync_run_id).not.toBe(blockingRun)
     })
 
     it('marks the run failed when the connector manager rejects the events', async () => {
