@@ -21,6 +21,7 @@ const { validateSessionToken } = await import('./auth')
 const authorizePage = await import('../../routes/(public)/desktop/authorize/+page.server')
 const tokenRoute = await import('../../routes/api/desktop/token/+server')
 const sessionRoute = await import('../../routes/api/desktop/session/+server')
+const deviceRoute = await import('../../routes/api/desktop/device/+server')
 const devicesPage = await import('../../routes/(settings)/settings/devices/+page.server')
 
 let db: PostgresJsDatabase<typeof schema>
@@ -154,6 +155,21 @@ async function requestSession(deviceToken: string) {
         resolve: (e) => sessionRoute.POST(e as never),
     })
     return { status: response.status, body: await response.json() }
+}
+
+async function revokeSelf(deviceToken: string) {
+    const event = makeEvent({
+        url: 'http://localhost/api/desktop/device',
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${deviceToken}` },
+        routeId: '/api/desktop/device',
+    })
+    expect(isDesktopDeviceRequest(event)).toBe(true)
+    const response = await handleDesktopDeviceAuth({
+        event,
+        resolve: (e) => deviceRoute.DELETE(e as never),
+    })
+    return response.status
 }
 
 async function connectDevice() {
@@ -370,5 +386,17 @@ describe('desktop device tokens', () => {
         )
         expect(result).toMatchObject({ status: 404 })
         expect((await requestSession(device_token)).status).toBe(200)
+    })
+
+    it('can sign itself out', async () => {
+        const { device_token } = await connectDevice()
+        const other = await connectDevice()
+        const { body } = await requestSession(device_token)
+
+        expect(await revokeSelf(device_token)).toBe(204)
+        expect((await validateSessionToken(body.session_token)).session).toBeNull()
+        expect((await requestSession(device_token)).status).toBe(401)
+        expect(await revokeSelf(device_token)).toBe(401)
+        expect((await requestSession(other.device_token)).status).toBe(200)
     })
 })
