@@ -1753,6 +1753,34 @@ class TestLimits:
         runs = await runs_by_title(chat_id)
         assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
 
+    async def test_process_wide_concurrency_limit(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        monkeypatch.setattr("subagents.supervisor._process_slots", asyncio.Semaphore(1))
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "A", "instructions": "a"},
+                        {"title": "B", "instructions": "b"},
+                        {"title": "C", "instructions": "c"},
+                    ),
+                    text("Done."),
+                ],
+                "a": [text("A.")],
+                "b": [text("B.")],
+                "c": [text("C.")],
+            },
+        )
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert llm.max_in_flight == 1
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
+
     async def test_long_reports_are_truncated(
         self, seeded_chat, redis_client, monkeypatch
     ):

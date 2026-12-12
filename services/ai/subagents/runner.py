@@ -388,7 +388,11 @@ class SubagentRunner:
     async def _handle_frame(self, state: _RunState, frame: str) -> None:
         event_type = sse_event_type(frame)
         if event_type == "message":
-            _count_tokens(state, json.loads(sse_event_data(frame)))
+            # Tool results arrive as message frames too, and can be large;
+            # only the two usage events need parsing.
+            data = sse_event_data(frame)
+            if _USAGE_EVENT_MARKERS[0] in data or _USAGE_EVENT_MARKERS[1] in data:
+                _count_tokens(state, json.loads(data))
         elif event_type == "save_message":
             message = cast(MessageParam, json.loads(sse_event_data(frame)))
             state.transcript.append(message)
@@ -466,6 +470,9 @@ class SubagentRunner:
                     "is_error": bool(result.get("is_error", False)),
                 }
             )
+
+
+_USAGE_EVENT_MARKERS = ('"message_start"', '"message_delta"')
 
 
 def _count_tokens(state: _RunState, event: dict) -> None:

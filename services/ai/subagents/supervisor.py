@@ -15,7 +15,11 @@ import logging
 from dataclasses import dataclass, field
 
 import streaming.run as run_state
-from config import SUBAGENT_MAX_CONCURRENT, SUBAGENT_MAX_REPORT_WORDS
+from config import (
+    SUBAGENT_MAX_CONCURRENT,
+    SUBAGENT_MAX_CONCURRENT_GLOBAL,
+    SUBAGENT_MAX_REPORT_WORDS,
+)
 from db.tool_approvals import ToolApproval, ToolApprovalStatus
 from prompts import build_subagent_system_prompt
 from provider_cache import ResolvedModel
@@ -41,6 +45,10 @@ STOPPED_BY_USER_ERROR = "Stopped by the user."
 UNSAVED_ERROR = (
     "The sub-agent ended, but saving its result failed, so its report is lost."
 )
+
+# Caps running sub-agents across every chat in this process. A chat takes its
+# own slot first, so its queued sub-agents never hold a global one.
+_process_slots = asyncio.Semaphore(SUBAGENT_MAX_CONCURRENT_GLOBAL)
 
 
 def _error(message: str) -> ToolResult:
@@ -447,7 +455,7 @@ class SubagentSupervisor:
     ) -> SubagentOutcome:
         item = tracked.planned
         try:
-            async with self._semaphore:
+            async with self._semaphore, _process_slots:
                 runner = await self._build_runner(
                     item, tracked.channel, context, emit_step
                 )
