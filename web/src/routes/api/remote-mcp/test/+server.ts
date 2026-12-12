@@ -17,6 +17,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         endpointUrl: String(body.endpointUrl ?? body.endpoint_url ?? ''),
         authType: body.authType ?? body.auth_type ?? null,
         writeToolsEnabled: body.writeToolsEnabled ?? body.write_tools_enabled,
+        destructiveToolsEnabled: body.destructiveToolsEnabled ?? body.destructive_tools_enabled,
     })
     const rawBearerToken = body.bearerToken ?? body.bearer_token
     let bearerToken = typeof rawBearerToken === 'string' ? rawBearerToken : null

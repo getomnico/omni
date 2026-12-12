@@ -10,11 +10,13 @@ describe('remote MCP PUT state transitions', () => {
                 endpoint_url: 'https://mcp.example.com/mcp',
                 auth_type: AuthType.OAUTH,
                 write_tools_enabled: true,
+                destructive_tools_enabled: false,
             },
             {
                 endpoint_url: 'https://mcp.example.com/mcp',
                 auth_type: AuthType.OAUTH,
                 write_tools_enabled: false,
+                destructive_tools_enabled: false,
             },
         )
 
@@ -32,11 +34,13 @@ describe('remote MCP PUT state transitions', () => {
                 endpoint_url: 'https://mcp.example.com/mcp',
                 auth_type: AuthType.OAUTH,
                 write_tools_enabled: true,
+                destructive_tools_enabled: false,
             },
             {
                 endpoint_url: 'https://new-mcp.example.com/mcp',
                 auth_type: AuthType.OAUTH,
                 write_tools_enabled: true,
+                destructive_tools_enabled: false,
             },
         )
 
@@ -55,11 +59,13 @@ describe('remote MCP PUT state transitions', () => {
                     endpoint_url: 'https://mcp.example.com/mcp',
                     auth_type: AuthType.OAUTH,
                     write_tools_enabled: true,
+                    destructive_tools_enabled: false,
                 },
                 {
                     endpoint_url: 'https://mcp.example.com/mcp',
                     auth_type: null,
                     write_tools_enabled: true,
+                    destructive_tools_enabled: false,
                 },
             ).shouldBeActive,
         ).toBe(true)
@@ -71,11 +77,13 @@ describe('remote MCP PUT state transitions', () => {
                     endpoint_url: 'https://mcp.example.com/mcp',
                     auth_type: AuthType.OAUTH,
                     write_tools_enabled: true,
+                    destructive_tools_enabled: false,
                 },
                 {
                     endpoint_url: 'https://mcp.example.com/mcp',
                     auth_type: AuthType.BEARER_TOKEN,
                     write_tools_enabled: true,
+                    destructive_tools_enabled: false,
                 },
             ).shouldBeActive,
         ).toBe(true)

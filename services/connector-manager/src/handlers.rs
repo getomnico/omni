@@ -1371,6 +1371,11 @@ fn remote_mcp_gateway_error_to_api_error(
                 "Remote MCP source is inactive or deleted: {source_id}"
             ))
         }
+        crate::remote_mcp::gateway::GatewayError::ActionNotAvailable(action) => {
+            ApiError::BadRequest(format!(
+                "Action '{action}' is not available for this remote MCP source"
+            ))
+        }
         crate::remote_mcp::gateway::GatewayError::SourceNotFound(source_id) => {
             ApiError::NotFound(format!("Source not found: {source_id}"))
         }
