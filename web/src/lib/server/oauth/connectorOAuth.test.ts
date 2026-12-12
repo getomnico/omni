@@ -10,6 +10,7 @@ import {
     parseOAuthSourceBinding,
     revokeDynamicallyRegisteredClient,
     scopesForExistingSourceUserFlow,
+    staleDynamicClientReplacement,
     tokenEndpointAuthMethodForConfig,
     windshiftInternalOrigin,
     type OAuthManifestConfig,
@@ -348,6 +349,48 @@ describe('OAuth connector helpers', () => {
         expect(() =>
             scopesForExistingSourceUserFlow(baseManifest, 'example', 'write', ['unexpected:write']),
         ).toThrow('Unsupported write scopes')
+    })
+})
+
+describe('staleDynamicClientReplacement', () => {
+    const openRegistration: OAuthManifestConfig = {
+        ...baseManifest,
+        registration_endpoint: 'https://auth.example.com/register',
+        token_endpoint_auth_method: 'none',
+    }
+    const staleClient = {
+        oauth_client_id: 'old-client',
+        oauth_dynamic_client_registration: 'true',
+        oauth_registration_endpoint: 'https://example.com/v1/register',
+    }
+
+    it('leaves manually configured clients alone', () => {
+        expect(staleDynamicClientReplacement(openRegistration, { oauth_client_id: 'x' })).toBe(
+            'none',
+        )
+    })
+
+    it('re-registers over a stale public client when registration is open', () => {
+        expect(staleDynamicClientReplacement(openRegistration, staleClient)).toBe('none')
+    })
+
+    it('revokes a stale client that came with management credentials', () => {
+        expect(
+            staleDynamicClientReplacement(openRegistration, {
+                ...staleClient,
+                oauth_registration_client_uri: 'https://auth.example.com/register/old-client',
+                oauth_registration_access_token: 'registration-token',
+            }),
+        ).toBe('revoke')
+    })
+
+    it('refuses when registration needs an admin token and the client cannot be revoked', () => {
+        expect(
+            staleDynamicClientReplacement(
+                { ...openRegistration, registration_requires_initial_access_token: true },
+                staleClient,
+            ),
+        ).toBe('refuse')
     })
 })
 

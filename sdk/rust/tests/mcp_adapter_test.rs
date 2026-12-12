@@ -10,12 +10,15 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    http::{HeaderMap, StatusCode, header::LOCATION},
+    http::{
+        HeaderMap, StatusCode,
+        header::{LOCATION, WWW_AUTHENTICATE},
+    },
     routing::post,
 };
 use omni_connector_sdk::ActionMode;
 use omni_connector_sdk::mcp_adapter::{
-    HttpMcpServer, McpAdapter, McpServer, McpToolPolicy, StdioMcpServer,
+    HttpMcpServer, MCP_AUTH_REQUIRED_MESSAGE, McpAdapter, McpServer, McpToolPolicy, StdioMcpServer,
 };
 
 fn fixture_path() -> PathBuf {
@@ -354,6 +357,44 @@ async fn http_does_not_leak_custom_credentials_to_redirect_targets() {
             "followed {status} redirect"
         );
     }
+}
+
+#[tokio::test]
+async fn http_401_is_reported_as_auth_required() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/mcp",
+                post(|| async {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        [(
+                            WWW_AUTHENTICATE,
+                            r#"Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource""#,
+                        )],
+                        r#"{"error":"invalid_token"}"#,
+                    )
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let adapter = McpAdapter::new(McpServer::Http(HttpMcpServer::new(url)));
+    let discovered = tokio::time::timeout(Duration::from_secs(5), adapter.discover(None, None))
+        .await
+        .expect("auth rejection must not hang");
+    let executed = adapter
+        .execute_tool("echo", serde_json::json!({}), None, None)
+        .await;
+    server.abort();
+    let error = discovered.expect_err("a 401 must fail discovery");
+    assert_eq!(error.to_string(), MCP_AUTH_REQUIRED_MESSAGE);
+    assert_eq!(executed.error.as_deref(), Some(MCP_AUTH_REQUIRED_MESSAGE));
 }
 
 #[tokio::test]

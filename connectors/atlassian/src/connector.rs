@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionCredentialScope, ActionDefinition, ActionMode, ActionResponse, Connector, HttpMcpServer,
-    McpCredentials, McpServer, OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod,
-    SearchOperator, ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
+    ActionCredentialScope, ActionDefinition, ActionMode, ActionResponse, Connector,
+    ConnectorSkillDefinition, HttpMcpServer, McpCredentials, McpServer, McpToolPolicy,
+    OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod, SearchOperator,
+    ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
 };
 use serde_json::{Value as JsonValue, json};
 use tracing::info;
@@ -23,36 +24,107 @@ pub struct AtlassianConnector {
 }
 
 impl AtlassianConnector {
-    pub const ROVO_MCP_URL: &'static str = "https://mcp.atlassian.com/v1/mcp";
-    pub const ROVO_AUTH_URL: &'static str = "https://mcp.atlassian.com/v1/authorize";
-    pub const ROVO_TOKEN_URL: &'static str = "https://mcp.atlassian.com/v1/token";
-    pub const ROVO_REGISTER_URL: &'static str = "https://mcp.atlassian.com/v1/register";
+    /// Without `tools=all`, v2 lists only a few tools and hides the rest
+    /// behind its discover/execute meta-tools, which Omni can't curate.
+    pub const ROVO_MCP_URL: &'static str = "https://mcp.atlassian.com/v2/mcp?tools=all";
+    /// The OAuth resource v2 advertises in its protected-resource metadata.
+    /// Tokens issued for v1 (`https://mcp.atlassian.com/v1/mcp`) don't work here.
+    pub const ROVO_RESOURCE: &'static str = "https://mcp.atlassian.com/v2/mcp";
+    pub const ROVO_AUTH_URL: &'static str = "https://auth.atlassian.com/authorize";
+    pub const ROVO_TOKEN_URL: &'static str = "https://auth.atlassian.com/oauth/token";
+    pub const ROVO_REGISTER_URL: &'static str =
+        "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register";
     pub const ROVO_PROVIDER: &'static str = "atlassian";
+
+    /// Rovo tools the agent may read with. Everything not listed here or in
+    /// [`Self::ROVO_WRITE_TOOLS`] is hidden, including Rovo's delete and
+    /// project-admin tools and its credit-billed search.
+    pub const ROVO_READ_TOOLS: &'static [&'static str] = &[
+        "atlassianUserInfo",
+        "getContentFormatGuide",
+        "getJiraIssue",
+        "searchJiraIssuesUsingJql",
+        "listJiraProjects",
+        "listJiraProjectIssueTypesMetadata",
+        "getJiraIssueTypeMetaWithFields",
+        "listJiraIssueTransitions",
+        "listJiraIssueLinkTypes",
+        "listJiraIssueRemoteIssueLinks",
+        "listJiraIssueComments",
+        "listJiraIssueChangelogs",
+        "lookupJiraAccountId",
+        "listJiraIssueAssignableUsers",
+        "getJiraCurrentUser",
+        "listJiraStatuses",
+        "listJiraProjectComponents",
+        "getJiraProjectVersions",
+        "listJiraBoards",
+        "listJiraBoardSprints",
+        "getConfluenceContent",
+        "searchConfluence",
+        "listConfluenceContent",
+        "listConfluenceSpaces",
+        "getConfluenceSpace",
+        "listConfluenceComments",
+        "getConfluenceComment",
+        "getConfluenceContentLabels",
+        "listConfluenceContentVersions",
+        "listConfluenceTemplates",
+        "getConfluenceTemplate",
+    ];
+
+    pub const ROVO_WRITE_TOOLS: &'static [&'static str] = &[
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment",
+        "createJiraIssueLink",
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createConfluenceComment",
+        "updateConfluenceComment",
+        "addLabelsToConfluenceContent",
+    ];
 
     pub fn new(sync_manager: Arc<SyncManager>) -> Self {
         Self { sync_manager }
     }
 
+    /// Delete and manage scopes are never requested, so Rovo refuses those
+    /// tools even if the tool policy let one through.
     fn rovo_scopes() -> HashMap<String, OAuthScopeSet> {
+        let product_scopes = |product: &str| {
+            let read = vec![
+                format!("read:{product}:agent-interface"),
+                format!("search:{product}:agent-interface"),
+            ];
+            let mut write = read.clone();
+            write.push(format!("write:{product}:agent-interface"));
+            OAuthScopeSet { read, write }
+        };
         HashMap::from([
-            (
-                "confluence".to_string(),
-                OAuthScopeSet {
-                    read: vec!["read:confluence-content.all".to_string()],
-                    write: vec![
-                        "read:confluence-content.all".to_string(),
-                        "write:confluence-content".to_string(),
-                    ],
-                },
-            ),
-            (
-                "jira".to_string(),
-                OAuthScopeSet {
-                    read: vec!["read:jira-work".to_string()],
-                    write: vec!["read:jira-work".to_string(), "write:jira-work".to_string()],
-                },
-            ),
+            ("confluence".to_string(), product_scopes("confluence")),
+            ("jira".to_string(), product_scopes("jira")),
         ])
+    }
+
+    fn rovo_tool_policy() -> McpToolPolicy {
+        let read = Self::ROVO_READ_TOOLS
+            .iter()
+            .map(|name| (name, ActionMode::Read));
+        let write = Self::ROVO_WRITE_TOOLS
+            .iter()
+            .map(|name| (name, ActionMode::Write));
+        // Modes are set explicitly instead of trusting Rovo's annotations.
+        let mode_overrides: HashMap<String, ActionMode> = read
+            .chain(write)
+            .map(|(name, mode)| (name.to_string(), mode))
+            .collect();
+        McpToolPolicy {
+            allowed_tools: Some(mode_overrides.keys().cloned().collect::<HashSet<_>>()),
+            mode_overrides,
+            ..Default::default()
+        }
     }
 
     fn rovo_oauth_config() -> OAuthManifestConfig {
@@ -62,11 +134,12 @@ impl AtlassianConnector {
             token_endpoint: Self::ROVO_TOKEN_URL.to_string(),
             userinfo_endpoint: None,
             userinfo_email_field: "email".to_string(),
-            identity_scopes: vec![],
+            // offline_access is what makes Atlassian issue a refresh token.
+            identity_scopes: vec!["read:me".to_string(), "offline_access".to_string()],
             scopes: Self::rovo_scopes(),
             extra_auth_params: HashMap::from([(
                 "resource".to_string(),
-                Self::ROVO_MCP_URL.to_string(),
+                Self::ROVO_RESOURCE.to_string(),
             )]),
             scope_separator: " ".to_string(),
             enrich_endpoint: None,
@@ -74,10 +147,10 @@ impl AtlassianConnector {
             registration_requires_initial_access_token: false,
             token_response_fields: Vec::new(),
             token_endpoint_auth_method: OAuthTokenEndpointAuthMethod::None,
-            resource: Some(Self::ROVO_MCP_URL.to_string()),
+            resource: Some(Self::ROVO_RESOURCE.to_string()),
             issuer_source_config_key: None,
             client_config_provider_template: None,
-            pkce_required: false,
+            pkce_required: true,
             grant_types: Some(vec![
                 "authorization_code".to_string(),
                 "refresh_token".to_string(),
@@ -120,7 +193,10 @@ impl Connector for AtlassianConnector {
     }
 
     fn description(&self) -> Option<String> {
-        Some("Connect to Confluence and Jira using an API token".to_string())
+        Some(
+            "Sync Confluence and Jira with an API token. Users connect their own Atlassian account to create and edit issues and pages."
+                .to_string(),
+        )
     }
 
     fn source_types(&self) -> Vec<String> {
@@ -151,6 +227,35 @@ impl Connector for AtlassianConnector {
 
     fn oauth_config(&self) -> Option<OAuthManifestConfig> {
         Some(Self::rovo_oauth_config())
+    }
+
+    fn mcp_tool_policy(&self) -> McpToolPolicy {
+        Self::rovo_tool_policy()
+    }
+
+    fn skills(&self) -> Vec<ConnectorSkillDefinition> {
+        vec![
+            ConnectorSkillDefinition {
+                id: "jira".to_string(),
+                title: "Jira Skill".to_string(),
+                description: Some(
+                    "Guidance for filing, updating and commenting on Jira issues.".to_string(),
+                ),
+                source_types: vec!["jira".to_string()],
+                content: Some(include_str!("../skills/jira.md").to_string()),
+                mcp_prompt: None,
+            },
+            ConnectorSkillDefinition {
+                id: "confluence".to_string(),
+                title: "Confluence Skill".to_string(),
+                description: Some(
+                    "Guidance for creating and updating Confluence pages.".to_string(),
+                ),
+                source_types: vec!["confluence".to_string()],
+                content: Some(include_str!("../skills/confluence.md").to_string()),
+                mcp_prompt: None,
+            },
+        ]
     }
 
     fn actions(&self) -> Vec<ActionDefinition> {
@@ -357,7 +462,13 @@ mod tests {
         );
         assert_eq!(
             config.resource.as_deref(),
-            Some(AtlassianConnector::ROVO_MCP_URL)
+            Some(AtlassianConnector::ROVO_RESOURCE)
+        );
+        assert!(config.pkce_required);
+        assert!(
+            config
+                .identity_scopes
+                .contains(&"offline_access".to_string())
         );
         assert_eq!(config.userinfo_endpoint, None);
         assert_eq!(
@@ -366,8 +477,78 @@ mod tests {
         );
         assert_eq!(
             config.extra_auth_params.get("resource").map(String::as_str),
-            Some(AtlassianConnector::ROVO_MCP_URL)
+            Some(AtlassianConnector::ROVO_RESOURCE)
         );
+    }
+
+    #[test]
+    fn rovo_uses_the_v2_flat_tool_list() {
+        assert_eq!(
+            AtlassianConnector::ROVO_MCP_URL,
+            "https://mcp.atlassian.com/v2/mcp?tools=all"
+        );
+        assert!(AtlassianConnector::ROVO_MCP_URL.starts_with(AtlassianConnector::ROVO_RESOURCE));
+    }
+
+    #[test]
+    fn rovo_scopes_never_include_delete_or_manage() {
+        let config = AtlassianConnector::rovo_oauth_config();
+        let jira = &config.scopes["jira"];
+        assert!(
+            jira.write
+                .contains(&"write:jira:agent-interface".to_string())
+        );
+        assert!(!jira.read.iter().any(|scope| scope.starts_with("write:")));
+        for set in config.scopes.values() {
+            for scope in set.read.iter().chain(&set.write) {
+                assert!(!scope.starts_with("delete:") && !scope.starts_with("manage:"));
+            }
+        }
+    }
+
+    #[test]
+    fn rovo_policy_keeps_everyday_tools_and_hides_the_rest() {
+        let policy = AtlassianConnector::rovo_tool_policy();
+        // Everyday writes stay available even if Rovo marks them destructive.
+        for tool in [
+            "createJiraIssue",
+            "transitionJiraIssue",
+            "addOrEditJiraIssueComment",
+            "createConfluenceContent",
+            "updateConfluenceContent",
+        ] {
+            assert_eq!(
+                policy.tool_mode(tool, Some(false), Some(true)),
+                Some(ActionMode::Write),
+                "{tool}"
+            );
+        }
+        // Reads stay reads even if Rovo leaves out readOnlyHint.
+        assert_eq!(
+            policy.tool_mode("searchJiraIssuesUsingJql", None, None),
+            Some(ActionMode::Read)
+        );
+        assert_eq!(
+            policy.tool_mode("getConfluenceContent", Some(false), None),
+            Some(ActionMode::Read)
+        );
+        for hidden in [
+            "deleteJiraIssue",
+            "deleteJiraComment",
+            "createJiraProject",
+            "updateJiraScreen",
+            "removeConfluenceContentPermissions",
+            "enableConfluencePublicLink",
+            "search",
+            "discover",
+            "executeDestructive",
+        ] {
+            assert_eq!(
+                policy.tool_mode(hidden, Some(false), None),
+                None,
+                "{hidden}"
+            );
+        }
     }
 
     #[test]

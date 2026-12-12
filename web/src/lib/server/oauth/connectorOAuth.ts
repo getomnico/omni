@@ -679,21 +679,14 @@ async function dynamicallyRegisterClientUnlocked(
         return null
     }
 
-    // Do not accumulate abandoned clients when a registration becomes stale
-    // (for example after the callback URL or registration endpoint changes).
-    // If the provider cannot revoke the old client, fail closed instead of
-    // creating another one with the same administrator token.
-    if (existingConfig.oauth_dynamic_client_registration === 'true') {
-        const hadRegistration =
-            typeof existingConfig.oauth_registration_client_uri === 'string' &&
-            typeof existingConfig.oauth_registration_access_token === 'string'
-        if (
-            !hadRegistration ||
-            !(await revokeDynamicallyRegisteredClient(clientConfigProvider, existingConfig))
-        ) {
-            logger.warn(`Cannot replace stale OAuth DCR client for ${clientConfigProvider}`)
-            return null
-        }
+    const replacement = staleDynamicClientReplacement(config, existingConfig)
+    if (
+        replacement === 'refuse' ||
+        (replacement === 'revoke' &&
+            !(await revokeDynamicallyRegisteredClient(clientConfigProvider, existingConfig)))
+    ) {
+        logger.warn(`Cannot replace stale OAuth DCR client for ${clientConfigProvider}`)
+        return null
     }
 
     let response: Response
@@ -786,6 +779,27 @@ async function dynamicallyRegisterClientUnlocked(
         authEndpoint: existingConfig.oauth_auth_endpoint || undefined,
         tokenEndpoint: existingConfig.oauth_token_endpoint || undefined,
     }
+}
+
+/**
+ * How to retire a stale dynamically registered client (for example after the
+ * callback URL or registration endpoint changes) before registering a new one.
+ * Clients that came with management credentials are revoked, so they don't
+ * pile up. When registration needs an administrator token and the old client
+ * can't be revoked, we refuse rather than create another client with that
+ * token. With open registration, as Atlassian uses, the old public client is
+ * simply abandoned.
+ */
+export function staleDynamicClientReplacement(
+    config: OAuthManifestConfig,
+    existingConfig: Record<string, string>,
+): 'none' | 'revoke' | 'refuse' {
+    if (existingConfig.oauth_dynamic_client_registration !== 'true') return 'none'
+    const canRevoke =
+        typeof existingConfig.oauth_registration_client_uri === 'string' &&
+        typeof existingConfig.oauth_registration_access_token === 'string'
+    if (canRevoke) return 'revoke'
+    return config.registration_requires_initial_access_token ? 'refuse' : 'none'
 }
 
 /**
