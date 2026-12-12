@@ -41,7 +41,11 @@ export interface PersonSyncRecord {
     top_department?: string | null
     manager_external_id?: string | null
     source_updated_at?: string | null
+    /** Identity provider and HR sources set this so their values win. Unset ranks as an app. */
+    directory_tier?: DirectoryTier | null
 }
+
+export type DirectoryTier = 'identity_provider' | 'hr' | 'app'
 
 export interface PersonChanges {
     upserts?: PersonSyncRecord[]

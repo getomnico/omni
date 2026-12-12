@@ -116,7 +116,12 @@ beforeEach(async () => {
 })
 
 const actor = () => userActor({ id: userId, email: `test-${userId}@example.com` })
-const ada = { external_id: 'emp-1', email: 'ada@example.com', department: 'Engineering' }
+const ada = {
+    external_id: 'emp-1',
+    email: 'ada@example.com',
+    department: 'Engineering',
+    directory_tier: 'identity_provider' as const,
+}
 const grace = { external_id: 'emp-2', email: 'grace@example.com' }
 
 async function newSource() {

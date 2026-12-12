@@ -100,6 +100,7 @@ const handle: Handle = async ({ event, resolve }) => {
             display_name: 'Directory Person',
             department: 'Engineering',
             is_active: true,
+            directory_tier: 'identity_provider',
         }
         try {
             await pushPersonEvents(source.id, { upserts: [person] })

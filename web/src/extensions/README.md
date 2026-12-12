@@ -32,7 +32,7 @@ Server code in an extension can import these functions from `$lib/server/users`.
 
 An extension can own a source and push people into it, for example a SCIM endpoint that an identity provider calls. Such a source is an ordinary row in `sources`. Its source type belongs to a push connector. The connector manager only syncs sources whose connector delivers by pull, so it never syncs a push source: not on a schedule, not from "Sync now" and not on create. The admin integrations page lists the source with its last sync time, without the Sync and Settings buttons.
 
-Use one source type for the protocol, such as `scim`, not one per vendor. Keep the vendor (Okta, Entra ID and so on) in the source's `config`.
+Use one source type for the protocol, such as `scim`, not one per vendor. Keep the vendor (Okta, Entra ID and so on) in the source's `config`. A source that speaks for the identity provider or the HR system sets `directory_tier` on every person it sends, to `identity_provider` or `hr`, so its values win over other apps'.
 
 First register the connector and its source type with `registerPushConnector({ id, displayName, sourceTypes })` from `$lib/server/db/connectors`. Registering again with the same values is safe. It throws `SourceTypeConflictError` if another connector owns the slug.
 

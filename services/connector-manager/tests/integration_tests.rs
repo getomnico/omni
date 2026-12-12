@@ -2676,6 +2676,7 @@ fn directory_person(external_id: &str, email: &str) -> PersonSyncRecord {
         top_department: None,
         manager_external_id: None,
         source_updated_at: None,
+        directory_tier: Some(shared::models::DirectoryTier::IdentityProvider),
     }
 }
 
