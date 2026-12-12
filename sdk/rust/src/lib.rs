@@ -10,7 +10,7 @@ pub use connector::{Connector, SyncRequestValidationError};
 pub use context::SyncContext;
 pub use mcp_adapter::{
     HttpMcpServer, MCP_AUTH_REQUIRED_MESSAGE, MCP_AUTH_STATUS_FILE_ENV, McpAdapter, McpServer,
-    StdioMcpServer,
+    McpToolPolicy, StdioMcpServer,
 };
 pub use models::{
     ActionRequest, ActionResponse, CancelRequest, CancelResponse, McpCredentials,

@@ -301,7 +301,9 @@ To enable MCP:
 
 - Override `mcp_server` / `mcp_server()` with stdio or Streamable HTTP config when the endpoint is truly connector-wide; use a source-aware platform path when it is not.
 - Implement `prepare_mcp_env(...)` for stdio auth or `prepare_mcp_headers(...)` for HTTP auth.
-- SDK bootstrap discovers MCP tools/resources/prompts after credentials are available.
+- SDK bootstrap discovers MCP tools/resources/prompts after credentials are available: at sync time and when a user finishes OAuth (`oauth_credential_ready`).
+- Curate the tool list with `mcp_tool_policy` / `mcpToolPolicy` / `mcp_tool_policy()`: an allowlist, hidden tools, destructive tools to allow, and mode overrides for tools a vendor marks wrong. Tools marked `destructiveHint: true` are hidden unless allowed explicitly.
+- Refuse a tool call before it runs with `validate_mcp_action` / `validateMcpAction`, for example to keep calls inside the source's configured scope.
 - MCP tools are merged into manifest `actions`; MCP resources/prompts populate manifest `resources`/`prompts` and are served through `/resource` and `/prompt`.
 - Preserve `origin="mcp"`. Accept explicit trustworthy read-only annotations; otherwise classify tools as write.
 - Treat tool names, descriptions, and schemas as untrusted provider data: bound counts/sizes, reject unsupported schemas, and account for tool poisoning/shadowing.

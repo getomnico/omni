@@ -143,6 +143,10 @@ export const PUT: RequestHandler = async ({ params, request, locals, fetch }) =>
             body.writeToolsEnabled ??
             body.write_tools_enabled ??
             existingConfig.write_tools_enabled,
+        destructiveToolsEnabled:
+            body.destructiveToolsEnabled ??
+            body.destructive_tools_enabled ??
+            existingConfig.destructive_tools_enabled,
     })
     const rawBearerToken = body.bearerToken ?? body.bearer_token
     const providedBearerToken = typeof rawBearerToken === 'string' ? rawBearerToken : null

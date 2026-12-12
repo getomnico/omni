@@ -797,3 +797,154 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
     assert_eq!(body["result"]["native"], true);
     Ok(())
 }
+
+struct ValidatingMcpConnector {
+    seen_tokens: Mutex<Vec<Option<String>>>,
+}
+
+fn python_mcp_server() -> omni_connector_sdk::mcp_adapter::StdioMcpServer {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let fixture = std::path::PathBuf::from(manifest_dir).join("../python/tests/test_mcp_server.py");
+    let venv_python = std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
+    let python = if venv_python.is_file() {
+        venv_python.to_string_lossy().into_owned()
+    } else {
+        "python3".to_string()
+    };
+    omni_connector_sdk::mcp_adapter::StdioMcpServer::new(python)
+        .with_args([fixture.to_string_lossy().into_owned()])
+}
+
+#[async_trait::async_trait]
+impl Connector for ValidatingMcpConnector {
+    type Config = JsonValue;
+    type Credentials = JsonValue;
+    type State = JsonValue;
+
+    fn name(&self) -> &'static str {
+        "validating-mcp"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.0.0"
+    }
+
+    fn source_types(&self) -> Vec<String> {
+        vec!["web".to_string()]
+    }
+
+    fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
+        Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(
+            python_mcp_server(),
+        ))
+    }
+
+    fn mcp_tool_policy(&self) -> omni_connector_sdk::McpToolPolicy {
+        omni_connector_sdk::McpToolPolicy {
+            hidden_tools: ["add".to_string()].into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    async fn prepare_mcp_env(
+        &self,
+        credentials: &omni_connector_sdk::McpCredentials,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let token = credentials
+            .credentials
+            .get("access_token")
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
+        self.seen_tokens.lock().unwrap().push(token);
+        Ok(std::collections::HashMap::new())
+    }
+
+    fn validate_mcp_action(
+        &self,
+        _action: &str,
+        params: &JsonValue,
+        _source: Option<&Source>,
+    ) -> Result<()> {
+        if params["name"] == "forbidden" {
+            anyhow::bail!("name is outside this source");
+        }
+        Ok(())
+    }
+
+    async fn sync(
+        &self,
+        _source: Source,
+        _credentials: Option<ServiceCredential>,
+        _state: Option<Self::State>,
+        _ctx: SyncContext,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn user_credential() -> JsonValue {
+    json!({
+        "id": "cred_1",
+        "source_id": "src_1",
+        "user_id": "user_1",
+        "provider": "github",
+        "auth_type": "oauth",
+        "principal_email": null,
+        "credentials": {"access_token": "user-token"},
+        "config": {},
+        "expires_at": null,
+        "last_validated_at": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    })
+}
+
+#[tokio::test]
+async fn t17_mcp_validation_hook_and_tool_policy() -> Result<()> {
+    let mock = MockConnectorManager::spawn().await;
+    let connector = Arc::new(ValidatingMcpConnector {
+        seen_tokens: Mutex::new(Vec::new()),
+    });
+    let server = build_server(Arc::clone(&connector), &mock);
+
+    let allowed = server
+        .post("/action")
+        .json(&json!({
+            "action": "greet",
+            "params": {"name": "World"},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(allowed.status_code(), 200);
+    assert!(
+        connector
+            .seen_tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|token| token.as_deref() == Some("user-token"))
+    );
+
+    let refused = server
+        .post("/action")
+        .json(&json!({
+            "action": "greet",
+            "params": {"name": "forbidden"},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(refused.status_code(), 400);
+    let body: JsonValue = refused.json();
+    assert_eq!(body["error"], "name is outside this source");
+
+    let hidden = server
+        .post("/action")
+        .json(&json!({
+            "action": "add",
+            "params": {"a": 1, "b": 2},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(hidden.status_code(), 404);
+    Ok(())
+}

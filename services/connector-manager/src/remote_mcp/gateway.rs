@@ -34,6 +34,10 @@ pub struct RemoteMcpConfig {
     pub auth_type: Option<AuthType>,
     #[serde(default = "default_write_tools_enabled")]
     pub write_tools_enabled: bool,
+    /// Tools the server marks `destructiveHint: true` stay hidden unless an
+    /// admin turns this on for the source.
+    #[serde(default)]
+    pub destructive_tools_enabled: bool,
 }
 
 fn default_write_tools_enabled() -> bool {
@@ -75,6 +79,8 @@ pub enum GatewayError {
     MissingCredentials(String),
     #[error("remote MCP source is inactive or deleted: {0}")]
     SourceInactive(String),
+    #[error("remote MCP tool is not available for this source: {0}")]
+    ActionNotAvailable(String),
 }
 
 #[derive(Clone)]
@@ -126,6 +132,19 @@ impl RemoteMcpGateway {
         let session_id = self
             .initialize_session(&config.endpoint_url, &headers)
             .await?;
+        // A tool left out of the catalog (a destructive tool, or a write tool
+        // while writes are off) must not run when called by name.
+        let actions = self
+            .discover_actions(
+                &config.endpoint_url,
+                session_id.as_deref(),
+                &headers,
+                &config,
+            )
+            .await?;
+        if !actions.iter().any(|candidate| candidate.name == action) {
+            return Err(GatewayError::ActionNotAvailable(action.to_string()));
+        }
         let response = self
             .json_rpc(
                 &config.endpoint_url,
@@ -743,7 +762,7 @@ impl RemoteMcpGateway {
             .into_iter()
             .flatten()
             .take(MAX_MCP_CATALOG_ITEMS)
-            .filter_map(|tool| action_from_tool(tool, config.write_tools_enabled))
+            .filter_map(|tool| action_from_tool(tool, config))
             .collect())
     }
 
@@ -960,7 +979,7 @@ pub fn build_manifest(
     }
 }
 
-fn action_from_tool(tool: &JsonValue, write_tools_enabled: bool) -> Option<ActionDefinition> {
+fn action_from_tool(tool: &JsonValue, config: &RemoteMcpConfig) -> Option<ActionDefinition> {
     if serde_json::to_vec(tool).ok()?.len() > MAX_MCP_SCHEMA_BYTES {
         return None;
     }
@@ -970,12 +989,20 @@ fn action_from_tool(tool: &JsonValue, write_tools_enabled: bool) -> Option<Actio
         .or_else(|| tool.pointer("/annotations/read_only_hint"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let destructive = tool
+        .pointer("/annotations/destructiveHint")
+        .or_else(|| tool.pointer("/annotations/destructive_hint"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mode = if read_only {
         ActionMode::Read
     } else {
         ActionMode::Write
     };
-    if mode == ActionMode::Write && !write_tools_enabled {
+    if mode == ActionMode::Write && !config.write_tools_enabled {
+        return None;
+    }
+    if destructive && !read_only && !config.destructive_tools_enabled {
         return None;
     }
     Some(ActionDefinition {
@@ -1268,6 +1295,15 @@ mod tests {
         }
     }
 
+    fn tool_config(write_tools_enabled: bool, destructive_tools_enabled: bool) -> RemoteMcpConfig {
+        RemoteMcpConfig {
+            endpoint_url: "https://mcp.example.com/mcp".to_string(),
+            auth_type: None,
+            write_tools_enabled,
+            destructive_tools_enabled,
+        }
+    }
+
     fn source(config: JsonValue) -> Source {
         Source {
             id: "src_1".to_string(),
@@ -1296,7 +1332,7 @@ mod tests {
         assert!(
             action_from_tool(
                 &json!({"name":"huge","inputSchema":{"description": oversized}}),
-                true
+                &tool_config(true, false)
             )
             .is_none()
         );
@@ -1365,6 +1401,7 @@ mod tests {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: None,
             write_tools_enabled: true,
+            destructive_tools_enabled: false,
         };
         let manifest = build_manifest(
             &source(json!({})),
@@ -1388,6 +1425,7 @@ mod tests {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::OAuth),
             write_tools_enabled: true,
+            destructive_tools_enabled: false,
         };
         let oauth = json!({
             "provider": "remote_mcp:acme",
@@ -1427,8 +1465,48 @@ mod tests {
     fn write_tools_can_be_omitted_from_manifest_actions() {
         let read = json!({"name":"read","description":"r","annotations":{"readOnlyHint":true}});
         let write = json!({"name":"write","description":"w","annotations":{"readOnlyHint":false}});
-        assert!(action_from_tool(&read, false).is_some());
-        assert!(action_from_tool(&write, false).is_none());
+        assert!(action_from_tool(&read, &tool_config(false, false)).is_some());
+        assert!(action_from_tool(&write, &tool_config(false, false)).is_none());
+    }
+
+    #[test]
+    fn destructive_tools_are_hidden_unless_enabled() {
+        let destructive = json!({
+            "name":"delete_repo",
+            "description":"d",
+            "annotations":{"readOnlyHint":false,"destructiveHint":true}
+        });
+        let write = json!({
+            "name":"create_issue",
+            "description":"w",
+            "annotations":{"destructiveHint":false}
+        });
+        let unannotated = json!({"name":"update_issue","description":"u"});
+        let odd_read = json!({
+            "name":"search",
+            "description":"s",
+            "annotations":{"readOnlyHint":true,"destructiveHint":true}
+        });
+
+        let default_config = tool_config(true, false);
+        assert!(action_from_tool(&destructive, &default_config).is_none());
+        assert!(action_from_tool(&write, &default_config).is_some());
+        assert!(action_from_tool(&unannotated, &default_config).is_some());
+        assert!(action_from_tool(&odd_read, &default_config).is_some());
+
+        let allowed = action_from_tool(&destructive, &tool_config(true, true))
+            .expect("destructive tool allowed by the source setting");
+        assert_eq!(allowed.mode, ActionMode::Write);
+        assert!(action_from_tool(&destructive, &tool_config(false, true)).is_none());
+    }
+
+    #[test]
+    fn destructive_setting_defaults_to_off() {
+        let config = parse_remote_mcp_config(&source(
+            json!({"endpoint_url":"https://mcp.example.com/mcp"}),
+        ))
+        .unwrap();
+        assert!(!config.destructive_tools_enabled);
     }
 
     #[test]
@@ -1437,6 +1515,7 @@ mod tests {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: None,
             write_tools_enabled: true,
+            destructive_tools_enabled: false,
         };
         let headers = runtime_auth_headers_from_credentials(
             &cfg,
@@ -1456,6 +1535,7 @@ mod tests {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::BearerToken),
             write_tools_enabled: true,
+            destructive_tools_enabled: false,
         };
         let org = credential(None, AuthType::BearerToken, json!({"token":"org-token"}));
         let headers = runtime_auth_headers_from_credentials(
@@ -1479,6 +1559,7 @@ mod tests {
             endpoint_url: "https://mcp.example.com/mcp".to_string(),
             auth_type: Some(AuthType::OAuth),
             write_tools_enabled: true,
+            destructive_tools_enabled: false,
         };
         let org = credential(
             None,

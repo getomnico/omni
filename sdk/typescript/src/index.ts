@@ -12,6 +12,12 @@ export type {
   McpServer,
   StdioMcpServer,
 } from './mcp-adapter.js';
+export {
+  mcpToolMode,
+  type McpToolHints,
+  type McpToolMode,
+  type McpToolPolicy,
+} from './mcp-tool-policy.js';
 export { createServer } from './server.js';
 
 export {

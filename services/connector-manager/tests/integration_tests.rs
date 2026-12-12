@@ -2308,6 +2308,190 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
     );
 }
 
+const ACTING_USER_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
+
+/// Register an MCP-backed connector with per-user Google OAuth: one MCP
+/// write tool and one MCP prompt skill.
+async fn register_oauth_mcp_manifest(fixture: &common::TestFixture) {
+    let mut redis_conn = fixture
+        .state
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let manifest = ConnectorManifest {
+        name: "gmail".to_string(),
+        display_name: "gmail".to_string(),
+        version: "1.0.0".to_string(),
+        sync_modes: vec![SyncType::Full],
+        connector_id: "gmail".to_string(),
+        connector_url: fixture.mock_connector.base_url.clone(),
+        integration_type: IntegrationType::Connector,
+        source_types: vec!["gmail".to_string()],
+        source_type_aliases: vec![],
+        description: None,
+        actions: vec![ActionDefinition {
+            name: "mcp_write_tool".to_string(),
+            description: "MCP write tool".to_string(),
+            input_schema: json!({}),
+            mode: ActionMode::Write,
+            credential_scope: ActionCredentialScope::User,
+            required_scopes: None,
+            source_types: vec!["gmail".to_string()],
+            admin_only: false,
+            hidden: false,
+            actor_scoped: false,
+            origin: ActionOrigin::Mcp,
+        }],
+        search_operators: vec![],
+        read_only: false,
+        extra_schema: None,
+        attributes_schema: None,
+        mcp_enabled: true,
+        mcp_catalog_loaded: true,
+        prompts: vec![],
+        skills: vec![shared::models::ConnectorSkillDefinition {
+            id: "mcp:triage".to_string(),
+            title: "triage".to_string(),
+            description: None,
+            source_types: vec![],
+            content: None,
+            mcp_prompt: Some("triage".to_string()),
+        }],
+        source_capabilities: vec![],
+        resources: vec![],
+        oauth: Some(json!({"provider": "google"})),
+        access_modes: vec![],
+    };
+    let _: () = redis_conn
+        .set_ex(
+            "connector:manifest:gmail",
+            serde_json::to_string(&manifest).unwrap(),
+            600,
+        )
+        .await
+        .unwrap();
+}
+
+async fn seed_writable_source(pool: &sqlx::PgPool) -> String {
+    let source_id = seed_source(pool, "gmail", true).await;
+    sqlx::query("UPDATE sources SET config = '{\"read_only\": false}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    source_id
+}
+
+async fn seed_user_oauth_credential(pool: &sqlx::PgPool, source_id: &str) {
+    ServiceCredentialsRepo::new(pool.clone())
+        .unwrap()
+        .create(ServiceCredential {
+            id: shared::utils::generate_ulid(),
+            source_id: source_id.to_string(),
+            user_id: Some(ACTING_USER_ID.to_string()),
+            provider: "google".to_string(),
+            auth_type: AuthType::OAuth,
+            principal_email: Some("user@example.com".to_string()),
+            credentials: json!({"access_token": "user-oauth-token"}),
+            config: json!({}),
+            expires_at: None,
+            last_validated_at: None,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+}
+
+/// A user without their own credential gets the connect prompt for an MCP
+/// write tool; the org credential is never used on their behalf.
+#[tokio::test]
+async fn test_mcp_write_on_oauth_connector_never_uses_org_credential() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+
+    let resp = server
+        .post("/action")
+        .json(&json!({
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+            "action": "mcp_write_tool",
+            "params": {},
+        }))
+        .await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["error"], "needs_user_auth");
+    assert_eq!(body["source_id"], source_id.as_str());
+    assert!(
+        fixture.mock_connector.get_action_requests().is_empty(),
+        "an MCP write must not reach the connector on the org credential"
+    );
+}
+
+/// Once the user has connected, the MCP write runs on their own credential.
+#[tokio::test]
+async fn test_mcp_write_on_oauth_connector_uses_user_credential() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+    seed_user_oauth_credential(pool, &source_id).await;
+
+    server
+        .post("/action")
+        .json(&json!({
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+            "action": "mcp_write_tool",
+            "params": {},
+        }))
+        .await
+        .assert_status(StatusCode::OK);
+
+    let recorded = fixture.mock_connector.get_action_requests();
+    assert_eq!(recorded.len(), 1);
+    let creds = recorded[0].credentials.as_ref().expect("credentials");
+    assert_eq!(creds["credentials"]["access_token"], "user-oauth-token");
+    assert!(
+        creds["credentials"].get("token").is_none(),
+        "org credential fields must not be merged into the user's credential"
+    );
+}
+
+/// MCP prompt skills resolve credentials per user the same way.
+#[tokio::test]
+async fn test_mcp_skill_on_oauth_connector_requires_user_oauth() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+
+    let resp = server
+        .post("/skill")
+        .json(&json!({
+            "skill_id": "mcp:triage",
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+        }))
+        .await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["error"], "needs_user_auth");
+}
+
 #[tokio::test]
 async fn concurrent_manifest_registrations_cannot_claim_the_same_source_type() {
     let fixture = common::setup_test_fixture().await.unwrap();

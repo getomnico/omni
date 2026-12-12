@@ -130,7 +130,7 @@ class SnowflakeConnector(Connector):
 
     def mcp_adapter_for_source(self, source: Source | None) -> McpAdapter | None:
         server = self.mcp_server_for_source(source)
-        return McpAdapter(server) if server is not None else None
+        return McpAdapter(server, self.mcp_tool_policy) if server is not None else None
 
     def mcp_adapter_for_credentials(
         self, credentials: dict[str, Any], source: Source | None = None
@@ -258,7 +258,7 @@ class SnowflakeConnector(Connector):
             )
 
         endpoint = validate_mcp_endpoint(config.mcp_endpoint_url, config.account_url)
-        adapter = McpAdapter(HttpMcpServer(endpoint))
+        adapter = McpAdapter(HttpMcpServer(endpoint), self.mcp_tool_policy)
         await adapter.discover(headers=self.prepare_mcp_headers(credentials))
         actions = await adapter.get_action_definitions()
         for action in actions:

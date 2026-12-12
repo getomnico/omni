@@ -7,6 +7,7 @@ import type {
 } from './models.js';
 import { ActionResponse } from './models.js';
 import { getLogger } from './logger.js';
+import { mcpToolMode, type McpToolPolicy } from './mcp-tool-policy.js';
 
 const logger = getLogger('sdk:mcp-adapter');
 
@@ -59,12 +60,14 @@ export type McpServer = StdioMcpServer | HttpMcpServer;
  */
 export class McpAdapter {
   private server: McpServer;
+  private toolPolicy: McpToolPolicy;
   private cachedActions: ActionDefinition[] | null = null;
   private cachedResources: McpResourceDefinition[] | null = null;
   private cachedPrompts: McpPromptDefinition[] | null = null;
 
-  constructor(server: McpServer) {
+  constructor(server: McpServer, toolPolicy: McpToolPolicy = {}) {
     this.server = server;
+    this.toolPolicy = toolPolicy;
   }
 
   hasCachedCatalog(): boolean {
@@ -372,7 +375,10 @@ export class McpAdapter {
     const { tools } = await client.listTools();
     const actions: ActionDefinition[] = [];
     for (const tool of tools) {
-      const isReadOnly = tool.annotations?.readOnlyHint === true;
+      const mode = mcpToolMode(this.toolPolicy, tool.name, tool.annotations);
+      if (mode === null) {
+        continue;
+      }
       const meta = (tool as { _meta?: Record<string, unknown> })._meta;
       const requiredScopes = Array.isArray(meta?.required_scopes)
         ? meta.required_scopes.filter(
@@ -383,7 +389,7 @@ export class McpAdapter {
         name: tool.name,
         description: tool.description ?? '',
         input_schema: tool.inputSchema ?? { type: 'object', properties: {} },
-        mode: isReadOnly ? 'read' : 'write',
+        mode,
         credential_scope: 'user',
         required_scopes: requiredScopes,
         source_types: [],
