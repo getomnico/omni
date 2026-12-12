@@ -497,10 +497,18 @@
                     </p>
                 </div>
                 <div class="bg-card flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3">
-                    {#each data.providedByOrg as name (name)}
+                    {#each data.providedByOrg as connector (connector.id)}
+                        {@const icon =
+                            (connector.id === 'google' ? googleLogo : null) ??
+                            getSourceIconPath(connector.sourceType)}
                         <span
-                            class="bg-muted inline-flex items-center rounded-full px-3 py-1 text-sm font-medium">
-                            {name}
+                            class="bg-muted inline-flex items-center gap-2 rounded-full py-1 pr-3 pl-2 text-sm font-medium">
+                            {#if icon}
+                                <img src={icon} alt="" class="h-4 w-4 object-contain" />
+                            {:else}
+                                <Plug class="h-4 w-4" />
+                            {/if}
+                            {connector.name}
                         </span>
                     {/each}
                     <span class="text-muted-foreground ml-1 text-sm">managed by your admin</span>

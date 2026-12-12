@@ -117,13 +117,23 @@ export const load: PageServerLoad = async ({ locals }) => {
             connector.sourceTypes.map((sourceType) => [sourceType, connector.name] as const),
         ),
     )
-    const providedByOrg = [
-        ...new Set(
-            orgSources
-                .filter((source) => orgSourceCoversUser(source, email))
-                .map((source) => connectorNameBySourceType.get(source.sourceType) ?? source.name),
+    const connectorIdBySourceType = new Map(
+        connectors.flatMap((connector) =>
+            connector.sourceTypes.map((sourceType) => [sourceType, connector.id] as const),
         ),
-    ].sort((a, b) => a.localeCompare(b))
+    )
+    const providedByOrgMap = new Map<string, { name: string; sourceType: string }>()
+    for (const source of orgSources) {
+        if (!orgSourceCoversUser(source, email)) continue
+        const key = connectorIdBySourceType.get(source.sourceType) ?? source.id
+        if (providedByOrgMap.has(key)) continue
+        providedByOrgMap.set(key, {
+            name: connectorNameBySourceType.get(source.sourceType) ?? source.name,
+            sourceType: source.sourceType,
+        })
+    }
+    const providedByOrg = [...providedByOrgMap].map(([id, value]) => ({ id, ...value }))
+    providedByOrg.sort((a, b) => a.name.localeCompare(b.name))
 
     // An admin can widen the org filter after someone connected their own
     // account. Nothing is removed for them; they are asked to disconnect.
