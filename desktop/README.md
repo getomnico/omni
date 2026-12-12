@@ -46,6 +46,6 @@ Builds land in `release/` and are unsigned.
 - It stays on the workspace's origin. Other links, and anything opened with `window.open`, go to the system browser, and only https links are opened.
 - The page runs with context isolation and the renderer sandbox on, Node off and no `<webview>`.
 - It can use the clipboard and show notifications. All other permission requests are refused.
-- `window.omniDesktop` is only there on pages from the workspace's origin. It has the app version and platform, plus placeholders for connector sign-in, local tools and folder picking, which reject until those are built.
+- `window.omniDesktop` is only there on pages from the workspace's origin. It has the app version and platform, `openExternal(url)` for opening https links or links on the workspace in the system browser (used for connector sign-in, since providers refuse embedded windows), plus placeholders for connector sign-in, local tools and folder picking, which reject until those are built.
 - If the workspace can't be loaded, it shows a "You're offline" or "Can't reach your workspace" page with a button to try again.
 - Window size and position are remembered. Opening the app a second time focuses the existing window.

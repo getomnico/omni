@@ -9,6 +9,18 @@ export function isWorkspaceUrl(workspace: Workspace, raw: string): boolean {
     }
 }
 
+/** Links the workspace may ask the app to open in the system browser: https, or its own origin. */
+export function isAllowedExternalUrl(workspace: Workspace, raw: string): boolean {
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        return false;
+    }
+    if (url.username || url.password) return false;
+    return url.protocol === 'https:' || url.origin === workspace.origin;
+}
+
 export function openInSystemBrowser(raw: string): void {
     let url: URL;
     try {
