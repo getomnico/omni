@@ -7,8 +7,10 @@ early-persisted assistant rows.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+from collections.abc import AsyncGenerator
 from enum import Enum
 from typing import Any, ClassVar, NotRequired, TypedDict, cast
 
@@ -371,8 +373,13 @@ def parse_tool_call_inputs(
 
 
 async def persist_and_transform(
-    gen, chat_id, messages_repo, parent_id, *, redis_client=None
-):
+    gen: AsyncGenerator[str, None],
+    chat_id,
+    messages_repo,
+    parent_id,
+    *,
+    redis_client=None,
+) -> AsyncGenerator[str, None]:
     """Persist streamed messages before exposing them to the client.
 
     Assistant rows are created as soon as the provider emits ``message_start``,
@@ -385,162 +392,172 @@ async def persist_and_transform(
     current_assistant_message_id: str | None = None
     buffered_tool_result_events: list[str] = []
 
-    async for event_str in gen:
-        event_type = sse_event_type(event_str)
-        event_data = sse_event_data(event_str)
+    async with contextlib.aclosing(gen):
+        async for event_str in gen:
+            event_type = sse_event_type(event_str)
+            event_data = sse_event_data(event_str)
 
-        if event_type == "steering_message":
-            if redis_client is None:
-                raise RuntimeError("Redis is required to persist a steering message")
-            payload = json.loads(event_data)
-            from streaming.run import (
-                SteeringQueueEntry,
-                acknowledge_steering_message,
-            )
+            if event_type == "steering_message":
+                if redis_client is None:
+                    raise RuntimeError(
+                        "Redis is required to persist a steering message"
+                    )
+                payload = json.loads(event_data)
+                from streaming.run import (
+                    SteeringQueueEntry,
+                    acknowledge_steering_message,
+                )
 
-            entry = SteeringQueueEntry.from_json(payload["queue_entry"])
-            message = payload["message"]
-            created = await messages_repo.create(
-                chat_id,
-                message,
-                parent_id=parent_id,
-                message_id=entry.client_message_id,
-            )
-            await acknowledge_steering_message(redis_client, chat_id, entry, created.id)
-            parent_id = created.id
-            yield sse_event(
-                "steering_message",
-                {
-                    "id": created.id,
-                    "chat_id": created.chat_id,
-                    "parent_id": created.parent_id,
-                    "message_seq_num": created.message_seq_num,
-                    "message": created.message,
-                    "created_at": created.created_at.isoformat(),
-                },
-            )
-            continue
+                entry = SteeringQueueEntry.from_json(payload["queue_entry"])
+                message = payload["message"]
+                created = await messages_repo.create(
+                    chat_id,
+                    message,
+                    parent_id=parent_id,
+                    message_id=entry.client_message_id,
+                )
+                await acknowledge_steering_message(
+                    redis_client, chat_id, entry, created.id
+                )
+                parent_id = created.id
+                yield sse_event(
+                    "steering_message",
+                    {
+                        "id": created.id,
+                        "chat_id": created.chat_id,
+                        "parent_id": created.parent_id,
+                        "message_seq_num": created.message_seq_num,
+                        "message": created.message,
+                        "created_at": created.created_at.isoformat(),
+                    },
+                )
+                continue
 
-        if event_type == "message":
-            try:
-                message_event = json.loads(event_data)
-            except json.JSONDecodeError:
+            if event_type == "message":
+                try:
+                    message_event = json.loads(event_data)
+                except json.JSONDecodeError:
+                    yield event_str
+                    continue
+
+                if message_event.get("type") == "message_start":
+                    try:
+                        provider_message = message_event.get("message", {})
+                        assistant_message = {
+                            "role": provider_message.get("role", "assistant"),
+                            "content": provider_message.get("content") or [],
+                        }
+                        created = await messages_repo.create(
+                            chat_id, assistant_message, parent_id=parent_id
+                        )
+                        current_assistant_message_id = created.id
+                        parent_id = created.id
+                        message_event.setdefault("message", {})["id"] = created.id
+                        event_str = sse_event("message", message_event)
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to pre-persist assistant message for chat {chat_id}: {e}",
+                            exc_info=True,
+                        )
+                    yield event_str
+                    continue
+
+                if message_event.get("type") == "tool_result":
+                    buffered_tool_result_events.append(event_str)
+                    continue
+
                 yield event_str
                 continue
 
-            if message_event.get("type") == "message_start":
+            if event_type == "save_message":
                 try:
-                    provider_message = message_event.get("message", {})
-                    assistant_message = {
-                        "role": provider_message.get("role", "assistant"),
-                        "content": provider_message.get("content") or [],
-                    }
+                    message = json.loads(event_data)
+                    if (
+                        message.get("role") == "assistant"
+                        and current_assistant_message_id
+                    ):
+                        await messages_repo.update_message_content(
+                            current_assistant_message_id, message
+                        )
+                        await messages_repo.update_content_text(
+                            current_assistant_message_id, message
+                        )
+                        current_assistant_message_id = None
+                        continue
+
                     created = await messages_repo.create(
-                        chat_id, assistant_message, parent_id=parent_id
+                        chat_id, message, parent_id=parent_id
                     )
-                    current_assistant_message_id = created.id
                     parent_id = created.id
-                    message_event.setdefault("message", {})["id"] = created.id
-                    event_str = sse_event("message", message_event)
+
+                    if message.get("role") == "user" and buffered_tool_result_events:
+                        for buffered_event in buffered_tool_result_events:
+                            try:
+                                tool_result_event = json.loads(
+                                    sse_event_data(buffered_event)
+                                )
+                                tool_result_event["message_id"] = created.id
+                                yield sse_event("message", tool_result_event)
+                            except json.JSONDecodeError:
+                                yield buffered_event
+                        buffered_tool_result_events = []
+                    else:
+                        yield f"event: message_id\ndata: {created.id}\n\n"
                 except Exception as e:
                     logger.error(
-                        f"Failed to pre-persist assistant message for chat {chat_id}: {e}",
+                        f"Failed to persist streamed message for chat {chat_id}: {e}",
                         exc_info=True,
                     )
-                yield event_str
                 continue
 
-            if message_event.get("type") == "tool_result":
-                buffered_tool_result_events.append(event_str)
+            if event_type == "save_error":
+                try:
+                    payload = json.loads(event_data)
+                    error = payload.get("error")
+                    partial = payload.get("message")
+                    if current_assistant_message_id:
+                        # The turn started streaming (message_start) before it
+                        # failed: finalize that same row atomically with any partial
+                        # content plus the error, so it is never deleted by the
+                        # generator-end cleanup below.
+                        if partial is not None:
+                            finalized = await messages_repo.finalize_error(
+                                current_assistant_message_id, partial, error
+                            )
+                        else:
+                            finalized = await messages_repo.update_error(
+                                current_assistant_message_id, error
+                            )
+                        current_assistant_message_id = None
+                        yield sse_event(
+                            "message_finalized", message_finalized_event(finalized)
+                        )
+                    else:
+                        # The run failed before any message_start (e.g. during
+                        # conversation prep): persist the failed turn as a new
+                        # assistant error row under the current parent.
+                        content = (
+                            partial.get("content", []) if partial is not None else []
+                        )
+                        created = await messages_repo.create(
+                            chat_id,
+                            {"role": "assistant", "content": content},
+                            parent_id=parent_id,
+                            error=error,
+                        )
+                        parent_id = created.id
+                        yield f"event: message_id\ndata: {created.id}\n\n"
+                        yield sse_event(
+                            "message_finalized", message_finalized_event(created)
+                        )
+                except Exception as e:
+                    logger.error(
+                        f"Failed to persist stream error for chat {chat_id}: {e}",
+                        exc_info=True,
+                    )
                 continue
 
             yield event_str
-            continue
-
-        if event_type == "save_message":
-            try:
-                message = json.loads(event_data)
-                if message.get("role") == "assistant" and current_assistant_message_id:
-                    await messages_repo.update_message_content(
-                        current_assistant_message_id, message
-                    )
-                    await messages_repo.update_content_text(
-                        current_assistant_message_id, message
-                    )
-                    current_assistant_message_id = None
-                    continue
-
-                created = await messages_repo.create(
-                    chat_id, message, parent_id=parent_id
-                )
-                parent_id = created.id
-
-                if message.get("role") == "user" and buffered_tool_result_events:
-                    for buffered_event in buffered_tool_result_events:
-                        try:
-                            tool_result_event = json.loads(
-                                sse_event_data(buffered_event)
-                            )
-                            tool_result_event["message_id"] = created.id
-                            yield sse_event("message", tool_result_event)
-                        except json.JSONDecodeError:
-                            yield buffered_event
-                    buffered_tool_result_events = []
-                else:
-                    yield f"event: message_id\ndata: {created.id}\n\n"
-            except Exception as e:
-                logger.error(
-                    f"Failed to persist streamed message for chat {chat_id}: {e}",
-                    exc_info=True,
-                )
-            continue
-
-        if event_type == "save_error":
-            try:
-                payload = json.loads(event_data)
-                error = payload.get("error")
-                partial = payload.get("message")
-                if current_assistant_message_id:
-                    # The turn started streaming (message_start) before it
-                    # failed: finalize that same row atomically with any partial
-                    # content plus the error, so it is never deleted by the
-                    # generator-end cleanup below.
-                    if partial is not None:
-                        finalized = await messages_repo.finalize_error(
-                            current_assistant_message_id, partial, error
-                        )
-                    else:
-                        finalized = await messages_repo.update_error(
-                            current_assistant_message_id, error
-                        )
-                    current_assistant_message_id = None
-                    yield sse_event(
-                        "message_finalized", message_finalized_event(finalized)
-                    )
-                else:
-                    # The run failed before any message_start (e.g. during
-                    # conversation prep): persist the failed turn as a new
-                    # assistant error row under the current parent.
-                    content = partial.get("content", []) if partial is not None else []
-                    created = await messages_repo.create(
-                        chat_id,
-                        {"role": "assistant", "content": content},
-                        parent_id=parent_id,
-                        error=error,
-                    )
-                    parent_id = created.id
-                    yield f"event: message_id\ndata: {created.id}\n\n"
-                    yield sse_event(
-                        "message_finalized", message_finalized_event(created)
-                    )
-            except Exception as e:
-                logger.error(
-                    f"Failed to persist stream error for chat {chat_id}: {e}",
-                    exc_info=True,
-                )
-            continue
-
-        yield event_str
 
     # If the generator ended (cancel/error/client disconnect) without a
     # matching save_message, the early-persisted assistant row was never

@@ -5,7 +5,7 @@ import {
 } from '$lib/types/subagent'
 import { applySubagentEvent, mergeSubagentRuns, type LiveSubagent } from '$lib/utils/subagents'
 
-// Steps arrive in bursts, so one fetch covers several of them.
+// Sub-agents often finish close together, so one fetch covers several.
 const REFRESH_DELAY_MS = 400
 
 /** The sub-agents of one chat: stored runs plus the stream's live updates. */
@@ -29,7 +29,9 @@ export class SubagentRunsState {
 
     apply(type: SubagentEventType, data: string) {
         this.live = applySubagentEvent(this.live, parseSubagentEvent(type, data), new Date())
-        this.refresh()
+        // Steps and messages show from the stream itself. Only a change of
+        // status brings stored data worth fetching, such as a report.
+        if (type !== 'subagent_step' && type !== 'subagent_message') this.refresh()
     }
 
     refresh() {

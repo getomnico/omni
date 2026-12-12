@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from dataclasses import dataclass, field
 
@@ -37,6 +38,9 @@ from tools.meta_handler import loaded_tools_from_history
 logger = logging.getLogger(__name__)
 
 STOPPED_BY_USER_ERROR = "Stopped by the user."
+UNSAVED_ERROR = (
+    "The sub-agent ended, but saving its result failed, so its report is lost."
+)
 
 
 def _error(message: str) -> ToolResult:
@@ -63,7 +67,9 @@ class _Tracked:
 
     @property
     def running(self) -> bool:
-        return self.outcome is None
+        # A task that ended without an outcome isn't running either, or a
+        # wait for it would never return.
+        return self.outcome is None and (self.task is None or not self.task.done())
 
     @property
     def paused(self) -> bool:
@@ -203,6 +209,9 @@ class SubagentSupervisor:
                 return self._deliver(user_message_waiting=False)
             if await self._user_message_waiting():
                 return self._deliver(user_message_waiting=True)
+            if await self._stopped():
+                # The agent loop sees the stop flag next and ends the run.
+                return self._deliver(user_message_waiting=False)
             remaining = None if deadline is None else deadline - loop.time()
             if remaining is not None and remaining <= 0:
                 return self._deliver(user_message_waiting=False)
@@ -293,7 +302,11 @@ class SubagentSupervisor:
             )
             if item.undelivered and item.outcome is not None:
                 item.delivered = True
-                finished.append(item.outcome)
+                finished.append(dataclasses.replace(item.outcome))
+                # The main agent has the report now; the rest of the run
+                # needn't stay in memory until the chat run ends.
+                item.outcome.cited_results = []
+                run.transcript = []
             elif item.running or item.paused:
                 if item.channel.waiting:
                     item.channel.waiting_announced = True
@@ -396,26 +409,44 @@ class SubagentSupervisor:
                 {"tool_call_id": run.tool_call_id, "run_id": run.id, **step},
             )
 
+        outcome: SubagentOutcome | None = None
+        try:
+            outcome = await self._execute(tracked, context, emit_step)
+        except Exception:
+            logger.exception("Could not save the end of sub-agent %s", run.id)
+        finally:
+            # Whatever happens, the sub-agent must end with an outcome, or the
+            # main agent's wait, and with it the chat run, never ends.
+            if outcome is None:
+                outcome = _outcome(item, SubagentStatus.FAILED, UNSAVED_ERROR)
+            tracked.outcome = outcome
+            self._announce(run, outcome)
+        return outcome
+
+    async def _execute(
+        self, tracked: _Tracked, context: ToolContext, emit_step: StepEmitter
+    ) -> SubagentOutcome:
+        item = tracked.planned
         try:
             async with self._semaphore:
                 runner = await self._build_runner(
                     item, tracked.channel, context, emit_step
                 )
-                outcome = await runner.execute()
+                return await runner.execute()
         except asyncio.CancelledError:
             task = asyncio.current_task()
             if task is not None:
                 task.uncancel()
-            outcome = await self._finish_without_running(
+            return await self._finish_without_running(
                 item, SubagentStatus.STOPPED, STOPPED_BY_USER_ERROR
             )
         except Exception as error:
-            logger.exception("Could not start sub-agent %s", run.id)
-            outcome = await self._finish_without_running(
+            logger.exception("Could not start sub-agent %s", item.run.id)
+            return await self._finish_without_running(
                 item, SubagentStatus.FAILED, f"Could not start: {error}"
             )
 
-        tracked.outcome = outcome
+    def _announce(self, run: SubagentRun, outcome: SubagentOutcome) -> None:
         if outcome.status == SubagentStatus.WAITING_FOR_APPROVAL:
             self._emit(
                 "subagent_waiting",
@@ -438,7 +469,6 @@ class SubagentSupervisor:
                 },
             )
         self._changed.set()
-        return outcome
 
     async def _build_runner(
         self,
@@ -505,16 +535,7 @@ class SubagentSupervisor:
                 output_tokens=item.run.output_tokens,
             )
         )
-        return SubagentOutcome(
-            run_id=item.run.id,
-            title=item.run.title,
-            model_name=item.model.model_name,
-            status=status,
-            report=None,
-            error=error,
-            cited_results=[],
-            pending_approvals=[],
-        )
+        return _outcome(item, status, error)
 
     def _emit(self, event_type: str, data: dict[str, object]) -> None:
         self.progress.put_nowait(ToolProgressEvent(event_type, data))
@@ -532,3 +553,18 @@ class SubagentSupervisor:
                 "resumed": item.interventions is not None,
             },
         )
+
+
+def _outcome(
+    item: PlannedSubagent, status: SubagentStatus, error: str
+) -> SubagentOutcome:
+    return SubagentOutcome(
+        run_id=item.run.id,
+        title=item.run.title,
+        model_name=item.model.model_name,
+        status=status,
+        report=None,
+        error=error,
+        cited_results=[],
+        pending_approvals=[],
+    )

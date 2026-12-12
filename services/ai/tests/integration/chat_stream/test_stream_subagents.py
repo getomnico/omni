@@ -1168,6 +1168,39 @@ class TestMessages:
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestFailures:
+    async def test_a_failed_save_still_ends_the_subagent_and_the_chat_run(
+        self, seeded_chat, redis_client, monkeypatch
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+
+        async def failing_finish(*_args, **_kwargs):
+            raise ConnectionError("database went away")
+
+        monkeypatch.setattr(SubagentRunsRepository, "finish", failing_finish)
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Doomed", "instructions": "do it"}),
+                    wait("toolu_w1"),
+                    text("Done."),
+                ],
+                "do it": [text("The report.")],
+            },
+        )
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        result = await delegate_result(chat_id, "toolu_w1")
+        assert result["is_error"] is True
+        assert "saving its result failed" in result_text(result)
+        [finished] = events_of(events, "subagent_finished")
+        assert finished["status"] == "failed"
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
 class TestApprovalsInSubagents:
     async def _pause_on_send(self, llm, redis_client, model_id, chat_id):
         events = await run_chat(llm, redis_client, model_id, chat_id)

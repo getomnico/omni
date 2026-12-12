@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from unittest.mock import AsyncMock
 import pytest
 import routers.chat as chat_module
 from db import MessagesRepository
-from streaming.run import cancel_key
+from streaming.persist import sse_event
+from streaming.run import cancel_key, run_producer
 from tests.helpers import GatedRecordingLLM, collect_sse_events
 from tools import SearchResponse, SearchResult
 from tools.searcher_client import Document
@@ -18,7 +20,6 @@ from tests.integration.chat_stream.support import (
     _build_chat_app,
     _client,
 )
-
 
 pytestmark = pytest.mark.integration
 
@@ -419,3 +420,50 @@ class TestCancelMidToolCall:
                         "tool_result found in user message despite "
                         "tool being cancelled mid-execution"
                     )
+
+
+class _BlockingXaddRedis:
+    """The real client, except that the second write to the event stream
+    hangs, so Stop lands in the producer rather than the agent loop."""
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self.blocked = asyncio.Event()
+        self._writes = 0
+
+    def __getattr__(self, name: str):
+        return getattr(self._client, name)
+
+    async def xadd(self, *args, **kwargs):
+        self._writes += 1
+        if self._writes == 2:
+            self.blocked.set()
+            await asyncio.Event().wait()
+        await self._client.xadd(*args, **kwargs)
+
+
+@pytest.mark.usefixtures("redis_keys")
+class TestStopClosesTheAgentLoop:
+    async def test_the_loop_closes_while_the_stop_flag_is_still_set(self, redis_client):
+        chat_id = "chat-stop-closes"
+        flag_when_closed: list[int] = []
+
+        async def agent_loop():
+            try:
+                while True:
+                    yield sse_event("text", {"text": "working"})
+            finally:
+                flag_when_closed.append(await redis_client.exists(cancel_key(chat_id)))
+
+        redis = _BlockingXaddRedis(redis_client)
+        await redis_client.set(cancel_key(chat_id), "1")
+        producer = asyncio.create_task(
+            run_producer(redis, chat_id, agent_loop(), None, None)
+        )
+        await asyncio.wait_for(redis.blocked.wait(), timeout=5)
+        producer.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(producer, timeout=10)
+
+        assert flag_when_closed == [1]
+        assert await redis_client.exists(cancel_key(chat_id)) == 0

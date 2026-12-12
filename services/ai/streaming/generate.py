@@ -7,6 +7,7 @@ content helpers that the agent loop uses to inspect/repair conversation history.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -895,40 +896,45 @@ async def prepare_and_stream_chat(
                         original_user_query = " ".join(text_parts)
                         break
 
-        async for event in stream_generator(
-            chat_id,
-            redis_client,
-            prepared_messages,
-            llm_provider,
-            chat_user_id,
-            tool_user_id=tool_user_id,
-            user_email=user_email,
-            user_groups=user_groups,
-            user_configuration=user_configuration,
-            tool_skip_perm=tool_skip_perm,
-            system_prompt=system_prompt,
-            registry=registry,
-            always_on_handlers=always_on_handlers,
-            connector_handler=connector_handler,
-            loaded_toolsets=loaded_toolsets,
-            compactor=compactor,
-            latest_compaction_summary=(
-                latest_compaction.summary if latest_compaction else None
-            ),
-            summarizer_context_window_tokens=summarizer_context.tokens,
-            model_context_window_tokens=prepared.model_context.tokens,
-            memory_provider=memory_provider,
-            memory_write_key=memory_write_key,
-            effective_mode=effective_mode,
-            approvals_repo=approvals_repo,
-            pending_interventions=pending_interventions,
-            original_user_query=original_user_query,
-            model_record_id=model_record_id,
-            model_name=model_name,
-            transform_steering_message=transform_steering_message,
-            subagents=subagents,
-        ):
-            yield event
+        # Closing the loop's generator right away, rather than when Python
+        # finalizes it, is what stops its sub-agents on Stop.
+        async with contextlib.aclosing(
+            stream_generator(
+                chat_id,
+                redis_client,
+                prepared_messages,
+                llm_provider,
+                chat_user_id,
+                tool_user_id=tool_user_id,
+                user_email=user_email,
+                user_groups=user_groups,
+                user_configuration=user_configuration,
+                tool_skip_perm=tool_skip_perm,
+                system_prompt=system_prompt,
+                registry=registry,
+                always_on_handlers=always_on_handlers,
+                connector_handler=connector_handler,
+                loaded_toolsets=loaded_toolsets,
+                compactor=compactor,
+                latest_compaction_summary=(
+                    latest_compaction.summary if latest_compaction else None
+                ),
+                summarizer_context_window_tokens=summarizer_context.tokens,
+                model_context_window_tokens=prepared.model_context.tokens,
+                memory_provider=memory_provider,
+                memory_write_key=memory_write_key,
+                effective_mode=effective_mode,
+                approvals_repo=approvals_repo,
+                pending_interventions=pending_interventions,
+                original_user_query=original_user_query,
+                model_record_id=model_record_id,
+                model_name=model_name,
+                transform_steering_message=transform_steering_message,
+                subagents=subagents,
+            )
+        ) as events:
+            async for event in events:
+                yield event
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -994,7 +1000,7 @@ async def stream_generator(
     agent_run_id: str | None = None,
     subagents: SubagentSupervisor | None = None,
     inbox: Callable[[], list[MessageParam]] | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """Core agent loop: yields SSE event strings.
 
     Chats and their sub-agents both run on this loop. A sub-agent shares its
@@ -1009,6 +1015,9 @@ async def stream_generator(
     to the conversation before each model call.
     """
     steering_redis = redis_client if accept_steering else None
+    # Paused sub-agents stay paused only when the run ends to wait for the
+    # user; then the user's answer continues them.
+    paused_for_user = False
     active_stream: (
         AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]
         | None
@@ -1949,6 +1958,7 @@ async def stream_generator(
                 continue
 
             if blocked_for_intervention:
+                paused_for_user = True
                 if oauth_required:
                     for oauth_intervention in oauth_required:
                         yield sse_event(
@@ -2062,3 +2072,5 @@ async def stream_generator(
     finally:
         if subagents is not None:
             await subagents.stop_all()
+            if not paused_for_user:
+                await subagents.end_paused()
