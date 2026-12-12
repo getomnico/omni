@@ -114,6 +114,16 @@ pub trait Connector: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Values for the arguments named in `McpToolPolicy::filled_arguments`,
+    /// for a tool call on `source`. Each one is set on every call to a tool
+    /// whose schema has it, replacing any value the model passed.
+    async fn mcp_filled_arguments(
+        &self,
+        _source: Option<&Source>,
+    ) -> Result<HashMap<String, JsonValue>> {
+        Ok(HashMap::new())
+    }
+
     /// Return env vars for a stdio MCP subprocess. Used only when
     /// `mcp_server()` returns `Some(McpServer::Stdio(_))`. The `credentials`
     /// argument is the wire-format wrapper forwarded by the connector-manager

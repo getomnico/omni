@@ -354,6 +354,28 @@ where
 
 /// Whether an MCP failure message is a terminal authentication rejection
 /// that requires the acting user's OAuth reconnection.
+async fn fill_mcp_arguments<C: Connector>(
+    state: &ServerState<C>,
+    adapter: &McpAdapter,
+    request: &ActionRequest,
+) -> Result<serde_json::Value> {
+    if state
+        .connector
+        .mcp_tool_policy()
+        .filled_arguments
+        .is_empty()
+    {
+        return Ok(request.params.clone());
+    }
+    let values = state
+        .connector
+        .mcp_filled_arguments(request.source.as_ref())
+        .await?;
+    adapter
+        .fill_arguments(&request.action, request.params.clone(), &values)
+        .await
+}
+
 fn mcp_auth_required<C: Connector>(connector: &C, message: &str) -> bool {
     message == MCP_AUTH_REQUIRED_MESSAGE || connector.mcp_authentication_error(message)
 }
@@ -797,8 +819,15 @@ where
                         return Ok(ActionResponse::failure(format!("{error:#}"))
                             .into_response_with_status(StatusCode::BAD_REQUEST));
                     }
+                    let params = match fill_mcp_arguments(&state, adapter, &request).await {
+                        Ok(params) => params,
+                        Err(error) => {
+                            return Ok(ActionResponse::failure(format!("{error:#}"))
+                                .into_response_with_status(StatusCode::BAD_REQUEST));
+                        }
+                    };
                     let response = adapter
-                        .execute_tool(&request.action, request.params.clone(), env, headers)
+                        .execute_tool(&request.action, params, env, headers)
                         .await;
                     if response.status != "success" {
                         if let Some(error) = response.error.as_deref() {

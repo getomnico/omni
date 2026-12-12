@@ -30,6 +30,9 @@ impl AtlassianConnector {
     /// The OAuth resource v2 advertises in its protected-resource metadata.
     /// Tokens issued for v1 (`https://mcp.atlassian.com/v1/mcp`) don't work here.
     pub const ROVO_RESOURCE: &'static str = "https://mcp.atlassian.com/v2/mcp";
+    /// Every Rovo tool that works on a site takes the site as `cloudId`.
+    /// Models guess it wrong, so the connector fills it in.
+    const ROVO_CLOUD_ID_ARGUMENT: &'static str = "cloudId";
     pub const ROVO_AUTH_URL: &'static str = "https://auth.atlassian.com/authorize";
     pub const ROVO_TOKEN_URL: &'static str = "https://auth.atlassian.com/oauth/token";
     pub const ROVO_REGISTER_URL: &'static str =
@@ -139,8 +142,20 @@ impl AtlassianConnector {
             allowed_tools: Some(mode_overrides.keys().cloned().collect::<HashSet<_>>()),
             mode_overrides,
             tool_source_types,
+            filled_arguments: HashSet::from([Self::ROVO_CLOUD_ID_ARGUMENT.to_string()]),
             ..Default::default()
         }
+    }
+
+    /// Rovo accepts the site's hostname as its cloud ID. The hostname comes
+    /// from the source's API-token credential, which the admin set up.
+    fn rovo_cloud_id(credential: &ServiceCredential) -> Result<JsonValue> {
+        credential
+            .config
+            .get("domain")
+            .and_then(JsonValue::as_str)
+            .map(|domain| JsonValue::String(domain.to_string()))
+            .ok_or_else(|| anyhow!("The Atlassian source has no site domain configured"))
     }
 
     fn rovo_oauth_config() -> OAuthManifestConfig {
@@ -247,6 +262,22 @@ impl Connector for AtlassianConnector {
 
     fn mcp_tool_policy(&self) -> McpToolPolicy {
         Self::rovo_tool_policy()
+    }
+
+    async fn mcp_filled_arguments(
+        &self,
+        source: Option<&Source>,
+    ) -> Result<HashMap<String, JsonValue>> {
+        let source = source.ok_or_else(|| anyhow!("Atlassian tools need a source"))?;
+        let credential = self
+            .sync_manager
+            .sdk_client
+            .get_credentials(&source.id)
+            .await?;
+        Ok(HashMap::from([(
+            Self::ROVO_CLOUD_ID_ARGUMENT.to_string(),
+            Self::rovo_cloud_id(&credential)?,
+        )]))
     }
 
     fn skills(&self) -> Vec<ConnectorSkillDefinition> {
@@ -584,6 +615,38 @@ mod tests {
             .to_string()
             .contains("per-user OAuth access_token")
         );
+    }
+
+    #[test]
+    fn rovo_cloud_id_is_the_site_domain_from_the_source_credential() {
+        assert!(
+            AtlassianConnector::rovo_tool_policy()
+                .filled_arguments
+                .contains("cloudId")
+        );
+        let credential = |config: JsonValue| -> ServiceCredential {
+            serde_json::from_value(json!({
+                "id": "cred",
+                "source_id": "src",
+                "user_id": null,
+                "provider": "atlassian",
+                "auth_type": "api_key",
+                "principal_email": null,
+                "credentials": {},
+                "config": config,
+                "expires_at": null,
+                "last_validated_at": null,
+                "created_at": "2026-12-12T00:00:00Z",
+                "updated_at": "2026-12-12T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            AtlassianConnector::rovo_cloud_id(&credential(json!({"domain": "acme.atlassian.net"})))
+                .unwrap(),
+            json!("acme.atlassian.net")
+        );
+        assert!(AtlassianConnector::rovo_cloud_id(&credential(json!({}))).is_err());
     }
 
     #[test]

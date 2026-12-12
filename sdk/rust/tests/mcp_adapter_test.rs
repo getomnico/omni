@@ -522,3 +522,45 @@ async fn stdio_adapter_applies_tool_policy() {
             .all(|a| a.source_types.is_empty())
     );
 }
+
+#[tokio::test]
+async fn stdio_adapter_fills_arguments_the_connector_owns() {
+    let adapter =
+        McpAdapter::new(McpServer::Stdio(stdio_server())).with_tool_policy(McpToolPolicy {
+            filled_arguments: names(&["name"]),
+            ..Default::default()
+        });
+    let actions = adapter
+        .get_action_definitions(Some(HashMap::new()), None)
+        .await
+        .expect("list_tools");
+    let greet = actions.iter().find(|a| a.name == "greet").unwrap();
+    assert!(greet.input_schema["properties"].get("name").is_none());
+    assert!(
+        greet.input_schema["required"]
+            .as_array()
+            .is_none_or(|required| required.iter().all(|name| name != "name"))
+    );
+
+    let values = HashMap::from([("name".to_string(), serde_json::json!("Omni"))]);
+    let params = adapter
+        .fill_arguments("greet", serde_json::json!({ "name": "Guess" }), &values)
+        .await
+        .expect("fill");
+    assert_eq!(params, serde_json::json!({ "name": "Omni" }));
+    let untouched = adapter
+        .fill_arguments("add", serde_json::json!({ "a": 1, "b": 2 }), &values)
+        .await
+        .expect("fill");
+    assert_eq!(untouched, serde_json::json!({ "a": 1, "b": 2 }));
+
+    let response = adapter
+        .execute_tool("greet", params, Some(HashMap::new()), None)
+        .await;
+    assert!(
+        response.result.expect("result")["content"]
+            .as_str()
+            .unwrap()
+            .contains("Hello, Omni!")
+    );
+}
