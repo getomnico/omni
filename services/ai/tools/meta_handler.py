@@ -29,6 +29,8 @@ from tools.searcher_client import (
 logger = logging.getLogger(__name__)
 
 _TOOL_NAMES = {"tool_search", "load_tool", "load_tool_set"}
+# The meta-tools whose job is to load connector tools into a session.
+LOADER_TOOL_NAMES = frozenset({"load_tool", "load_tool_set"})
 _DEFAULT_LIMIT = 10
 _MAX_LIMIT = 25
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -239,11 +241,11 @@ class MetaToolHandler:
                     "Call it on your next turn."
                 )
             else:
-                lines.append(
-                    f"Exact match already loaded and callable: {tool_label}."
-                )
+                lines.append(f"Exact match already loaded and callable: {tool_label}.")
         else:
-            lines.append("Call load_tool with the exact tool name for any tools you need.")
+            lines.append(
+                "Call load_tool with the exact tool name for any tools you need."
+            )
 
         return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
 

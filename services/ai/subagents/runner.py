@@ -54,6 +54,7 @@ from tools import (
     ToolRegistry,
     ToolResult,
 )
+from tools.meta_handler import LOADER_TOOL_NAMES
 from tools.turn_builder import build_turn_tools
 
 logger = logging.getLogger(__name__)
@@ -78,11 +79,20 @@ class SubagentToolset:
         tools = build_turn_tools(
             self.always_on_handlers, self.connector_handler, self.loaded_tools
         )
+        # Giving a sub-agent a loader means letting it use what it loads,
+        # since the parent can't know connector tool names in advance.
+        may_load = allowed_tools is not None and not allowed_tools.isdisjoint(
+            LOADER_TOOL_NAMES
+        )
         return [
             tool
             for tool in tools
             if tool["name"] != DELEGATE_TOOL_NAME
-            and (allowed_tools is None or tool["name"] in allowed_tools)
+            and (
+                allowed_tools is None
+                or tool["name"] in allowed_tools
+                or (may_load and tool["name"] in self.loaded_tools)
+            )
         ]
 
 
