@@ -24,14 +24,24 @@ export function generateSessionToken() {
 }
 
 const userSessionsKey = (userId: string) => `user-sessions:${userId}`
+const deviceSessionsKey = (deviceId: string) => `device-sessions:${deviceId}`
 
-export async function createSession(token: string, userId: string) {
+export interface Session {
+    id: string
+    userId: string
+    expiresAt: Date
+    /** Set when the session was issued to a desktop device, so revoking the device ends it. */
+    deviceId: string | null
+}
+
+export async function createSession(token: string, userId: string, deviceId: string | null = null) {
     const sessionId = encodeHexLowerCase(sha256(new TextEncoder().encode(token)))
     const expiresAt = new Date(Date.now() + SESSION_DURATION_MS)
-    const session = {
+    const session: Session = {
         id: sessionId,
         userId,
         expiresAt,
+        deviceId,
     }
 
     const redis = await getRedisClient()
@@ -44,6 +54,12 @@ export async function createSession(token: string, userId: string) {
     const indexKey = userSessionsKey(userId)
     await redis.sAdd(indexKey, sessionId)
     await redis.expire(indexKey, Math.floor(SESSION_DURATION_MS / 1000))
+
+    if (deviceId) {
+        const deviceIndexKey = deviceSessionsKey(deviceId)
+        await redis.sAdd(deviceIndexKey, sessionId)
+        await redis.expire(deviceIndexKey, Math.floor(SESSION_DURATION_MS / 1000))
+    }
 
     await userRepository.recordLogin(userId, new Date())
 
@@ -59,8 +75,14 @@ export async function validateSessionToken(token: string) {
         return { session: null, user: null }
     }
 
-    const session = JSON.parse(sessionData)
-    session.expiresAt = new Date(session.expiresAt)
+    const stored = JSON.parse(sessionData)
+    // Sessions stored before desktop devices existed have no deviceId.
+    const session: Session = {
+        id: stored.id,
+        userId: stored.userId,
+        expiresAt: new Date(stored.expiresAt),
+        deviceId: stored.deviceId ?? null,
+    }
 
     const sessionExpired = Date.now() >= session.expiresAt.getTime()
     if (sessionExpired) {
@@ -102,6 +124,12 @@ export async function validateSessionToken(token: string) {
             JSON.stringify(session),
         )
         await redis.expire(userSessionsKey(session.userId), Math.floor(SESSION_DURATION_MS / 1000))
+        if (session.deviceId) {
+            await redis.expire(
+                deviceSessionsKey(session.deviceId),
+                Math.floor(SESSION_DURATION_MS / 1000),
+            )
+        }
     }
 
     const userConfiguration = await getUserConfiguration(userResult.id)
@@ -123,6 +151,14 @@ export async function invalidateSession(sessionId: string) {
 export async function invalidateUserSessions(userId: string) {
     const redis = await getRedisClient()
     const indexKey = userSessionsKey(userId)
+    const sessionIds = await redis.sMembers(indexKey)
+    const keys = [...sessionIds.map((id) => `session:${id}`), indexKey]
+    await redis.del(keys)
+}
+
+export async function invalidateDeviceSessions(deviceId: string) {
+    const redis = await getRedisClient()
+    const indexKey = deviceSessionsKey(deviceId)
     const sessionIds = await redis.sMembers(indexKey)
     const keys = [...sessionIds.map((id) => `session:${id}`), indexKey]
     await redis.del(keys)

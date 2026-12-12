@@ -34,6 +34,7 @@
         "@tailwindcss/typography": "^0.5.15",
         "@tailwindcss/vite": "^4.3.2",
         "@testcontainers/postgresql": "^12.0.4",
+        "@testcontainers/redis": "^12.0.4",
         "@types/node": "^22",
         "@types/nodemailer": "^8.0.1",
         "bits-ui": "^2.15.5",
