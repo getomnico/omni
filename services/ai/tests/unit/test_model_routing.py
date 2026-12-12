@@ -7,7 +7,12 @@ from routing import (
     RoutingFlags,
     RoutingInput,
 )
-from routing.classifier import ClassifierResponseError, parse_flags, tier_for_flags
+from routing.classifier import (
+    ClassifierResponseError,
+    build_prompt,
+    parse_flags,
+    tier_for_flags,
+)
 from routing.selection import (
     LARGE_INPUT_TOKENS,
     RoutableModel,
@@ -18,13 +23,20 @@ from routing.selection import (
 )
 
 
-def _input(message: str, *, attachments=(), mentions: int = 0) -> RoutingInput:
+def _input(
+    message: str,
+    *,
+    attachments=(),
+    mentions: int = 0,
+    connected_apps: tuple[str, ...] | None = (),
+) -> RoutingInput:
     return RoutingInput(
         message=message,
         message_tokens=len(message) // 4,
         attachments=tuple(attachments),
         mentioned_documents=mentions,
         in_project=False,
+        connected_apps=connected_apps,
     )
 
 
@@ -169,3 +181,23 @@ class TestSelection:
         )
         assert [m.record_id for m in candidates] == ["unknown", "huge"]
         assert tier == ModelTier.FRONTIER
+
+
+class TestBuildPrompt:
+    @pytest.mark.parametrize(
+        ("apps", "line"),
+        [
+            (
+                ("Gmail", "Google Drive", "Slack"),
+                "Connected apps: Gmail, Google Drive, Slack",
+            ),
+            ((), "Connected apps: none"),
+            (None, "Connected apps: unknown"),
+        ],
+    )
+    def test_lists_connected_apps(self, apps, line):
+        prompt = build_prompt(
+            _input("What did we decide about pricing?", connected_apps=apps)
+        )
+
+        assert line in prompt.splitlines()

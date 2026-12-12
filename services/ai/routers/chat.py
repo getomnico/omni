@@ -94,6 +94,7 @@ from state import AppState
 from streaming.generate import (
     active_path_tool_call_ids,
     drop_empty_assistant_messages,
+    interrupted_delegate_results,
     message_content_blocks,
     prepare_and_stream_chat,
     repair_interrupted_tool_calls,
@@ -1228,6 +1229,12 @@ class StreamChatHandler:
                         approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
                     )
             pending_interventions = kept_interventions
+        delegate_results = await interrupted_delegate_results(
+            messages,
+            chat_id=chat_id,
+            skip_tool_call_ids=preserved_batch_ids,
+            resolved_by=chat.user_id,
+        )
         # Sub-agents still waiting on a `delegate` call the chat has moved
         # past will never be resumed, so end them now.
         for tool_call_id in (
@@ -1239,7 +1246,9 @@ class StreamChatHandler:
             )
 
         messages, repaired_tool_calls = repair_interrupted_tool_calls(
-            messages, preserve_tool_call_ids=preserved_batch_ids
+            messages,
+            preserve_tool_call_ids=preserved_batch_ids,
+            known_results=delegate_results,
         )
         if repaired_tool_calls:
             logger.warning(

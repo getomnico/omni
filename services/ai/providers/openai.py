@@ -73,6 +73,17 @@ def _effective_max_output_tokens(model: str, max_tokens: int) -> int:
     return max_tokens
 
 
+def _lowest_reasoning_effort(model: str) -> str:
+    # gpt-5.1 and later accept "none"; the original gpt-5 family stops at
+    # "minimal" and the o-series at "low".
+    normalized = model.lower()
+    if normalized.startswith("gpt-5."):
+        return "none"
+    if normalized.startswith("gpt-5"):
+        return "minimal"
+    return "low"
+
+
 def _convert_tools_to_openai(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Convert Anthropic tool schema to OpenAI Responses API function-calling format (flat)."""
     return [
@@ -477,22 +488,28 @@ class OpenAIProvider(LLMProvider):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         """Generate non-streaming response from OpenAI Responses API."""
         try:
             active_model = model or self.model
-            # Reasoning models consume their internal reasoning chain against
-            # max_output_tokens before producing any visible text. Enforce a
-            # minimum so short utility calls, like title generation, still have
-            # room to write an answer.
             params: dict[str, Any] = {
                 "model": active_model,
                 "input": prompt,
                 "stream": False,
             }
+            effort: str | None = None
+            if not reasoning and _is_reasoning_model(active_model):
+                effort = _lowest_reasoning_effort(active_model)
+                params["reasoning"] = {"effort": effort}
             if max_tokens is not None:
-                params["max_output_tokens"] = _effective_max_output_tokens(
-                    active_model, max_tokens
+                # Reasoning models spend max_output_tokens on their reasoning
+                # chain before writing any visible text, so leave them room
+                # unless they won't reason at all.
+                params["max_output_tokens"] = (
+                    max_tokens
+                    if effort == "none"
+                    else _effective_max_output_tokens(active_model, max_tokens)
                 )
 
             response = await self.client.responses.create(**params)
@@ -510,7 +527,7 @@ class OpenAIProvider(LLMProvider):
             status = getattr(response, "status", None)
             if status == "incomplete":
                 raise Exception(
-                    f"Response was incomplete (max_output_tokens={effective_max_tokens} exhausted)"
+                    f"Response was incomplete (max_output_tokens={params.get('max_output_tokens')} exhausted)"
                 )
             if status == "failed":
                 error = getattr(response, "error", None)

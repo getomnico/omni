@@ -208,6 +208,7 @@ class AnthropicProvider(LLMProvider):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         """Generate non-streaming response from Anthropic Claude API."""
         try:

@@ -123,6 +123,7 @@ class LLMProvider(ABC):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         """Generate a non-streaming response from the LLM provider.
 
@@ -130,6 +131,8 @@ class LLMProvider(ABC):
 
         Args:
             model: Override the instance's baked-in model for this call.
+            reasoning: False asks the model to skip or minimise its thinking,
+                for short calls where latency matters more than depth.
         """
         pass
 
@@ -145,7 +148,6 @@ class LLMProvider(ABC):
             model: Override the instance's baked-in model for this call.
         """
         pass
-
 
 
 # Import all providers after base class definition

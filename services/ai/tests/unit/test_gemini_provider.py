@@ -4,7 +4,13 @@ import json
 
 import pytest
 
-from providers.gemini import _convert_messages_to_gemini, _convert_tools_to_gemini
+from google.genai import types
+
+from providers.gemini import (
+    _convert_messages_to_gemini,
+    _convert_tools_to_gemini,
+    _minimal_thinking_config,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -224,10 +230,32 @@ def test_convert_messages_ignores_non_base64_image_source():
             {
                 "role": "user",
                 "content": [
-                    {"type": "image", "source": {"type": "url", "url": "https://x.invalid/a.png"}}
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://x.invalid/a.png"},
+                    }
                 ],
             }
         ]
     )
 
     assert converted == []
+
+
+@pytest.mark.parametrize(
+    ("model", "budget", "level"),
+    [
+        ("gemini-2.5-flash", 0, None),
+        ("gemini-2.5-pro", 128, None),
+        ("gemini-3.5-flash", None, types.ThinkingLevel.MINIMAL),
+        ("gemini-3.1-flash-lite", None, types.ThinkingLevel.MINIMAL),
+        ("gemini-3.5-pro", None, types.ThinkingLevel.LOW),
+    ],
+)
+def test_minimal_thinking_config_uses_the_lowest_setting_each_model_takes(
+    model, budget, level
+):
+    config = _minimal_thinking_config(model)
+
+    assert config.thinking_budget == budget
+    assert config.thinking_level == level

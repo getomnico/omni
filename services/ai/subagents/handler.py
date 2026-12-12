@@ -157,7 +157,7 @@ class DelegateToolHandler:
                                     "tools": {
                                         "type": "array",
                                         "items": {"type": "string"},
-                                        "description": "Tool names the sub-agent may use. Defaults to all of yours.",
+                                        "description": "Tool names the sub-agent may use. Leave it out or empty to allow all of yours.",
                                     },
                                 },
                                 "required": ["title", "instructions"],
@@ -336,9 +336,11 @@ class DelegateToolHandler:
             resolved = await self.deps.resolve_model(task.model)
             if resolved is not None:
                 model = resolved
+        # Models send an empty list to mean "no restriction"; a sub-agent with
+        # no tools at all couldn't do its task.
         allowed_tools = (
             {name for name in task.tools if name != DELEGATE_TOOL_NAME}
-            if task.tools is not None
+            if task.tools
             else None
         )
         run = await self.deps.runs_repo.create(

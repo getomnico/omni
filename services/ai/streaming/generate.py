@@ -64,7 +64,12 @@ from streaming.run import (
     is_run_cancelled,
     steering_queue_key,
 )
-from subagents.results import interrupted_delegate_result
+from subagents.models import DELEGATE_TOOL_NAME
+from subagents.results import (
+    delegate_result_content,
+    end_interrupted_delegate,
+    interrupted_delegate_result,
+)
 from tools import (
     ConnectorToolHandler,
     ToolContext,
@@ -415,12 +420,67 @@ def strip_synthetic_interrupted_results(
     return stripped
 
 
+def _is_interrupted_placeholder(block: ContentBlockParam) -> bool:
+    return (
+        block["type"] == "tool_result"
+        and bool(block.get("is_error"))
+        and _INTERRUPTED_TOOL_RESULT_MARKER
+        in _joined_result_text(block.get("content", ""))
+    )
+
+
+async def interrupted_delegate_results(
+    messages: list[MessageParam],
+    *,
+    chat_id: str,
+    skip_tool_call_ids: set[str],
+    resolved_by: str,
+) -> dict[str, ToolResultBlockParam]:
+    """Results for `delegate` calls the chat moved past, built from their
+    sub-agent runs so that finished sub-agents keep their reports. Covers calls
+    with no result yet and calls the web app answered with the generic
+    interrupted placeholder when the user sent a new message."""
+    answered: dict[str, bool] = {}
+    for message in messages:
+        for block in message_content_blocks(message):
+            if block["type"] == "tool_result":
+                answered[block["tool_use_id"]] = not _is_interrupted_placeholder(block)
+    results: dict[str, ToolResultBlockParam] = {}
+    for message in messages:
+        for tool_use in tool_use_blocks(message):
+            tool_call_id = tool_use["id"]
+            if (
+                tool_use["name"] != DELEGATE_TOOL_NAME
+                or tool_call_id in skip_tool_call_ids
+                or answered.get(tool_call_id, False)
+            ):
+                continue
+            outcomes = await end_interrupted_delegate(
+                chat_id, tool_call_id, resolved_by=resolved_by
+            )
+            if not outcomes:
+                continue
+            content, is_error = delegate_result_content(outcomes)
+            results[tool_call_id] = ToolResultBlockParam(
+                type="tool_result",
+                tool_use_id=tool_call_id,
+                content=content,
+                is_error=is_error,
+            )
+    return results
+
+
 def repair_interrupted_tool_calls(
     messages: list[MessageParam],
     preserve_tool_call_ids: set[str] | None = None,
+    known_results: dict[str, ToolResultBlockParam] | None = None,
 ) -> tuple[list[MessageParam], int]:
     """Insert ToolResultBlockParam placeholders for tool calls whose
-    responses were lost (interrupted stream)."""
+    responses were lost (interrupted stream). A call in ``known_results`` gets
+    that result instead, replacing any interrupted placeholder it already has."""
+    known = known_results or {}
+    if known:
+        messages = strip_synthetic_interrupted_results(messages, set(known))
     repaired: list[MessageParam] = []
     repair_count = 0
     preserved_ids = preserve_tool_call_ids or set()
@@ -454,7 +514,10 @@ def repair_interrupted_tool_calls(
         if not missing:
             continue
 
-        missing_results = [_interrupted_tool_result(tool_use) for tool_use in missing]
+        missing_results = [
+            known.get(tool_use["id"]) or _interrupted_tool_result(tool_use)
+            for tool_use in missing
+        ]
         if answered_ids and run_end > idx + 1:
             # Partially answered batch: fold the failure placeholders into the
             # last result message so the batch stays contiguous.
