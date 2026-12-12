@@ -90,3 +90,34 @@ export async function workspaceState(cloudUrl: URL, slug: string): Promise<Works
     if (body.state === 'waking') return { state: 'waking' };
     return { state: 'unavailable' };
 }
+
+/**
+ * Whether a workspace is asleep, without waking it. Omni Cloud's /redirect page answers with a
+ * redirect: to /wake/<slug> when the workspace is asleep or unavailable, to the workspace otherwise.
+ * Anything else counts as asleep, so the caller never wakes it by mistake.
+ */
+export function workspaceAsleep(cloudUrl: URL, slug: string): Promise<boolean> {
+    return new Promise((resolve) => {
+        const request = net.request({
+            url: new URL(`/redirect/${encodeURIComponent(slug)}`, cloudUrl).toString(),
+            redirect: 'manual',
+            credentials: 'omit',
+            useSessionCookies: false,
+            cache: 'no-store',
+        });
+        let settled = false;
+        const finish = (asleep: boolean) => {
+            if (settled) return;
+            settled = true;
+            request.abort();
+            resolve(asleep);
+        };
+        request.on('redirect', (_status, _method, redirectUrl) => {
+            const target = new URL(redirectUrl, cloudUrl);
+            finish(target.origin === cloudUrl.origin);
+        });
+        request.on('response', () => finish(true));
+        request.on('error', () => finish(true));
+        request.end();
+    });
+}

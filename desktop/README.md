@@ -47,7 +47,7 @@ OMNI_WORKSPACE_URL=http://localhost:3000 npm start
 npm test
 ```
 
-These cover PKCE, the `iss` check and the loopback listener.
+These cover PKCE, the `iss` check, the loopback listener, and for local folders: path handling, the deny list, each tool and the channel client.
 
 ## Building installers
 
@@ -69,9 +69,23 @@ Builds land in `release/` and are unsigned.
 - It stays on the workspace's origin. Other links, and anything opened with `window.open`, go to the system browser, and only https links are opened.
 - The page runs with context isolation and the renderer sandbox on, Node off and no `<webview>`.
 - It can use the clipboard and show notifications. All other permission requests are refused.
-- `window.omniDesktop` is only there on pages from the workspace's origin. It has the app version and platform, `openExternal(url)` for opening https links or links on the workspace in the system browser (used for connector sign-in, since providers refuse embedded windows), plus placeholders for connector sign-in, local tools and folder picking, which reject until those are built.
+- `window.omniDesktop` is only there on pages from the workspace's origin. It has the app version and platform, `openExternal(url)` for opening https links or links on the workspace in the system browser (used for connector sign-in, since providers refuse embedded windows), and `files.listFolders()` and `files.pickFolder()` for local folders (below).
 - If the workspace can't be loaded, it shows a "You're offline" or "Can't reach your workspace" page with a button to try again.
 - Window size and position are remembered. Opening the app a second time focuses the existing window.
+
+## Local folders
+
+The user can share folders on this computer with their workspace, so the assistant can work with the files in them. File → Local folders… lists the shared folders and the last 500 requests, and adds and removes folders. The first time a folder is added, the app explains that files the assistant reads are sent to the workspace and to its AI model.
+
+- The app keeps a server-sent event stream open to `<workspace>/api/desktop/channel` with the device token, and sends results to `/api/desktop/channel/results`. It tells the workspace each folder's id, label and whether it's read-only (`PUT /api/desktop/channel/roots`). Absolute paths never leave the device.
+- It reconnects with backoff, but first asks Omni Cloud's `/redirect/<slug>` whether the workspace is asleep. That check doesn't wake it, and the app doesn't reconnect to a sleeping workspace.
+- Tool requests only arrive over that stream, in the main process. The workspace page can only list folder labels and open the folder picker.
+- The tools are `local_list_dir`, `local_glob`, `local_grep`, `local_read_file`, `local_edit_file` and `local_write_file`. Paths are relative to a shared folder. Every path is resolved with the OS's `realpath`, and anything outside the folder, including through symlinks, is refused.
+- `.ssh`, `.aws`, `.gnupg`, `.kube` and other credential folders, keychains and browser profiles are always refused. `.env` files are refused unless the user turns them on for that folder.
+- `local_glob` and `local_grep` follow `.gitignore` and skip `node_modules`, `.git` and binary files. Search patterns run on RE2, so a pattern can't hang the app.
+- Edits and writes need an approval id from the workspace and are refused on read-only folders. They write a temporary file and rename it over the target.
+
+Shared folders are kept in `folders.json` and the request log in `tool-log.json`, in the app's data folder.
 
 ## Releases and updates
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, net, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, IpcMainInvokeEvent, Menu, net, session, shell } from 'electron';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,8 +9,10 @@ import {
     exchangeCode,
     requestSession,
     revokeDevice,
+    workspaceAsleep,
     workspaceState,
 } from './cloud-api';
+import { LocalFiles } from './local/service.ts';
 import { startLoopbackListener, LoopbackListener } from './loopback';
 import { buildMenu, attachContextMenu } from './menu';
 import {
@@ -44,6 +46,7 @@ const WAKE_POLL_MS = 3000;
 const SESSION_RETRY_MS = 60 * 1000;
 
 let mainWindow: BrowserWindow | null = null;
+let localFiles: LocalFiles | null = null;
 let windowWorkspace: Workspace | null = null;
 
 // Omni Cloud sign-in. Unused when a workspace address is set by hand.
@@ -169,7 +172,19 @@ function showStatus(query: {
 }
 
 function setMenu(): void {
-    Menu.setApplicationMenu(buildMenu({ onSignOut: account ? () => void signOut() : undefined }));
+    Menu.setApplicationMenu(
+        buildMenu({
+            onSignOut: account ? () => void signOut() : undefined,
+            onLocalFolders: account ? () => localFiles?.openSettings() : undefined,
+        }),
+    );
+}
+
+/** Whether an IPC call comes from the workspace's own top-level page, in the window now. */
+function isWorkspaceFrame(event: IpcMainInvokeEvent): boolean {
+    const workspace = windowWorkspace;
+    const frame = event.senderFrame;
+    return !!workspace && !!frame && frame.parent === null && isWorkspaceUrl(workspace, frame.url);
 }
 
 /**
@@ -179,13 +194,7 @@ function setMenu(): void {
 function handleOpenExternal(): void {
     ipcMain.handle(OPEN_EXTERNAL_CHANNEL, async (event, raw: unknown) => {
         const workspace = windowWorkspace;
-        const frame = event.senderFrame;
-        if (
-            !workspace ||
-            !frame ||
-            frame.parent !== null ||
-            !isWorkspaceUrl(workspace, frame.url)
-        ) {
+        if (!workspace || !isWorkspaceFrame(event)) {
             throw new Error('Only the workspace can open links in the browser');
         }
         if (typeof raw !== 'string' || !isAllowedExternalUrl(workspace, raw)) {
@@ -334,9 +343,25 @@ async function openWorkspace(current: Account, gen: number, path: string): Promi
     // The address was checked against the Cloud domain when this device signed in.
     const workspace: Workspace = { url: new URL(current.origin), origin: current.origin };
     void windowFor(workspace).loadURL(new URL(path, workspace.origin).toString());
+    connectLocalFiles(current);
+}
+
+/** Opens the device channel for local folders. The workspace was just seen awake. */
+function connectLocalFiles(current: Account): void {
+    const cloudUrl = cloud?.url;
+    if (!localFiles || !cloudUrl) return;
+    localFiles.connect({
+        origin: current.origin,
+        deviceToken: current.deviceToken,
+        isAsleep: () => workspaceAsleep(cloudUrl, current.slug),
+        onRevoked: () => {
+            if (account === current) signedOut({ error: 'This device was signed out. Sign in again.' });
+        },
+    });
 }
 
 function signedOut(query: Record<string, string> = {}): void {
+    localFiles?.disconnect();
     clearAccount();
     account = null;
     setMenu();
@@ -347,6 +372,7 @@ async function signOut(): Promise<void> {
     if (!account) return;
     const current = account;
     ++generation;
+    localFiles?.disconnect();
     let revoked = true;
     try {
         await revokeDevice(current.origin, current.deviceToken);
@@ -401,6 +427,7 @@ async function start(): Promise<void> {
         handleShellAction(action);
     });
     handleOpenExternal();
+    localFiles = new LocalFiles(isWorkspaceFrame);
 
     const openMainWindow = () => {
         if (workspace) {

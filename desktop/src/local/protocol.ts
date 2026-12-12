@@ -1,0 +1,202 @@
+/** The device channel's wire format, shared with the workspace's /api/desktop/channel endpoints. */
+
+export const TOOL_NAMES = [
+    'local_list_dir',
+    'local_glob',
+    'local_grep',
+    'local_read_file',
+    'local_edit_file',
+    'local_write_file',
+] as const;
+
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['local_edit_file', 'local_write_file']);
+
+export interface ListDirInput {
+    path: string;
+}
+export interface GlobInput {
+    pattern: string;
+    path: string;
+}
+export interface GrepInput {
+    pattern: string;
+    path: string;
+    glob: string | null;
+    caseInsensitive: boolean;
+}
+export interface ReadFileInput {
+    path: string;
+    offset: number;
+    limit: number;
+}
+export interface EditFileInput {
+    path: string;
+    oldText: string;
+    newText: string;
+}
+export interface WriteFileInput {
+    path: string;
+    content: string;
+}
+
+export type ToolCall =
+    | { tool: 'local_list_dir'; input: ListDirInput }
+    | { tool: 'local_glob'; input: GlobInput }
+    | { tool: 'local_grep'; input: GrepInput }
+    | { tool: 'local_read_file'; input: ReadFileInput }
+    | { tool: 'local_edit_file'; input: EditFileInput }
+    | { tool: 'local_write_file'; input: WriteFileInput };
+
+export type ToolRequest = ToolCall & {
+    id: string;
+    chatId: string;
+    rootId: string;
+    approvalId: string | null;
+};
+
+export interface ToolResult {
+    id: string;
+    ok: boolean;
+    content: string | null;
+    error: string | null;
+}
+
+export interface RootAnnouncement {
+    root_id: string;
+    label: string;
+    read_only: boolean;
+}
+
+export const DEFAULT_READ_LIMIT = 2000;
+
+/** A request the app can't make sense of. Its id, when there is one, still gets an error result. */
+export class BadRequestError extends Error {
+    readonly id: string | null;
+
+    constructor(message: string, id: string | null) {
+        super(message);
+        this.id = id;
+    }
+}
+
+type Fields = Record<string, unknown>;
+
+function asObject(raw: unknown, what: string, id: string | null): Fields {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+        throw new BadRequestError(`${what} must be an object`, id);
+    return raw as Fields;
+}
+
+class Reader {
+    private readonly fields: Fields;
+    private readonly id: string | null;
+
+    constructor(fields: Fields, id: string | null) {
+        this.fields = fields;
+        this.id = id;
+    }
+
+    string(name: string): string {
+        const value = this.fields[name];
+        if (typeof value !== 'string') throw new BadRequestError(`${name} must be a string`, this.id);
+        return value;
+    }
+
+    optionalString(name: string): string | null {
+        const value = this.fields[name];
+        if (value === undefined || value === null) return null;
+        if (typeof value !== 'string') throw new BadRequestError(`${name} must be a string`, this.id);
+        return value;
+    }
+
+    path(name = 'path'): string {
+        return this.optionalString(name) ?? '.';
+    }
+
+    boolean(name: string, fallback: boolean): boolean {
+        const value = this.fields[name];
+        if (value === undefined || value === null) return fallback;
+        if (typeof value !== 'boolean') throw new BadRequestError(`${name} must be true or false`, this.id);
+        return value;
+    }
+
+    positiveInt(name: string, fallback: number): number {
+        const value = this.fields[name];
+        if (value === undefined || value === null) return fallback;
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1)
+            throw new BadRequestError(`${name} must be a whole number of at least 1`, this.id);
+        return value;
+    }
+}
+
+function parseCall(tool: string, input: Fields, id: string): ToolCall {
+    const r = new Reader(input, id);
+    switch (tool) {
+        case 'local_list_dir':
+            return { tool, input: { path: r.path() } };
+        case 'local_glob':
+            return { tool, input: { pattern: r.string('pattern'), path: r.path() } };
+        case 'local_grep':
+            return {
+                tool,
+                input: {
+                    pattern: r.string('pattern'),
+                    path: r.path(),
+                    glob: r.optionalString('glob'),
+                    caseInsensitive: r.boolean('case_insensitive', false),
+                },
+            };
+        case 'local_read_file':
+            return {
+                tool,
+                input: {
+                    path: r.string('path'),
+                    offset: r.positiveInt('offset', 1),
+                    limit: r.positiveInt('limit', DEFAULT_READ_LIMIT),
+                },
+            };
+        case 'local_edit_file':
+            return {
+                tool,
+                input: {
+                    path: r.string('path'),
+                    oldText: r.string('old_text'),
+                    newText: r.string('new_text'),
+                },
+            };
+        case 'local_write_file':
+            return { tool, input: { path: r.string('path'), content: r.string('content') } };
+        default:
+            throw new BadRequestError(`Unknown tool: ${tool}`, id);
+    }
+}
+
+/** Parses the data of a tool_request event. */
+export function parseToolRequest(raw: unknown): ToolRequest {
+    const fields = asObject(raw, 'Request', null);
+    const id = typeof fields.id === 'string' && fields.id.length > 0 ? fields.id : null;
+    if (id === null) throw new BadRequestError('Request has no id', null);
+    const r = new Reader(fields, id);
+    const chatId = r.string('chat_id');
+    const rootId = r.string('root_id');
+    const tool = r.string('tool');
+    const approvalId = r.optionalString('approval_id');
+    const call = parseCall(tool, asObject(fields.input, 'input', id), id);
+    return { ...call, id, chatId, rootId, approvalId: approvalId === '' ? null : approvalId };
+}
+
+export const RESULT_CAP_BYTES = 256 * 1024;
+
+/** Cuts content to the channel's cap on a UTF-8 character boundary, with a note saying so. */
+export function capContent(content: string): string {
+    const bytes = Buffer.from(content, 'utf8');
+    if (bytes.length <= RESULT_CAP_BYTES) return content;
+    const note = `\n\n[Result cut at 256 KB of ${bytes.length} bytes. Ask for less, for example with offset and limit.]`;
+    const room = RESULT_CAP_BYTES - Buffer.byteLength(note, 'utf8');
+    let end = room;
+    // Step back to the start of a UTF-8 character.
+    while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+    return bytes.subarray(0, end).toString('utf8') + note;
+}

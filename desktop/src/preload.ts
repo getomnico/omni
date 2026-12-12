@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 // A sandboxed preload can't import local modules, so this repeats the channel name in main.ts.
 const OPEN_EXTERNAL_CHANNEL = 'omni:open-external';
+const LOCAL_FOLDERS_CHANNEL = 'omni:local-folders';
+const PICK_FOLDER_CHANNEL = 'omni:pick-folder';
 
 function argValue(name: string): string | null {
     const prefix = `--${name}=`;
@@ -26,12 +28,13 @@ if (workspaceOrigin !== null && appVersion !== null && window.location.origin ==
         connectors: {
             authorizeInBrowser: notAvailable('connectors.authorizeInBrowser'),
         },
-        localTools: {
-            list: notAvailable('localTools.list'),
-            run: notAvailable('localTools.run'),
-        },
+        // The page can see which folders are shared and ask the user to share one. Tool calls
+        // never go through the page: they arrive over the device channel in the main process.
         files: {
-            pickFolder: notAvailable('files.pickFolder'),
+            listFolders: (): Promise<{ root_id: string; label: string; read_only: boolean }[]> =>
+                ipcRenderer.invoke(LOCAL_FOLDERS_CHANNEL),
+            pickFolder: (): Promise<{ root_id: string; label: string; read_only: boolean } | null> =>
+                ipcRenderer.invoke(PICK_FOLDER_CHANNEL),
         },
     });
 }

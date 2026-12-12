@@ -13,14 +13,17 @@ function updateMenuItems(): MenuItemConstructorOptions[] {
     }
 }
 
-/** onSignOut adds Sign out to the File menu, for an app signed in through Omni Cloud. */
-export function buildMenu(options: { onSignOut?: () => void } = {}): Menu {
+/** onSignOut and onLocalFolders add their items to the File menu, for an app signed in through Omni Cloud. */
+export function buildMenu(options: { onSignOut?: () => void; onLocalFolders?: () => void } = {}): Menu {
     const isMac = process.platform === 'darwin';
     const template: MenuItemConstructorOptions[] = [
         ...(isMac ? [{ role: 'appMenu' as const }] : []),
         {
             label: 'File',
             submenu: [
+                ...(options.onLocalFolders
+                    ? [{ label: 'Local folders…', click: options.onLocalFolders }]
+                    : []),
                 ...(options.onSignOut
                     ? [
                           { label: 'Sign out', click: options.onSignOut },

@@ -24,11 +24,15 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/picomatch": "^4.0.3",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "typescript": "^5.9.0"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "ignore": "^7.0.17",
+    "picomatch": "^4.0.7",
+    "re2js": "^2.11.0"
   }
 }
