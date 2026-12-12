@@ -100,6 +100,10 @@ pub struct McpToolPolicy {
     pub hidden_tools: HashSet<String>,
     pub allowed_destructive_tools: HashSet<String>,
     pub mode_overrides: HashMap<String, ActionMode>,
+    /// Limits a tool to some of the connector's source types, for servers
+    /// that serve several products from one tool list. Tools not listed
+    /// apply to every source type.
+    pub tool_source_types: HashMap<String, Vec<String>>,
 }
 
 impl McpToolPolicy {
@@ -635,7 +639,11 @@ fn tool_to_action(
         credential_scope: ActionCredentialScope::User,
         // Rust MCP adapter does not extract tool-level scope metadata yet.
         required_scopes: None,
-        source_types: Vec::new(),
+        source_types: tool_policy
+            .tool_source_types
+            .get(tool.name.as_ref())
+            .cloned()
+            .unwrap_or_default(),
         admin_only: false,
         actor_scoped: false,
         hidden: false,
