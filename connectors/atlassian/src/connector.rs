@@ -41,7 +41,6 @@ impl AtlassianConnector {
     /// project-admin tools and its credit-billed search.
     pub const ROVO_READ_TOOLS: &'static [&'static str] = &[
         "atlassianUserInfo",
-        "getAccessibleAtlassianResources",
         "getContentFormatGuide",
         "getJiraIssue",
         "searchJiraIssuesUsingJql",
@@ -52,6 +51,7 @@ impl AtlassianConnector {
         "listJiraIssueLinkTypes",
         "listJiraIssueRemoteIssueLinks",
         "listJiraIssueComments",
+        "listJiraIssueChangelogs",
         "lookupJiraAccountId",
         "listJiraIssueAssignableUsers",
         "getJiraCurrentUser",
