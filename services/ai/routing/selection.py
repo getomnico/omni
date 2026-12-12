@@ -33,7 +33,7 @@ class ModelPick:
 
 
 def auto_available(models: list[RoutableModel]) -> bool:
-    return len({m.tier for m in models}) >= 2
+    return len(models) > 0
 
 
 def tier_search_order(tier: ModelTier) -> list[ModelTier]:

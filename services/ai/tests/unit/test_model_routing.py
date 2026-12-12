@@ -128,13 +128,15 @@ class TestSelection:
             ModelTier.FAST,
         ]
 
-    def test_auto_needs_two_tiers(self):
-        assert not auto_available(
-            [_model("a", ModelTier.FAST), _model("b", ModelTier.FAST)]
-        )
-        assert auto_available(
-            [_model("a", ModelTier.FAST), _model("b", ModelTier.FRONTIER)]
-        )
+    def test_auto_needs_one_rated_model(self):
+        assert not auto_available([])
+        assert auto_available([_model("a", ModelTier.FAST)])
+
+    def test_single_tier_serves_every_tier(self):
+        models = [_model("a", ModelTier.FAST)]
+        for tier in ModelTier:
+            pick = pick_model(models, tier)
+            assert pick is not None and pick.model.record_id == "a"
 
     def test_prefers_default_then_score(self):
         models = [
