@@ -92,6 +92,12 @@ class ToolRegistry:
     def register(self, handler: ToolHandler) -> None:
         self._handlers.append(handler)
 
+    def with_handler_replaced(self, old: ToolHandler, new: ToolHandler) -> ToolRegistry:
+        copy = ToolRegistry()
+        for handler in self._handlers:
+            copy.register(new if handler is old else handler)
+        return copy
+
     def get_all_tools(self) -> list[ToolParam]:
         """Collect tool definitions from all handlers for LLM injection."""
         tools: list[ToolParam] = []

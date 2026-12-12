@@ -5,7 +5,11 @@ import logging
 
 import redis.asyncio as aioredis
 
-from config import REDIS_URL
+from config import (
+    REDIS_CONNECT_TIMEOUT_SECONDS,
+    REDIS_SOCKET_TIMEOUT_SECONDS,
+    REDIS_URL,
+)
 from db_config import invalidate_embedding_config_cache
 from db import (
     EmbeddingProvidersRepository,
@@ -90,7 +94,9 @@ async def _init_web_search_provider(app_state: AppState) -> None:
         logger.info("No current web search provider configured")
         return
 
-    app_state.web_search_provider = create_web_search_provider(record.provider_type, record.config)
+    app_state.web_search_provider = create_web_search_provider(
+        record.provider_type, record.config
+    )
     app_state.web_search_provider_type = record.provider_type
     logger.info(
         "Initialized web search provider '%s' (type=%s, id=%s)",
@@ -109,7 +115,9 @@ async def _init_web_fetch_provider(app_state: AppState) -> None:
         logger.info("No current web fetch provider configured")
         return
 
-    app_state.web_fetch_provider = create_web_fetch_provider(record.provider_type, record.config)
+    app_state.web_fetch_provider = create_web_fetch_provider(
+        record.provider_type, record.config
+    )
     app_state.web_fetch_provider_type = record.provider_type
     logger.info(
         "Initialized web fetch provider '%s' (type=%s, id=%s)",
@@ -127,9 +135,6 @@ async def reload_web_fetch_provider(app_state: AppState) -> None:
     await _init_web_fetch_provider(app_state)
 
 
-
-
-
 def _handle_embedding_provider_notification(app_state: AppState, payload: dict) -> None:
     """Handle embedding_provider_changed notification — reload embedding provider."""
     logger.info(
@@ -138,7 +143,9 @@ def _handle_embedding_provider_notification(app_state: AppState, payload: dict) 
     asyncio.create_task(reload_embedding_provider(app_state))
 
 
-def _handle_web_search_provider_notification(app_state: AppState, payload: dict) -> None:
+def _handle_web_search_provider_notification(
+    app_state: AppState, payload: dict
+) -> None:
     logger.info(
         "Web search provider change detected via NOTIFY (id=%s), reloading",
         payload.get("id"),
@@ -152,9 +159,6 @@ def _handle_web_fetch_provider_notification(app_state: AppState, payload: dict) 
         payload.get("id"),
     )
     asyncio.create_task(reload_web_fetch_provider(app_state))
-
-
-
 
 
 async def initialize_providers(app_state: AppState) -> None:
@@ -184,7 +188,13 @@ async def initialize_providers(app_state: AppState) -> None:
     logger.info("Started DB change listener")
 
     # Initialize Redis client for caching
-    app_state.redis_client = aioredis.from_url(REDIS_URL, decode_responses=True)
+    app_state.redis_client = aioredis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+        socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        health_check_interval=30,
+    )
     logger.info(f"Initialized Redis client: {REDIS_URL}")
 
     # Initialize searcher client

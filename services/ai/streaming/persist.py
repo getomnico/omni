@@ -62,7 +62,8 @@ def sse_event(event_type: str, data: object) -> str:
 
 def sse_event_type(event_str: str) -> str:
     """Extract the event type from an SSE event string."""
-    for line in event_str.split("\n"):
+    # The header lines come first, so don't split a large data payload.
+    for line in event_str.split("\n", 2)[:2]:
         if line.startswith("event:"):
             return line[len("event:") :].strip()
     return "message"
@@ -70,7 +71,7 @@ def sse_event_type(event_str: str) -> str:
 
 def sse_event_data(event_str: str) -> str:
     """Extract the JSON data string from an SSE event string."""
-    for line in event_str.split("\n"):
+    for line in event_str.split("\n", 2)[:2]:
         if line.startswith("data:"):
             return line[len("data:") :].strip()
     return ""

@@ -469,14 +469,40 @@ async def _build_delegate_handler(
     compactor: ConversationCompactor,
     approvals_repo: ToolApprovalsRepository,
 ) -> DelegateToolHandler:
+    # Every sub-agent of the chat shares one fetch of sources, connector
+    # catalog, skills and operator values. Only the meta handler, which tracks
+    # the tools a sub-agent has loaded, is built per sub-agent.
+    shared: RegistryResult | None = None
+    shared_lock = asyncio.Lock()
+
     async def build_subagent_tools(loaded: set[str]) -> BuiltSubagentTools:
-        result = await _build_registry(
-            request, chat, is_admin=is_admin, loaded_toolsets=loaded
+        nonlocal shared
+        async with shared_lock:
+            if shared is None:
+                shared = await _build_registry(
+                    request, chat, is_admin=is_admin, loaded_toolsets=set()
+                )
+            result = shared
+        registry = result.registry
+        always_on_handlers = result.always_on_handlers
+        shared_meta = next(
+            (h for h in always_on_handlers if isinstance(h, MetaToolHandler)), None
         )
+        if shared_meta is not None and result.connector_handler is not None:
+            own_meta = MetaToolHandler(
+                connector_handler=result.connector_handler,
+                loaded=loaded,
+                on_load=_noop_on_load,
+                searcher_client=request.app.state.searcher_tool.client,
+            )
+            registry = registry.with_handler_replaced(shared_meta, own_meta)
+            always_on_handlers = [
+                own_meta if h is shared_meta else h for h in always_on_handlers
+            ]
         return BuiltSubagentTools(
             toolset=SubagentToolset(
-                registry=result.registry,
-                always_on_handlers=result.always_on_handlers,
+                registry=registry,
+                always_on_handlers=always_on_handlers,
                 connector_handler=result.connector_handler,
                 loaded_tools=loaded,
             ),
