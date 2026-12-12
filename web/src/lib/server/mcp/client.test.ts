@@ -46,7 +46,14 @@ describe('remote MCP client validation', () => {
             endpoint_url: 'https://example.com/mcp',
             auth_type: AuthType.BEARER_TOKEN,
             write_tools_enabled: false,
+            destructive_tools_enabled: false,
         })
+        expect(
+            remoteMcpConfigFromInput({
+                endpointUrl: 'https://example.com/mcp',
+                destructiveToolsEnabled: true,
+            }).destructive_tools_enabled,
+        ).toBe(true)
         expect(() =>
             remoteMcpConfigFromInput({
                 endpointUrl: 'https://example.com/mcp',

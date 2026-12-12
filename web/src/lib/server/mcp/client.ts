@@ -9,6 +9,7 @@ export interface RemoteMcpConfig {
     endpoint_url: string
     auth_type?: AuthType.BEARER_TOKEN | AuthType.OAUTH | null
     write_tools_enabled: boolean
+    destructive_tools_enabled: boolean
 }
 
 export interface RemoteMcpProbeOptions {
@@ -578,6 +579,7 @@ export function remoteMcpConfigFromInput(input: {
     endpointUrl: string
     authType?: string | null
     writeToolsEnabled?: boolean
+    destructiveToolsEnabled?: boolean
 }): RemoteMcpConfig {
     const url = validateRemoteMcpUrl(input.endpointUrl)
     const authType = input.authType ?? null
@@ -588,5 +590,6 @@ export function remoteMcpConfigFromInput(input: {
         endpoint_url: url.toString(),
         auth_type: authType,
         write_tools_enabled: input.writeToolsEnabled ?? true,
+        destructive_tools_enabled: input.destructiveToolsEnabled ?? false,
     }
 }
