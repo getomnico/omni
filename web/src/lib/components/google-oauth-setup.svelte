@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import * as Dialog from '$lib/components/ui/dialog'
     import { Button } from '$lib/components/ui/button'
     import { Checkbox } from '$lib/components/ui/checkbox'
@@ -34,7 +35,10 @@
         if (connectDrive) serviceTypes.push('google_drive')
         if (connectGmail) serviceTypes.push('gmail')
 
-        window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}`
+        void openConnectorOAuth(
+            `/api/oauth/start?source_types=${serviceTypes.join(',')}`,
+            (url) => (window.location.href = url),
+        )
     }
 
     function handleCancel() {

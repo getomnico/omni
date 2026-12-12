@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Checkbox } from '$lib/components/ui/checkbox'
@@ -347,7 +348,10 @@
         </div>
     </Card.Content>
     <Card.Footer class="flex justify-end">
-        <Button href={actionOAuthUrl} class="cursor-pointer">
+        <Button
+            href={actionOAuthUrl}
+            onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, actionOAuthUrl)}
+            class="cursor-pointer">
             {data.actionAuth.authorized
                 ? 'Update ClickUp authorization'
                 : 'Authorize my ClickUp account'}

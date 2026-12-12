@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { beforeNavigate } from '$app/navigation'
     import { onMount, untrack } from 'svelte'
@@ -127,6 +128,10 @@
         )
             cancel()
     })
+
+    const userReadOAuthUrl = $derived(
+        `/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`,
+    )
 </script>
 
 <svelte:head><title>Configure Snowflake - {data.source.name}</title></svelte:head>
@@ -363,7 +368,8 @@
             variant="outline"
             disabled={oauthDialogLoading || oauthConfigured !== true}
             class="cursor-pointer"
-            href={`/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`}
+            href={userReadOAuthUrl}
+            onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}
             >{data.actionAuth.authorized
                 ? 'Re-authorize Snowflake'
                 : 'Authorize Snowflake'}</Button>

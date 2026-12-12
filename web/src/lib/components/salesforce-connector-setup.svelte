@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import * as Dialog from '$lib/components/ui/dialog'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
@@ -162,7 +163,10 @@
                 const returnTo = encodeURIComponent(
                     `/admin/settings/integrations/salesforce/${source.id}`,
                 )
-                window.location.href = `/api/oauth/start?source_id=${source.id}&flow=user_read&return_to=${returnTo}`
+                void openConnectorOAuth(
+                    `/api/oauth/start?source_id=${source.id}&flow=user_read&return_to=${returnTo}`,
+                    (url) => (window.location.href = url),
+                )
                 return
             }
 
@@ -385,8 +389,8 @@
 
         {#if authMode !== 'no-sync'}
             <p class="text-muted-foreground text-xs">
-                Per-user native actions require an External Client App; configure it after connecting
-                under Integrations &gt; OAuth Apps (scoped to this org).
+                Per-user native actions require an External Client App; configure it after
+                connecting under Integrations &gt; OAuth Apps (scoped to this org).
             </p>
         {/if}
 
