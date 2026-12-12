@@ -1,0 +1,35 @@
+appId: co.getomni.desktop
+productName: Omni
+copyright: Copyright © Omni
+directories:
+  output: release
+  buildResources: resources
+files:
+  - out/**/*
+  - pages/**/*
+  - package.json
+asar: true
+mac:
+  target:
+    - target: dmg
+      arch: [universal]
+  category: public.app-category.productivity
+  identity: null
+dmg:
+  artifactName: Omni-${version}-mac.${ext}
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: Omni-${version}-setup.${ext}
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+  category: Office
+  executableName: omni
+  syncDesktopName: true
+  artifactName: Omni-${version}.${ext}
