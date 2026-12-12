@@ -54,7 +54,7 @@ impl Connector for FirefliesConnector {
     }
 
     fn description(&self) -> Option<String> {
-        Some("Index meeting transcripts from Fireflies.ai".to_string())
+        Some("Search your meeting transcripts".to_string())
     }
 
     fn source_types(&self) -> Vec<String> {
