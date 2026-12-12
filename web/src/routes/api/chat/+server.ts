@@ -40,7 +40,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             return json({ error: 'An Auto chat picks its own model' }, { status: 400 })
         }
         if (!isAutoAvailable(await fetchAIModels())) {
-            return json({ error: 'Auto needs models from at least two tiers' }, { status: 400 })
+            return json({ error: 'Auto needs at least one rated model' }, { status: 400 })
         }
     }
 

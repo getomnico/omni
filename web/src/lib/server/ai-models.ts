@@ -50,10 +50,7 @@ export async function isModelRated(modelId: string, displayName: string): Promis
     return modelRatingSchema.parse(await resp.json()).routingTier !== null
 }
 
-/** Auto needs rated models in at least two tiers, or there is nothing to choose between. */
+/** Auto needs at least one rated model; a missing tier falls back to the nearest one. */
 export function isAutoAvailable(aiModels: Map<string, AIModel>): boolean {
-    const tiers = new Set(
-        [...aiModels.values()].map((m) => m.routingTier).filter((t) => t !== null),
-    )
-    return tiers.size >= 2
+    return [...aiModels.values()].some((m) => m.routingTier !== null)
 }
