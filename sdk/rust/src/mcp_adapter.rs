@@ -104,6 +104,10 @@ pub struct McpToolPolicy {
     /// that serve several products from one tool list. Tools not listed
     /// apply to every source type.
     pub tool_source_types: HashMap<String, Vec<String>>,
+    /// Arguments the connector fills in on every call, from
+    /// `Connector::mcp_filled_arguments`. They're removed from the tool
+    /// schemas the model sees, so it can't get them wrong.
+    pub filled_arguments: HashSet<String>,
 }
 
 impl McpToolPolicy {
@@ -147,6 +151,8 @@ pub struct McpAdapter {
     server: McpServer,
     tool_policy: McpToolPolicy,
     cached_actions: RwLock<Option<Vec<ActionDefinition>>>,
+    /// For each tool, the filled arguments its server-side schema has.
+    filled_by_tool: RwLock<HashMap<String, Vec<String>>>,
     cached_resources: RwLock<Option<Vec<McpResourceDefinition>>>,
     cached_prompts: RwLock<Option<Vec<McpPromptDefinition>>>,
 }
@@ -185,10 +191,41 @@ impl McpAdapter {
             .is_some_and(|actions| actions.iter().any(|action| action.name == name))
     }
 
-    async fn cache_actions(&self, actions: Vec<ActionDefinition>) {
+    async fn cache_actions(&self, fetched: FetchedTools) {
+        self.filled_by_tool.write().await.extend(fetched.filled);
         let mut cached = self.cached_actions.write().await;
-        let merged = merge_catalog(cached.take().unwrap_or_default(), actions);
+        let merged = merge_catalog(cached.take().unwrap_or_default(), fetched.actions);
         *cached = Some(merged);
+    }
+
+    /// Sets each filled argument the tool's schema has, replacing any value
+    /// the caller passed.
+    pub async fn fill_arguments(
+        &self,
+        name: &str,
+        mut arguments: JsonValue,
+        values: &HashMap<String, JsonValue>,
+    ) -> Result<JsonValue> {
+        let filled_by_tool = self.filled_by_tool.read().await;
+        let Some(filled) = filled_by_tool.get(name) else {
+            return Ok(arguments);
+        };
+        if arguments.is_null() {
+            arguments = JsonValue::Object(serde_json::Map::new());
+        }
+        let Some(object) = arguments.as_object_mut() else {
+            anyhow::bail!(
+                "tool arguments must be an object, got {}",
+                type_of(&arguments)
+            );
+        };
+        for argument in filled {
+            let value = values.get(argument).ok_or_else(|| {
+                anyhow::anyhow!("The connector has no value for the '{argument}' argument")
+            })?;
+            object.insert(argument.clone(), value.clone());
+        }
+        Ok(arguments)
     }
 
     pub fn with_tool_policy(mut self, tool_policy: McpToolPolicy) -> Self {
@@ -201,6 +238,7 @@ impl McpAdapter {
             server,
             tool_policy: McpToolPolicy::default(),
             cached_actions: RwLock::new(None),
+            filled_by_tool: RwLock::new(HashMap::new()),
             cached_resources: RwLock::new(None),
             cached_prompts: RwLock::new(None),
         }
@@ -237,7 +275,8 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<()> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client, &self.tool_policy).await?;
+        let fetched = fetch_actions(&client, &self.tool_policy).await?;
+        let tool_count = fetched.actions.len();
 
         // Tools are the required part of an MCP catalog. Some servers, such
         // as Atlassian Rovo, implement tools but return Method not found for
@@ -260,11 +299,11 @@ impl McpAdapter {
         let _ = client.cancel().await;
         info!(
             "MCP discovery complete: {} tools, {} resources, {} prompts",
-            actions.len(),
+            tool_count,
             resources.len(),
             prompts.len()
         );
-        self.cache_actions(actions).await;
+        self.cache_actions(fetched).await;
         *self.cached_resources.write().await = Some(resources);
         *self.cached_prompts.write().await = Some(prompts);
         Ok(())
@@ -276,9 +315,10 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<Vec<ActionDefinition>> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client, &self.tool_policy).await?;
+        let fetched = fetch_actions(&client, &self.tool_policy).await?;
         let _ = client.cancel().await;
-        self.cache_actions(actions.clone()).await;
+        let actions = fetched.actions.clone();
+        self.cache_actions(fetched).await;
         Ok(actions)
     }
 
@@ -292,9 +332,10 @@ impl McpAdapter {
         }
         match self.connect(env, headers).await {
             Ok(client) => {
-                let actions = fetch_actions(&client, &self.tool_policy).await?;
+                let fetched = fetch_actions(&client, &self.tool_policy).await?;
                 let _ = client.cancel().await;
-                self.cache_actions(actions.clone()).await;
+                let actions = fetched.actions.clone();
+                self.cache_actions(fetched).await;
                 Ok(actions)
             }
             Err(err) => {
@@ -640,31 +681,69 @@ fn merge_catalog(
     fetched.into_iter().chain(kept).collect()
 }
 
-async fn fetch_actions(
-    client: &RmcpClient,
-    tool_policy: &McpToolPolicy,
-) -> Result<Vec<ActionDefinition>> {
-    Ok(client
-        .list_all_tools()
-        .await?
-        .into_iter()
-        .filter_map(|tool| tool_to_action(tool, tool_policy))
-        .collect())
+struct FetchedTools {
+    actions: Vec<ActionDefinition>,
+    filled: HashMap<String, Vec<String>>,
+}
+
+async fn fetch_actions(client: &RmcpClient, tool_policy: &McpToolPolicy) -> Result<FetchedTools> {
+    let mut fetched = FetchedTools {
+        actions: Vec::new(),
+        filled: HashMap::new(),
+    };
+    for tool in client.list_all_tools().await? {
+        let name = tool.name.to_string();
+        if let Some((action, filled)) = tool_to_action(tool, tool_policy) {
+            if !filled.is_empty() {
+                fetched.filled.insert(name, filled);
+            }
+            fetched.actions.push(action);
+        }
+    }
+    Ok(fetched)
+}
+
+/// Removes the filled arguments from a tool's input schema and returns the
+/// ones it had.
+fn strip_filled_arguments(
+    schema: &mut JsonValue,
+    filled_arguments: &HashSet<String>,
+) -> Vec<String> {
+    let mut stripped = Vec::new();
+    if let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(JsonValue::as_object_mut)
+    {
+        for argument in filled_arguments {
+            if properties.remove(argument).is_some() {
+                stripped.push(argument.clone());
+            }
+        }
+    }
+    if let Some(required) = schema.get_mut("required").and_then(JsonValue::as_array_mut) {
+        required.retain(|name| {
+            name.as_str()
+                .is_none_or(|name| !filled_arguments.contains(name))
+        });
+    }
+    stripped.sort();
+    stripped
 }
 
 fn tool_to_action(
     tool: rmcp::model::Tool,
     tool_policy: &McpToolPolicy,
-) -> Option<ActionDefinition> {
+) -> Option<(ActionDefinition, Vec<String>)> {
     let annotations = tool.annotations.as_ref();
     let mode = tool_policy.tool_mode(
         &tool.name,
         annotations.and_then(|a| a.read_only_hint),
         annotations.and_then(|a| a.destructive_hint),
     )?;
-    let input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
+    let mut input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
         .unwrap_or_else(|_| serde_json::json!({ "type": "object", "properties": {} }));
-    Some(ActionDefinition {
+    let filled = strip_filled_arguments(&mut input_schema, &tool_policy.filled_arguments);
+    let action = ActionDefinition {
         name: tool.name.to_string(),
         description: tool.description.map(|c| c.to_string()).unwrap_or_default(),
         input_schema,
@@ -681,7 +760,8 @@ fn tool_to_action(
         actor_scoped: false,
         hidden: false,
         origin: ActionOrigin::Mcp,
-    })
+    };
+    Some((action, filled))
 }
 
 async fn fetch_resources(client: &RmcpClient) -> Result<Vec<McpResourceDefinition>> {
