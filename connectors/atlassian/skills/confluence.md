@@ -3,7 +3,7 @@
 Confluence writes run through Atlassian's Rovo MCP server as the user who asked. Use Omni search to find existing pages and context, and use the Rovo tools to create or change pages.
 
 ## Before Any Write
-Every Rovo tool takes a `cloudId`. Pass the site's hostname, such as `acme.atlassian.net`, which you can read from the URLs in Omni search results for this source. If the user works across more than one site and it isn't clear which one they mean, ask.
+Every Rovo tool takes a `cloudId`: the hostname of the user's Atlassian site, ending in `.atlassian.net`. You don't know it in advance, so never guess it or use a placeholder. Run an Omni search on this source first and copy the hostname from a result's URL. If results come from more than one site and it isn't clear which one the user means, ask.
 
 Find the space with `listConfluenceSpaces` or `getConfluenceSpace`. Don't guess space keys or page IDs. When the page should sit under a parent page, find the parent's ID with `searchConfluence` or `listConfluenceContent`.
 

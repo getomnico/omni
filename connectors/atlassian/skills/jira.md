@@ -3,7 +3,7 @@
 Jira writes run through Atlassian's Rovo MCP server as the user who asked. Omni's index is synced with an API token, so use Omni search to find issues and context, and use the Rovo tools to change things.
 
 ## Before Any Write
-Every Rovo tool takes a `cloudId`. Pass the site's hostname, such as `acme.atlassian.net`, which you can read from the URLs in Omni search results for this source. If the user works across more than one site and it isn't clear which one they mean, ask.
+Every Rovo tool takes a `cloudId`: the hostname of the user's Atlassian site, ending in `.atlassian.net`. You don't know it in advance, so never guess it or use a placeholder. Run an Omni search on this source first and copy the hostname from a result's URL. If results come from more than one site and it isn't clear which one the user means, ask.
 
 Never guess project keys, issue types, statuses, transition IDs or account IDs. Look them up:
 - `listJiraProjects` for the project key.
