@@ -403,20 +403,22 @@
                         Connected by your admin and already available to you.
                     </p>
                 </div>
-                <div
-                    class="bg-card flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border px-4 py-3">
+                <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     {#each data.providedByOrg as connector (connector.id)}
                         {@const icon =
                             (connector.id === 'google' ? googleLogo : null) ??
                             getSourceIconPath(connector.sourceType)}
-                        <span class="inline-flex items-center gap-2 text-sm">
-                            {#if icon}
-                                <img src={icon} alt="" class="h-4 w-4 object-contain" />
-                            {:else}
-                                <Plug class="h-4 w-4" />
-                            {/if}
-                            {connector.name}
-                        </span>
+                        <div class="bg-card flex items-center gap-3 rounded-xl border p-4">
+                            <div
+                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
+                                {#if icon}
+                                    <img src={icon} alt="" class="h-6 w-6 object-contain" />
+                                {:else}
+                                    <Plug class="h-6 w-6 text-slate-700" />
+                                {/if}
+                            </div>
+                            <div class="min-w-0 truncate font-medium">{connector.name}</div>
+                        </div>
                     {/each}
                 </div>
             </div>

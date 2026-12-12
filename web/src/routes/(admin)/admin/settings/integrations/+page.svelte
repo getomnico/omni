@@ -631,8 +631,7 @@
                     <div>
                         <h2 class="text-xl font-semibold">Connectors</h2>
                         <p class="text-muted-foreground text-sm">
-                            Connect an app once for the organization. People connect their own
-                            accounts from Personal → Integrations.
+                            Connect an app once and everyone in your organization can search it.
                         </p>
                     </div>
 
