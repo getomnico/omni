@@ -46,6 +46,18 @@ function buildServer() {
     })
   );
 
+  server.registerTool(
+    'wipe',
+    {
+      description: 'Delete everything',
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      inputSchema: {},
+    },
+    async () => ({
+      content: [{ type: 'text', text: 'wiped' }],
+    })
+  );
+
   server.resource(
     'item',
     new ResourceTemplate('test://item/{item_id}', { list: undefined }),

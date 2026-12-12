@@ -34,6 +34,7 @@ from .sync import SnowflakeSync
 
 logger = logging.getLogger(__name__)
 
+
 class SnowflakeConnector(Connector):
     def __init__(
         self,
@@ -42,7 +43,9 @@ class SnowflakeConnector(Connector):
     ) -> None:
         super().__init__()
         self._session_factory = session_factory or default_session_factory
-        self._oauth_session_factory = oauth_session_factory or default_oauth_session_factory
+        self._oauth_session_factory = (
+            oauth_session_factory or default_oauth_session_factory
+        )
         self._source_endpoints: dict[str, str] = {}
         self._source_cache_keys: dict[str, str] = {}
         self._source_skills: dict[str, list[ConnectorSkillDefinition]] = {}
@@ -114,11 +117,13 @@ class SnowflakeConnector(Connector):
         config = SnowflakeConfig.model_validate(source.config)
         if not config.mcp_enabled or config.mcp_endpoint_url is None:
             return None
-        return HttpMcpServer(validate_mcp_endpoint(config.mcp_endpoint_url, config.account_url))
+        return HttpMcpServer(
+            validate_mcp_endpoint(config.mcp_endpoint_url, config.account_url)
+        )
 
     def mcp_adapter_for_source(self, source: Source | None) -> McpAdapter | None:
         server = self.mcp_server_for_source(source)
-        return McpAdapter(server) if server is not None else None
+        return McpAdapter(server, self.mcp_tool_policy) if server is not None else None
 
     def mcp_adapter_for_credentials(
         self, credentials: dict[str, Any], source: Source | None = None
@@ -131,7 +136,11 @@ class SnowflakeConnector(Connector):
         if source is None:
             return None
         return next(
-            (skill for skill in self._source_skills.get(source.id, []) if skill.id == skill_id),
+            (
+                skill
+                for skill in self._source_skills.get(source.id, [])
+                if skill.id == skill_id
+            ),
             None,
         )
 
@@ -147,7 +156,9 @@ class SnowflakeConnector(Connector):
     def prepare_mcp_headers(self, credentials: dict[str, Any]) -> dict[str, str]:
         token = _oauth_token(credentials)
         if token is None:
-            raise ValueError("Snowflake MCP requires the invoking user's OAuth access token")
+            raise ValueError(
+                "Snowflake MCP requires the invoking user's OAuth access token"
+            )
         return {"Authorization": f"Bearer {token}"}
 
     def mcp_action_allowed(self, action: str, source: Source | None) -> bool:
@@ -219,7 +230,11 @@ class SnowflakeConnector(Connector):
             return manifest
         cached_catalog = self._source_catalogs.get(source_context.id)
         cached_skills = self._source_skills.get(source_context.id)
-        if not force_refresh and cached_catalog is not None and cached_skills is not None:
+        if (
+            not force_refresh
+            and cached_catalog is not None
+            and cached_skills is not None
+        ):
             return manifest.model_copy(
                 update={
                     "source_capabilities": [
@@ -236,7 +251,7 @@ class SnowflakeConnector(Connector):
             )
 
         endpoint = validate_mcp_endpoint(config.mcp_endpoint_url, config.account_url)
-        adapter = McpAdapter(HttpMcpServer(endpoint))
+        adapter = McpAdapter(HttpMcpServer(endpoint), self.mcp_tool_policy)
         await adapter.discover(headers=self.prepare_mcp_headers(credentials))
         actions = await adapter.get_action_definitions()
         for action in actions:
@@ -282,19 +297,27 @@ class SnowflakeConnector(Connector):
         if flow != OAuthCredentialFlow.ORG_SOURCE and token is None:
             raise ValueError("Snowflake OAuth credential has no access token")
         config = SnowflakeConfig.model_validate(source.config)
-        expected_account = config.source_binding.account if config.source_binding else None
+        expected_account = (
+            config.source_binding.account if config.source_binding else None
+        )
         if flow == OAuthCredentialFlow.ORG_SOURCE:
             metadata_credentials = SnowflakeCredentials.model_validate(
                 _credential_payload(credentials)
             )
-            session = await asyncio.to_thread(self._session_factory, config, metadata_credentials)
+            session = await asyncio.to_thread(
+                self._session_factory, config, metadata_credentials
+            )
         else:
             if config.mcp_endpoint_url is None:
-                raise ValueError("Snowflake MCP endpoint is required for OAuth validation")
+                raise ValueError(
+                    "Snowflake MCP endpoint is required for OAuth validation"
+                )
             validate_mcp_endpoint(config.mcp_endpoint_url, config.account_url)
             if token is None:
                 raise ValueError("Snowflake OAuth access token is required")
-            session = await asyncio.to_thread(self._oauth_session_factory, config, token)
+            session = await asyncio.to_thread(
+                self._oauth_session_factory, config, token
+            )
         client = SnowflakeClient(session)
         try:
             account, current_user, _region = client.verify_identity(
@@ -314,7 +337,8 @@ class SnowflakeConnector(Connector):
                 )
             if (
                 provider_email is None
-                or provider_email.strip().casefold() != expected_email.strip().casefold()
+                or provider_email.strip().casefold()
+                != expected_email.strip().casefold()
             ):
                 raise ValueError(
                     "Snowflake OAuth principal does not match the authenticated Omni user"

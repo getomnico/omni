@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -84,6 +84,54 @@ pub enum McpServer {
     Http(HttpMcpServer),
 }
 
+/// Which MCP tools a connector exposes, and with which mode.
+///
+/// A tool that is not exposed is left out of the manifest and cannot be
+/// dispatched. Tools the server marks `destructiveHint=true` are left out
+/// unless named in `allowed_tools` or `allowed_destructive_tools`. Tools
+/// without `readOnlyHint=true` are write tools (they need approval) unless
+/// `mode_overrides` says otherwise, for vendors that mark tools wrong.
+#[derive(Debug, Clone, Default)]
+pub struct McpToolPolicy {
+    /// When set, only these tools are exposed.
+    pub allowed_tools: Option<HashSet<String>>,
+    pub hidden_tools: HashSet<String>,
+    pub allowed_destructive_tools: HashSet<String>,
+    pub mode_overrides: HashMap<String, ActionMode>,
+}
+
+impl McpToolPolicy {
+    /// The tool's mode, or `None` when the tool is not exposed.
+    pub fn tool_mode(
+        &self,
+        name: &str,
+        read_only_hint: Option<bool>,
+        destructive_hint: Option<bool>,
+    ) -> Option<ActionMode> {
+        if self.hidden_tools.contains(name) {
+            return None;
+        }
+        let in_allowlist = match &self.allowed_tools {
+            Some(allowed) if !allowed.contains(name) => return None,
+            Some(_) => true,
+            None => false,
+        };
+        let read_only = read_only_hint == Some(true);
+        let explicitly_allowed = in_allowlist || self.allowed_destructive_tools.contains(name);
+        if destructive_hint == Some(true) && !read_only && !explicitly_allowed {
+            return None;
+        }
+        if let Some(mode) = self.mode_overrides.get(name) {
+            return Some(*mode);
+        }
+        Some(if read_only {
+            ActionMode::Read
+        } else {
+            ActionMode::Write
+        })
+    }
+}
+
 /// Bridges an external MCP server into Omni's connector protocol.
 ///
 /// Each operation opens a fresh client/transport pair and tears it down
@@ -91,6 +139,7 @@ pub enum McpServer {
 /// successful discovery so manifest builds don't require live auth.
 pub struct McpAdapter {
     server: McpServer,
+    tool_policy: McpToolPolicy,
     cached_actions: RwLock<Option<Vec<ActionDefinition>>>,
     cached_resources: RwLock<Option<Vec<McpResourceDefinition>>>,
     cached_prompts: RwLock<Option<Vec<McpPromptDefinition>>>,
@@ -130,9 +179,15 @@ impl McpAdapter {
             .is_some_and(|actions| actions.iter().any(|action| action.name == name))
     }
 
+    pub fn with_tool_policy(mut self, tool_policy: McpToolPolicy) -> Self {
+        self.tool_policy = tool_policy;
+        self
+    }
+
     pub fn new(server: McpServer) -> Self {
         Self {
             server,
+            tool_policy: McpToolPolicy::default(),
             cached_actions: RwLock::new(None),
             cached_resources: RwLock::new(None),
             cached_prompts: RwLock::new(None),
@@ -170,7 +225,7 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<()> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client).await?;
+        let actions = fetch_actions(&client, &self.tool_policy).await?;
 
         // Tools are the required part of an MCP catalog. Some servers, such
         // as Atlassian Rovo, implement tools but return Method not found for
@@ -209,7 +264,7 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<Vec<ActionDefinition>> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client).await?;
+        let actions = fetch_actions(&client, &self.tool_policy).await?;
         let _ = client.cancel().await;
         *self.cached_actions.write().await = Some(actions.clone());
         Ok(actions)
@@ -225,7 +280,7 @@ impl McpAdapter {
         }
         match self.connect(env, headers).await {
             Ok(client) => {
-                let actions = fetch_actions(&client).await?;
+                let actions = fetch_actions(&client, &self.tool_policy).await?;
                 let _ = client.cancel().await;
                 *self.cached_actions.write().await = Some(actions.clone());
                 Ok(actions)
@@ -525,39 +580,46 @@ fn type_of(v: &JsonValue) -> &'static str {
     }
 }
 
-async fn fetch_actions(client: &RmcpClient) -> Result<Vec<ActionDefinition>> {
+async fn fetch_actions(
+    client: &RmcpClient,
+    tool_policy: &McpToolPolicy,
+) -> Result<Vec<ActionDefinition>> {
     let result = client
         .list_tools(Some(PaginatedRequestParams::default()))
         .await?;
-    let mut actions = Vec::with_capacity(result.tools.len());
-    for tool in result.tools {
-        let read_only = tool
-            .annotations
-            .as_ref()
-            .and_then(|a| a.read_only_hint)
-            .unwrap_or(false);
-        let input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
-            .unwrap_or_else(|_| serde_json::json!({ "type": "object", "properties": {} }));
-        actions.push(ActionDefinition {
-            name: tool.name.to_string(),
-            description: tool.description.map(|c| c.to_string()).unwrap_or_default(),
-            input_schema,
-            mode: if read_only {
-                ActionMode::Read
-            } else {
-                ActionMode::Write
-            },
-            credential_scope: ActionCredentialScope::User,
-            // Rust MCP adapter does not extract tool-level scope metadata yet.
-            required_scopes: None,
-            source_types: Vec::new(),
-            admin_only: false,
-            actor_scoped: false,
-            hidden: false,
-            origin: ActionOrigin::Mcp,
-        });
-    }
-    Ok(actions)
+    Ok(result
+        .tools
+        .into_iter()
+        .filter_map(|tool| tool_to_action(tool, tool_policy))
+        .collect())
+}
+
+fn tool_to_action(
+    tool: rmcp::model::Tool,
+    tool_policy: &McpToolPolicy,
+) -> Option<ActionDefinition> {
+    let annotations = tool.annotations.as_ref();
+    let mode = tool_policy.tool_mode(
+        &tool.name,
+        annotations.and_then(|a| a.read_only_hint),
+        annotations.and_then(|a| a.destructive_hint),
+    )?;
+    let input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
+        .unwrap_or_else(|_| serde_json::json!({ "type": "object", "properties": {} }));
+    Some(ActionDefinition {
+        name: tool.name.to_string(),
+        description: tool.description.map(|c| c.to_string()).unwrap_or_default(),
+        input_schema,
+        mode,
+        credential_scope: ActionCredentialScope::User,
+        // Rust MCP adapter does not extract tool-level scope metadata yet.
+        required_scopes: None,
+        source_types: Vec::new(),
+        admin_only: false,
+        actor_scoped: false,
+        hidden: false,
+        origin: ActionOrigin::Mcp,
+    })
 }
 
 async fn fetch_resources(client: &RmcpClient) -> Result<Vec<McpResourceDefinition>> {

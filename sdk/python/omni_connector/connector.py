@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import logging
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from starlette.responses import Response
+from starlette import status
+from starlette.responses import JSONResponse, Response
 
 from .context import SyncContext
+from .mcp_config import (
+    MCP_AUTH_REQUIRED_MESSAGE,
+    MCP_AUTH_STATUS_FILE_ENV,
+    HttpMcpServer,
+    McpToolPolicy,
+)
 from .models import (
     ActionDefinition,
     ActionResponse,
@@ -120,6 +128,16 @@ class Connector(ABC):
         return None
 
     @property
+    def mcp_tool_policy(self) -> McpToolPolicy:
+        """Which MCP tools this connector exposes, and with which mode.
+
+        Override to restrict the tool list, hide tools, allow tools the
+        server marks destructive, or fix the read/write mode of tools a
+        vendor marks wrong. See ``McpToolPolicy``.
+        """
+        return McpToolPolicy()
+
+    @property
     def mcp_adapter(self) -> McpAdapter | None:
         if self._mcp_adapter is None:
             server = self.mcp_server
@@ -127,7 +145,7 @@ class Connector(ABC):
                 return None
             from .mcp_adapter import McpAdapter
 
-            self._mcp_adapter = McpAdapter(server)
+            self._mcp_adapter = McpAdapter(server, self.mcp_tool_policy)
 
         return self._mcp_adapter
 
@@ -143,7 +161,7 @@ class Connector(ABC):
             return self.mcp_adapter
         from .mcp_adapter import McpAdapter
 
-        return McpAdapter(server)
+        return McpAdapter(server, self.mcp_tool_policy)
 
     def mcp_adapter_for_credentials(
         self, credentials: dict[str, Any], source: Source | None = None
@@ -167,6 +185,20 @@ class Connector(ABC):
         """Apply connector/source policy before dispatching an MCP action."""
         return True
 
+    def validate_mcp_action(
+        self,
+        action: str,
+        params: dict[str, Any],
+        source: Source | None,
+    ) -> None:
+        """Refuse an MCP tool call before it reaches the MCP server.
+
+        Called with the agent's arguments and the trusted source row before
+        every MCP tool dispatch. Raise ``ValueError`` to refuse the call; the
+        message is returned to the caller as a 400 action failure.
+        """
+        return None
+
     def mcp_authentication_error(self, message: str) -> bool:
         """Return whether an MCP failure requires the user's OAuth reconnect.
 
@@ -182,8 +214,6 @@ class Connector(ABC):
         ``env=...`` (from ``prepare_mcp_env``); HTTP servers receive
         ``headers=...`` (from ``prepare_mcp_headers``).
         """
-        from .mcp_config import HttpMcpServer
-
         server = self.mcp_server
         if isinstance(server, HttpMcpServer):
             return {"headers": self.prepare_mcp_headers(credentials)}
@@ -232,13 +262,18 @@ class Connector(ABC):
     ) -> bool:
         """React to a new OAuth credential being stored for this connector.
 
-        Override this to perform provider-specific setup when a user completes
-        an OAuth flow (e.g., refresh an authenticated MCP catalog). Return True
-        if the connector manifest has changed and should be re-registered.
-
-        The default implementation no-ops and returns False.
+        The default loads the MCP catalog with the new credential, so tools
+        appear as soon as a user connects instead of after the next sync.
+        Return True if the connector manifest has changed and should be
+        re-registered.
         """
-        return False
+        adapter = self.mcp_adapter
+        if adapter is None:
+            return False
+        credentials = dict(request.credentials)
+        credentials["_omni_source_id"] = request.source_id
+        await self.bootstrap_mcp(credentials)
+        return adapter._has_cached_catalog
 
     async def _get_all_actions(self) -> list[ActionDefinition]:
         """Merge manually-defined actions with MCP-derived actions."""
@@ -319,7 +354,9 @@ class Connector(ABC):
             actions=actions,
             search_operators=self.search_operators,
             mcp_enabled=adapter is not None,
-            mcp_catalog_loaded=adapter._has_cached_catalog if adapter is not None else False,
+            mcp_catalog_loaded=(
+                adapter._has_cached_catalog if adapter is not None else False
+            ),
             resources=resources,
             prompts=prompts,
             skills=skills,
@@ -393,6 +430,141 @@ class Connector(ABC):
         """
         return dict(arguments)
 
+    def _mcp_auth_required_response(
+        self,
+        credentials: Mapping[str, Any],
+        message: str,
+        *,
+        source_id: str | None = None,
+        source_type: str | None = None,
+        auth: Mapping[str, Any] | None = None,
+    ) -> JSONResponse | None:
+        """Build the standard 412 ``needs_user_auth`` response for a terminal
+        MCP authentication failure, or None for any other failure."""
+        status_file = None
+        if auth:
+            env = auth.get("env")
+            if isinstance(env, dict):
+                status_file = env.get(MCP_AUTH_STATUS_FILE_ENV)
+        marker_auth = False
+        if isinstance(status_file, str) and status_file:
+            try:
+                with open(status_file, encoding="utf-8") as marker:
+                    marker_auth = marker.read().strip() == "needs_user_auth"
+                # The marker is a short-lived per-attempt temp file; consume
+                # it after reading so failed authentications do not accumulate
+                # in the connector container.
+                os.unlink(status_file)
+            except OSError:
+                pass
+        if message == MCP_AUTH_REQUIRED_MESSAGE:
+            marker_auth = True
+        if not self.mcp_authentication_error(message) and not marker_auth:
+            return None
+        resolved_source_id = source_id or credentials.get("source_id")
+        resolved_source_type = source_type or (
+            self.source_types[0] if self.source_types else None
+        )
+        if not isinstance(resolved_source_id, str) or not resolved_source_id:
+            return None
+        if not isinstance(resolved_source_type, str) or not resolved_source_type:
+            return None
+        oauth_config = self.oauth_config()
+        provider = oauth_config.provider if oauth_config is not None else None
+        return JSONResponse(
+            status_code=status.HTTP_412_PRECONDITION_FAILED,
+            content={
+                "error": "needs_user_auth",
+                "source_id": resolved_source_id,
+                "source_type": resolved_source_type,
+                "provider": provider,
+                "oauth_start_url": f"/api/oauth/start?source_id={resolved_source_id}",
+            },
+        )
+
+    async def execute_mcp_action(
+        self,
+        action: str,
+        params: Mapping[str, Any],
+        credentials: dict[str, Any],
+        source: Source | None = None,
+    ) -> Response | None:
+        """Dispatch an action to the MCP server.
+
+        Returns None when the action is not MCP-dispatchable (no MCP server,
+        or a native action name, which always wins). Every other name gets a
+        response here: an MCP failure must never fall through to a native
+        action with different authorization semantics.
+        """
+        adapter = self.mcp_adapter_for_source(source)
+        native_action_names = {definition.name for definition in self.actions}
+        if adapter is None or action in native_action_names:
+            return None
+        if not self.mcp_action_allowed(action, source):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"error": "MCP action is disabled by source policy"},
+            )
+        try:
+            mcp_action_names = await self.mcp_action_names_for_source(source)
+        except Exception:
+            logger.warning("Failed to identify MCP action", exc_info=True)
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"error": "MCP catalog is unavailable"},
+            )
+        if action not in mcp_action_names:
+            return JSONResponse(
+                status_code=status.HTTP_404_NOT_FOUND,
+                content={"error": "Action is not in the connector catalog"},
+            )
+        try:
+            self.validate_mcp_action(action, dict(params), source)
+        except ValueError as e:
+            logger.info("MCP action %s refused by connector validation: %s", action, e)
+            return ActionResponse.failure(str(e)).to_response(
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+
+        source_id = source.id if source else None
+        source_type = source.source_type if source else None
+        auth: dict[str, Any] = {}
+        try:
+            auth = self._prepare_mcp_auth(credentials)
+            arguments = self.prepare_mcp_tool_arguments(action, params)
+            response = await adapter.execute_tool(action, arguments, **auth)
+            if response.status != "success" and response.error:
+                auth_response = self._mcp_auth_required_response(
+                    credentials,
+                    response.error,
+                    source_id=source_id,
+                    source_type=source_type,
+                    auth=auth,
+                )
+                if auth_response is not None:
+                    return auth_response
+            status_code = (
+                status.HTTP_200_OK
+                if response.status == "success"
+                else status.HTTP_400_BAD_REQUEST
+            )
+            return JSONResponse(content=response.model_dump(), status_code=status_code)
+        except Exception as e:
+            auth_response = self._mcp_auth_required_response(
+                credentials,
+                str(e),
+                source_id=source_id,
+                source_type=source_type,
+                auth=auth,
+            )
+            if auth_response is not None:
+                return auth_response
+            logger.warning("MCP action execution failed", exc_info=True)
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content={"error": "MCP action execution failed"},
+            )
+
     async def execute_action(
         self,
         action: str,
@@ -401,8 +573,14 @@ class Connector(ABC):
         source: Source | None = None,
         actor_email: str | None = None,
     ) -> Response:
-        """Execute a non-MCP action. Override in connector subclasses that
-        define manifest actions outside of MCP tools."""
+        """Execute an action.
+
+        Override in connectors with native actions, and call ``super()`` for
+        names you don't handle so MCP tools keep working.
+        """
+        response = await self.execute_mcp_action(action, params, credentials, source)
+        if response is not None:
+            return response
         return ActionResponse.not_supported(action).to_response(status_code=404)
 
     def serve(self, port: int = 8000, host: str = "0.0.0.0") -> None:

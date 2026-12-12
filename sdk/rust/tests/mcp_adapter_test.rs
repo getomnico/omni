@@ -14,7 +14,9 @@ use axum::{
     routing::post,
 };
 use omni_connector_sdk::ActionMode;
-use omni_connector_sdk::mcp_adapter::{HttpMcpServer, McpAdapter, McpServer, StdioMcpServer};
+use omni_connector_sdk::mcp_adapter::{
+    HttpMcpServer, McpAdapter, McpServer, McpToolPolicy, StdioMcpServer,
+};
 
 fn fixture_path() -> PathBuf {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -378,4 +380,96 @@ async fn no_auth_no_cache_returns_empty() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn names(items: &[&str]) -> std::collections::HashSet<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+#[test]
+fn tool_policy_default_modes_and_destructive_hiding() {
+    let policy = McpToolPolicy::default();
+    assert_eq!(
+        policy.tool_mode("search", Some(true), None),
+        Some(ActionMode::Read)
+    );
+    assert_eq!(
+        policy.tool_mode("create", None, None),
+        Some(ActionMode::Write)
+    );
+    assert_eq!(
+        policy.tool_mode("update", Some(false), Some(false)),
+        Some(ActionMode::Write)
+    );
+    assert_eq!(policy.tool_mode("delete", Some(false), Some(true)), None);
+    assert_eq!(policy.tool_mode("delete_comment", None, Some(true)), None);
+    assert_eq!(
+        policy.tool_mode("odd", Some(true), Some(true)),
+        Some(ActionMode::Read)
+    );
+}
+
+#[test]
+fn tool_policy_hidden_allowlist_and_destructive_opt_in() {
+    let policy = McpToolPolicy {
+        allowed_tools: Some(names(&["search", "delete", "create"])),
+        hidden_tools: names(&["create"]),
+        ..Default::default()
+    };
+    assert_eq!(
+        policy.tool_mode("search", Some(true), None),
+        Some(ActionMode::Read)
+    );
+    assert_eq!(
+        policy.tool_mode("delete", None, Some(true)),
+        Some(ActionMode::Write)
+    );
+    assert_eq!(policy.tool_mode("create", None, None), None);
+    assert_eq!(policy.tool_mode("other", Some(true), None), None);
+
+    let policy = McpToolPolicy {
+        allowed_destructive_tools: names(&["delete"]),
+        ..Default::default()
+    };
+    assert_eq!(
+        policy.tool_mode("delete", None, Some(true)),
+        Some(ActionMode::Write)
+    );
+    assert_eq!(policy.tool_mode("purge", None, Some(true)), None);
+}
+
+#[test]
+fn tool_policy_mode_overrides() {
+    let policy = McpToolPolicy {
+        mode_overrides: HashMap::from([
+            ("list_things".to_string(), ActionMode::Read),
+            ("search".to_string(), ActionMode::Write),
+        ]),
+        ..Default::default()
+    };
+    assert_eq!(
+        policy.tool_mode("list_things", Some(false), None),
+        Some(ActionMode::Read)
+    );
+    assert_eq!(
+        policy.tool_mode("search", Some(true), None),
+        Some(ActionMode::Write)
+    );
+}
+
+#[tokio::test]
+async fn stdio_adapter_applies_tool_policy() {
+    let adapter =
+        McpAdapter::new(McpServer::Stdio(stdio_server())).with_tool_policy(McpToolPolicy {
+            hidden_tools: names(&["add"]),
+            mode_overrides: HashMap::from([("greet".to_string(), ActionMode::Write)]),
+            ..Default::default()
+        });
+    let actions = adapter
+        .get_action_definitions(Some(HashMap::new()), None)
+        .await
+        .expect("list_tools");
+    assert!(actions.iter().all(|action| action.name != "add"));
+    let greet = actions.iter().find(|a| a.name == "greet").unwrap();
+    assert_eq!(greet.mode, ActionMode::Write);
 }

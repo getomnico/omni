@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::result::Result as StdResult;
 
 use crate::context::SyncContext;
-use crate::mcp_adapter::McpServer;
+use crate::mcp_adapter::{McpServer, McpToolPolicy};
 use crate::models::OAuthManifestConfig;
 use crate::models::{ActionResponse, McpCredentials};
 use anyhow::Result;
@@ -86,6 +86,26 @@ pub trait Connector: Send + Sync + 'static {
     /// support. Returning `None` (the default) disables MCP for this connector.
     fn mcp_server(&self) -> Option<McpServer> {
         None
+    }
+
+    /// Which MCP tools this connector exposes, and with which mode. Override
+    /// to restrict the tool list, hide tools, allow tools the server marks
+    /// destructive, or fix the read/write mode of tools a vendor marks wrong.
+    fn mcp_tool_policy(&self) -> McpToolPolicy {
+        McpToolPolicy::default()
+    }
+
+    /// Refuse an MCP tool call before it reaches the MCP server. Called with
+    /// the agent's arguments and the trusted source row before every MCP
+    /// tool dispatch; an error is returned to the caller as a 400 action
+    /// failure.
+    fn validate_mcp_action(
+        &self,
+        _action: &str,
+        _params: &JsonValue,
+        _source: Option<&Source>,
+    ) -> Result<()> {
+        Ok(())
     }
 
     /// Return env vars for a stdio MCP subprocess. Used only when
