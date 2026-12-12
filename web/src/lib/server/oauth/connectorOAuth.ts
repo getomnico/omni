@@ -961,11 +961,17 @@ export function scopesForExistingSourceUserFlow(
     return [...new Set([...readScopes, ...requestedWriteScopes])]
 }
 
+export interface OAuthAuthorization {
+    url: string
+    requiredScopes: string[]
+    stateToken: string
+}
+
 /// Build the authorization URL for a given flow.
 export async function generateAuthUrl(args: {
     flow: Extract<OAuthFlow, { type: 'connect_source' }>
     userId: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const { flow, userId } = args
     const sourceType = flow.sourceTypes[0]
 
@@ -1002,6 +1008,7 @@ export async function generateAuthUrl(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, requiredScopes, stateToken, pkce?.challenge),
         requiredScopes,
+        stateToken,
     }
 }
 
@@ -1013,7 +1020,7 @@ export async function generateAuthUrlForOrgSource(args: {
     source?: Pick<Source, 'sourceType' | 'integrationType' | 'config'>
     userId: string
     returnTo?: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const manifestConfig = args.source
         ? await getOAuthConfigForSource(args.source)
         : await getOAuthManifestForSourceType(args.sourceType)
@@ -1052,6 +1059,7 @@ export async function generateAuthUrlForOrgSource(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, requiredScopes, stateToken, pkce?.challenge),
         requiredScopes,
+        stateToken,
     }
 }
 
@@ -1065,7 +1073,7 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
     approvalChatId?: string
     mode: 'read' | 'write'
     requiredScopes?: string[]
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const manifestConfig = args.source
         ? await getOAuthConfigForSource(args.source)
         : await getOAuthManifestForSourceType(args.sourceType)
@@ -1121,6 +1129,7 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, sentScopes, stateToken, pkce?.challenge),
         requiredScopes: actionScopes,
+        stateToken,
     }
 }
 
@@ -1132,7 +1141,7 @@ export async function generateAuthUrlForUserRead(args: {
     source?: Pick<Source, 'sourceType' | 'integrationType' | 'config'>
     userId: string
     returnTo?: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     return generateAuthUrlForExistingSourceUserFlow({ ...args, mode: 'read' })
 }
 
@@ -1147,7 +1156,7 @@ export async function generateAuthUrlForUserWrite(args: {
     approvalId?: string
     approvalChatId?: string
     requiredScopes?: string[]
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     return generateAuthUrlForExistingSourceUserFlow({ ...args, mode: 'write' })
 }
 

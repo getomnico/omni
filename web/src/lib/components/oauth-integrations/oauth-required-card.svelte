@@ -5,6 +5,7 @@
     import { getSourceIconPath, getSourceDisplayName } from '$lib/utils/icons.js'
     import { SourceType } from '$lib/types.js'
     import type { OAuthRequired } from '$lib/types/message.js'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
 
     type Props = {
         oauthRequired: OAuthRequired
@@ -77,14 +78,19 @@
         }
     })
 
-    function startConnect() {
+    async function startConnect() {
         const url = new URL(oauthRequired.oauthStartUrl, window.location.origin)
         url.searchParams.set('approval_id', oauthRequired.approvalId)
         url.searchParams.set('chat_id', oauthRequired.chatId)
-        const popup = window.open(url.toString(), 'omni_oauth', 'width=560,height=720')
-        if (!popup) {
-            // Popup blocked — fall back to full-page redirect.
-            window.location.href = url.toString()
+        const result = await openConnectorOAuth(url.toString(), (startUrl) => {
+            const popup = window.open(startUrl, 'omni_oauth', 'width=560,height=720')
+            if (!popup) {
+                // Popup blocked — fall back to full-page redirect.
+                window.location.href = startUrl
+            }
+        })
+        if (result?.ok) {
+            onComplete()
         }
     }
 </script>

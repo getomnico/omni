@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Label } from '$lib/components/ui/label'
@@ -132,6 +133,10 @@
         oauthDialogOpen = false
         oauthDialogProvider = null
     }
+
+    const userReadOAuthUrl = $derived(
+        `/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`,
+    )
 </script>
 
 <svelte:head>
@@ -166,8 +171,8 @@
                     </Card.Title>
                     <Card.Description class="mt-1">
                         {#if isNoSync}
-                            Enable Salesforce native read actions for this organization. No Salesforce data
-                            is synced or indexed.
+                            Enable Salesforce native read actions for this organization. No
+                            Salesforce data is synced or indexed.
                         {:else}
                             Index accounts, contacts, opportunities, leads, cases, and tasks from
                             Salesforce
@@ -290,7 +295,8 @@
             variant="outline"
             class="cursor-pointer"
             disabled={oauthDialogLoading || userOAuthConfigured !== true}
-            href={`/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`}>
+            href={userReadOAuthUrl}
+            onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
             {#if userOAuthConfigured === false}
                 Configure OAuth client first
             {:else if data.actionAuth.authorized}

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import * as Dialog from '$lib/components/ui/dialog'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
@@ -84,7 +85,10 @@
 
             toast.success('Google Ads source created. Continue with Google to authorize access.')
             const returnTo = encodeURIComponent('/admin/settings/integrations?success=connected')
-            window.location.href = `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`
+            void openConnectorOAuth(
+                `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`,
+                (url) => (window.location.href = url),
+            )
         } catch (error: any) {
             console.error('Error setting up Google Ads:', error)
             toast.error(error.message || 'Failed to set up Google Ads')

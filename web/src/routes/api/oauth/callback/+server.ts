@@ -1,4 +1,4 @@
-import { error, redirect } from '@sveltejs/kit'
+import { error, isHttpError, isRedirect, redirect, type RequestEvent } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
 import { serviceCredentials, sources } from '$lib/server/db/schema'
@@ -12,6 +12,14 @@ import {
     type OAuthSourceBinding,
 } from '$lib/server/oauth/connectorOAuth'
 import { OAuthStateManager } from '$lib/server/oauth/state'
+import {
+    claimBrowserBinding,
+    OAUTH_LINK_COOKIE,
+    recordStartLinkResult,
+    resultFromLocation,
+    type StartLinkResult,
+} from '$lib/server/oauth/startLink'
+import { userRepository } from '$lib/server/db/users'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { logger } from '$lib/server/logger'
@@ -19,7 +27,8 @@ import { getConfig } from '$lib/server/config'
 import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
-import { IntegrationType, SourceType } from '$lib/types'
+import { IntegrationType, SourceType, supportsDataSync } from '$lib/types'
+import { isSyncDisabledConfig } from '$lib/utils/sources'
 
 function isSafeLocalPath(value: string): boolean {
     return value.startsWith('/') && !value.startsWith('//')
@@ -74,14 +83,62 @@ function returnToFromStateMetadata(metadata: Record<string, unknown> | undefined
     return typeof returnTo === 'string' && isSafeLocalPath(returnTo) ? returnTo : null
 }
 
+interface CallbackUser {
+    id: string
+    email: string
+    role: string
+}
+
 /// Unified OAuth callback. Provider-agnostic — dispatches based on the flow
 /// stored in the OAuth state.
-export const GET: RequestHandler = async ({ url, locals, fetch }) => {
-    if (!locals.user) {
-        throw error(401, 'Unauthorized')
-    }
-    const user = locals.user
+export const GET: RequestHandler = async (event) => {
+    const stateToken = event.url.searchParams.get('state')
+    const linkId = stateToken
+        ? await claimBrowserBinding(stateToken, event.cookies.get(OAUTH_LINK_COOKIE))
+        : null
 
+    if (!linkId || !stateToken) {
+        if (!event.locals.user) {
+            throw error(401, 'Unauthorized')
+        }
+        return completeCallback(event, event.locals.user)
+    }
+
+    // Started from a desktop link in a browser with no workspace session: the flow
+    // belongs to the user who made the link, which the OAuth state records.
+    const result = await completeLinkedCallback(event, stateToken)
+    await recordStartLinkResult(linkId, result)
+    const params = new URLSearchParams({ ok: String(result.ok) })
+    if (result.message) params.set('message', result.message)
+    throw redirect(302, `/oauth/done?${params}`)
+}
+
+async function completeLinkedCallback(
+    event: RequestEvent,
+    stateToken: string,
+): Promise<StartLinkResult> {
+    const failure = (message: string): StartLinkResult => ({
+        ok: false,
+        sourceId: null,
+        approvalId: null,
+        message,
+        location: null,
+    })
+    const state = await OAuthStateManager.getState(stateToken)
+    const user = state?.user_id ? await userRepository.findById(state.user_id) : undefined
+    if (!user || !user.isActive) {
+        return failure('This sign-in link is no longer valid. Start again from Omni.')
+    }
+    try {
+        return await completeCallback(event, user)
+    } catch (err) {
+        if (isRedirect(err)) return resultFromLocation(err.location)
+        if (isHttpError(err)) return failure(err.body.message)
+        throw err
+    }
+}
+
+async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser): Promise<never> {
     const code = url.searchParams.get('code')
     const stateToken = url.searchParams.get('state')
     const oauthError = url.searchParams.get('error')
@@ -348,14 +405,30 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
 
-        try {
-            await fetch(`/api/sources/${flow.sourceId}/sync`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ sync_mode: 'full' }),
-            })
-        } catch (syncError) {
-            logger.warn('Failed to trigger post-OAuth sync', { sourceId: flow.sourceId, syncError })
+        // Called directly rather than through /api/sources/:id/sync, which needs a
+        // session the browser may not have when the flow came from a desktop link.
+        if (supportsDataSync(source.integrationType) && !isSyncDisabledConfig(source.config)) {
+            try {
+                const syncResponse = await fetch(
+                    `${getConfig().services.connectorManagerUrl}/sync`,
+                    {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ source_id: flow.sourceId, sync_mode: 'full' }),
+                    },
+                )
+                if (!syncResponse.ok && syncResponse.status !== 409) {
+                    logger.warn('Failed to trigger post-OAuth sync', {
+                        sourceId: flow.sourceId,
+                        status: syncResponse.status,
+                    })
+                }
+            } catch (syncError) {
+                logger.warn('Failed to trigger post-OAuth sync', {
+                    sourceId: flow.sourceId,
+                    syncError,
+                })
+            }
         }
 
         throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')

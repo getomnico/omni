@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import * as Dialog from '$lib/components/ui/dialog'
     import { Button } from '$lib/components/ui/button'
 
@@ -14,7 +15,10 @@
     async function handleConnect() {
         isConnecting = true
         const returnTo = encodeURIComponent('/settings/integrations?success=connected')
-        window.location.href = `/api/oauth/start?source_types=windshift&return_to=${returnTo}`
+        void openConnectorOAuth(
+            `/api/oauth/start?source_types=windshift&return_to=${returnTo}`,
+            (url) => (window.location.href = url),
+        )
     }
 </script>
 

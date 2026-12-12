@@ -3,7 +3,11 @@
 
     let { data } = $props()
 
+    // Opened by the desktop app in the system browser rather than as a popup.
+    let openedAsPopup = $state(true)
+
     onMount(() => {
+        openedAsPopup = window.opener !== null
         try {
             const ch = new BroadcastChannel('omni-user-auth')
             ch.postMessage({
@@ -25,6 +29,7 @@
 
 <main class="flex min-h-screen items-center justify-center p-8 text-center">
     <p class="text-muted-foreground text-sm">
-        {data.ok ? 'Connected.' : (data.message ?? 'Connection failed.')} You can close this window.
+        {data.ok ? 'Connected.' : (data.message ?? 'Connection failed.')}
+        {openedAsPopup ? 'You can close this window.' : 'You can go back to Omni.'}
     </p>
 </main>
