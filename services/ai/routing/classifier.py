@@ -1,7 +1,10 @@
 """Ask the secondary model a few yes/no questions about the first message."""
 
+import asyncio
 import json
+import logging
 import re
+import time
 from collections.abc import Callable
 
 from pydantic import ValidationError
@@ -15,6 +18,14 @@ from .types import RoutingFlags, RoutingInput, TierDecision
 SHORT_OPENER_WORDS = 4
 # The reply is one short JSON object, and reasoning is off.
 CLASSIFIER_MAX_TOKENS = 100
+# A call that outlives the router timeout keeps running so its tokens are
+# still recorded, but not forever.
+CLASSIFIER_CALL_CEILING_SECONDS = 30.0
+
+logger = logging.getLogger(__name__)
+
+# Keeps calls that outlived their router alive until they finish.
+_background_calls: set[asyncio.Task[str]] = set()
 
 _PROMPT = """You help decide how capable a model should answer a workplace assistant chat. \
 The assistant can search the company's connected apps, read attachments, and run code.
@@ -52,22 +63,49 @@ class ClassifierRouter:
         self,
         provider: LLMProvider,
         model_name: str,
-        on_usage: Callable[[TokenUsage], None],
+        on_usage: Callable[[TokenUsage, int], None],
     ) -> None:
         self._provider = provider
         self._model_name = model_name
         self._on_usage = on_usage
 
     async def route(self, routing_input: RoutingInput) -> TierDecision:
-        text, usage = await self._provider.generate_response(
-            prompt=build_prompt(routing_input),
-            max_tokens=CLASSIFIER_MAX_TOKENS,
-            model=self._model_name,
-            reasoning=False,
-        )
-        self._on_usage(usage)
+        # The engine cancels route() at its timeout. The shield keeps the
+        # provider call going so the tokens it spends are still recorded.
+        call = asyncio.create_task(self._classify(build_prompt(routing_input)))
+        _background_calls.add(call)
+        call.add_done_callback(_background_calls.discard)
+        try:
+            text = await asyncio.shield(call)
+        except asyncio.CancelledError:
+            call.add_done_callback(_log_background_failure)
+            raise
         flags = parse_flags(text)
         return TierDecision(tier=tier_for_flags(flags, routing_input), flags=flags)
+
+    async def _classify(self, prompt: str) -> str:
+        started = time.monotonic()
+        text, usage = await asyncio.wait_for(
+            self._provider.generate_response(
+                prompt=prompt,
+                max_tokens=CLASSIFIER_MAX_TOKENS,
+                model=self._model_name,
+                reasoning=False,
+            ),
+            timeout=CLASSIFIER_CALL_CEILING_SECONDS,
+        )
+        self._on_usage(usage, round((time.monotonic() - started) * 1000))
+        return text
+
+
+def _log_background_failure(call: asyncio.Task[str]) -> None:
+    if call.cancelled():
+        return
+    error = call.exception()
+    if error is not None:
+        logger.warning(
+            "Classifier call failed after its router timed out", exc_info=error
+        )
 
 
 def build_prompt(routing_input: RoutingInput) -> str:

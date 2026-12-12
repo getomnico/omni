@@ -186,13 +186,14 @@ async def _core_router(
     except UsageDeniedError:
         return None, [FallbackReason.USAGE_DENIED]
 
-    def on_usage(usage: TokenUsage) -> None:
+    def on_usage(usage: TokenUsage, latency_ms: int) -> None:
         track_usage(
             usage_ctx,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             cache_read_tokens=usage.cache_read_tokens,
             cache_creation_tokens=usage.cache_creation_tokens,
+            latency_ms=latency_ms,
         )
 
     return (

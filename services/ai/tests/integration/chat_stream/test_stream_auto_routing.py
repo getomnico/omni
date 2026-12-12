@@ -446,8 +446,39 @@ class TestAutoRouting:
         assert 300 <= decision.latency_ms < 2000
 
     @pytest.mark.asyncio
+    async def test_timed_out_classifier_call_still_records_its_tokens(
+        self,
+        workspace,
+        db_pool,
+        redis_client,
+        redis_keys,
+        no_extensions,
+        monkeypatch,
+        decisions,
+    ):
+        ws = workspace
+        monkeypatch.setattr("routing.engine.ROUTER_TIMEOUT_SECONDS", 0.3)
+        chat_id = await _auto_chat(ws, LOOKUP_MESSAGE)
+        classifier = FakeClassifier([json.dumps(FAST_FLAGS)])
+        gate = classifier.hold(0)
+        llm = GatedRecordingLLM([("text", "Here it is.")], ws.balanced)
+        app = _build_app(ws, llm, classifier, redis_client)
+
+        async with _client(app) as client:
+            events = await collect_sse_events(client, chat_id)
+        assert _terminal(events) == "end_of_stream"
+        [decision] = decisions(chat_id)
+        assert decision.fallbacks == [FallbackReason.ROUTER_TIMEOUT]
+        assert await _routing_usage_rows(db_pool, chat_id, expected=0) == []
+
+        gate.set()
+        [row] = await _routing_usage_rows(db_pool, chat_id, expected=1)
+        assert (row["input_tokens"], row["output_tokens"]) == (120, 30)
+        assert row["latency_ms"] >= 300
+
+    @pytest.mark.asyncio
     async def test_unparseable_classifier_reply_falls_back_to_balanced(
-        self, workspace, redis_client, redis_keys, no_extensions, decisions
+        self, workspace, db_pool, redis_client, redis_keys, no_extensions, decisions
     ):
         ws = workspace
         classifier = FakeClassifier(["I think this needs the big model."])
@@ -463,6 +494,7 @@ class TestAutoRouting:
         assert decision.router == "default"
         assert decision.fallbacks == [FallbackReason.ROUTER_ERROR]
         assert (await _chat(chat_id)).model_id == ws.balanced
+        assert len(await _routing_usage_rows(db_pool, chat_id, expected=1)) == 1
 
     @pytest.mark.asyncio
     async def test_extension_router_replaces_the_classifier(
