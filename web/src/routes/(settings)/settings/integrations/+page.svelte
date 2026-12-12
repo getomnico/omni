@@ -1,19 +1,12 @@
 <script lang="ts">
-    import {
-        Card,
-        CardContent,
-        CardDescription,
-        CardHeader,
-        CardTitle,
-        CardFooter,
-    } from '$lib/components/ui/card'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
     import * as AlertDialog from '$lib/components/ui/alert-dialog'
     import * as Dialog from '$lib/components/ui/dialog'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import type { PageProps } from './$types'
     import googleLogo from '$lib/images/icons/google.svg'
-    import { Globe, HardDrive, Mail, Plug, Trash2 } from '@lucide/svelte'
+    import { Ellipsis, Globe, HardDrive, Mail, Plug } from '@lucide/svelte'
     import GoogleOAuthSetup from '$lib/components/google-oauth-setup.svelte'
     import WindshiftConnectorSetup from '$lib/components/windshift-connector-setup.svelte'
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
@@ -252,23 +245,21 @@
 
 <div class="h-full overflow-y-auto p-6 py-8 pb-24">
     <div class="mx-auto max-w-screen-lg space-y-8">
-        <!-- Page Header -->
         <div>
             <h1 class="text-3xl font-bold tracking-tight">Integrations</h1>
             <p class="text-muted-foreground mt-2">
-                Connect your own accounts, and see what your organization already provides.
+                Manage the accounts you have connected to Omni.
             </p>
         </div>
 
-        <!-- User's Own Sources -->
         {#if data.userSources.length > 0}
             <div class="space-y-4">
                 <div>
                     <h2 class="text-xl font-semibold">Your connections</h2>
-                    <p class="text-muted-foreground text-sm">Accounts connected only for you.</p>
+                    <p class="text-muted-foreground text-sm">Accounts you connected yourself.</p>
                 </div>
-                <div class="space-y-3">
-                    {#each data.userSources as source}
+                <div class="space-y-2">
+                    {#each data.userSources as source (source.id)}
                         {@const noun = getSourceNoun(source.sourceType as SourceType)}
                         {@const sync = latestSyncRuns.get(source.id)}
                         {@const indexedCount = documentCounts[source.id] ?? 0}
@@ -277,211 +268,128 @@
                         {@const isDrivePending =
                             source.sourceType === 'google_drive' &&
                             (source.config as GoogleDriveSourceConfig).index_scope === 'pending'}
-                        <Card
-                            class="group hover:border-foreground/20 gap-0 overflow-hidden py-0 transition-colors">
-                            <CardHeader
-                                class="flex flex-row items-start justify-between gap-4 px-4 py-4">
-                                <div class="flex min-w-0 items-start gap-3">
-                                    <div
-                                        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
-                                        {#if getSourceIconPath(source.sourceType)}
-                                            <img
-                                                src={getSourceIconPath(source.sourceType)}
-                                                alt={source.name}
-                                                class="h-6 w-6 object-contain" />
-                                        {:else if source.sourceType === 'web'}
-                                            <Globe class="h-6 w-6 text-slate-700" />
-                                        {:else if source.sourceType === 'local_files'}
-                                            <HardDrive class="h-6 w-6 text-slate-700" />
-                                        {:else if source.sourceType === 'imap'}
-                                            <Mail class="h-6 w-6 text-slate-700" />
-                                        {/if}
-                                    </div>
-                                    <div class="min-w-0">
-                                        <div class="truncate font-medium">{source.name}</div>
-                                        <div class="text-muted-foreground text-xs">
-                                            {#if isDrivePending}
-                                                Needs setup
-                                            {:else if !source.isActive}
-                                                Sync is paused
-                                            {:else if isRunning}
-                                                Syncing now...
-                                            {:else if isFailed}
-                                                Last sync failed
-                                            {:else}
-                                                Last sync: {formatDate(
-                                                    sync?.completedAt ?? null,
-                                                    data.user.configuration,
-                                                )}
-                                            {/if}
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="flex shrink-0 items-center gap-2">
-                                    <Switch
-                                        checked={source.isActive}
-                                        disabled={togglingSourceId === source.id || isDrivePending}
-                                        onCheckedChange={(next) => toggleSource(source, next)}
-                                        aria-label="Toggle sync for {source.name}"
-                                        class="cursor-pointer" />
-                                    <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        class="text-muted-foreground hover:text-destructive cursor-pointer"
-                                        aria-label="Disconnect {source.name}"
-                                        onclick={() => (sourceToDisconnect = source)}>
-                                        <Trash2 class="h-4 w-4" />
-                                    </Button>
-                                </div>
-                            </CardHeader>
-
-                            <CardContent class="space-y-3 px-4 pt-0 pb-4">
-                                {#if data.duplicateSourceIds.includes(source.id)}
-                                    <div
-                                        class="flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/10 dark:text-amber-200">
-                                        <span>
-                                            Your organization now provides {data
-                                                .connectorNameBySourceType[source.sourceType] ??
-                                                source.name}. Disconnect your own connection to
-                                            avoid duplicate results.
+                        {@const isDuplicate = data.duplicateSourceIds.includes(source.id)}
+                        <div
+                            class="bg-card group flex items-center gap-3 rounded-lg border px-4 py-3">
+                            <div
+                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
+                                {#if getSourceIconPath(source.sourceType)}
+                                    <img
+                                        src={getSourceIconPath(source.sourceType)}
+                                        alt=""
+                                        class="h-6 w-6 object-contain" />
+                                {:else if source.sourceType === 'web'}
+                                    <Globe class="h-6 w-6 text-slate-700" />
+                                {:else if source.sourceType === 'local_files'}
+                                    <HardDrive class="h-6 w-6 text-slate-700" />
+                                {:else if source.sourceType === 'imap'}
+                                    <Mail class="h-6 w-6 text-slate-700" />
+                                {/if}
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="truncate text-sm font-medium">{source.name}</div>
+                                <div class="text-muted-foreground truncate text-xs">
+                                    {#if isDrivePending}
+                                        Needs setup. Choose which folders to index.
+                                    {:else if !source.isActive}
+                                        Sync is paused
+                                    {:else if isRunning}
+                                        Syncing now{indexedCount > 0
+                                            ? ` · ${indexedCount.toLocaleString()} ${noun}`
+                                            : ''}
+                                    {:else if isFailed}
+                                        <span class="text-destructive">
+                                            {sync?.errorMessage ?? 'Last sync failed'}
                                         </span>
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            class="shrink-0 cursor-pointer"
-                                            onclick={() => (sourceToDisconnect = source)}>
-                                            Disconnect
-                                        </Button>
-                                    </div>
-                                {/if}
-                                {#if isFailed && sync?.errorMessage}
-                                    <p class="text-destructive line-clamp-2 text-xs">
-                                        {sync.errorMessage}
-                                    </p>
-                                {/if}
-
-                                <div
-                                    class="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                                    {#if isRunning && (!sync?.documentsScanned || sync.documentsScanned === 0) && indexedCount === 0}
-                                        <span>Preparing indexing…</span>
-                                    {/if}
-                                    {#if isRunning && sync?.documentsScanned && sync.documentsScanned > 0}
-                                        <span
-                                            ><span class="text-foreground font-medium"
-                                                >{sync.documentsScanned.toLocaleString()}</span>
-                                            scanned</span>
-                                    {/if}
-                                    {#if isRunning && sync?.documentsUpdated && sync.documentsUpdated > 0}
-                                        {#if sync?.documentsScanned && sync.documentsScanned > 0}
-                                            <span aria-hidden="true">·</span>
-                                        {/if}
-                                        <span
-                                            ><span class="text-foreground font-medium"
-                                                >{sync.documentsUpdated.toLocaleString()}</span>
-                                            updated</span>
-                                    {/if}
-                                    {#if indexedCount > 0}
-                                        {#if (isRunning && sync?.documentsScanned && sync.documentsScanned > 0) || (isRunning && sync?.documentsUpdated && sync.documentsUpdated > 0)}
-                                            <span aria-hidden="true">·</span>
-                                        {/if}
-                                        <span
-                                            ><span class="text-foreground font-medium"
-                                                >{indexedCount.toLocaleString()}</span>
-                                            {noun} indexed</span>
-                                    {:else if !isRunning}
-                                        <span>No {noun} indexed yet.</span>
+                                    {:else}
+                                        Last sync: {formatDate(
+                                            sync?.completedAt ?? null,
+                                            data.user.configuration,
+                                        )} · {indexedCount > 0
+                                            ? `${indexedCount.toLocaleString()} ${noun}`
+                                            : `No ${noun} yet`}
                                     {/if}
                                 </div>
-
-                                {#if source.sourceType === 'google_drive'}
-                                    {@const driveConfig = source.config as GoogleDriveSourceConfig}
-                                    <div class="border-t pt-3">
-                                        {#if driveConfig.index_scope === 'pending'}
-                                            <p class="text-muted-foreground mb-2 text-xs">
-                                                Choose which Drive folders Omni may index to finish
-                                                setup.
-                                            </p>
-                                        {:else if driveConfig.index_scope === 'selected'}
-                                            <p class="text-muted-foreground mb-2 text-xs">
-                                                Indexing {driveConfig.folder_path_filters?.length ??
-                                                    0}
-                                                selected folder(s).
-                                            </p>
-                                        {:else}
-                                            <p class="text-muted-foreground mb-2 text-xs">
-                                                Indexing all files this Google account can access.
-                                            </p>
-                                        {/if}
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            class="cursor-pointer"
-                                            onclick={() => openDriveScope(source)}>
-                                            {driveConfig.index_scope === 'pending'
-                                                ? 'Choose folders'
-                                                : 'Manage folders'}
-                                        </Button>
+                                {#if isDuplicate}
+                                    <div class="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                                        Your organization now provides {data
+                                            .connectorNameBySourceType[source.sourceType] ??
+                                            source.name}. Disconnect this one to avoid duplicates.
                                     </div>
                                 {/if}
-                            </CardContent>
-                        </Card>
+                            </div>
+                            <Switch
+                                checked={source.isActive}
+                                disabled={togglingSourceId === source.id || isDrivePending}
+                                onCheckedChange={(next) => toggleSource(source, next)}
+                                aria-label="Toggle sync for {source.name}"
+                                class="cursor-pointer" />
+                            <DropdownMenu.Root>
+                                <DropdownMenu.Trigger>
+                                    {#snippet child({ props })}
+                                        <Button
+                                            {...props}
+                                            size="icon"
+                                            variant="ghost"
+                                            class="text-muted-foreground size-8 cursor-pointer md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
+                                            aria-label="More actions for {source.name}">
+                                            <Ellipsis class="h-4 w-4" />
+                                        </Button>
+                                    {/snippet}
+                                </DropdownMenu.Trigger>
+                                <DropdownMenu.Content align="end" class="w-44">
+                                    {#if source.sourceType === 'google_drive'}
+                                        <DropdownMenu.Item
+                                            class="cursor-pointer"
+                                            onSelect={() => openDriveScope(source)}>
+                                            {isDrivePending ? 'Choose folders' : 'Manage folders'}
+                                        </DropdownMenu.Item>
+                                        <DropdownMenu.Separator />
+                                    {/if}
+                                    <DropdownMenu.Item
+                                        class="text-destructive cursor-pointer"
+                                        onSelect={() => (sourceToDisconnect = source)}>
+                                        Disconnect
+                                    </DropdownMenu.Item>
+                                </DropdownMenu.Content>
+                            </DropdownMenu.Root>
+                        </div>
                     {/each}
                 </div>
             </div>
         {/if}
 
-        <!-- Available Connections -->
         {#if data.availableToConnect.length > 0}
             <div class="space-y-4">
                 <div>
                     <h2 class="text-xl font-semibold">Available to connect</h2>
                     <p class="text-muted-foreground text-sm">
-                        Connect your own accounts. Omni only sees what you can see.
+                        Apps you can connect with your own account.
                     </p>
                 </div>
-
-                <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                <div class="space-y-2">
                     {#each data.availableToConnect as connector (connector.id)}
                         {@const icon =
                             (connector.id === 'google' ? googleLogo : null) ??
                             getSourceIconPath(connector.connectableSourceTypes[0])}
-                        <Card class="flex flex-col">
-                            <CardHeader>
-                                <CardTitle class="flex items-center gap-3">
-                                    <div
-                                        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
-                                        {#if icon}
-                                            <img
-                                                src={icon}
-                                                alt={connector.name}
-                                                class="h-6 w-6 object-contain" />
-                                        {:else}
-                                            <Plug class="h-6 w-6 text-slate-700" />
-                                        {/if}
-                                    </div>
-                                    <span>{connector.name}</span>
-                                </CardTitle>
-                            </CardHeader>
-                            <CardContent class="flex-1 space-y-2">
-                                <p class="text-muted-foreground text-sm">
-                                    {connector.description}
-                                </p>
-                                {#if connector.id === 'windshift' && data.windshiftBaseUrl}
-                                    <code
-                                        class="bg-muted block rounded px-2 py-1 text-xs break-all">
-                                        {data.windshiftBaseUrl}
-                                    </code>
+                        <div class="bg-card flex items-center gap-3 rounded-lg border px-4 py-3">
+                            <div
+                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
+                                {#if icon}
+                                    <img src={icon} alt="" class="h-6 w-6 object-contain" />
+                                {:else}
+                                    <Plug class="h-6 w-6 text-slate-700" />
                                 {/if}
-                            </CardContent>
-                            <CardFooter>
-                                <Button
-                                    size="sm"
-                                    class="cursor-pointer"
-                                    onclick={() => startConnect(connector)}>
-                                    Connect your account
-                                </Button>
-                            </CardFooter>
-                        </Card>
+                            </div>
+                            <div class="min-w-0 flex-1 text-sm font-medium">{connector.name}</div>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                class="cursor-pointer"
+                                onclick={() => startConnect(connector)}>
+                                Connect
+                            </Button>
+                        </div>
                     {/each}
                 </div>
             </div>
@@ -490,19 +398,18 @@
         {#if data.providedByOrg.length > 0}
             <div class="space-y-4">
                 <div>
-                    <h2 class="text-xl font-semibold">Provided by your organization</h2>
+                    <h2 class="text-xl font-semibold">From your organization</h2>
                     <p class="text-muted-foreground text-sm">
-                        Already connected by your admin. You can search these without doing
-                        anything.
+                        Connected by your admin and already available to you.
                     </p>
                 </div>
-                <div class="bg-card flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3">
+                <div
+                    class="bg-card flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border px-4 py-3">
                     {#each data.providedByOrg as connector (connector.id)}
                         {@const icon =
                             (connector.id === 'google' ? googleLogo : null) ??
                             getSourceIconPath(connector.sourceType)}
-                        <span
-                            class="bg-muted inline-flex items-center gap-2 rounded-full py-1 pr-3 pl-2 text-sm font-medium">
+                        <span class="inline-flex items-center gap-2 text-sm">
                             {#if icon}
                                 <img src={icon} alt="" class="h-4 w-4 object-contain" />
                             {:else}
@@ -511,7 +418,6 @@
                             {connector.name}
                         </span>
                     {/each}
-                    <span class="text-muted-foreground ml-1 text-sm">managed by your admin</span>
                 </div>
             </div>
         {/if}
