@@ -15,7 +15,7 @@
     import { formatDate, getSourceNoun } from '$lib/utils/sources'
     import { SourceType } from '$lib/types'
     import { invalidateAll } from '$app/navigation'
-    import { deserialize } from '$app/forms'
+    import { deserialize, enhance } from '$app/forms'
     import { toast } from 'svelte-sonner'
     import { onMount, onDestroy } from 'svelte'
     import type { SyncRun } from '$lib/server/db/schema'
@@ -400,7 +400,8 @@
                 <div>
                     <h2 class="text-xl font-semibold">From your organization</h2>
                     <p class="text-muted-foreground text-sm">
-                        Connected by your admin and already available to you.
+                        Connected by your admin and already available to you. Where an app offers
+                        it, connect your own account so that changes made from chat run as you.
                     </p>
                 </div>
                 <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -408,16 +409,25 @@
                         {@const icon =
                             (connector.id === 'google' ? googleLogo : null) ??
                             getSourceIconPath(connector.sourceType)}
-                        <div class="bg-card flex items-center gap-3 rounded-xl border p-4">
-                            <div
-                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
-                                {#if icon}
-                                    <img src={icon} alt="" class="h-6 w-6 object-contain" />
-                                {:else}
-                                    <Plug class="h-6 w-6 text-slate-700" />
-                                {/if}
+                        <div class="bg-card rounded-xl border p-4">
+                            <div class="flex items-center gap-3">
+                                <div
+                                    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
+                                    {#if icon}
+                                        <img src={icon} alt="" class="h-6 w-6 object-contain" />
+                                    {:else}
+                                        <Plug class="h-6 w-6 text-slate-700" />
+                                    {/if}
+                                </div>
+                                <div class="min-w-0 truncate font-medium">{connector.name}</div>
                             </div>
-                            <div class="min-w-0 truncate font-medium">{connector.name}</div>
+                            {#if connector.accounts.length > 0}
+                                <div class="mt-3 space-y-2 border-t pt-3">
+                                    {#each connector.accounts as account (account.sourceId)}
+                                        {@render accountRow(account, connector.accounts.length > 1)}
+                                    {/each}
+                                </div>
+                            {/if}
                         </div>
                     {/each}
                 </div>
@@ -549,3 +559,54 @@
         </AlertDialog.Footer>
     </AlertDialog.Content>
 </AlertDialog.Root>
+
+{#snippet accountRow(
+    account: (typeof data.providedByOrg)[number]['accounts'][number],
+    named: boolean,
+)}
+    <div class="flex items-center gap-2">
+        <div class="min-w-0 flex-1 text-sm leading-tight">
+            {#if named}<div class="font-medium">{account.sourceName}</div>{/if}
+            <div class="text-muted-foreground truncate text-xs">
+                {account.connected
+                    ? `Connected as ${account.principalEmail ?? 'you'}`
+                    : 'Your account isn’t connected'}
+            </div>
+        </div>
+        {#if account.connected}
+            <form
+                method="POST"
+                action="?/disconnectAccount"
+                use:enhance={() =>
+                    async ({ result, update }) => {
+                        if (result.type === 'success') {
+                            toast.success(`Disconnected your ${account.sourceName} account`)
+                        } else {
+                            toast.error(`Couldn't disconnect your ${account.sourceName} account`)
+                        }
+                        await update()
+                    }}>
+                <input type="hidden" name="sourceId" value={account.sourceId} />
+                <Button
+                    type="submit"
+                    size="sm"
+                    variant="ghost"
+                    class="h-7 cursor-pointer px-2 text-xs">
+                    Disconnect
+                </Button>
+            </form>
+        {:else}
+            <Button
+                size="sm"
+                variant="outline"
+                class="h-7 cursor-pointer px-2.5 text-xs"
+                href={`/api/oauth/start?${new URLSearchParams({
+                    source_id: account.sourceId,
+                    flow: 'user_write',
+                    return_to: '/settings/integrations',
+                })}`}>
+                Connect
+            </Button>
+        {/if}
+    </div>
+{/snippet}

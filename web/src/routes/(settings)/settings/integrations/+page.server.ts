@@ -18,6 +18,8 @@ import {
     orgSourceCoversUser,
     type ConnectorSetupInfo,
 } from '$lib/connector-setup'
+import { loadAccountConnections } from '$lib/server/account-connections'
+import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import type { PageServerLoad, Actions } from './$types'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
@@ -132,7 +134,16 @@ export const load: PageServerLoad = async ({ locals }) => {
             sourceType: source.sourceType,
         })
     }
-    const providedByOrg = [...providedByOrgMap].map(([id, value]) => ({ id, ...value }))
+    // Org sources whose chat actions can run as the user, grouped under their connector's card.
+    const accountConnections = await loadAccountConnections(locals.user.id, locals.logger)
+    const providedByOrg = [...providedByOrgMap].map(([id, value]) => ({
+        id,
+        ...value,
+        accounts: accountConnections.filter(
+            (connection) =>
+                (connectorIdBySourceType.get(connection.sourceType) ?? connection.sourceId) === id,
+        ),
+    }))
     providedByOrg.sort((a, b) => a.name.localeCompare(b.name))
 
     // An admin can widen the org filter after someone connected their own
@@ -230,6 +241,23 @@ function parsePersonalDriveScope(formData: FormData): {
 }
 
 export const actions: Actions = {
+    disconnectAccount: async ({ request, locals }) => {
+        if (!locals.user) {
+            throw redirect(302, '/login')
+        }
+
+        const sourceId = (await request.formData()).get('sourceId')
+        if (typeof sourceId !== 'string' || sourceId.length === 0) {
+            return fail(400, { error: 'Source ID is required' })
+        }
+        const source = await sourcesRepository.getById(sourceId)
+        if (!source || source.isDeleted || source.scope !== 'org') {
+            return fail(404, { error: 'Source not found' })
+        }
+
+        await serviceCredentialsRepository.deleteForUser(sourceId, locals.user.id)
+    },
+
     disable: async ({ request, locals }) => {
         if (!locals.user) {
             throw redirect(302, '/login')
