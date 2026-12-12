@@ -99,15 +99,13 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         const syncedOrgSources = orgSources.filter((source) =>
             supportsDataSync(source.integrationType),
         )
-        const checklist = {
+        setupChecklist = {
             modelProvider: providers.length > 0,
             connector: syncedOrgSources.length > 0,
             account:
                 ownSources.length > 0 ||
                 syncedOrgSources.some((source) => orgSourceCoversUser(source, locals.user!.email)),
         }
-        // Only a workspace still missing the basics gets the checklist.
-        if (!checklist.modelProvider || !checklist.connector) setupChecklist = checklist
     }
 
     return {
