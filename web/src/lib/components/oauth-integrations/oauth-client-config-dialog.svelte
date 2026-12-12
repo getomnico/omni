@@ -5,6 +5,8 @@
     import { Label } from '$lib/components/ui/label'
     import { toast } from 'svelte-sonner'
     import { invalidateAll } from '$app/navigation'
+    import { Check, Copy } from '@lucide/svelte'
+    import { copyTextToClipboard } from '$lib/utils'
 
     interface Props {
         open: boolean
@@ -14,6 +16,7 @@
         registrationRequiresInitialAccessToken?: boolean
         config?: Record<string, unknown>
         redirectUri?: string
+        scopes?: string[]
         onSaved?: () => void
         onCancel?: () => void
     }
@@ -26,6 +29,7 @@
         registrationRequiresInitialAccessToken = false,
         config = {},
         redirectUri,
+        scopes = [],
         onSaved,
         onCancel,
     }: Props = $props()
@@ -34,6 +38,18 @@
     let clientSecret = $state('')
     let registrationInitialAccessToken = $state('')
     let isSaving = $state(false)
+    let redirectCopied = $state(false)
+
+    async function copyRedirectUri() {
+        if (!redirectUri) return
+        try {
+            await copyTextToClipboard(redirectUri)
+            redirectCopied = true
+            setTimeout(() => (redirectCopied = false), 2000)
+        } catch {
+            toast.error('Failed to copy redirect URI')
+        }
+    }
 
     const requiresInitialAccessToken = $derived(registrationRequiresInitialAccessToken)
     const savedClientId = $derived(
@@ -116,22 +132,53 @@
         </Dialog.Header>
 
         <div class="space-y-4">
-            {#if provider === 'google'}
-                <div class="text-muted-foreground space-y-2 text-sm">
+            <div class="text-muted-foreground space-y-3 text-sm">
+                {#if provider === 'google'}
                     <p>
                         In Google Cloud, set up the OAuth consent screen with user type
                         <strong class="text-foreground">Internal</strong>. Internal apps are limited
                         to your Google Workspace and don't need Google's app verification.
                     </p>
-                    {#if redirectUri}
-                        <p>
-                            Then create a web application OAuth client with this redirect URI:
-                            <code class="text-foreground block text-xs break-all"
+                    <p>Then create an OAuth client of type Web application.</p>
+                {:else}
+                    <p>
+                        Create an OAuth app with {displayName}, then paste its credentials below.
+                    </p>
+                {/if}
+                {#if redirectUri}
+                    <div class="space-y-1">
+                        <div class="text-foreground text-xs font-medium">Redirect URL</div>
+                        <div class="flex gap-2">
+                            <code
+                                class="bg-muted text-foreground flex-1 rounded-md px-2 py-1.5 text-xs break-all"
                                 >{redirectUri}</code>
-                        </p>
-                    {/if}
-                </div>
-            {/if}
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                class="cursor-pointer"
+                                onclick={copyRedirectUri}>
+                                {#if redirectCopied}
+                                    <Check class="h-4 w-4 text-green-600" />
+                                    Copied
+                                {:else}
+                                    <Copy class="h-4 w-4" />
+                                    Copy
+                                {/if}
+                            </Button>
+                        </div>
+                    </div>
+                {/if}
+                {#if scopes.length > 0}
+                    <div class="space-y-1">
+                        <div class="text-foreground text-xs font-medium">Scopes to allow</div>
+                        <ul class="bg-muted max-h-28 overflow-y-auto rounded-md px-2 py-1.5">
+                            {#each scopes as scope (scope)}
+                                <li class="text-foreground font-mono text-xs break-all">{scope}</li>
+                            {/each}
+                        </ul>
+                    </div>
+                {/if}
+            </div>
 
             <div class="space-y-2">
                 <Label for="oauth-client-id">Client ID</Label>

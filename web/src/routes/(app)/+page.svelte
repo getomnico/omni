@@ -10,6 +10,7 @@
     import type { MentionedDocument } from '$lib/types/message'
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import { toast } from 'svelte-sonner'
+    import FirstRunChecklist from '$lib/components/first-run-checklist.svelte'
 
     let { data }: PageProps = $props()
 
@@ -266,6 +267,10 @@
                     setPreferredModelId(id)
                 }} />
         </div>
+
+        {#if data.setupChecklist}
+            <FirstRunChecklist checklist={data.setupChecklist} />
+        {/if}
 
         <!-- Suggested Questions -->
         {#if data.suggestedQuestions && data.suggestedQuestions.length > 0}

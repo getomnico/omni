@@ -12,6 +12,12 @@ import {
 import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
+import { loadConnectorCatalog } from '$lib/server/connector-setup'
+import {
+    coveredSourceTypes,
+    orgSourceCoversUser,
+    type ConnectorSetupInfo,
+} from '$lib/connector-setup'
 import type { PageServerLoad, Actions } from './$types'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
@@ -26,8 +32,6 @@ export const load: PageServerLoad = async ({ locals }) => {
     if (!locals.user) {
         throw redirect(302, '/login')
     }
-
-    const googleConnectorConfig = await getConnectorConfigPublic('google')
 
     // The Windshift server URL is an admin setting stored in connector_configs.
     // Fall back to the connector manifest (env-var based deployments) until the
@@ -70,14 +74,78 @@ export const load: PageServerLoad = async ({ locals }) => {
         }
     }
 
-    return {
-        googleOAuthConfigured: !!(
-            googleConnectorConfig && googleConnectorConfig.config.oauth_client_id
+    const email = locals.user.email
+    const orgSources = (await sourcesRepository.getOrgWide()).filter((source) =>
+        supportsDataSync(source.integrationType),
+    )
+
+    let connectors: ConnectorSetupInfo[] = []
+    let configuredProviders = new Set<string>()
+    try {
+        const catalog = await loadConnectorCatalog()
+        connectors = catalog.connectors
+        configuredProviders = catalog.configuredProviders
+    } catch (err) {
+        locals.logger.warn('Failed to load the connector catalog', err)
+    }
+
+    const connectedTypes = new Set(userSources.map((source) => source.sourceType))
+    const availableToConnect = connectors.flatMap((connector) => {
+        if (!connector.individual.available) return []
+        if (!connector.oauthProvider || !configuredProviders.has(connector.oauthProvider)) return []
+        const covered = coveredSourceTypes(connector.personalSourceTypes, orgSources, email)
+        const connectable = connector.personalSourceTypes.filter(
+            (sourceType) => !covered.includes(sourceType) && !connectedTypes.has(sourceType),
+        )
+        if (connectable.length === 0) return []
+        return [
+            {
+                id: connector.id,
+                name: connector.name,
+                description: connector.description,
+                connectableSourceTypes: connectable,
+                coveredSourceTypes: covered,
+                connectedSourceTypes: connector.personalSourceTypes.filter((sourceType) =>
+                    connectedTypes.has(sourceType),
+                ),
+            },
+        ]
+    })
+
+    const connectorNameBySourceType = new Map(
+        connectors.flatMap((connector) =>
+            connector.sourceTypes.map((sourceType) => [sourceType, connector.name] as const),
         ),
+    )
+    const providedByOrg = [
+        ...new Set(
+            orgSources
+                .filter((source) => orgSourceCoversUser(source, email))
+                .map((source) => connectorNameBySourceType.get(source.sourceType) ?? source.name),
+        ),
+    ].sort((a, b) => a.localeCompare(b))
+
+    // An admin can widen the org filter after someone connected their own
+    // account. Nothing is removed for them; they are asked to disconnect.
+    const duplicateSourceIds = userSources
+        .filter((source) =>
+            orgSources.some(
+                (orgSource) =>
+                    orgSource.sourceType === source.sourceType &&
+                    orgSourceCoversUser(orgSource, email),
+            ),
+        )
+        .map((source) => source.id)
+
+    return {
         windshiftBaseUrl,
         userSources,
         latestSyncRuns,
         documentCounts,
+        availableToConnect,
+        providedByOrg,
+        duplicateSourceIds,
+        connectorNameBySourceType: Object.fromEntries(connectorNameBySourceType),
     }
 }
 

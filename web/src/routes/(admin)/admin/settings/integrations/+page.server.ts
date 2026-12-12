@@ -13,8 +13,10 @@ import {
     tokenEndpointAuthMethodForConfig,
     type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
-import type { SyncRun } from '$lib/server/db/schema'
+import type { Source, SyncRun } from '$lib/server/db/schema'
 import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
+import { coveredSourceTypes, type ConnectorCard } from '$lib/connector-setup'
+import { countIndividualConnections, loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
 
@@ -115,8 +117,52 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
     }
 }
 
+function describeFilter(source: Source): string {
+    const count = (value: unknown): number => (Array.isArray(value) ? value.length : 0)
+    if (source.userFilterMode === 'whitelist') {
+        const n = count(source.userWhitelist)
+        return `${n} ${n === 1 ? 'person' : 'people'}`
+    }
+    if (source.userFilterMode === 'blacklist') {
+        const n = count(source.userBlacklist)
+        return `everyone except ${n} ${n === 1 ? 'person' : 'people'}`
+    }
+    return 'everyone'
+}
+
+async function buildConnectorCards(
+    connectorIds: string[],
+    orgSources: Source[],
+    adminEmail: string,
+): Promise<ConnectorCard[]> {
+    const catalog = await loadConnectorCatalog()
+    const cards: ConnectorCard[] = []
+    for (const id of connectorIds) {
+        const info = catalog.connectors.find((connector) => connector.id === id)
+        if (!info) continue
+        const sources = orgSources.filter((source) => info.sourceTypes.includes(source.sourceType))
+        cards.push({
+            ...info,
+            oauthConfigured: info.oauthProvider
+                ? catalog.configuredProviders.has(info.oauthProvider)
+                : false,
+            orgSources: sources.map((source) => ({
+                id: source.id,
+                name: source.name,
+                sourceType: source.sourceType,
+                isActive: source.isActive,
+                filter: describeFilter(source),
+            })),
+            individualConnections: await countIndividualConnections(info.personalSourceTypes),
+            youAreCovered:
+                coveredSourceTypes(info.personalSourceTypes, orgSources, adminEmail).length > 0,
+        })
+    }
+    return cards
+}
+
 export const load: PageServerLoad = async ({ locals, fetch }) => {
-    requireAdmin(locals)
+    const { user } = requireAdmin(locals)
 
     const orgSources = await sourcesRepository.getOrgWide()
     const connectedSources = orgSources.filter((source) => supportsDataSync(source.integrationType))
@@ -305,6 +351,15 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.error('Failed to fetch connector manager data', error)
     }
 
+    const connectorCards = await buildConnectorCards(
+        availableIntegrations.map((integration) => integration.id),
+        orgSources,
+        user.email,
+    ).catch((error) => {
+        locals.logger.error('Failed to build connector cards', error)
+        return []
+    })
+
     // Load MCP tab data
     const mcpTab: {
         sources: {
@@ -349,6 +404,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         latestSyncRuns,
         sourceHealth,
         availableIntegrations,
+        connectorCards,
         oauthProviders,
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),

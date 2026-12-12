@@ -5,7 +5,10 @@ import { eq, sql } from 'drizzle-orm'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
-import { listAllActiveModels } from '$lib/server/db/model-providers'
+import { listActiveProviders, listAllActiveModels } from '$lib/server/db/model-providers'
+import { sourcesRepository } from '$lib/server/repositories/sources'
+import { orgSourceCoversUser } from '$lib/connector-setup'
+import { supportsDataSync } from '$lib/types'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
@@ -85,7 +88,30 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         routing: modelRouting(aiModels, m.id),
     }))
 
+    let setupChecklist: { modelProvider: boolean; connector: boolean; account: boolean } | null =
+        null
+    if (locals.user?.role === 'admin') {
+        const [providers, orgSources, ownSources] = await Promise.all([
+            listActiveProviders(),
+            sourcesRepository.getOrgWide(),
+            sourcesRepository.getByUserId(locals.user.id),
+        ])
+        const syncedOrgSources = orgSources.filter((source) =>
+            supportsDataSync(source.integrationType),
+        )
+        const checklist = {
+            modelProvider: providers.length > 0,
+            connector: syncedOrgSources.length > 0,
+            account:
+                ownSources.length > 0 ||
+                syncedOrgSources.some((source) => orgSourceCoversUser(source, locals.user!.email)),
+        }
+        // Only a workspace still missing the basics gets the checklist.
+        if (!checklist.modelProvider || !checklist.connector) setupChecklist = checklist
+    }
+
     return {
+        setupChecklist,
         user: locals.user!,
         stats: {
             connectedSources: connectedSourcesCount,

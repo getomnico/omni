@@ -229,6 +229,11 @@ export class WindshiftConnector extends Connector<
     };
   }
 
+  // Windshift is only ever connected per person.
+  override get accessModes() {
+    return ["per_user" as const];
+  }
+
   // Windshift exposes a public-client DCR endpoint. Omni registers
   // itself automatically, uses S256 PKCE, and binds every issued token to
   // this exact MCP resource. No administrator-managed client secret is needed.
