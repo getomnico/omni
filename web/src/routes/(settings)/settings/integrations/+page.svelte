@@ -367,12 +367,12 @@
                         Apps you can connect with your own account.
                     </p>
                 </div>
-                <div class="space-y-2">
+                <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     {#each data.availableToConnect as connector (connector.id)}
                         {@const icon =
                             (connector.id === 'google' ? googleLogo : null) ??
                             getSourceIconPath(connector.connectableSourceTypes[0])}
-                        <div class="bg-card flex items-center gap-3 rounded-lg border px-4 py-3">
+                        <div class="bg-card flex items-center gap-3 rounded-xl border p-4">
                             <div
                                 class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm dark:border-white/10 dark:shadow-none">
                                 {#if icon}
@@ -381,7 +381,7 @@
                                     <Plug class="h-6 w-6 text-slate-700" />
                                 {/if}
                             </div>
-                            <div class="min-w-0 flex-1 text-sm font-medium">{connector.name}</div>
+                            <div class="min-w-0 flex-1 font-medium">{connector.name}</div>
                             <Button
                                 size="sm"
                                 variant="outline"
