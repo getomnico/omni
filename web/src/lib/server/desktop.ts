@@ -16,6 +16,7 @@ import {
     type DesktopPlatform,
     type DeviceSummary,
 } from '$lib/server/db/devices'
+import { getConfig } from '$lib/server/config'
 import { rateLimit } from '$lib/server/rateLimit'
 import { getUserConfiguration } from '$lib/server/db/userConfiguration'
 import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
@@ -133,6 +134,8 @@ export function authorizeRedirect(
         url.searchParams.set(name, value)
     }
     url.searchParams.set('state', request.state)
+    // RFC 9207: lets the app confirm which server answered.
+    url.searchParams.set('iss', new URL(getConfig().app.publicUrl).origin)
     return url.toString()
 }
 
