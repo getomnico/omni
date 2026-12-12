@@ -11,7 +11,8 @@ from .types import FallbackReason, ModelRouter, RoutingInput, TierDecision
 
 logger = logging.getLogger(__name__)
 
-ROUTER_TIMEOUT_SECONDS = 2.0
+# gpt-5.6-luna takes about 2 s to classify even with reasoning off.
+ROUTER_TIMEOUT_SECONDS = 2.5
 # The tier used when no router can answer.
 DEFAULT_TIER = ModelTier.BALANCED
 FALLBACK_ROUTER_NAME = "default"
