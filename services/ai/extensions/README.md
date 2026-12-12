@@ -4,7 +4,8 @@ An extension is a Python package installed next to omni-ai that can:
 
 - **gate** model calls: allow or refuse a call before it is made,
 - **enrich** usage records: add a team id to each row of the `token_usage_events` ledger, and
-- **route** Auto chats: choose the tier of model for a chat's first message.
+- **route** Auto chats: choose the tier of model for a chat's first message, and
+- **add tools** the model can call in chats and agent runs.
 
 With no extension installed, omni-ai behaves exactly as before and makes no extra database or Redis calls.
 
@@ -61,7 +62,7 @@ class MyExtension(AIExtension):
         ...
 ```
 
-`gate`, `enricher`, `router`, `startup` and `shutdown` are all optional.
+`gate`, `enricher`, `router`, `tool_handlers`, `startup` and `shutdown` are all optional.
 
 ### `UsageContext`
 
@@ -90,6 +91,10 @@ A gate that raises, takes longer than 200 ms, or returns anything other than `Al
 ### Usage enricher
 
 `enrich(ctx)` runs when a ledger row is written, after the model call, off the request path. The first non-null `team_id` from the installed enrichers is stored on the row. An enricher that raises or returns anything other than `UsageAttribution` is logged and skipped.
+
+### Tool handlers
+
+`tool_handlers(app_state)` runs each time a chat turn or agent run builds its tools. Return `tools.registry.ToolHandler` objects, or an empty list to offer none, for example when the extension's feature is switched off. The tools are always on, so keep their descriptions short, and make them read-only unless `requires_approval` says otherwise. Handlers from every installed extension are added.
 
 ### Model router
 

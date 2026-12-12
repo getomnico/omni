@@ -64,7 +64,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
-from extensions import UsageDeniedError, enforce_usage_gates
+from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import (
     MemoryMode,
     agent_key,
@@ -459,6 +459,10 @@ async def _build_registry(
     registry.register(people_handler)
     always_on_handlers.append(people_handler)
 
+    for extension_handler in await extension_tool_handlers(request.app.state):
+        registry.register(extension_handler)
+        always_on_handlers.append(extension_handler)
+
     chat_history_handler = ChatHistoryToolHandler(
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
@@ -666,6 +670,10 @@ async def _build_agent_chat_registry(
     people_handler = PeopleSearchHandler(searcher_tool=request.app.state.searcher_tool)
     registry.register(people_handler)
     always_on_handlers.append(people_handler)
+
+    for extension_handler in await extension_tool_handlers(request.app.state):
+        registry.register(extension_handler)
+        always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
         chats_repo=ChatsRepository(),
