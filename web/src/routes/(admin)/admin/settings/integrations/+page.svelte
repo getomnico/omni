@@ -345,6 +345,7 @@
                         <div class="space-y-2">
                             {#each data.connectedSources as source (source.id)}
                                 {@const isSyncDisabled = isSyncDisabledSource(source)}
+                                {@const isPushed = data.pushSourceIds.includes(source.id)}
                                 {@const noun = getSourceNoun(source.sourceType as SourceType)}
                                 {@const sync = latestSyncRuns.get(source.id)}
                                 {@const health = sourceHealth.get(source.id)}
@@ -473,7 +474,7 @@
                                         </div>
                                     </div>
                                     <div class="flex gap-2">
-                                        {#if source.isActive && !isSyncDisabled}
+                                        {#if source.isActive && !isSyncDisabled && !isPushed}
                                             <ButtonGroup.Root>
                                                 <Button
                                                     variant="default"
@@ -534,7 +535,7 @@
                                                 </DropdownMenu.Root>
                                             </ButtonGroup.Root>
                                         {/if}
-                                        {#if data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType)}
+                                        {#if !isPushed && (data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType))}
                                             <Button
                                                 variant="ghost"
                                                 size="sm"

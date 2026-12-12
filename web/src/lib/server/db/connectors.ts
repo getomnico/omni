@@ -167,6 +167,15 @@ export async function getSourceTypeOwner(slug: string): Promise<SourceTypeOwner 
     return row ? { ...row, deliveryMode: row.deliveryMode as DeliveryMode } : null
 }
 
+/** The delivery mode of each source type's connector, keyed by slug. */
+export async function listDeliveryModes(): Promise<Map<string, DeliveryMode>> {
+    const rows = await db
+        .select({ slug: sourceTypes.slug, deliveryMode: connectors.deliveryMode })
+        .from(sourceTypes)
+        .innerJoin(connectors, eq(connectors.id, sourceTypes.connectorId))
+    return new Map(rows.map((row) => [row.slug, row.deliveryMode as DeliveryMode]))
+}
+
 /** True when the name is a registered connector id or source type slug. */
 export async function isRegisteredProviderName(name: string): Promise<boolean> {
     const [bySlug] = await db

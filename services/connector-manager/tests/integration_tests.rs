@@ -3,10 +3,14 @@ mod common;
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
+use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
 use serde_json::json;
-use shared::db::repositories::{ServiceCredentialsRepo, SyncRunRepository};
+use shared::db::repositories::{
+    ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
+    ServiceCredentialsRepo, SourceTypeRegistration, SyncRunRepository,
+};
 use shared::models::{
     ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType, ConnectorEvent,
     ConnectorManifest, DocumentMetadata, DocumentPermissions, IntegrationType, PersonSyncRecord,
@@ -2432,4 +2436,244 @@ async fn a_lapsed_connector_keeps_its_source_types() {
         Err(omni_connector_manager::manifest_registry::ManifestRegistryError::Invalid(message))
             if message.contains("owner-connector")
     ));
+}
+
+// ============================================================================
+// Pushed sources: no registered connector, events pushed through the SDK
+// ============================================================================
+
+// A push connector owns this type, as enterprise registers one for SCIM.
+const PUSHED_SOURCE_TYPE: &str = "test_push";
+
+async fn register_push_connector(pool: &sqlx::PgPool) {
+    ConnectorRegistryRepository::new(pool.clone())
+        .register(&ConnectorRegistration {
+            id: PUSHED_SOURCE_TYPE.to_string(),
+            display_name: "Test push".to_string(),
+            origin: Some(ConnectorOrigin::Enterprise),
+            delivery_mode: DeliveryMode::Push,
+            source_types: vec![SourceTypeRegistration {
+                slug: PUSHED_SOURCE_TYPE.to_string(),
+                aliases: vec![],
+                default_sync_interval_seconds: None,
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+fn directory_person(external_id: &str, email: &str) -> PersonSyncRecord {
+    PersonSyncRecord {
+        external_id: external_id.into(),
+        email: email.into(),
+        display_name: Some("Ada Lovelace".into()),
+        given_name: None,
+        middle_name: None,
+        surname: None,
+        job_title: None,
+        department: Some("Engineering".into()),
+        division: None,
+        company_name: None,
+        office_location: None,
+        work_country: None,
+        employee_id: None,
+        employee_type: None,
+        cost_center: None,
+        grade: None,
+        band: None,
+        confirmation_status: None,
+        employment_start_date: None,
+        employment_end_date: None,
+        phone: None,
+        is_active: None,
+        top_department: None,
+        manager_external_id: None,
+        source_updated_at: None,
+    }
+}
+
+async fn person_has_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people WHERE lower(email) = $1 AND source_data ? $2)",
+    )
+    .bind(email)
+    .bind(source_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn wait_for_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str, present: bool) {
+    let start = std::time::Instant::now();
+    while person_has_source_entry(pool, email, source_id).await != present {
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(20),
+            "timed out waiting for {email} entry of {source_id} to be present={present}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Opens a run, sends one batch and completes the run, the way an extension
+/// pushes changes into its source.
+async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorEvent>) -> String {
+    let resp = server
+        .post("/sdk/sync/create")
+        .json(&json!({"source_id": source_id, "sync_type": "incremental"}))
+        .await;
+    resp.assert_status(StatusCode::OK);
+    let run_id = resp.json::<serde_json::Value>()["sync_run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let events: Vec<ConnectorEvent> = events
+        .into_iter()
+        .map(|event| match event {
+            ConnectorEvent::PersonSync { person, .. } => ConnectorEvent::PersonSync {
+                sync_run_id: run_id.clone(),
+                source_id: source_id.to_string(),
+                person,
+            },
+            ConnectorEvent::PersonDeleted { email, .. } => ConnectorEvent::PersonDeleted {
+                sync_run_id: run_id.clone(),
+                source_id: source_id.to_string(),
+                email,
+            },
+            other => other,
+        })
+        .collect();
+    server
+        .post("/sdk/events/batch")
+        .json(&json!({"sync_run_id": run_id, "source_id": source_id, "events": events}))
+        .await
+        .assert_status(StatusCode::OK);
+    server
+        .post(&format!("/sdk/sync/{run_id}/complete"))
+        .await
+        .assert_status(StatusCode::OK);
+    run_id
+}
+
+fn person_sync(person: PersonSyncRecord) -> ConnectorEvent {
+    ConnectorEvent::PersonSync {
+        sync_run_id: String::new(),
+        source_id: String::new(),
+        person,
+    }
+}
+
+#[tokio::test]
+async fn pushed_source_is_never_synced_and_its_person_events_land_in_people() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_push_connector(pool).await;
+    let source_id = seed_source(pool, PUSHED_SOURCE_TYPE, true).await;
+    // A sync interval would make it due if anything could sync it.
+    sqlx::query("UPDATE sources SET sync_interval_seconds = 60 WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let scheduler = Scheduler::new(
+        pool.clone(),
+        fixture.state.redis_client.clone(),
+        fixture.state.config.clone(),
+        fixture.state.sync_manager.clone(),
+    );
+    let runs_for_source = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_runs WHERE source_id = $1")
+            .bind(&source_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+
+    scheduler.tick().await;
+    assert_eq!(runs_for_source().await, 0, "the scheduler must not sync it");
+    server
+        .post("/sync")
+        .json(&json!({"source_id": source_id}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    server
+        .post(&format!("/sync/{source_id}"))
+        .await
+        .assert_status_failure();
+    assert_eq!(runs_for_source().await, 0, "a manual sync must not start");
+
+    let processor = omni_indexer::QueueProcessor::new(fixture.indexer_state())
+        .with_poll_interval(std::time::Duration::from_millis(100))
+        .with_batch_size(1);
+    let processor_handle = tokio::spawn(async move {
+        let _ = processor.start().await;
+    });
+
+    push_batch(
+        &server,
+        &source_id,
+        vec![
+            person_sync(directory_person("ext-1", "ada@example.com")),
+            person_sync(directory_person("ext-2", "grace@example.com")),
+        ],
+    )
+    .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, true).await;
+    wait_for_source_entry(pool, "grace@example.com", &source_id, true).await;
+
+    push_batch(
+        &server,
+        &source_id,
+        vec![ConnectorEvent::PersonDeleted {
+            sync_run_id: String::new(),
+            source_id: String::new(),
+            email: "ada@example.com".into(),
+        }],
+    )
+    .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, false).await;
+
+    // Monitoring and stale cleanup leave completed push runs alone, and the
+    // scheduler still never starts one of its own.
+    fixture
+        .state
+        .sync_manager
+        .monitor_running_syncs()
+        .await
+        .unwrap();
+    scheduler.tick().await;
+    let statuses: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM sync_runs WHERE source_id = $1")
+            .bind(&source_id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(statuses, vec!["completed", "completed"]);
+
+    // Deleting the source removes its people entries, then the source.
+    sqlx::query("UPDATE sources SET is_deleted = true, is_active = false WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        SourceCleanup::cleanup_deleted_sources(pool).await;
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM sources WHERE id = $1")
+            .bind(&source_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if remaining == 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(30),
+            "timed out waiting for pushed source cleanup"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(!person_has_source_entry(pool, "grace@example.com", &source_id).await);
+
+    processor_handle.abort();
 }

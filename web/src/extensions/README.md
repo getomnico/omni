@@ -28,23 +28,40 @@ Server code in an extension can import these functions from `$lib/server/users`.
 
 `request` carries the ip, user agent and request ID for the event. Build it from the current request with `requestInfo(event)` from `$lib/server/extensions/events`.
 
+## Sources that an extension pushes data into
+
+An extension can own a source and push people into it, for example a SCIM endpoint that an identity provider calls. Such a source is an ordinary row in `sources`. Its source type belongs to a push connector. The connector manager only syncs sources whose connector delivers by pull, so it never syncs a push source: not on a schedule, not from "Sync now" and not on create. The admin integrations page lists the source with its last sync time, without the Sync and Settings buttons.
+
+Use one source type for the protocol, such as `scim`, not one per vendor. Keep the vendor (Okta, Entra ID and so on) in the source's `config`.
+
+First register the connector and its source type with `registerPushConnector({ id, displayName, sourceTypes })` from `$lib/server/db/connectors`. Registering again with the same values is safe. It throws `SourceTypeConflictError` if another connector owns the slug.
+
+Then import these from `$lib/server/sources/push-sources`:
+
+- `createPushSource({ name, sourceType, config, actor })` creates an org-wide source with no sync interval and returns it. It throws `NotAPushSourceTypeError` unless a push connector owns `sourceType`. `actor` must be a user actor, who is recorded as the source's creator.
+- `pushPersonEvents(sourceId, { upserts, deletedEmails })` sends a batch of changes. It opens a short sync run, sends a `person_sync` event for each `PersonSyncRecord` in `upserts` and a `person_deleted` event for each email in `deletedEmails`, then completes the run. The indexer stores each person in `people.source_data` for this source, as it does for a connector. If another batch for the source is still running, it waits briefly and retries. If sending fails, it marks the run failed and throws `ConnectorManagerRequestError`.
+- `deletePushSource(sourceId)` deletes the source. Background cleanup then removes everything it reported, including its entries on people. It throws `PushSourceNotFoundError` if there is no such source.
+
+Send several changes in one call where you can. Each call is one sync run.
+
 ## Extension points
 
 These are the places an extension can hook into core:
 
-| Extension point                   | Type                                                       |
-| --------------------------------- | ---------------------------------------------------------- |
-| Admin settings nav items          | `OmniExtension.adminNav` (`AdminNavItem`)                  |
-| The `chat.afterMessages` slot     | `OmniExtension.slots` (`ChatSlotProps`)                    |
-| Chat page data                    | `OmniServerExtension.chatPageLoad` (`ChatPageLoadContext`) |
-| Request handle                    | `OmniServerExtension.handle`                               |
-| Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                    |
-| Pages in the `(extensions)` group | SvelteKit routes                                           |
-| Vite config                       | `web/vite.extensions.ts`                                   |
-| User functions                    | `createUser`, `updateUserProfile`, `setUserActive`         |
-| Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)     |
+| Extension point                   | Type                                                                                |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| Admin settings nav items          | `OmniExtension.adminNav` (`AdminNavItem`)                                           |
+| The `chat.afterMessages` slot     | `OmniExtension.slots` (`ChatSlotProps`)                                             |
+| Chat page data                    | `OmniServerExtension.chatPageLoad` (`ChatPageLoadContext`)                          |
+| Request handle                    | `OmniServerExtension.handle`                                                        |
+| Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                                             |
+| Pages in the `(extensions)` group | SvelteKit routes                                                                    |
+| Vite config                       | `web/vite.extensions.ts`                                                            |
+| User functions                    | `createUser`, `updateUserProfile`, `setUserActive`                                  |
+| Push sources                      | `registerPushConnector`, `createPushSource`, `pushPersonEvents`, `deletePushSource` |
+| Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)                              |
 
-The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts` and `src/lib/server/users.ts`.
+The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts`, `src/lib/server/users.ts` and `src/lib/server/sources/push-sources.ts` and `src/lib/server/db/connectors.ts`.
 
 Changing any of these types in a way that can break an existing extension is a breaking change. Removing or renaming a field or function, making a field required, or changing its type all count. A breaking change needs a release note.
 
