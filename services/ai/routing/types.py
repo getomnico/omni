@@ -29,6 +29,9 @@ class RoutingInput:
     attachments: tuple[AttachmentSummary, ...]
     mentioned_documents: int
     in_project: bool
+    # Display names of the apps the user can search. None when they could
+    # not be loaded in time.
+    connected_apps: tuple[str, ...] | None = None
 
     @property
     def has_image(self) -> bool:

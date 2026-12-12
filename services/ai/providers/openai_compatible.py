@@ -376,9 +376,7 @@ def _convert_messages_to_openai(
                     user_content_parts.append(
                         ChatCompletionContentPartImageParam(
                             type="image_url",
-                            image_url=ImageURL(
-                                url=f"data:{media_type};base64,{data}"
-                            ),
+                            image_url=ImageURL(url=f"data:{media_type};base64,{data}"),
                         )
                     )
             elif block["type"] == "tool_use":
@@ -443,9 +441,7 @@ def _convert_messages_to_openai(
         elif role == "user" and tool_results:
             result.extend(tool_results)
         else:
-            has_images = any(
-                part["type"] == "image_url" for part in user_content_parts
-            )
+            has_images = any(part["type"] == "image_url" for part in user_content_parts)
             if has_images:
                 result.append(
                     ChatCompletionUserMessageParam(
@@ -591,9 +587,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 timeout=_LIVE_PROBE_TIMEOUT_S,
             )
         except Exception as e:
-            result: bool | None = (
-                False if _probe_error_mentions_images(e) else None
-            )
+            result: bool | None = False if _probe_error_mentions_images(e) else None
             logger.info(
                 "Live vision probe for %s on %s -> %s (%s)",
                 model_id,
@@ -603,11 +597,7 @@ class OpenAICompatibleProvider(LLMProvider):
             )
         else:
             result = True
-        ttl = (
-            _LIVE_PROBE_TTL_S
-            if result is not None
-            else _LIVE_PROBE_UNKNOWN_TTL_S
-        )
+        ttl = _LIVE_PROBE_TTL_S if result is not None else _LIVE_PROBE_UNKNOWN_TTL_S
         _live_vision_cache[cache_key] = (now + ttl, result)
         return result
 
@@ -832,7 +822,9 @@ class OpenAICompatibleProvider(LLMProvider):
                 type="message_delta",
                 delta=Delta(stop_reason=stop_reason),
                 usage=MessageDeltaUsage(
-                    input_tokens=(stream_input_tokens if stream_usage_received else None),
+                    input_tokens=(
+                        stream_input_tokens if stream_usage_received else None
+                    ),
                     output_tokens=stream_output_tokens,
                 ),
             )
@@ -863,6 +855,7 @@ class OpenAICompatibleProvider(LLMProvider):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         """Generate non-streaming response."""
         try:

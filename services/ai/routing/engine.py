@@ -11,9 +11,7 @@ from .types import FallbackReason, ModelRouter, RoutingInput, TierDecision
 
 logger = logging.getLogger(__name__)
 
-# Small hosted models such as gpt-5.6-luna take about 2 seconds to classify,
-# so a tighter limit makes every Auto chat fall back to the default tier.
-ROUTER_TIMEOUT_SECONDS = 4.0
+ROUTER_TIMEOUT_SECONDS = 2.0
 # The tier used when no router can answer.
 DEFAULT_TIER = ModelTier.BALANCED
 FALLBACK_ROUTER_NAME = "default"

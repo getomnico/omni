@@ -105,12 +105,14 @@ class VertexAIProvider(LLMProvider):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         try:
             return await self._delegate.generate_response(
                 prompt=prompt,
                 max_tokens=max_tokens,
                 model=model,
+                reasoning=reasoning,
             )
         except ProviderError as e:
             raise ProviderError(

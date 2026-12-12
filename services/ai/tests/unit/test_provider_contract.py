@@ -178,7 +178,9 @@ async def test_cloud_wrappers_forward_contract_and_rewrap_errors(
         "model": "request-time-model",
     }
 
-    assert await contract_provider.generate_response("hello", model="request-time-model") == (
+    assert await contract_provider.generate_response(
+        "hello", model="request-time-model", reasoning=False
+    ) == (
         "ok",
         TokenUsage(input_tokens=1, output_tokens=2),
     )
@@ -186,6 +188,7 @@ async def test_cloud_wrappers_forward_contract_and_rewrap_errors(
         "prompt": "hello",
         "max_tokens": None,
         "model": "request-time-model",
+        "reasoning": False,
     }
 
     delegate.error = ProviderError(
@@ -221,4 +224,3 @@ def _request_kwargs(request: AsyncMock | MagicMock) -> dict[str, object]:
     call = request.await_args if isinstance(request, AsyncMock) else request.call_args
     assert call is not None
     return dict(call.kwargs)
-

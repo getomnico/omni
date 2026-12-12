@@ -14,11 +14,13 @@ from attachments import (
     as_omni_upload,
     is_textual_content_type,
 )
+from config import CONNECTOR_MANAGER_URL
 from db import ChatsRepository
 from db.model_providers import ModelsRepository
-from db.models import Chat, ChatMessage
+from db.models import Chat, ChatMessage, filter_sources_for_user
 from db.uploads import UploadsRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_router
+from prompts import SOURCE_DISPLAY_NAMES
 from provider_cache import ProviderCache
 from providers import TokenUsage
 from routing import (
@@ -35,6 +37,7 @@ from routing.engine import RouteResult, route
 from routing.selection import RoutableModel
 from routing.types import MESSAGE_CHAR_LIMIT
 from services.usage import UsageContext, UsagePurpose, track_usage
+from tools.connector_handler import fetch_active_sources_from_connector_manager
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +46,9 @@ CHARS_PER_TOKEN = 4
 IMAGE_TOKENS = 1_600
 # Binary documents such as PDFs hold less text per byte than plain text.
 BINARY_BYTES_PER_TOKEN = 10
+# Routing runs before the first token, so the classifier goes without the
+# app list rather than wait on a slow connector manager.
+CONNECTED_APPS_TIMEOUT_SECONDS = 0.5
 
 # Shadow routing runs off the request path; keep its tasks alive until done.
 _shadow_tasks: set[asyncio.Task[None]] = set()
@@ -88,7 +94,28 @@ async def load_routable_models(
     return models
 
 
-async def build_routing_input(chat: Chat, message: ChatMessage) -> RoutingInput:
+async def load_connected_apps(user_id: str) -> tuple[str, ...] | None:
+    try:
+        sources = await fetch_active_sources_from_connector_manager(
+            CONNECTOR_MANAGER_URL, timeout=CONNECTED_APPS_TIMEOUT_SECONDS
+        )
+    except Exception:
+        logger.warning("Could not load connected apps for routing", exc_info=True)
+        return None
+    return tuple(
+        sorted(
+            {
+                SOURCE_DISPLAY_NAMES.get(s.source_type, s.source_type)
+                for s in filter_sources_for_user(sources, user_id)
+                if s.is_active and not s.is_deleted
+            }
+        )
+    )
+
+
+async def build_routing_input(
+    chat: Chat, message: ChatMessage, connected_apps: tuple[str, ...] | None
+) -> RoutingInput:
     content = message.message["content"]
     blocks = (
         [cast(ContentBlockParam, {"type": "text", "text": content})]
@@ -131,6 +158,7 @@ async def build_routing_input(chat: Chat, message: ChatMessage) -> RoutingInput:
         attachments=tuple(attachments),
         mentioned_documents=mentions,
         in_project=chat.project_id is not None,
+        connected_apps=connected_apps,
     )
 
 
@@ -177,8 +205,11 @@ async def _route_first_message(
     provider_cache: ProviderCache, chat: Chat, message: ChatMessage
 ) -> RouteResult:
     tier_list = load_tier_list()
-    routing_input = await build_routing_input(chat, message)
-    models = await load_routable_models(provider_cache, tier_list)
+    connected_apps, models = await asyncio.gather(
+        load_connected_apps(chat.user_id),
+        load_routable_models(provider_cache, tier_list),
+    )
+    routing_input = await build_routing_input(chat, message, connected_apps)
     router, fallbacks = await _core_router(provider_cache, chat)
     return await route(routing_input, models, router, fallbacks)
 

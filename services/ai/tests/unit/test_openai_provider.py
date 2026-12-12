@@ -11,6 +11,7 @@ from openai.types.responses.response_usage import (
 )
 
 from db.usage_events import UsageEventsRepository
+from providers import ProviderError
 from providers.azure_foundry import AzureFoundryProvider
 from providers.openai import OpenAIProvider
 from services.usage import UsageContext, UsagePurpose, UsageTracker
@@ -104,6 +105,48 @@ async def test_generate_response_raises_output_limit_floor_for_gpt5(model):
     assert responses.params["max_output_tokens"] == 1024
     assert "temperature" not in responses.params
     assert "top_p" not in responses.params
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "max_output_tokens"),
+    [
+        ("gpt-5.6-luna", "none", 20),
+        ("gpt-5-mini", "minimal", 1024),
+        ("o4-mini", "low", 1024),
+    ],
+)
+@pytest.mark.asyncio
+async def test_generate_response_without_reasoning_sends_lowest_effort(
+    model, effort, max_output_tokens
+):
+    provider, responses = _provider_with_fake_client(model)
+
+    await provider.generate_response("classify", max_tokens=20, reasoning=False)
+
+    assert responses.params["reasoning"] == {"effort": effort}
+    assert responses.params["max_output_tokens"] == max_output_tokens
+
+
+@pytest.mark.asyncio
+async def test_generate_response_without_reasoning_leaves_other_models_alone():
+    provider, responses = _provider_with_fake_client("gpt-4.1")
+
+    await provider.generate_response("classify", max_tokens=20, reasoning=False)
+
+    assert "reasoning" not in responses.params
+    assert responses.params["max_output_tokens"] == 20
+
+
+@pytest.mark.asyncio
+async def test_generate_response_reports_the_limit_it_sent_when_incomplete():
+    provider, _ = _provider_with_fake_client(
+        "gpt-5.6-luna",
+        response=SimpleNamespace(status="incomplete", usage=None, output_text=""),
+    )
+    provider.model_name = "gpt-5.6-luna"
+
+    with pytest.raises(ProviderError, match="max_output_tokens=20 exhausted"):
+        await provider.generate_response("classify", max_tokens=20, reasoning=False)
 
 
 @pytest.mark.asyncio

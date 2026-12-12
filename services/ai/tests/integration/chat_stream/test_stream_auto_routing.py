@@ -94,7 +94,12 @@ class FakeClassifier:
         )
 
     async def generate_response(
-        self, prompt: str, max_tokens: int | None = None, *, model: str | None = None
+        self,
+        prompt: str,
+        max_tokens: int | None = None,
+        *,
+        model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         call_idx = len(self.prompts)
         self.prompts.append(prompt)
@@ -110,7 +115,12 @@ class DeadClassifier(FakeClassifier):
         super().__init__([])
 
     async def generate_response(
-        self, prompt: str, max_tokens: int | None = None, *, model: str | None = None
+        self,
+        prompt: str,
+        max_tokens: int | None = None,
+        *,
+        model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         self.prompts.append(prompt)
         await asyncio.Event().wait()

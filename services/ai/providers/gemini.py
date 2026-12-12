@@ -113,6 +113,18 @@ def _sanitize_schema_for_gemini(schema: Any) -> Any:
     return schema
 
 
+def _minimal_thinking_config(model: str) -> types.ThinkingConfig:
+    # Gemini 2.5 takes a token budget, and 2.5 Pro cannot go below 128.
+    # Later models take a level, and Pro models stop at LOW.
+    normalized = model.lower()
+    if normalized.startswith("gemini-2.5"):
+        return types.ThinkingConfig(thinking_budget=128 if "pro" in normalized else 0)
+    level = (
+        types.ThinkingLevel.LOW if "pro" in normalized else types.ThinkingLevel.MINIMAL
+    )
+    return types.ThinkingConfig(thinking_level=level)
+
+
 def _convert_tools_to_gemini(tools: list[dict[str, Any]]) -> list[types.Tool]:
     """Convert Anthropic tool schema to Gemini function declarations."""
     declarations = []
@@ -383,9 +395,7 @@ class GeminiProvider(LLMProvider):
                     if terminal_deadline is not None:
                         break
                     raise
-                chunk_has_usage = bool(
-                    getattr(chunk, "usage_metadata", None)
-                )
+                chunk_has_usage = bool(getattr(chunk, "usage_metadata", None))
                 if chunk_has_usage:
                     last_usage_metadata = chunk.usage_metadata
                     if terminal_signal_received:
@@ -570,12 +580,16 @@ class GeminiProvider(LLMProvider):
         max_tokens: int | None = None,
         *,
         model: str | None = None,
+        reasoning: bool = True,
     ) -> tuple[str, TokenUsage]:
         """Generate non-streaming response from Gemini."""
         try:
             active_model = model or self.model
             config = types.GenerateContentConfig(
                 max_output_tokens=max_tokens,
+                thinking_config=(
+                    None if reasoning else _minimal_thinking_config(active_model)
+                ),
             )
 
             response = await self.client.aio.models.generate_content(
