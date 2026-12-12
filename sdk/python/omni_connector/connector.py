@@ -28,6 +28,7 @@ from .models import (
     OAuthSourceBinding,
     SearchOperator,
     Source,
+    SourceTypeAliases,
 )
 
 if TYPE_CHECKING:
@@ -79,6 +80,11 @@ class Connector(ABC):
     @property
     def actions(self) -> list[ActionDefinition]:
         """Available connector actions. Override to add actions."""
+        return []
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        """Names users can type in place of a source type, e.g. `drive` for `google_drive`."""
         return []
 
     @property
@@ -350,6 +356,7 @@ class Connector(ABC):
             connector_id=self.name,
             connector_url=connector_url,
             source_types=self.source_types,
+            source_type_aliases=self.source_type_aliases,
             description=self.description,
             actions=actions,
             search_operators=self.search_operators,

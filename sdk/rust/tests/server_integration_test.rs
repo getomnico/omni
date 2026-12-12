@@ -7,9 +7,7 @@ use anyhow::Result;
 use axum::{Router, http::StatusCode, routing};
 use axum_test::{TestServer, TestServerConfig};
 use common::{GetSourceBehavior, MockConnectorManager, SyncBehavior, TestConnector};
-use omni_connector_sdk::{
-    Connector, ServiceCredential, Source, SourceType, SyncContext, create_router,
-};
+use omni_connector_sdk::{Connector, ServiceCredential, Source, SyncContext, create_router};
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::Notify;
 
@@ -553,8 +551,8 @@ async fn t14_action_success_returns_200() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -635,8 +633,8 @@ async fn t15_action_exception_returns_500() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -729,8 +727,8 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
             "0.0.0"
         }
 
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
 
         fn requires_credentials(&self) -> bool {
@@ -831,8 +829,8 @@ impl Connector for ValidatingMcpConnector {
         "0.0.0"
     }
 
-    fn source_types(&self) -> Vec<SourceType> {
-        vec![SourceType::Web]
+    fn source_types(&self) -> Vec<String> {
+        vec!["web".to_string()]
     }
 
     fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {

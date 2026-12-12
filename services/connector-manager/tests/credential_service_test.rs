@@ -30,14 +30,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use axum::{
+    Json, Router,
     extract::{Form, State},
     routing::post,
-    Json, Router,
 };
 use omni_connector_manager::credential_service::CredentialService;
+use shared::ServiceCredentialsRepo;
 use shared::db::pool::DatabasePool;
 use shared::models::*;
-use shared::ServiceCredentialsRepo;
 use time::OffsetDateTime;
 use tokio::sync::Mutex as TokioMutex;
 
@@ -127,7 +127,7 @@ fn make_creds(
         id: id.to_string(),
         source_id: source_id.to_string(),
         user_id: user_id.map(String::from),
-        provider: ServiceProvider::Google,
+        provider: "google".to_string(),
         auth_type,
         principal_email: Some("test@example.com".into()),
         credentials,

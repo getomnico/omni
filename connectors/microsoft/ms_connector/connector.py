@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import ValidationError
 from starlette.responses import Response
 
-from omni_connector import Connector, SearchOperator, SyncContext
+from omni_connector import Connector, SearchOperator, SyncContext, SourceTypeAliases
 from omni_connector.models import (
     ActionDefinition,
     ActionResponse,
@@ -70,6 +70,15 @@ class MicrosoftConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["one_drive", "share_point", "outlook", "outlook_calendar", "ms_teams"]
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="one_drive", aliases=["onedrive"]),
+            SourceTypeAliases(source_type="share_point", aliases=["sharepoint"]),
+            SourceTypeAliases(source_type="outlook", aliases=["email", "mail"]),
+            SourceTypeAliases(source_type="ms_teams", aliases=["msteams"]),
+        ]
 
     @property
     def description(self) -> str:

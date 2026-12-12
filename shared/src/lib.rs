@@ -11,6 +11,7 @@ pub mod models;
 pub mod queue;
 pub mod rate_limiter;
 pub mod service_auth;
+pub mod source_type;
 pub mod storage;
 pub mod task_queue;
 pub mod telemetry;

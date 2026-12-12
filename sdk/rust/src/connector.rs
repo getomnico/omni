@@ -15,7 +15,7 @@ use serde_json::Value as JsonValue;
 use shared::models::{
     AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
     OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
-    ServiceCredential, Source, SourceType, SyncType,
+    ServiceCredential, Source, SourceTypeAliases, SyncType,
 };
 
 #[derive(Debug, Clone)]
@@ -40,7 +40,7 @@ pub trait Connector: Send + Sync + 'static {
 
     fn name(&self) -> &'static str;
     fn version(&self) -> &'static str;
-    fn source_types(&self) -> Vec<SourceType>;
+    fn source_types(&self) -> Vec<String>;
 
     fn display_name(&self) -> String {
         self.name().to_string()
@@ -55,6 +55,12 @@ pub trait Connector: Send + Sync + 'static {
     }
 
     fn actions(&self) -> Vec<ActionDefinition> {
+        vec![]
+    }
+
+    /// Names users can type in place of a source type, e.g. `drive` for
+    /// `google_drive`. Every `source_type` must be one of `source_types()`.
+    fn source_type_aliases(&self) -> Vec<SourceTypeAliases> {
         vec![]
     }
 
@@ -221,6 +227,7 @@ pub trait Connector: Send + Sync + 'static {
                 .into_iter()
                 .map(|source_type| source_type.to_string())
                 .collect(),
+            source_type_aliases: self.source_type_aliases(),
             description: self.description(),
             actions: self.actions(),
             search_operators: self.search_operators(),

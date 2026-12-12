@@ -87,13 +87,24 @@ The SDK server exposes these HTTP endpoints. Python/TypeScript/Rust SDKs generat
 
 The connector auto-registers its manifest with connector-manager every 30 seconds. Registered manifests have a short TTL; connector-manager treats unregistered connectors as unavailable.
 
+# Source types and aliases
+
+Every connector is one row in the `connectors` table, and each source type slug it declares is one row in `source_types`. A slug belongs to exactly one connector for good, whether or not that connector is online. `sources.source_type` is a foreign key to `source_types.slug`, so a source's connector is one join away and the `Source` struct has no connector id. Redis only records which connectors are alive right now (the manifest with a short TTL).
+
+- Registering a manifest creates or updates the connector and its types. Registration fails if another connector already owns a slug, or if a slug or alias collides with another type's name.
+- Slugs are lowercase `[a-z0-9_-]`, 2 to 50 characters, and permanent: copies live in documents, search filters and events. Use aliases for nicer names, and prefix the slugs of outside connectors (for example `acme_wiki`) so they never collide with built-in names.
+- An alias is what users type: `in:drive`, `in slack ...`, or the bare word `gdrive` in a query. Aliases resolve to their slugs in search. An alias may be shared by several types (`email` covers gmail, outlook and imap), but it can never equal any slug.
+- Declare aliases with `source_type_aliases` (Rust `source_type_aliases()`, Python `source_type_aliases` property, TypeScript `sourceTypeAliases`). Every entry must name a type in `source_types`.
+- Data delivery is a property of the connector: `pull` (a container the connector manager syncs on a schedule), `push` (data is sent in from outside, e.g. SCIM; never scheduled) or `none` (actions only, e.g. remote MCP). Container connectors are always `pull`. Enterprise or core code that delivers data without a container registers a push connector with `registerPushConnector` in `web/src/lib/server/db/connectors.ts`.
+
 # Manifest
 
 The manifest describes both sync capability and agent capability. Key fields:
 
 - `name`, `display_name`, `version`, `description`
 - `connector_id`, `connector_url`
-- `source_types` — must match `shared/src/models.rs` `SourceType` and frontend `SourceType`.
+- `source_types` — the source type slugs this connector owns (see "Source types and aliases" below).
+- `source_type_aliases` — optional friendlier names per source type, e.g. `drive` for `google_drive`.
 - `sync_modes` — any subset of `full`, `incremental`, `realtime` that is truly implemented.
 - `search_operators`
 - `actions`
