@@ -1,4 +1,7 @@
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
+
+// A sandboxed preload can't import local modules, so this repeats the channel name in main.ts.
+const OPEN_EXTERNAL_CHANNEL = 'omni:open-external';
 
 function argValue(name: string): string | null {
     const prefix = `--${name}=`;
@@ -18,6 +21,8 @@ if (workspaceOrigin !== null && appVersion !== null && window.location.origin ==
     contextBridge.exposeInMainWorld('omniDesktop', {
         version: appVersion,
         platform: process.platform,
+        openExternal: (url: string): Promise<void> =>
+            ipcRenderer.invoke(OPEN_EXTERNAL_CHANNEL, url),
         connectors: {
             authorizeInBrowser: notAvailable('connectors.authorizeInBrowser'),
         },

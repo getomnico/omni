@@ -1,7 +1,12 @@
-import { app, BrowserWindow, Menu, net, session } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, net, session, shell } from 'electron';
 import { join } from 'node:path';
 import { buildMenu, attachContextMenu } from './menu';
-import { isWorkspaceUrl, lockNavigation, openInSystemBrowser } from './navigation';
+import {
+    isAllowedExternalUrl,
+    isWorkspaceUrl,
+    lockNavigation,
+    openInSystemBrowser,
+} from './navigation';
 import { restrictPermissions } from './permissions';
 import { loadWindowState, trackWindowState } from './window-state';
 import { loadWorkspace, settingsPath, Workspace, WorkspaceConfigError } from './workspace';
@@ -11,6 +16,7 @@ const ERR_ABORTED = -3;
 const ERR_INTERNET_DISCONNECTED = -106;
 
 const PAGES_DIR = join(__dirname, '..', 'pages');
+const OPEN_EXTERNAL_CHANNEL = 'omni:open-external';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -79,6 +85,20 @@ function createWindow(workspace: Workspace | null, configError: string | null): 
     return win;
 }
 
+/** The preload only exposes this to the workspace; checked again here in case a page gets around it. */
+function handleOpenExternal(workspace: Workspace): void {
+    ipcMain.handle(OPEN_EXTERNAL_CHANNEL, async (event, raw: unknown) => {
+        const frame = event.senderFrame;
+        if (!frame || frame.parent !== null || !isWorkspaceUrl(workspace, frame.url)) {
+            throw new Error('Only the workspace can open links in the browser');
+        }
+        if (typeof raw !== 'string' || !isAllowedExternalUrl(workspace, raw)) {
+            throw new Error('Only https links or links on this workspace can be opened');
+        }
+        await shell.openExternal(new URL(raw).toString());
+    });
+}
+
 function focusMainWindow(): void {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -98,6 +118,7 @@ function start(): void {
 
     Menu.setApplicationMenu(buildMenu());
     restrictPermissions(session.defaultSession, workspace);
+    if (workspace) handleOpenExternal(workspace);
 
     session.defaultSession.on('will-download', (_event, item) => {
         item.setSaveDialogOptions({
