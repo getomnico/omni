@@ -40,7 +40,7 @@ from streaming.generate import stream_generator
 from streaming.persist import EndOfStreamReason, sse_event_data, sse_event_type
 from streaming.run import is_run_cancelled
 from subagents.models import (
-    DELEGATE_TOOL_NAME,
+    SUBAGENT_TOOL_NAMES,
     SubagentOutcome,
     SubagentRun,
     SubagentStatus,
@@ -87,7 +87,7 @@ class SubagentToolset:
         return [
             tool
             for tool in tools
-            if tool["name"] != DELEGATE_TOOL_NAME
+            if tool["name"] not in SUBAGENT_TOOL_NAMES
             and (
                 allowed_tools is None
                 or tool["name"] in allowed_tools
@@ -98,8 +98,8 @@ class SubagentToolset:
 
 class _SubagentToolList:
     """Stands in for the loop's always-on handlers so that each turn offers
-    only the sub-agent's tools: never `delegate`, and only the allowlist when
-    one was given."""
+    only the sub-agent's tools: never the main agent's sub-agent tools, and
+    only the allowlist when one was given."""
 
     def __init__(self, toolset: SubagentToolset, allowed_tools: set[str] | None):
         self._toolset = toolset

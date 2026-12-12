@@ -41,7 +41,8 @@ class ToolApproval:
     provider: str | None
     oauth_start_url: str | None
     # Set when a sub-agent asked for this. The sub-agent's own tool call is
-    # `tool_call_id`; the chat waits on its `delegate` call instead.
+    # `tool_call_id`; the chat waits on its `wait_for_subagents` call, or on
+    # the `delegate` call that started the sub-agent.
     agent_run_id: str | None = None
     delegate_tool_call_id: str | None = None
     subagent_title: str | None = None
@@ -95,7 +96,8 @@ _COLUMNS = """
     a.id, a.chat_id, a.user_id, a.tool_name, a.tool_input, a.status,
     a.created_at, a.resolved_at, a.resolved_by, a.approval_type,
     a.tool_call_id, a.source_id, a.source_type, a.provider, a.oauth_start_url,
-    a.agent_run_id, r.tool_call_id AS delegate_tool_call_id,
+    a.agent_run_id,
+    COALESCE(r.waiting_tool_call_id, r.tool_call_id) AS delegate_tool_call_id,
     r.title AS subagent_title
 """
 
@@ -215,7 +217,8 @@ class ToolApprovalsRepository:
                       $4::text[] IS NULL
                       OR CASE
                           WHEN a.agent_run_id IS NULL THEN a.tool_call_id = ANY($4::text[])
-                          ELSE r.tool_call_id = ANY($4::text[])
+                          ELSE COALESCE(r.waiting_tool_call_id, r.tool_call_id)
+                              = ANY($4::text[])
                       END
                   )
                 ORDER BY a.created_at ASC

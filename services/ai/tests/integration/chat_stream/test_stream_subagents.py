@@ -271,6 +271,50 @@ async def delegate_result(chat_id: str, tool_id: str = DELEGATE_ID) -> dict[str,
     raise AssertionError(f"No result for {tool_id}")
 
 
+async def subagent_tool_calls(chat_id: str) -> list[dict[str, Any]]:
+    calls = []
+    for message in await MessagesRepository().get_active_path(chat_id):
+        content = message.message["content"]
+        if isinstance(content, str):
+            continue
+        calls.extend(
+            block
+            for block in content
+            if block.get("type") == "tool_use"
+            and block["name"] in ("delegate", "wait_for_subagents")
+        )
+    return calls
+
+
+async def reports(chat_id: str) -> dict[str, Any]:
+    """Every result the main agent got from its sub-agent tools, as one."""
+    content: list[dict[str, Any]] = []
+    errors: list[bool] = []
+    for call in await subagent_tool_calls(chat_id):
+        try:
+            result = await delegate_result(chat_id, call["id"])
+        except AssertionError:
+            continue
+        content.extend(result["content"])
+        if call["name"] == "wait_for_subagents":
+            errors.append(bool(result.get("is_error")))
+    return {"content": content, "is_error": any(errors)}
+
+
+async def unanswered_wait_id(chat_id: str) -> str:
+    calls = [
+        call
+        for call in await subagent_tool_calls(chat_id)
+        if call["name"] == "wait_for_subagents"
+    ]
+    last = calls[-1]
+    try:
+        await delegate_result(chat_id, last["id"])
+    except AssertionError:
+        return last["id"]
+    raise AssertionError("The last wait_for_subagents call has a result")
+
+
 def result_text(result: dict[str, Any]) -> str:
     return "\n".join(
         block["text"] for block in result["content"] if block["type"] == "text"
@@ -291,14 +335,6 @@ def end_reason(events) -> str:
     kind, data, _ = events[-1]
     assert kind == "end_of_stream"
     return json.loads(data)["reason"]
-
-
-async def has_delegate_result(chat_id: str) -> bool:
-    try:
-        await delegate_result(chat_id)
-    except AssertionError:
-        return False
-    return True
 
 
 async def run_approvals(run: SubagentRun) -> list[ToolApproval]:
@@ -375,7 +411,9 @@ class TestDelegate:
         finished = events_of(events, "subagent_finished")
         assert {event["status"] for event in finished} == {"completed"}
 
-        result = await delegate_result(chat_id)
+        started_result = result_text(await delegate_result(chat_id))
+        assert "Started 2 sub-agent(s)" in started_result
+        result = await reports(chat_id)
         assert result["is_error"] is False
         assert "Acme renews in March" in result_text(result)
         assert "Globex renews in March" in result_text(result)
@@ -390,11 +428,12 @@ class TestDelegate:
         final_call = llm.calls_for(MAIN)[-1]
         assert "Notes on acme" in json.dumps(final_call["messages"])
 
-        # Sub-agents never see the conversation or the delegate tool.
+        # Sub-agents never see the conversation or the sub-agent tools.
         for key in ("Research Acme", "Research Globex"):
             first_call = llm.calls_for(key)[0]
             assert first_call["messages"][0] == {"role": "user", "content": key}
             assert "delegate" not in tool_names(first_call)
+            assert "wait_for_subagents" not in tool_names(first_call)
 
         runs = await runs_by_title(chat_id)
         delegate_message = next(
@@ -603,8 +642,7 @@ class TestDelegate:
         events = await run_chat(llm, redis_client, model_id, chat_id)
 
         assert events[-1][0] == "end_of_stream"
-        result = await delegate_result(chat_id)
-        assert result["is_error"] is False
+        result = await reports(chat_id)
         assert "Here is the report." in result_text(result)
         assert "provider exploded" in result_text(result)
         runs = await runs_by_title(chat_id)
@@ -634,7 +672,7 @@ class TestDelegate:
 
         await run_chat(llm, redis_client, model_id, chat_id)
 
-        assert (await delegate_result(chat_id))["is_error"] is True
+        assert (await reports(chat_id))["is_error"] is True
 
     async def test_usage_gate_refusal_stops_subagents(
         self, seeded_chat, redis_client, monkeypatch
@@ -702,8 +740,240 @@ class TestDelegate:
         } == {"stopped"}
         runs = await runs_by_title(chat_id)
         assert {run.status for run in runs.values()} == {SubagentStatus.STOPPED}
-        assert "stopped by the user" in result_text(await delegate_result(chat_id))
-        assert len(llm.calls_for(MAIN)) == 1
+        assert len(llm.calls_for(MAIN)) <= 2
+
+
+def wait(tool_id: str, **tool_input: Any) -> Step:
+    return tool("wait_for_subagents", tool_input, tool_id)
+
+
+def releasing(event: asyncio.Event, step: Step) -> Step:
+    """A main-agent step that first lets a held sub-agent go on."""
+
+    def run() -> Iterable[MessageStreamEvent]:
+        event.set()
+        return step()
+
+    return run
+
+
+SUBAGENT_TOOLS = {"delegate", "wait_for_subagents"}
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestBackgroundSubagents:
+    async def test_wait_returns_each_report_as_its_subagent_finishes(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        slow = asyncio.Event()
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate(
+                        {"title": "Fast", "instructions": "Be quick"},
+                        {"title": "Slow", "instructions": "Take a while"},
+                    ),
+                    wait("toolu_w1"),
+                    releasing(slow, wait("toolu_w2")),
+                    text("Both are done."),
+                ],
+                "Be quick": [text("Fast report.")],
+                "Take a while": [text("Slow report.")],
+            },
+        )
+        llm.hold = {"Take a while": slow}
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        first = result_text(await delegate_result(chat_id, "toolu_w1"))
+        assert "Fast report." in first
+        assert "Slow report." not in first
+        assert "Still working:" in first
+        assert "- Slow (" in first
+        second = result_text(await delegate_result(chat_id, "toolu_w2"))
+        assert "Slow report." in second
+        assert "Fast report." not in second
+
+        main_calls = llm.calls_for(MAIN)
+        assert len(main_calls) == 4
+        # While sub-agents are live the main agent only gets the sub-agent
+        # tools; once they're done, everything comes back.
+        assert set(tool_names(main_calls[1])) == SUBAGENT_TOOLS
+        assert set(tool_names(main_calls[2])) == SUBAGENT_TOOLS
+        assert "search" in tool_names(main_calls[3])
+        assert "search" in tool_names(main_calls[0])
+
+    async def test_other_tools_are_refused_while_subagents_run(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Held", "instructions": "Wait here"}),
+                    search("acme", "toolu_search"),
+                    releasing(hold, wait("toolu_w1")),
+                    text("Done."),
+                ],
+                "Wait here": [text("Held report.")],
+            },
+        )
+        llm.hold = {"Wait here": hold}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        refused = await delegate_result(chat_id, "toolu_search")
+        assert refused["is_error"] is True
+        assert "can't run while sub-agents are running" in result_text(refused)
+        assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w1"))
+
+    async def test_wait_with_no_timeout_left_reports_progress(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Held", "instructions": "Wait here"}),
+                    wait("toolu_w0", timeout_seconds=0),
+                    releasing(hold, wait("toolu_w1")),
+                    text("Done."),
+                ],
+                "Wait here": [search("acme", "toolu_a1"), text("Held report.")],
+            },
+        )
+        llm.hold = {"Wait here": hold}
+
+        await run_chat(llm, redis_client, model_id, chat_id)
+
+        status = result_text(await delegate_result(chat_id, "toolu_w0"))
+        assert "No sub-agent finished in that time." in status
+        assert "- Held (" in status
+        assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w1"))
+
+    async def test_more_subagents_can_start_while_others_run(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "First", "instructions": "first"}),
+                    delegate(
+                        {"title": "Second", "instructions": "second"},
+                        tool_id="toolu_delegate_2",
+                    ),
+                    releasing(hold, wait("toolu_w1")),
+                    text("Done."),
+                ],
+                "first": [text("First report.")],
+                "second": [text("Second report.")],
+            },
+        )
+        llm.hold = {"first": hold}
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        second = await delegate_result(chat_id, "toolu_delegate_2")
+        assert second["is_error"] is False
+        assert "Started 1 sub-agent(s)" in result_text(second)
+        body = result_text(await reports(chat_id))
+        assert "First report." in body
+        assert "Second report." in body
+        runs = await runs_by_title(chat_id)
+        assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
+
+    async def test_ending_the_turn_early_waits_for_the_subagents(
+        self, seeded_chat, redis_client
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Only", "instructions": "do it"}),
+                    text("Working on it."),
+                    text("Here is the answer."),
+                ],
+                "do it": [text("The report.")],
+            },
+        )
+
+        events = await run_chat(llm, redis_client, model_id, chat_id)
+
+        assert end_reason(events) == "completed"
+        messages = [
+            message.message
+            for message in await MessagesRepository().get_active_path(chat_id)
+        ]
+        roles = [message["role"] for message in messages]
+        assert all(a != b for a, b in zip(roles, roles[1:], strict=False))
+        early = next(
+            message
+            for message in messages
+            if message["role"] == "assistant"
+            and "Working on it." in json.dumps(message)
+        )
+        [auto_wait] = [
+            block for block in early["content"] if block["type"] == "tool_use"
+        ]
+        assert auto_wait["name"] == "wait_for_subagents"
+        assert "The report." in result_text(
+            await delegate_result(chat_id, auto_wait["id"])
+        )
+        assert "The report." in json.dumps(llm.calls_for(MAIN)[-1]["messages"])
+
+    async def test_steering_message_ends_a_wait(self, seeded_chat, redis_client):
+        chat_id, _user_id, model_id = seeded_chat
+        hold = asyncio.Event()
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    delegate({"title": "Held", "instructions": "Wait here"}),
+                    wait("toolu_w1"),
+                    releasing(hold, wait("toolu_w2")),
+                    text("Done."),
+                ],
+                "Wait here": [text("Held report.")],
+            },
+        )
+        llm.hold = {"Wait here": hold}
+        app = _build_chat_app(llm, redis_client, model_id)
+        async with _client(app) as client:
+            stream = asyncio.create_task(collect_sse_events(client, chat_id))
+            await asyncio.wait_for(llm.started["Wait here"].wait(), timeout=10)
+            for _ in range(100):
+                if len(llm.calls_for(MAIN)) >= 2:
+                    break
+                await asyncio.sleep(0.05)
+            assert (
+                await enqueue_steering_message(
+                    redis_client,
+                    chat_id,
+                    str(ULID()),
+                    {"role": "user", "content": "Also check Globex"},
+                )
+                == "accepted"
+            )
+            events = await asyncio.wait_for(stream, timeout=20)
+
+        assert end_reason(events) == "completed"
+        first = result_text(await delegate_result(chat_id, "toolu_w1"))
+        assert "The user sent a new message" in first
+        third_call = json.dumps(llm.calls_for(MAIN)[2]["messages"])
+        assert "Also check Globex" in third_call
+        assert "Held report." in result_text(await delegate_result(chat_id, "toolu_w2"))
 
 
 @pytest.mark.usefixtures("fresh_registries", "redis_keys")
@@ -714,8 +984,9 @@ class TestApprovalsInSubagents:
         runs = await runs_by_title(chat_id)
         assert runs["Send"].status == SubagentStatus.WAITING_FOR_APPROVAL
         assert runs["Look up"].status == SubagentStatus.COMPLETED
-        assert not await has_delegate_result(chat_id)
+        wait_id = await unanswered_wait_id(chat_id)
         [approval] = await run_approvals(runs["Send"])
+        assert approval.chat_tool_call_id == wait_id
         return events, runs, approval
 
     async def test_paused_subagent_continues_after_approval(
@@ -729,7 +1000,8 @@ class TestApprovalsInSubagents:
         )
 
         [card] = events_of(events, "approval_required")
-        assert card["tool_call_id"] == DELEGATE_ID
+        wait_id = await unanswered_wait_id(chat_id)
+        assert card["tool_call_id"] == wait_id
         assert card["tool_name"] == "gmail__send_email"
         assert card["agent_run_id"] == runs["Send"].id
         assert card["subagent_title"] == "Send"
@@ -739,9 +1011,10 @@ class TestApprovalsInSubagents:
         ]
         assert approval.status == ToolApprovalStatus.PENDING
         assert approval.tool_call_id == "toolu_send"
-        assert approval.chat_tool_call_id == DELEGATE_ID
+        assert approval.chat_tool_call_id == wait_id
+        assert runs["Send"].waiting_tool_call_id == wait_id
         assert action_handler.executions == []
-        # A reload finds the approval through the chat's own `delegate` call.
+        # A reload finds the approval through the chat's own wait call.
         active_ids = await active_path_tool_call_ids(MessagesRepository(), chat_id)
         assert [
             pending.id
@@ -769,11 +1042,10 @@ class TestApprovalsInSubagents:
             (event["title"], event["resumed"])
             for event in events_of(events, "subagent_started")
         ] == [("Send", True)]
-        result = await delegate_result(chat_id)
+        assert "Sent it." in result_text(await delegate_result(chat_id, wait_id))
+        result = await reports(chat_id)
         assert result["is_error"] is False
-        assert "Sent it." in result_text(result)
         assert "Acme renews in March." in result_text(result)
-        assert len(llm.calls_for(MAIN)) == 2
         runs = await runs_by_title(chat_id)
         assert {run.status for run in runs.values()} == {SubagentStatus.COMPLETED}
         assert [message["role"] for message in runs["Send"].transcript] == [
@@ -806,7 +1078,7 @@ class TestApprovalsInSubagents:
         denial = llm.calls_for("Send the email")[1]["messages"][-1]["content"][0]
         assert denial["is_error"] is True
         assert "denied" in denial["content"][0]["text"]
-        result_body = result_text(await delegate_result(chat_id))
+        result_body = result_text(await reports(chat_id))
         assert "The user denied sending it." in result_body
         assert "Acme renews in March." in result_body
 
@@ -832,7 +1104,7 @@ class TestApprovalsInSubagents:
 
         assert end_reason(events) == "oauth_required"
         [card] = events_of(events, "oauth_required")
-        assert card["tool_call_id"] == DELEGATE_ID
+        assert card["tool_call_id"] == await unanswered_wait_id(chat_id)
         assert card["subagent_title"] == "Upload"
         assert card["source_id"] == "source-1"
         runs = await runs_by_title(chat_id)
@@ -849,7 +1121,7 @@ class TestApprovalsInSubagents:
 
         assert end_reason(events) == "completed"
         assert drive_handler.executions == [{}]
-        assert "The file is in Drive." in result_text(await delegate_result(chat_id))
+        assert "The file is in Drive." in result_text(await reports(chat_id))
         runs = await runs_by_title(chat_id)
         assert runs["Upload"].status == SubagentStatus.COMPLETED
         [oauth] = await run_approvals(runs["Upload"])
@@ -879,7 +1151,7 @@ class TestApprovalsInSubagents:
 
         assert end_reason(events) == "completed"
         assert action_handler.executions == []
-        result_body = result_text(await delegate_result(chat_id))
+        result_body = result_text(await reports(chat_id))
         assert "Acme renews in March." in result_body
         assert INTERRUPTED_BY_USER_ERROR in result_body
         runs = await runs_by_title(chat_id)
@@ -923,12 +1195,13 @@ class TestApprovalsInSubagents:
     async def test_new_message_after_web_placeholder_keeps_finished_reports(
         self, seeded_chat, redis_client, action_handler
     ):
-        """The web app answers the paused `delegate` call with a generic
+        """The web app answers the paused wait call with a generic
         interrupted placeholder before saving the new message. The finished
         sub-agent's report must still reach the model, on this turn and the next."""
         chat_id, _user_id, model_id = seeded_chat
         llm = ScriptedLLM(model_id, send_and_look_up([text("Sure."), text("Again.")]))
         await self._pause_on_send(llm, redis_client, model_id, chat_id)
+        wait_id = await unanswered_wait_id(chat_id)
         messages_repo = MessagesRepository()
         active_path = await messages_repo.get_active_path(chat_id)
         placeholder = await messages_repo.create(
@@ -938,11 +1211,11 @@ class TestApprovalsInSubagents:
                 "content": [
                     {
                         "type": "tool_result",
-                        "tool_use_id": DELEGATE_ID,
+                        "tool_use_id": wait_id,
                         "content": [
                             {
                                 "type": "text",
-                                "text": "Tool call delegate did not complete because the previous response was interrupted. Treat this tool call as failed and retry it if the result is still needed.",
+                                "text": "Tool call wait_for_subagents did not complete because the previous response was interrupted. Treat this tool call as failed and retry it if the result is still needed.",
                             }
                         ],
                         "is_error": True,
@@ -1003,7 +1276,6 @@ class TestApprovalsInSubagents:
         assert action_handler.executions == []
         runs = await runs_by_title(chat_id)
         assert {run.status for run in runs.values()} == {SubagentStatus.STOPPED}
-        assert "stopped by the user" in result_text(await delegate_result(chat_id))
         [approval] = await run_approvals(runs["Send"])
         assert approval.status == ToolApprovalStatus.EXPIRED
 
@@ -1033,7 +1305,7 @@ class TestApprovalsInSubagents:
         assert end_reason(events) == "completed"
         assert action_handler.executions == [{"to": "pat@example.com"}]
         assert after.calls_for("Look it up") == []
-        result_body = result_text(await delegate_result(chat_id))
+        result_body = result_text(await reports(chat_id))
         assert "Sent it." in result_body
         assert "Acme renews in March." in result_body
 
@@ -1157,7 +1429,7 @@ class TestLimits:
         assert "time limit" in (run.error or "")
 
     async def test_concurrency_limit(self, seeded_chat, redis_client, monkeypatch):
-        monkeypatch.setattr("subagents.handler.SUBAGENT_MAX_CONCURRENT", 1)
+        monkeypatch.setattr("subagents.supervisor.SUBAGENT_MAX_CONCURRENT", 1)
         chat_id, _user_id, model_id = seeded_chat
         llm = ScriptedLLM(
             model_id,

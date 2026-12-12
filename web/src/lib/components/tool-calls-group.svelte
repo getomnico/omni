@@ -5,7 +5,7 @@
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
     import ToolMessage from './tool-message.svelte'
     import DelegateRow from './delegate-row.svelte'
-    import { DELEGATE_TOOL_NAME, type SubagentRunView } from '$lib/types/subagent'
+    import { DELEGATE_TOOL_NAME, WAIT_TOOL_NAME, type SubagentRunView } from '$lib/types/subagent'
     import MarkdownMessage from './markdown-message.svelte'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import {
@@ -72,7 +72,8 @@
     let workItems = $derived(
         allWorkItems.filter((item) =>
             item.type === 'tools'
-                ? item.group.toolName !== 'present_artifact'
+                ? item.group.toolName !== 'present_artifact' &&
+                  item.group.toolName !== WAIT_TOOL_NAME
                 : stripThinkingContent(item.block.text, 'thinking').trim().length > 0,
         ),
     )

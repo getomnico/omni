@@ -12,7 +12,7 @@
     import type { ToolMessageContent } from '$lib/types/message'
     import type { SubagentRunView, SubagentStatus } from '$lib/types/subagent'
     import { cn } from '$lib/utils'
-    import { isToolCallComplete, isToolCallFailed } from '$lib/utils/tool-call-display'
+    import { isToolCallFailed } from '$lib/utils/tool-call-display'
     import {
         delegateLabel,
         delegateMeta,
@@ -41,11 +41,10 @@
         stopped: 'Stopped',
     }
 
-    let delegateDone = $derived(isToolCallComplete(message))
     let ownRuns = $derived(
         runs
             .filter((run) => run.toolCallId === message.toolUse.id)
-            .map((run) => settleSubagentRun(run, delegateDone)),
+            .map((run) => settleSubagentRun(run, !isStreaming)),
     )
     let taskCount = $derived.by(() => {
         const tasks = (message.toolUse.input as { tasks?: unknown } | null)?.tasks

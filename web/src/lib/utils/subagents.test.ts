@@ -99,7 +99,7 @@ describe('sub-agent progress', () => {
         expect(subagentLineText(runs[1])).toBe('Cut short at the step limit of 15')
     })
 
-    it('treats a running sub-agent of an answered call as interrupted', () => {
+    it('treats a sub-agent still running after its chat run ended as interrupted', () => {
         expect(settleSubagentRun(storedRun({}), true).status).toBe('failed')
         expect(settleSubagentRun(storedRun({}), false).status).toBe('running')
     })

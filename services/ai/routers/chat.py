@@ -92,7 +92,7 @@ from state import AppState
 from streaming.generate import (
     active_path_tool_call_ids,
     drop_empty_assistant_messages,
-    interrupted_delegate_results,
+    interrupted_subagent_results,
     prepare_and_stream_chat,
     repair_interrupted_tool_calls,
     resumable_batch_ids_for_interventions,
@@ -126,8 +126,9 @@ from subagents.handler import (
     DelegateToolHandler,
 )
 from subagents.repository import SubagentRunsRepository
-from subagents.results import end_interrupted_delegate
+from subagents.results import end_interrupted_call
 from subagents.runner import SubagentToolset
+from subagents.supervisor import SubagentSupervisor
 from tools import (
     ChatHistoryToolHandler,
     ConnectorToolHandler,
@@ -1177,21 +1178,18 @@ class StreamChatHandler:
                         approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
                     )
             pending_interventions = kept_interventions
-        delegate_results = await interrupted_delegate_results(
+        delegate_results = await interrupted_subagent_results(
             messages,
             chat_id=chat_id,
             skip_tool_call_ids=preserved_batch_ids,
             resolved_by=chat.user_id,
         )
-        # Sub-agents still waiting on a `delegate` call the chat has moved
+        # Sub-agents still waiting on a tool call the chat has moved
         # past will never be resumed, so end them now.
         for tool_call_id in (
-            await SubagentRunsRepository().waiting_delegate_calls(chat_id)
-            - preserved_batch_ids
+            await SubagentRunsRepository().waiting_calls(chat_id) - preserved_batch_ids
         ):
-            await end_interrupted_delegate(
-                chat_id, tool_call_id, resolved_by=chat.user_id
-            )
+            await end_interrupted_call(chat_id, tool_call_id, resolved_by=chat.user_id)
 
         messages, repaired_tool_calls = repair_interrupted_tool_calls(
             messages,
@@ -1350,6 +1348,7 @@ class StreamChatHandler:
             on_usage=_on_compaction_usage,
             before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
         )
+        subagents: SubagentSupervisor | None = None
         if not chat.agent_id:
             delegate_handler = await _build_delegate_handler(
                 request,
@@ -1364,6 +1363,7 @@ class StreamChatHandler:
             )
             registry.register(delegate_handler)
             build_result.always_on_handlers.append(delegate_handler)
+            subagents = delegate_handler.supervisor
         initial_tools = build_turn_tools(
             build_result.always_on_handlers,
             build_result.connector_handler,
@@ -1400,6 +1400,7 @@ class StreamChatHandler:
             approvals_repo=approvals_repo,
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
+            subagents=subagents,
         )
         if routed:
             gen = _with_leading_event(await _model_selected_event(chat), gen)

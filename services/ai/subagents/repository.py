@@ -23,7 +23,8 @@ SUBAGENT_TRIGGER = "subagent"
 # Sub-agent runs reuse the agent_runs columns for the report (summary), the
 # error (error_message) and the end time (completed_at).
 _COLUMNS = """
-    r.id, r.chat_id, r.message_id, r.tool_call_id, r.task_index, r.title,
+    r.id, r.chat_id, r.message_id, r.tool_call_id, r.waiting_tool_call_id,
+    r.task_index, r.title,
     r.instructions, r.model_id, r.model_name, r.allowed_tools, r.status,
     r.summary, r.error_message, r.input_tokens, r.output_tokens, r.started_at,
     r.completed_at,
@@ -56,6 +57,7 @@ def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
         chat_id=cast(str, _strip(row["chat_id"])),
         message_id=_strip(row["message_id"]),
         tool_call_id=cast(str, row["tool_call_id"]),
+        waiting_tool_call_id=cast(str | None, row["waiting_tool_call_id"]),
         task_index=cast(int, row["task_index"]),
         title=cast(str, row["title"]),
         instructions=cast(str, row["instructions"]),
@@ -258,29 +260,41 @@ class SubagentRunsRepository:
                 SubagentStatus.WAITING_FOR_APPROVAL.value,
             )
 
-    async def list_for_delegate(
-        self, chat_id: str, tool_call_id: str
-    ) -> list[SubagentRun]:
+    async def list_for_call(self, chat_id: str, tool_call_id: str) -> list[SubagentRun]:
+        """Runs the chat's tool call waits on: the ones a `wait_for_subagents`
+        call paused on, or else the ones its `delegate` call started."""
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 f"""
                 SELECT {_COLUMNS} FROM agent_runs r
-                WHERE r.chat_id = $1 AND r.tool_call_id = $2
-                ORDER BY r.task_index
+                WHERE r.chat_id = $1
+                  AND COALESCE(r.waiting_tool_call_id, r.tool_call_id) = $2
+                ORDER BY r.started_at, r.task_index
                 """,
                 chat_id,
                 tool_call_id,
             )
         return [_run_from_row(dict(row)) for row in rows]
 
-    async def waiting_delegate_calls(self, chat_id: str) -> set[str]:
-        """`delegate` calls in the chat with a sub-agent waiting for the user."""
+    async def set_waiting_call(self, run_ids: list[str], tool_call_id: str) -> None:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE agent_runs SET waiting_tool_call_id = $2 WHERE id = ANY($1)",
+                run_ids,
+                tool_call_id,
+            )
+
+    async def waiting_calls(self, chat_id: str) -> set[str]:
+        """Tool calls in the chat with a sub-agent waiting for the user."""
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT DISTINCT tool_call_id FROM agent_runs
+                SELECT DISTINCT COALESCE(waiting_tool_call_id, tool_call_id)
+                    AS tool_call_id
+                FROM agent_runs
                 WHERE chat_id = $1 AND status = $2
                 """,
                 chat_id,

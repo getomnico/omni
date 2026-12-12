@@ -194,11 +194,11 @@ export function mergeSubagentRuns(
 }
 
 /**
- * A `delegate` call that already has its result can't have sub-agents still
- * running: one that says so was cut off by a restart.
+ * Sub-agents only run while their chat's run does, so one that still says
+ * it's running after the run ended was cut off by a restart.
  */
-export function settleSubagentRun(run: SubagentRunView, delegateDone: boolean): SubagentRunView {
-    if (!delegateDone || run.status !== 'running') return run
+export function settleSubagentRun(run: SubagentRunView, runEnded: boolean): SubagentRunView {
+    if (!runEnded || run.status !== 'running') return run
     return { ...run, status: 'failed', error: INTERRUPTED_ERROR }
 }
 

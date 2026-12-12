@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field, field_validator
 from db.tool_approvals import ToolApproval
 
 DELEGATE_TOOL_NAME = "delegate"
+WAIT_TOOL_NAME = "wait_for_subagents"
+# The only tools the main agent may use while any sub-agent is live.
+SUBAGENT_TOOL_NAMES = frozenset({DELEGATE_TOOL_NAME, WAIT_TOOL_NAME})
 
 
 class SubagentStatus(StrEnum):
@@ -40,12 +43,19 @@ class DelegateInput(BaseModel):
     tasks: list[DelegateTask] = Field(min_length=1)
 
 
+class WaitInput(BaseModel):
+    timeout_seconds: float | None = Field(default=None, ge=0)
+
+
 @dataclass
 class SubagentRun:
     id: str
     chat_id: str
     message_id: str | None
     tool_call_id: str
+    # The `wait_for_subagents` call that ended the chat run while this run
+    # waited for the user. Resuming the chat runs that call again.
+    waiting_tool_call_id: str | None
     task_index: int
     title: str
     instructions: str

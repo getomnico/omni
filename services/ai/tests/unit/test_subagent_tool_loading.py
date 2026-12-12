@@ -10,14 +10,10 @@ from typing import cast
 from anthropic.types import MessageParam, ToolParam
 
 from provider_cache import ResolvedModel
-from subagents.handler import (
-    BuiltSubagentTools,
-    DelegateDependencies,
-    DelegateToolHandler,
-    _PlannedTask,
-)
+from subagents.dependencies import BuiltSubagentTools, DelegateDependencies
 from subagents.models import SubagentRun, SubagentStatus
 from subagents.runner import SubagentToolset, _SubagentToolRegistry
+from subagents.supervisor import PlannedSubagent, SubagentSupervisor
 from tools import ToolContext, ToolRegistry
 from tools.connector_handler import ConnectorAction, ConnectorToolHandler
 
@@ -120,8 +116,8 @@ async def test_a_resumed_sub_agent_still_offers_the_tools_it_loaded():
     async def build_tools(loaded: set[str]) -> BuiltSubagentTools:
         return BuiltSubagentTools(toolset=_toolset(loaded), sources=[], toolsets=[])
 
-    handler = DelegateToolHandler.__new__(DelegateToolHandler)
-    handler.deps = cast(
+    supervisor = SubagentSupervisor.__new__(SubagentSupervisor)
+    supervisor.deps = cast(
         DelegateDependencies,
         SimpleNamespace(
             build_tools=build_tools,
@@ -142,6 +138,7 @@ async def test_a_resumed_sub_agent_still_offers_the_tools_it_loaded():
         chat_id="chat-1",
         message_id=None,
         tool_call_id="delegate-1",
+        waiting_tool_call_id=None,
         task_index=0,
         title="Comment",
         instructions="Comment on SCRUM-17",
@@ -157,13 +154,13 @@ async def test_a_resumed_sub_agent_still_offers_the_tools_it_loaded():
         started_at=datetime.now(timezone.utc),
         finished_at=None,
     )
-    item = _PlannedTask(
+    item = PlannedSubagent(
         model=cast(ResolvedModel, SimpleNamespace(model_name="m")),
         allowed_tools={"tool_search", "load_tool"},
         run=run,
         interventions=[],
     )
-    runner = await handler._build_runner(
+    runner = await supervisor._build_runner(
         item, cast(ToolContext, SimpleNamespace()), lambda step: None
     )
     assert WRITE_TOOL in _names(runner.toolset, item.allowed_tools)
