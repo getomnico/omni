@@ -72,7 +72,7 @@
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import ConnectorSetupFlow, { type FlowStep } from '$lib/components/connector-setup-flow.svelte'
     import RemoveSourceDialog from './remove-source-dialog.svelte'
-    import type { ConnectorCard, SetupMode } from '$lib/connector-setup'
+    import type { ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
@@ -200,25 +200,14 @@
         flowCardId = card.id
         if (cardIsSetUp(card)) {
             flowStep = 'manage'
-        } else if (card.org.available && card.individual.available) {
-            flowStep = 'choose'
-        } else if (card.individual.available) {
-            continueSetup(card, 'individual')
         } else {
-            continueSetup(card, 'org')
+            setUpOrg(card)
         }
     }
 
-    function continueSetup(card: ConnectorCard, mode: SetupMode) {
-        flowCardId = card.id
-        if (mode === 'org') {
-            closeFlow()
-            activeSetup = card.id
-        } else if (card.oauthConfigured) {
-            flowStep = 'ready'
-        } else {
-            editOAuthApp(card)
-        }
+    function setUpOrg(card: ConnectorCard) {
+        closeFlow()
+        activeSetup = card.id
     }
 
     function editOAuthApp(card: ConnectorCard) {
@@ -255,14 +244,8 @@
         activeSetup = null
     }
 
-    function handleOAuthAppSaved() {
+    function closeOAuthDialog() {
         activeOAuthProvider = null
-        if (flowCardId) flowStep = 'ready'
-    }
-
-    function handleOAuthAppCancel() {
-        activeOAuthProvider = null
-        closeFlow()
     }
 
     async function copyRedirectUri() {
@@ -680,8 +663,8 @@
                     <div>
                         <h2 class="text-xl font-semibold">Connectors</h2>
                         <p class="text-muted-foreground text-sm">
-                            Choose how people connect each app: everyone signs in with their own
-                            account, one connection for the organization, or both.
+                            Connect an app once for the organization. People connect their own
+                            accounts from Personal → Integrations.
                         </p>
                     </div>
 
@@ -750,9 +733,16 @@
                                         size="sm"
                                         variant={setUp ? 'outline' : 'default'}
                                         class="cursor-pointer"
+                                        disabled={!setUp && !card.org.available}
                                         onclick={() => startFlow(card)}>
                                         {setUp ? 'Manage' : 'Set up'}
                                     </Button>
+                                    {#if !setUp && !card.org.available}
+                                        <span class="text-muted-foreground self-center text-xs">
+                                            People connect their own accounts from Personal →
+                                            Integrations.
+                                        </span>
+                                    {/if}
                                 </CardFooter>
                             </Card>
                         {/each}
@@ -978,7 +968,7 @@
 <ConnectorSetupFlow
     card={flowCard}
     step={flowStep}
-    onContinue={continueSetup}
+    onSetUpOrg={setUpOrg}
     onEditOAuthApp={editOAuthApp}
     onEditOrgSource={(sourceId, sourceType) => {
         closeFlow()
@@ -1008,6 +998,6 @@
         config={activeOAuthProvider.config}
         redirectUri={data.oauthRedirectUri}
         scopes={scopesForProvider(activeOAuthProvider.provider)}
-        onSaved={handleOAuthAppSaved}
-        onCancel={handleOAuthAppCancel} />
+        onSaved={closeOAuthDialog}
+        onCancel={closeOAuthDialog} />
 {/if}

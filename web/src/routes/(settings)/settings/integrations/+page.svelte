@@ -13,6 +13,7 @@
     import * as Dialog from '$lib/components/ui/dialog'
     import type { PageProps } from './$types'
     import googleLogo from '$lib/images/icons/google.svg'
+    import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Globe, HardDrive, Mail, Plug, Trash2 } from '@lucide/svelte'
     import GoogleOAuthSetup from '$lib/components/google-oauth-setup.svelte'
     import WindshiftConnectorSetup from '$lib/components/windshift-connector-setup.svelte'
@@ -226,6 +227,8 @@
             isSavingDriveScope = false
         }
     }
+
+    let oauthAppTarget = $state<(typeof data.oauthAppSetup)[number] | null>(null)
 
     type AvailableConnector = (typeof data.availableToConnect)[number]
 
@@ -487,6 +490,40 @@
             </div>
         {/if}
 
+        {#if data.oauthAppSetup.length > 0}
+            <div class="space-y-4">
+                <div>
+                    <h2 class="text-xl font-semibold">Set up for everyone</h2>
+                    <p class="text-muted-foreground text-sm">
+                        Add an OAuth app so people can connect their own accounts. Only admins see
+                        this.
+                    </p>
+                </div>
+                <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                    {#each data.oauthAppSetup as connector (connector.id)}
+                        <Card class="flex flex-col">
+                            <CardHeader>
+                                <CardTitle>{connector.name}</CardTitle>
+                            </CardHeader>
+                            <CardContent class="flex-1">
+                                <p class="text-muted-foreground text-sm">
+                                    {connector.description}
+                                </p>
+                            </CardContent>
+                            <CardFooter>
+                                <Button
+                                    size="sm"
+                                    class="cursor-pointer"
+                                    onclick={() => (oauthAppTarget = connector)}>
+                                    Set up
+                                </Button>
+                            </CardFooter>
+                        </Card>
+                    {/each}
+                </div>
+            </div>
+        {/if}
+
         {#if data.providedByOrg.length > 0}
             <div class="space-y-4">
                 <div>
@@ -508,7 +545,7 @@
             </div>
         {/if}
 
-        {#if data.userSources.length === 0 && data.availableToConnect.length === 0 && data.providedByOrg.length === 0}
+        {#if data.userSources.length === 0 && data.availableToConnect.length === 0 && data.providedByOrg.length === 0 && data.oauthAppSetup.length === 0}
             <div class="py-12 text-center">
                 <p class="text-muted-foreground text-sm">
                     Nothing is available to connect yet. Contact your administrator.
@@ -587,6 +624,17 @@
         ?.coveredSourceTypes ?? []}
     onSuccess={handleGoogleOAuthSetupSuccess}
     onCancel={() => (showGoogleOAuthSetup = false)} />
+
+{#if oauthAppTarget}
+    <OAuthClientConfigDialog
+        open={true}
+        provider={oauthAppTarget.provider}
+        displayName={oauthAppTarget.name}
+        redirectUri={data.oauthRedirectUri}
+        scopes={oauthAppTarget.scopes}
+        onSaved={() => (oauthAppTarget = null)}
+        onCancel={() => (oauthAppTarget = null)} />
+{/if}
 
 <WindshiftConnectorSetup
     open={showWindshiftSetup}

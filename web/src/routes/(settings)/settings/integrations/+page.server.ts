@@ -13,6 +13,7 @@ import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
+import { callbackUrl } from '$lib/server/oauth/connectorOAuth'
 import {
     coveredSourceTypes,
     orgSourceCoversUser,
@@ -89,6 +90,26 @@ export const load: PageServerLoad = async ({ locals }) => {
         locals.logger.warn('Failed to load the connector catalog', err)
     }
 
+    // Only admins can add the OAuth app that individual connections go through.
+    const oauthAppSetup =
+        locals.user.role === 'admin'
+            ? connectors.flatMap((connector) =>
+                  connector.individual.available &&
+                  connector.oauthProvider &&
+                  !configuredProviders.has(connector.oauthProvider)
+                      ? [
+                            {
+                                id: connector.id,
+                                name: connector.name,
+                                description: connector.description,
+                                provider: connector.oauthProvider,
+                                scopes: connector.oauthScopes,
+                            },
+                        ]
+                      : [],
+              )
+            : []
+
     const connectedTypes = new Set(userSources.map((source) => source.sourceType))
     const availableToConnect = connectors.flatMap((connector) => {
         if (!connector.individual.available) return []
@@ -143,6 +164,8 @@ export const load: PageServerLoad = async ({ locals }) => {
         latestSyncRuns,
         documentCounts,
         availableToConnect,
+        oauthAppSetup,
+        oauthRedirectUri: callbackUrl(),
         providedByOrg,
         duplicateSourceIds,
         connectorNameBySourceType: Object.fromEntries(connectorNameBySourceType),
