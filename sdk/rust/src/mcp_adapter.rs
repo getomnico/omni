@@ -8,8 +8,10 @@ use rmcp::model::{
     CallToolRequestParams, ContentBlock, GetPromptRequestParams, PaginatedRequestParams,
     ReadResourceRequestParams, ResourceContents,
 };
-use rmcp::service::RunningService;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::service::{ClientInitializeError, RunningService};
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
+};
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use serde_json::Value as JsonValue;
 use shared::models::{
@@ -564,9 +566,30 @@ async fn connect_http(
         StreamableHttpClientTransportConfig::with_uri(http.url.clone()).custom_headers(header_map);
     debug!("Opening MCP HTTP session: {}", http.url);
     let transport = StreamableHttpClientTransport::from_config(config);
-    ().serve(transport)
-        .await
-        .context("MCP streamable-http handshake failed")
+    let is_auth_rejection = auth_rejection_check(&transport);
+    match ().serve(transport).await {
+        Ok(client) => Ok(client),
+        // A 401 means the user's token was revoked, expired or issued for
+        // another resource. Report it as the standard auth failure so the
+        // user is asked to reconnect instead of seeing a server error.
+        Err(error) if is_auth_rejection(&error) => Err(anyhow::anyhow!(MCP_AUTH_REQUIRED_MESSAGE)),
+        Err(error) => Err(error).context("MCP streamable-http handshake failed"),
+    }
+}
+
+/// Builds the 401 check for a transport's HTTP client type. Taking the
+/// transport lets the compiler infer rmcp's client error type, which comes
+/// from a different reqwest version than the one this crate uses.
+fn auth_rejection_check<C: StreamableHttpClient>(
+    _transport: &StreamableHttpClientTransport<C>,
+) -> impl Fn(&ClientInitializeError) -> bool + use<C> {
+    |error| match error {
+        ClientInitializeError::TransportError { error, .. } => matches!(
+            error.error.downcast_ref::<StreamableHttpError<C::Error>>(),
+            Some(StreamableHttpError::AuthRequired(_))
+        ),
+        _ => false,
+    }
 }
 
 fn type_of(v: &JsonValue) -> &'static str {
@@ -584,11 +607,9 @@ async fn fetch_actions(
     client: &RmcpClient,
     tool_policy: &McpToolPolicy,
 ) -> Result<Vec<ActionDefinition>> {
-    let result = client
-        .list_tools(Some(PaginatedRequestParams::default()))
-        .await?;
-    Ok(result
-        .tools
+    Ok(client
+        .list_all_tools()
+        .await?
         .into_iter()
         .filter_map(|tool| tool_to_action(tool, tool_policy))
         .collect())
