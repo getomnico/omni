@@ -11,6 +11,8 @@
     "noUnusedParameters": true,
     "noImplicitReturns": true,
     "esModuleInterop": true,
+        "rewriteRelativeImportExtensions": true,
+        "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "sourceMap": false
   },

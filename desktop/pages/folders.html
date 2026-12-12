@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; style-src 'self'; script-src 'self'"
+        />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="stylesheet" href="folders.css" />
+        <title>Local folders</title>
+    </head>
+    <body>
+        <header>
+            <div>
+                <h1>Local folders</h1>
+                <p class="muted" id="status"></p>
+            </div>
+            <button type="button" id="add">Add folder</button>
+        </header>
+        <p class="muted">
+            Omni can list, search and read files in these folders, and changes files only after
+            you approve. Files it reads are sent to your workspace and to the AI model it uses.
+            .ssh, cloud credentials, browser profiles and .env files are never shared.
+        </p>
+
+        <section>
+            <ul id="folders"></ul>
+            <p class="muted" id="no-folders" hidden>No folders shared yet.</p>
+        </section>
+
+        <section>
+            <h2>Recent activity</h2>
+            <p class="muted">The last 500 requests from your workspace.</p>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Request</th>
+                        <th>Folder</th>
+                        <th>Path</th>
+                        <th>Result</th>
+                    </tr>
+                </thead>
+                <tbody id="log"></tbody>
+            </table>
+            <p class="muted" id="no-log" hidden>Nothing yet.</p>
+        </section>
+
+        <template id="folder-row">
+            <li class="folder">
+                <div class="folder-name">
+                    <strong data-field="label"></strong>
+                    <button type="button" class="link" data-field="path"></button>
+                </div>
+                <label><input type="checkbox" data-field="readOnly" /> Read-only</label>
+                <label><input type="checkbox" data-field="allowEnvFiles" /> Share .env files</label>
+                <button type="button" class="secondary" data-field="remove">Remove</button>
+            </li>
+        </template>
+        <script src="folders.js"></script>
+    </body>
+</html>
