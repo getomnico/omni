@@ -241,7 +241,7 @@ impl Connector for AtlassianConnector {
                 description: Some(
                     "Guidance for filing, updating and commenting on Jira issues.".to_string(),
                 ),
-                source_types: vec![SourceType::Jira],
+                source_types: vec!["jira".to_string()],
                 content: Some(include_str!("../skills/jira.md").to_string()),
                 mcp_prompt: None,
             },
@@ -251,7 +251,7 @@ impl Connector for AtlassianConnector {
                 description: Some(
                     "Guidance for creating and updating Confluence pages.".to_string(),
                 ),
-                source_types: vec![SourceType::Confluence],
+                source_types: vec!["confluence".to_string()],
                 content: Some(include_str!("../skills/confluence.md").to_string()),
                 mcp_prompt: None,
             },
