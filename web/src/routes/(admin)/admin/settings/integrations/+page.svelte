@@ -117,6 +117,11 @@
             (provider) => provider.provider === 'google_ads' && provider.configured,
         ),
     )
+    const githubOAuthConfigured = $derived(
+        data.oauthProviders.some(
+            (provider) => provider.provider === 'github' && provider.configured,
+        ),
+    )
     let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
     $effect(() => {
@@ -885,6 +890,7 @@
 
 <GithubConnectorSetup
     open={activeSetup === 'github'}
+    oauthConfigured={githubOAuthConfigured}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
 

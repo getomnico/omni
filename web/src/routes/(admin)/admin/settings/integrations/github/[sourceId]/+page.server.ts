@@ -1,9 +1,14 @@
-import { error, redirect } from '@sveltejs/kit'
+import { error, fail, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { SourceType } from '$lib/types'
+import { SourceType, type GitHubSourceConfig } from '$lib/types'
+
+function parseList(value: FormDataEntryValue | null): string[] {
+    if (typeof value !== 'string') return []
+    return [...new Set(value.split(/[\s,]+/).filter(Boolean))]
+}
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -18,8 +23,12 @@ export const load: PageServerLoad = async ({ params, locals }) => {
         throw error(400, 'Invalid source type for this page')
     }
 
+    const config = source.config as GitHubSourceConfig
     return {
         source,
+        repos: config.repos ?? [],
+        orgs: config.orgs ?? [],
+        users: config.users ?? [],
     }
 }
 
@@ -41,11 +50,19 @@ export const actions: Actions = {
 
         const formData = await request.formData()
         const isActive = formData.has('enabled')
+        const repos = parseList(formData.get('repos'))
+        const orgs = parseList(formData.get('orgs'))
+        const users = parseList(formData.get('users'))
+
+        const invalidRepo = repos.find((repo) => !/^[^/]+\/[^/]+$/.test(repo))
+        if (invalidRepo) {
+            return fail(400, { error: `"${invalidRepo}" is not in owner/name form` })
+        }
 
         try {
             await updateSourceById(source.id, {
                 isActive,
-                config: source.config || {},
+                config: { ...(source.config as GitHubSourceConfig), repos, orgs, users },
             })
 
             if (isActive) {

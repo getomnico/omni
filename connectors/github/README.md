@@ -1,14 +1,63 @@
 # GitHub connector
 
 Syncs repositories (README and metadata), issues, pull requests (with comments) and
-Discussions from github.com or GitHub Enterprise Server (GHES) into Omni. AI actions
-run through `github-mcp-server`.
+Discussions from github.com or GitHub Enterprise Server (GHES) into Omni. Chat can also
+read and change GitHub through GitHub's official `github-mcp-server`.
 
 ## Setup
 
-1. Create a personal access token with the `repo` and `read:org` scopes.
-2. In Omni, go to Settings → Integrations → GitHub → Connect and paste the token.
-3. Optionally set an API URL (GHES only; leave blank for github.com).
+There are two ways to connect the source. The first is better if you want chat to make
+changes as each person.
+
+**Sign in with GitHub (OAuth)**
+
+1. Register an OAuth app in GitHub (Settings → Developer settings → OAuth Apps). Use the
+   callback URL shown under Admin → Settings → Integrations → OAuth app clients.
+2. Enter its client ID and secret in that tab, under GitHub.
+3. Under Integrations → GitHub → Connect, choose "Continue with GitHub".
+4. Each person then connects their own account from their Integrations page, or from the
+   connect card chat shows the first time it needs one.
+
+**Personal access token**
+
+1. Create a token with the `repo` and `read:org` scopes.
+2. Under Integrations → GitHub → Connect, paste it.
+
+Sync runs on the source's own credential. Chat never uses it. A person who has not
+connected their account gets the connect card instead.
+
+## What chat can do
+
+The server starts with these toolsets only: `context`, `repos`, `git`, `issues`, `labels`,
+`pull_requests`, `discussions`, `actions`, `users`. The connector then exposes a fixed
+list of tools (`MCP_ALLOWED_TOOLS` in `github_connector/config.py`):
+
+- **Read, no approval:** search, read issues, pull requests, files, commits, releases,
+  discussions and workflow runs and logs.
+- **Write, asks for approval first:** comment on issues and pull requests, create and
+  update issues and sub-issues, create and update pull requests, review pull requests and
+  comment on their lines, create branches, create or update files and push files.
+- **Hidden:** deleting files, labels and discussion comments, triggering or cancelling
+  workflows, merging, creating or forking repositories, and everything outside the toolsets
+  above.
+
+Every write runs as the signed-in person, so GitHub shows their name and applies their
+permissions. A source set to read-only refuses all writes.
+
+With OAuth, the token needs the `repo` scope. GitHub OAuth apps cannot limit a token to
+chosen repositories, so use the source's repository scope below to narrow what chat can reach.
+
+### Limiting chat to some repositories
+
+The `repos`, `orgs` and `users` lists decide what sync indexes. Chat tools follow the same
+lists. Set them on the source's page under Admin → Settings → Integrations.
+
+- A call on a repository outside the lists is refused with a message that names it.
+- Everything under a listed org or user is in scope, as it is for sync.
+- With only `repos` set, a call that names an owner but no repository is refused.
+- Search tools must name where to look. Add `repo:owner/name`, `org:name` or `user:name`
+  to the query. A search with none is refused.
+- With all three lists empty, nothing is limited beyond what the token can reach.
 
 ## Source configuration
 

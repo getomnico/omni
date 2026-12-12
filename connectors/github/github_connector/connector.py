@@ -7,18 +7,25 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from omni_connector import (
-    SourceTypeAliases,
     Connector,
+    ConnectorSkillDefinition,
+    McpToolPolicy,
     OAuthManifestConfig,
     OAuthScopeSet,
     SearchOperator,
+    SourceTypeAliases,
     Source,
     StdioMcpServer,
     SyncContext,
 )
 
 from .client import AuthenticationError, GitHubClient, GitHubError, GitHubRepo
-from .config import CHECKPOINT_INTERVAL
+from .config import (
+    CHECKPOINT_INTERVAL,
+    GITHUB_MCP_COMMAND,
+    MCP_ALLOWED_TOOLS,
+    MCP_TOOLSETS,
+)
 from .mappers import (
     generate_discussion_content,
     generate_issue_content,
@@ -30,6 +37,8 @@ from .mappers import (
     map_repo_to_document,
 )
 from .models import GitHubCredentials, GitHubSourceConfig
+from .scope import SourceScope
+from .skills import connector_skills
 
 logger = logging.getLogger(__name__)
 
@@ -85,9 +94,27 @@ class GitHubConnector(Connector):
     @property
     def mcp_server(self) -> StdioMcpServer:
         return StdioMcpServer(
-            command="github-mcp-server",
-            args=["stdio", "--toolsets", "all"],
+            command=GITHUB_MCP_COMMAND,
+            args=["stdio", "--toolsets", ",".join(MCP_TOOLSETS)],
         )
+
+    @property
+    def mcp_tool_policy(self) -> McpToolPolicy:
+        return McpToolPolicy(allowed_tools=MCP_ALLOWED_TOOLS)
+
+    @property
+    def skills(self) -> list[ConnectorSkillDefinition]:
+        return connector_skills()
+
+    def validate_mcp_action(
+        self,
+        action: str,
+        params: dict[str, Any],
+        source: Source | None,
+    ) -> None:
+        if source is None:
+            return
+        SourceScope(GitHubSourceConfig(**source.config)).check(action, params)
 
     def mcp_server_for_source(self, source: Source | None) -> StdioMcpServer:
         if source is None:

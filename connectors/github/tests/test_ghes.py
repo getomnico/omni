@@ -40,7 +40,9 @@ async def test_github_com_uses_githubkit_default_version() -> None:
 
 async def test_ghes_requests_use_ghes_api_version() -> None:
     with respx.mock(assert_all_called=False) as router:
-        user = router.get(f"{GHES_API}/user").respond(200, json=_user_payload("octocat"))
+        user = router.get(f"{GHES_API}/user").respond(
+            200, json=_user_payload("octocat")
+        )
         repos = router.get(f"{GHES_API}/user/repos").mock(
             side_effect=_pages(_repo_payload("octocat", "hello"))
         )
@@ -64,7 +66,9 @@ async def test_ghes_requests_use_ghes_api_version() -> None:
 async def test_ghes_api_version_override() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.get(f"{GHES_API}/user").respond(200, json=_user_payload("octocat"))
-        await GitHubClient("t", base_url=GHES_API, api_version="2030-01-01").validate_token()
+        await GitHubClient(
+            "t", base_url=GHES_API, api_version="2030-01-01"
+        ).validate_token()
         assert _versions(router) == {"2030-01-01"}
 
 
@@ -170,7 +174,9 @@ def _source(config: dict[str, Any]) -> Source:
 
 def test_mcp_server_gets_ghes_host() -> None:
     connector = GitHubConnector()
-    server = connector.mcp_server_for_source(_source({"api_url": "https://ghe.example.com"}))
+    server = connector.mcp_server_for_source(
+        _source({"api_url": "https://ghe.example.com"})
+    )
     assert server.env == {"GITHUB_HOST": "https://ghe.example.com"}
     assert server.command == connector.mcp_server.command
     assert server.args == connector.mcp_server.args
@@ -211,3 +217,17 @@ def test_prepare_mcp_env_only_carries_token() -> None:
     assert GitHubConnector().prepare_mcp_env({"token": "t"}) == {
         "GITHUB_PERSONAL_ACCESS_TOKEN": "t"
     }
+
+
+def test_issue_document_uses_first_assignee() -> None:
+    from githubkit.versions.latest.models import Issue
+
+    from github_connector.mappers import map_issue_to_document
+
+    payload = _issue_payload("octocat", "hello", 1)
+    payload["assignees"] = [_user_payload("hubot")]
+    doc = map_issue_to_document(
+        Issue(**payload), [], "content-id", "octocat/hello", False
+    )
+    assert doc.attributes is not None
+    assert doc.attributes["assignee"] == "hubot"

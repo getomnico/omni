@@ -4,17 +4,24 @@
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
     import { Checkbox } from '$lib/components/ui/checkbox'
-    import { AuthType, type GitHubSourceConfig, type GitHubCredentials } from '$lib/types'
+    import {
+        AuthType,
+        SourceType,
+        type GitHubSourceConfig,
+        type GitHubCredentials,
+    } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
     interface Props {
         open: boolean
+        oauthConfigured?: boolean
         onSuccess?: () => void
         onCancel?: () => void
     }
 
-    let { open = false, onSuccess, onCancel }: Props = $props()
+    let { open = false, oauthConfigured = false, onSuccess, onCancel }: Props = $props()
 
+    let authMode = $state<'oauth' | 'token' | null>(null)
     let token = $state('')
     let apiUrl = $state('')
     let includeDiscussions = $state(true)
@@ -33,41 +40,59 @@
         }
     })
 
+    // The OAuth app is registered for github.com only, so a custom API URL means a token.
+    let effectiveMode = $derived.by(() => {
+        if (apiUrl.trim()) return 'token'
+        return authMode ?? (oauthConfigured ? 'oauth' : 'token')
+    })
+
+    async function createSource(): Promise<{ id: string }> {
+        const trimmedApiUrl = apiUrl.trim()
+        if (trimmedApiUrl && !/^https?:\/\//i.test(trimmedApiUrl)) {
+            throw new Error('API URL must start with https://')
+        }
+
+        const config: GitHubSourceConfig = {
+            include_discussions: includeDiscussions,
+            include_forks: includeForks,
+            read_only: readOnly,
+            ...(trimmedApiUrl ? { api_url: trimmedApiUrl } : {}),
+        }
+
+        const sourceResponse = await fetch('/api/sources', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                scope: 'org',
+                name: 'GitHub',
+                sourceType: SourceType.GITHUB,
+                config,
+            }),
+        })
+
+        if (!sourceResponse.ok) {
+            throw new Error('Failed to create GitHub source')
+        }
+        return await sourceResponse.json()
+    }
+
     async function handleSubmit() {
         isSubmitting = true
         try {
+            if (effectiveMode === 'oauth') {
+                const source = await createSource()
+                const returnTo = encodeURIComponent(
+                    '/admin/settings/integrations?success=connected',
+                )
+                window.location.href = `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`
+                return
+            }
+
             if (!token.trim()) {
                 throw new Error('Personal access token is required')
             }
 
-            const trimmedApiUrl = apiUrl.trim()
-            if (trimmedApiUrl && !/^https?:\/\//i.test(trimmedApiUrl)) {
-                throw new Error('API URL must start with https://')
-            }
-
-            const config: GitHubSourceConfig = {
-                include_discussions: includeDiscussions,
-                include_forks: includeForks,
-                read_only: readOnly,
-                ...(trimmedApiUrl ? { api_url: trimmedApiUrl } : {}),
-            }
-
-            const sourceResponse = await fetch('/api/sources', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    scope: 'org',
-                    name: 'GitHub',
-                    sourceType: 'github',
-                    config,
-                }),
-            })
-
-            if (!sourceResponse.ok) {
-                throw new Error('Failed to create GitHub source')
-            }
-
-            const source = await sourceResponse.json()
+            const source = await createSource()
 
             const credentialsResponse = await fetch('/api/service-credentials', {
                 method: 'POST',
@@ -86,11 +111,7 @@
 
             toast.success('GitHub connected successfully!')
 
-            token = ''
-            apiUrl = ''
-            includeDiscussions = true
-            includeForks = false
-            readOnly = false
+            reset()
 
             if (onSuccess) {
                 onSuccess()
@@ -103,12 +124,17 @@
         }
     }
 
-    function handleCancel() {
+    function reset() {
+        authMode = null
         token = ''
         apiUrl = ''
         includeDiscussions = true
         includeForks = false
         readOnly = false
+    }
+
+    function handleCancel() {
+        reset()
         if (onCancel) {
             onCancel()
         }
@@ -125,22 +151,51 @@
         </Dialog.Header>
 
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="github-token">Personal Access Token</Label>
-                <Input
-                    id="github-token"
-                    bind:value={token}
-                    placeholder="ghp_..."
-                    type="password"
-                    required />
+            {#if effectiveMode === 'oauth'}
                 <p class="text-muted-foreground text-sm">
-                    Create a token at
-                    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL -->
-                    <a href={tokenSettingsUrl} target="_blank" class="text-blue-600 hover:underline"
-                        >GitHub Settings &rarr; Developer settings &rarr; Personal access tokens</a
-                    >. Requires <code>repo</code> and <code>read:org</code> scopes.
+                    You will sign in to GitHub and approve access. Omni syncs with your account's
+                    access, and each person connects their own account before chat can make changes
+                    as them.
                 </p>
-            </div>
+            {:else}
+                {#if !oauthConfigured}
+                    <p
+                        class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        To sign in with GitHub instead, add a GitHub OAuth app under OAuth app
+                        clients first. Chat needs it to make changes as each person.
+                    </p>
+                {/if}
+                <div class="space-y-2">
+                    <Label for="github-token">Personal Access Token</Label>
+                    <Input
+                        id="github-token"
+                        bind:value={token}
+                        placeholder="ghp_..."
+                        type="password"
+                        required />
+                    <p class="text-muted-foreground text-sm">
+                        Create a token at
+                        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL -->
+                        <a
+                            href={tokenSettingsUrl}
+                            target="_blank"
+                            class="text-blue-600 hover:underline"
+                            >GitHub Settings &rarr; Developer settings &rarr; Personal access tokens</a
+                        >. Requires <code>repo</code> and <code>read:org</code> scopes.
+                    </p>
+                </div>
+            {/if}
+
+            {#if oauthConfigured && !apiUrl.trim()}
+                <button
+                    type="button"
+                    class="cursor-pointer text-sm text-blue-600 hover:underline"
+                    onclick={() => (authMode = effectiveMode === 'oauth' ? 'token' : 'oauth')}>
+                    {effectiveMode === 'oauth'
+                        ? 'Use a personal access token instead'
+                        : 'Sign in with GitHub instead'}
+                </button>
+            {/if}
 
             <div class="space-y-2">
                 <Label for="github-api-url">API URL (optional)</Label>
@@ -183,7 +238,11 @@
         <Dialog.Footer>
             <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
             <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
+                {isSubmitting
+                    ? 'Connecting...'
+                    : effectiveMode === 'oauth'
+                      ? 'Continue with GitHub'
+                      : 'Connect'}
             </Button>
         </Dialog.Footer>
     </Dialog.Content>

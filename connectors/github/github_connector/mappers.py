@@ -64,7 +64,9 @@ def map_issue_to_document(
 ) -> Document:
     """Map a GitHub issue to an Omni Document."""
     labels = [l.name for l in (issue.labels or []) if hasattr(l, "name")]
-    assignee_login = issue.assignee.login if issue.assignee else ""
+    # githubkit's Issue model only has `assignees`; `issue.assignee` raises.
+    assignees = issue.assignees or []
+    assignee_login = assignees[0].login if assignees else ""
     milestone_title = issue.milestone.title if issue.milestone else ""
 
     title = f"[{repo_full_name}] Issue #{issue.number}: {issue.title}"

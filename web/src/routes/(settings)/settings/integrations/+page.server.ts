@@ -9,6 +9,7 @@ import {
     getOAuthManifestForSourceType,
     oauthServiceBaseUrl,
 } from '$lib/server/oauth/connectorOAuth'
+import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
@@ -28,6 +29,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     }
 
     const googleConnectorConfig = await getConnectorConfigPublic('google')
+    const githubConnectorConfig = await getConnectorConfigPublic('github')
 
     // The Windshift server URL is an admin setting stored in connector_configs.
     // Fall back to the connector manifest (env-var based deployments) until the
@@ -70,7 +72,28 @@ export const load: PageServerLoad = async ({ locals }) => {
         }
     }
 
+    // Chat changes GitHub as the person who asked, so each user connects their own account
+    // to the org's GitHub source once the admin has registered the OAuth app.
+    const githubConnections: { id: string; name: string; connected: boolean }[] = []
+    if (githubConnectorConfig?.config.oauth_client_id) {
+        const githubSources = (await sourcesRepository.getOrgWide()).filter(
+            (source) => source.sourceType === SourceType.GITHUB && source.isActive,
+        )
+        for (const source of githubSources) {
+            const credential = await serviceCredentialsRepository.getByUserAndSource(
+                source.id,
+                locals.user.id,
+            )
+            githubConnections.push({
+                id: source.id,
+                name: source.name,
+                connected: credential !== null,
+            })
+        }
+    }
+
     return {
+        githubConnections,
         googleOAuthConfigured: !!(
             googleConnectorConfig && googleConnectorConfig.config.oauth_client_id
         ),

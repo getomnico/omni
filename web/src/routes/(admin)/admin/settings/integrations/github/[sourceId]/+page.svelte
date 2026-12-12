@@ -1,6 +1,7 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
+    import { Textarea } from '$lib/components/ui/textarea'
     import { Label } from '$lib/components/ui/label'
     import { Switch } from '$lib/components/ui/switch'
     import * as Card from '$lib/components/ui/card'
@@ -10,9 +11,12 @@
     import type { PageProps } from './$types'
     import githubLogo from '$lib/images/icons/github.svg'
 
-    let { data }: PageProps = $props()
+    let { data, form }: PageProps = $props()
 
     let enabled = $state(data.source.isActive)
+    let repos = $state(data.repos.join('\n'))
+    let orgs = $state(data.orgs.join('\n'))
+    let users = $state(data.users.join('\n'))
 
     let isSubmitting = $state(false)
     let hasUnsavedChanges = $state(false)
@@ -21,6 +25,9 @@
     let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
+    const originalRepos = repos
+    const originalOrgs = orgs
+    const originalUsers = users
 
     onMount(() => {
         beforeUnloadHandler = (e: BeforeUnloadEvent) => {
@@ -51,7 +58,11 @@
     })
 
     $effect(() => {
-        hasUnsavedChanges = enabled !== originalEnabled
+        hasUnsavedChanges =
+            enabled !== originalEnabled ||
+            repos !== originalRepos ||
+            orgs !== originalOrgs ||
+            users !== originalUsers
     })
 </script>
 
@@ -102,9 +113,27 @@
 
         <Card.Content>
             <p class="text-muted-foreground text-sm">
-                All repositories accessible to the connected account will be indexed, including
-                issues, pull requests, and discussions.
+                Leave all three lists empty to index every repository the connected account can
+                reach. Otherwise only the repositories below are indexed, and chat can only read or
+                change those. One entry per line.
             </p>
+            {#if form?.error}
+                <p class="text-destructive mt-2 text-sm">{form.error}</p>
+            {/if}
+            <div class="mt-4 grid gap-4 sm:grid-cols-3">
+                <div class="space-y-2">
+                    <Label for="repos">Repositories</Label>
+                    <Textarea id="repos" name="repos" bind:value={repos} placeholder="owner/name" />
+                </div>
+                <div class="space-y-2">
+                    <Label for="orgs">Organizations</Label>
+                    <Textarea id="orgs" name="orgs" bind:value={orgs} placeholder="my-org" />
+                </div>
+                <div class="space-y-2">
+                    <Label for="users">Users</Label>
+                    <Textarea id="users" name="users" bind:value={users} placeholder="octocat" />
+                </div>
+            </div>
         </Card.Content>
         <Card.Footer class="flex justify-end">
             <Button
