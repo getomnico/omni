@@ -7,11 +7,11 @@ import { deniedReason, type Grant, resolveExisting, resolveForWrite, ToolError }
 import {
     capContent,
     type EditFileInput,
+    type FileToolRequest,
     type GlobInput,
     type GrepInput,
     type ListDirInput,
     type ReadFileInput,
-    type ToolRequest,
     type ToolResult,
     WRITE_TOOLS,
     type WriteFileInput,
@@ -31,7 +31,7 @@ const BINARY_SNIFF_BYTES = 8000;
 /** Looks up a grant by id. Asked again before a write lands, so a folder removed meanwhile is caught. */
 export type GrantLookup = (rootId: string) => Grant | null;
 
-function lookup(getGrant: GrantLookup, rootId: string): Grant {
+export function lookup(getGrant: GrantLookup, rootId: string): Grant {
     const grant = getGrant(rootId);
     if (grant === null) throw new ToolError('That folder is no longer shared from this device');
     return grant;
@@ -255,7 +255,7 @@ async function writeFileTool(grant: Grant, input: WriteFileInput, recheck: () =>
     return `${target.exists ? 'Replaced' : 'Created'} ${target.display} (${formatSize(Buffer.byteLength(input.content, 'utf8'))}).`;
 }
 
-async function run(request: ToolRequest, getGrant: GrantLookup): Promise<string> {
+async function run(request: FileToolRequest, getGrant: GrantLookup): Promise<string> {
     const grant = lookup(getGrant, request.rootId);
     const recheck = () => lookup(getGrant, request.rootId);
     if (WRITE_TOOLS.has(request.tool)) {
@@ -286,7 +286,7 @@ function systemError(err: unknown): string {
 }
 
 /** Runs a request. Refusals and failures come back as an error result, never as a throw. */
-export async function execute(request: ToolRequest, getGrant: GrantLookup): Promise<ToolResult> {
+export async function execute(request: FileToolRequest, getGrant: GrantLookup): Promise<ToolResult> {
     try {
         const content = capContent(await run(request, getGrant));
         // The folder may have been removed while the tool ran; don't send what it read.
