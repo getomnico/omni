@@ -159,6 +159,23 @@ function isOAuthTokens(value: unknown): value is OAuthTokens {
     )
 }
 
+/// Slack answers failed token exchanges with HTTP 200 and `ok: false`, and its
+/// hosted MCP server only accepts user tokens, so reject anything else early.
+export function assertSlackUserToken(provider: string, tokenData: unknown): void {
+    if (provider !== 'slack' || typeof tokenData !== 'object' || tokenData === null) return
+    const { ok, error, access_token } = tokenData as {
+        ok?: boolean
+        error?: string
+        access_token?: unknown
+    }
+    if (ok === false) {
+        throw new Error(`Slack OAuth token exchange failed: ${error ?? 'unknown error'}`)
+    }
+    if (typeof access_token !== 'string' || !access_token.startsWith('xoxp-')) {
+        throw new Error('Slack OAuth response did not contain a user token (xoxp-)')
+    }
+}
+
 /// Mirrors `shared::models::OAuthManifestConfig` (Rust). Pure data: a connector
 /// declares this in its manifest and the web app's generic OAuth2 client uses
 /// it to drive the standard authorization-code flow.
@@ -1317,6 +1334,7 @@ export async function exchangeCodeAndIdentify(
                 : 'OAuth token exchange failed with an invalid error response',
         )
     }
+    assertSlackUserToken(config.provider, tokenData)
     if (!isOAuthTokens(tokenData)) {
         throw new Error('OAuth token exchange returned an invalid token response')
     }

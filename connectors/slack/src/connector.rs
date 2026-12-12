@@ -1,13 +1,16 @@
-use anyhow::Result;
-use async_trait::async_trait;
-use omni_connector_sdk::{
-    Connector, SearchOperator, ServiceCredential, Source, SyncContext, SyncRequestValidationError,
-    SyncType,
-};
-use serde_json::Value as JsonValue;
+use std::collections::{HashMap, HashSet};
 use std::result::Result as StdResult;
 use std::sync::Arc;
 use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use omni_connector_sdk::{
+    ActionMode, Connector, HttpMcpServer, McpCredentials, McpServer, McpToolPolicy,
+    OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod, SearchOperator,
+    ServiceCredential, Source, SyncContext, SyncRequestValidationError, SyncType,
+};
+use serde_json::Value as JsonValue;
 use tracing::{info, warn};
 
 use crate::models::{SlackConnectorState, SlackCredentials};
@@ -18,6 +21,30 @@ use crate::sync::SyncManager;
 /// well below the connector-manager's `stale_sync_timeout_minutes` so a quiet
 /// Socket Mode connection isn't swept as a dead sync.
 const REALTIME_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Slack's hosted MCP server. Tools run on each user's own `xoxp-` token. The
+/// bot and app tokens only power sync and Socket Mode.
+const SLACK_MCP_URL: &str = "https://mcp.slack.com/mcp";
+
+/// Tools the agent may read with. Anything not listed here or in
+/// [`SLACK_WRITE_TOOLS`] is hidden, including lists and to-do editing.
+const SLACK_READ_TOOLS: &[&str] = &[
+    "slack_search_public",
+    "slack_search_public_and_private",
+    "slack_search_channels",
+    "slack_search_users",
+    "slack_read_channel",
+    "slack_read_thread",
+    "slack_read_canvas",
+    "slack_read_user_profile",
+];
+
+const SLACK_WRITE_TOOLS: &[&str] = &[
+    "slack_send_message",
+    "slack_add_reaction",
+    "slack_create_canvas",
+    "slack_update_canvas",
+];
 
 pub struct SlackConnector {
     sync_manager: Arc<SyncManager>,
@@ -75,6 +102,94 @@ impl SlackConnector {
         ctx.cancel().await?;
         Ok(())
     }
+
+    /// Slack hides tools whose scopes the token lacks, so this covers every
+    /// tool in the allowlist and nothing that deletes or administers.
+    fn slack_scopes() -> OAuthScopeSet {
+        let scopes = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        OAuthScopeSet {
+            read: scopes(&[
+                "search:read.public",
+                "search:read.private",
+                "search:read.im",
+                "search:read.mpim",
+                "search:read.files",
+                "search:read.users",
+                "channels:history",
+                "groups:history",
+                "im:history",
+                "mpim:history",
+                "channels:read",
+                "groups:read",
+                "im:read",
+                "mpim:read",
+                "users:read",
+                "users:read.email",
+                "canvases:read",
+                "reactions:read",
+            ]),
+            write: scopes(&["chat:write", "reactions:write", "canvases:write"]),
+        }
+    }
+
+    fn slack_tool_policy() -> McpToolPolicy {
+        let read = SLACK_READ_TOOLS.iter().map(|n| (*n, ActionMode::Read));
+        let write = SLACK_WRITE_TOOLS.iter().map(|n| (*n, ActionMode::Write));
+        let mode_overrides: HashMap<String, ActionMode> = read
+            .chain(write)
+            .map(|(name, mode)| (name.to_string(), mode))
+            .collect();
+        McpToolPolicy {
+            allowed_tools: Some(mode_overrides.keys().cloned().collect::<HashSet<_>>()),
+            mode_overrides,
+            ..Default::default()
+        }
+    }
+
+    fn slack_oauth_config() -> OAuthManifestConfig {
+        OAuthManifestConfig {
+            provider: "slack".to_string(),
+            auth_endpoint: "https://slack.com/oauth/v2_user/authorize".to_string(),
+            token_endpoint: "https://slack.com/api/oauth.v2.user.access".to_string(),
+            userinfo_endpoint: None,
+            userinfo_email_field: "email".to_string(),
+            identity_scopes: Vec::new(),
+            scopes: HashMap::from([("slack".to_string(), Self::slack_scopes())]),
+            extra_auth_params: HashMap::new(),
+            scope_separator: ",".to_string(),
+            enrich_endpoint: None,
+            // Slack's MCP server has no dynamic client registration, so the
+            // admin enters the client ID and secret of their own Slack app.
+            registration_endpoint: None,
+            registration_requires_initial_access_token: false,
+            token_response_fields: Vec::new(),
+            token_endpoint_auth_method: OAuthTokenEndpointAuthMethod::ClientSecretPost,
+            resource: None,
+            issuer_source_config_key: None,
+            client_config_provider_template: None,
+            pkce_required: false,
+            grant_types: None,
+            validate_endpoint_urls: false,
+            supports_org_oauth: true,
+        }
+    }
+
+    fn slack_mcp_headers(credentials: &McpCredentials) -> Result<HashMap<String, String>> {
+        let token = credentials
+            .credentials
+            .get("access_token")
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| anyhow!("Slack MCP requires a per-user OAuth access_token"))?;
+        if !token.starts_with("xoxp-") {
+            return Err(anyhow!(
+                "Slack MCP requires a user token (xoxp-); bot and app tokens only power sync"
+            ));
+        }
+        Ok(HashMap::from([(
+            "Authorization".to_string(),
+            format!("Bearer {token}"),
+        )]))
+    }
 }
 
 #[async_trait]
@@ -105,6 +220,25 @@ impl Connector for SlackConnector {
 
     fn sync_modes(&self) -> Vec<SyncType> {
         vec![SyncType::Full, SyncType::Incremental, SyncType::Realtime]
+    }
+
+    fn mcp_server(&self) -> Option<McpServer> {
+        Some(McpServer::Http(HttpMcpServer::new(SLACK_MCP_URL)))
+    }
+
+    async fn prepare_mcp_headers(
+        &self,
+        credentials: &McpCredentials,
+    ) -> Result<HashMap<String, String>> {
+        Self::slack_mcp_headers(credentials)
+    }
+
+    fn oauth_config(&self) -> Option<OAuthManifestConfig> {
+        Some(Self::slack_oauth_config())
+    }
+
+    fn mcp_tool_policy(&self) -> McpToolPolicy {
+        Self::slack_tool_policy()
     }
 
     fn search_operators(&self) -> Vec<SearchOperator> {
@@ -229,6 +363,76 @@ mod tests {
             last_validated_at: None,
             created_at: now,
             updated_at: now,
+        }
+    }
+
+    #[test]
+    fn slack_oauth_uses_the_user_token_flow_with_a_customer_app() {
+        let config = SlackConnector::slack_oauth_config();
+        assert_eq!(
+            config.auth_endpoint,
+            "https://slack.com/oauth/v2_user/authorize"
+        );
+        assert_eq!(
+            config.token_endpoint,
+            "https://slack.com/api/oauth.v2.user.access"
+        );
+        assert!(config.registration_endpoint.is_none());
+        assert_eq!(config.scope_separator, ",");
+        assert_eq!(
+            config.token_endpoint_auth_method,
+            OAuthTokenEndpointAuthMethod::ClientSecretPost
+        );
+        let scopes = &config.scopes["slack"];
+        assert!(scopes.write.contains(&"chat:write".to_string()));
+        assert!(scopes.write.contains(&"reactions:write".to_string()));
+        assert!(
+            !scopes.read.iter().any(|s| s.ends_with(":write")),
+            "read set must not grant writes"
+        );
+    }
+
+    #[test]
+    fn slack_policy_marks_writes_and_hides_the_rest() {
+        let policy = SlackConnector::slack_tool_policy();
+        for tool in ["slack_send_message", "slack_add_reaction"] {
+            assert_eq!(
+                policy.tool_mode(tool, None, None),
+                Some(ActionMode::Write),
+                "{tool}"
+            );
+        }
+        assert_eq!(
+            policy.tool_mode("slack_read_thread", None, None),
+            Some(ActionMode::Read)
+        );
+        for hidden in [
+            "slack_create_todo",
+            "slack_update_list_item",
+            "slack_delete_message",
+        ] {
+            assert_eq!(
+                policy.tool_mode(hidden, Some(false), None),
+                None,
+                "{hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn slack_headers_accept_only_user_tokens() {
+        let creds = |value: JsonValue| McpCredentials {
+            credentials: value,
+            ..Default::default()
+        };
+        let headers =
+            SlackConnector::slack_mcp_headers(&creds(json!({"access_token": "xoxp-1"}))).unwrap();
+        assert_eq!(headers["Authorization"], "Bearer xoxp-1");
+        for bad in [
+            json!({"access_token": "xoxb-1"}),
+            json!({"bot_token": "xoxb-1", "app_token": "xapp-1"}),
+        ] {
+            assert!(SlackConnector::slack_mcp_headers(&creds(bad)).is_err());
         }
     }
 
