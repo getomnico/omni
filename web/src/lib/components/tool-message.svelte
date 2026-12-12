@@ -16,6 +16,7 @@
         PackageSearch,
         ToolCase,
         Globe,
+        Folder,
     } from '@lucide/svelte'
     import type { ToolMessageContent, ToolName } from '$lib/types/message'
     import { ToolApprovalStatus } from '$lib/types/message'
@@ -35,6 +36,8 @@
     import ArtifactInline from '$lib/components/artifacts/artifact-inline.svelte'
     import { artifactDisplayMode, artifactFromToolCall } from '$lib/utils/artifacts'
     import { SourceType } from '$lib/types'
+    import LocalEditDiff from '$lib/components/local-edit-diff.svelte'
+    import { isLocalEditTool } from '$lib/utils/local-edit'
     import { themeStore } from '$lib/themes/store.svelte'
 
     type Props = {
@@ -76,6 +79,12 @@
         skill_search: { loading: 'Searching skills', loaded: 'Searched skills' },
         load_skill: { loading: 'Loading skill', loaded: 'Loaded skill' },
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
+        local_read_file: { loading: 'Reading', loaded: 'Read' },
+        local_list_dir: { loading: 'Listing', loaded: 'Listed' },
+        local_glob: { loading: 'Finding files', loaded: 'Found files' },
+        local_grep: { loading: 'Searching', loaded: 'Searched' },
+        local_edit_file: { loading: 'Editing', loaded: 'Edited' },
+        local_write_file: { loading: 'Writing', loaded: 'Wrote' },
     }
 
     const ToolApprovalColors: Record<ToolApprovalStatus, string> = {
@@ -116,6 +125,8 @@
     let isPeopleSearch = $derived(toolName === 'search_people')
     let isScript = $derived(toolName === 'run_python' || toolName === 'run_bash')
     let isConnectorAction = $derived(toolName.includes('__'))
+    let isLocalTool = $derived(toolName.startsWith('local_'))
+    let isLocalEdit = $derived(isLocalEditTool(toolName))
     let isMetaTool = $derived(['tool_search', 'load_tool', 'load_tool_set'].includes(toolName))
     let isSkillTool = $derived(['skill_search', 'load_skill'].includes(toolName))
     let connectorSourceType = $derived(isConnectorAction ? toolName.split('__')[0] : null)
@@ -193,7 +204,24 @@
                   : ToolIndicators[toolName]?.loading || 'Running',
     )
 
+    function localToolSummary(message: ToolMessageContent): string {
+        const indicator = ToolIndicators[toolName]
+        const verb = isComplete ? indicator.loaded : indicator.loading
+        const value = stringInput(message, toolInputKey)
+        const detail =
+            value === null
+                ? ''
+                : toolName === 'local_glob'
+                  ? ` matching '${value}'`
+                  : toolName === 'local_grep'
+                    ? ` for '${value}'`
+                    : ` ${value}`
+        const state = needsApproval ? ' (needs approval)' : hasError ? ' (failed)' : ''
+        return `${verb}${detail}${state}`
+    }
+
     let summary = $derived.by(() => {
+        if (isLocalTool && toolName in ToolIndicators) return localToolSummary(primaryMessage)
         if (toolName === 'run_python') {
             if (hasError) return 'Failed to run script'
             return isComplete ? 'Wrote script' : 'Writing script'
@@ -323,6 +351,14 @@
                         <BookOpen class="h-4 w-4 shrink-0" />
                     {:else if toolName === 'search_people'}
                         <Users class="h-4 w-4 shrink-0 text-blue-600" />
+                    {:else if toolName === 'local_list_dir'}
+                        <Folder class="h-4 w-4 shrink-0" />
+                    {:else if toolName === 'local_glob' || toolName === 'local_grep'}
+                        <Search class="h-4 w-4 shrink-0" />
+                    {:else if toolName === 'local_write_file'}
+                        <Pencil class="h-4 w-4 shrink-0 text-amber-600" />
+                    {:else if toolName === 'local_edit_file'}
+                        <FilePen class="h-4 w-4 shrink-0 text-amber-600" />
                     {:else if toolName === 'write_file'}
                         <Pencil class="h-4 w-4 shrink-0 text-amber-600" />
                     {:else if toolName === 'edit_file'}
@@ -489,7 +525,10 @@
                     <div class="space-y-3 pl-6">
                         {#each messages as message (message.toolUse.id)}
                             <div class="space-y-1 text-sm">
-                                {#if message.actionResult}
+                                {#if isLocalEdit}
+                                    <LocalEditDiff {toolName} input={inputRecord(message)} />
+                                {/if}
+                                {#if message.actionResult && !(isLocalEdit && !isToolCallFailed(message))}
                                     <pre
                                         class={cn(
                                             'text-foreground max-h-48 overflow-auto rounded-md p-3 text-xs leading-relaxed whitespace-pre-wrap',

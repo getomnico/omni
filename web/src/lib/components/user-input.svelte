@@ -64,6 +64,7 @@
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
         attachments?: Snippet
+        folderControl?: Snippet
         mentionedDocs?: MentionedDocument[]
         canSubmit?: boolean
     }
@@ -99,6 +100,7 @@
         onAttachClick,
         onFilesDropped,
         attachments,
+        folderControl,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
     }: UserInputProps = $props()
@@ -682,6 +684,9 @@
                             <Tooltip.Content>Attach file</Tooltip.Content>
                         </Tooltip.Root>
                     </Tooltip.Provider>
+                {/if}
+                {#if folderControl && inputMode === 'chat'}
+                    {@render folderControl()}
                 {/if}
             </div>
             <div class="flex w-full justify-end gap-2">

@@ -60,6 +60,9 @@
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
+    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
+    import { ChatFolderState } from '$lib/desktop/chat-folder.svelte'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
@@ -264,6 +267,11 @@
     let chatContentRef: HTMLDivElement
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
     let userInputRef: ReturnType<typeof UserInput>
+
+    const chatFolder = new ChatFolderState()
+    $effect(() => {
+        void chatFolder.load(data.chat.id)
+    })
 
     let isStreaming = $state(false)
     let stopInProgress = $state(false)
@@ -2255,7 +2263,7 @@
         }, 5000)
     }
 
-    async function handleApproval(decision: 'approved' | 'denied') {
+    async function handleApproval(decision: 'approved' | 'denied', allowEditsForChat = false) {
         console.log('Tool approval decision requested', { decision, pendingApproval })
         if (!pendingApproval) {
             console.warn('Tool approval decision ignored because no pending approval is set', {
@@ -2283,6 +2291,7 @@
                     approvalId,
                     approvalIds,
                     decision,
+                    ...(allowEditsForChat ? { allowEditsForChat } : {}),
                 }),
             })
             console.log('Tool approval decision response received', {
@@ -3076,6 +3085,20 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
+                {#if chatFolder.folder}
+                    <div
+                        class="bg-muted/50 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2 text-sm">
+                        <span class="text-muted-foreground shrink-0">Folder:</span>
+                        <LocalFolderChip
+                            label={chatFolder.folder.label}
+                            status={chatFolder.status} />
+                        {#if chatFolder.status === 'browser'}
+                            <span class="text-muted-foreground text-xs">
+                                Only available in the Omni desktop app on that computer.
+                            </span>
+                        {/if}
+                    </div>
+                {/if}
                 {#if modelLabel}
                     <div class="flex justify-center">
                         <span
@@ -3251,7 +3274,19 @@
                     }} />
             </div>
 
+            {#snippet folderControl()}
+                <LocalFolderPicker
+                    selectedRootId={chatFolder.folder?.rootId ?? null}
+                    onSelect={(folder) => chatFolder.attach(data.chat.id, folder)} />
+            {/snippet}
+
             {#snippet uploadChips()}
+                {#if chatFolder.folder && chatFolder.status !== 'browser'}
+                    <LocalFolderChip
+                        label={chatFolder.folder.label}
+                        status={chatFolder.status}
+                        onDetach={() => chatFolder.detach(data.chat.id)} />
+                {/if}
                 {#if pendingUploads.length > 0}
                     <div class="flex flex-wrap gap-2">
                         {#each pendingUploads as up (up.id)}
@@ -3299,6 +3334,7 @@
                         onAttachClick={() => uploadInputEl?.click()}
                         onFilesDropped={(files) => handleFilesSelected(files)}
                         attachments={uploadChips}
+                        {folderControl}
                         modeSelectorEnabled={false}
                         placeholders={{
                             chat: 'Ask a follow-up...',

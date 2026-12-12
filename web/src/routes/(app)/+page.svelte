@@ -6,6 +6,9 @@
     import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
+    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
+    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
+    import { attachChatFolder, type AttachableFolder } from '$lib/desktop/folders'
     import { themeStore } from '$lib/themes/store.svelte'
     import type { MentionedDocument } from '$lib/types/message'
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
@@ -28,6 +31,7 @@
         created_at: string
     }
     let pendingUploads = $state<PendingUpload[]>([])
+    let pendingFolder = $state<AttachableFolder | null>(null)
     let uploadInputEl: HTMLInputElement | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
@@ -141,6 +145,14 @@
 
             const { chatId } = await response.json()
 
+            if (pendingFolder) {
+                try {
+                    await attachChatFolder(chatId, pendingFolder)
+                } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'Could not attach the folder')
+                }
+            }
+
             const msgResponse = await fetch(`/api/chat/${chatId}/messages`, {
                 method: 'POST',
                 headers: {
@@ -212,6 +224,11 @@
         </div>
 
         {#snippet uploadChips()}
+            {#if pendingFolder && inputMode === 'chat'}
+                <LocalFolderChip
+                    label={pendingFolder.label}
+                    onDetach={() => (pendingFolder = null)} />
+            {/if}
             {#if pendingUploads.length > 0 && inputMode === 'chat'}
                 <div class="flex flex-wrap gap-2">
                     {#each pendingUploads as up (up.id)}
@@ -222,6 +239,14 @@
                     {/each}
                 </div>
             {/if}
+        {/snippet}
+
+        {#snippet folderControl()}
+            <LocalFolderPicker
+                selectedRootId={pendingFolder?.rootId ?? null}
+                onSelect={(folder) => {
+                    pendingFolder = folder
+                }} />
         {/snippet}
 
         <!-- Search Box -->
@@ -241,6 +266,7 @@
                 onAttachClick={() => uploadInputEl?.click()}
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
+                {folderControl}
                 modeSelectorEnabled={true}
                 placeholders={{
                     search: 'Search for anything...',

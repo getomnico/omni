@@ -20,6 +20,12 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     skill_search: 'query',
     load_skill: 'skill',
     send_email: 'subject',
+    local_read_file: 'path',
+    local_list_dir: 'path',
+    local_glob: 'pattern',
+    local_grep: 'pattern',
+    local_edit_file: 'path',
+    local_write_file: 'path',
 }
 
 /** The input field that best describes a call. Connector actions have none. */

@@ -1,10 +1,22 @@
 // for information about these interfaces
 declare global {
+    interface LocalFolderRoot {
+        root_id: string
+        label: string
+        read_only: boolean
+    }
+
     interface Window {
         /** Present only inside the Omni desktop app. */
         omniDesktop?: {
             /** Opens an https link on this workspace in the system browser. */
             openExternal(url: string): void | Promise<void>
+            /** Folders on this computer that the app shares with the workspace. */
+            files?: {
+                listFolders(): Promise<LocalFolderRoot[]>
+                /** Opens the folder picker. Resolves to null when the user cancels. */
+                pickFolder(): Promise<LocalFolderRoot | null>
+            }
         }
     }
 
