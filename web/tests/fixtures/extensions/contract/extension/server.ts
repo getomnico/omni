@@ -15,6 +15,7 @@ import {
 import {
     createPushSource,
     deletePushSource,
+    completeOpenRuns,
     pushPersonEvents,
     PushSourceNotFoundError,
     type PersonSyncRecord,
@@ -105,6 +106,7 @@ const handle: Handle = async ({ event, resolve }) => {
         try {
             await pushPersonEvents(source.id, { upserts: [person] })
             await pushPersonEvents(source.id, { deletedEmails: [person.email] })
+            await completeOpenRuns()
         } finally {
             await deletePushSource(source.id).catch((err: unknown) => {
                 if (!(err instanceof PushSourceNotFoundError)) throw err
