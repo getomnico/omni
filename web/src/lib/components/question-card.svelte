@@ -107,16 +107,16 @@
     }
 
     const rowClass =
-        'flex min-h-11 w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors'
+        'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors'
     const badgeClass =
-        'text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-[12.5px] font-medium transition-colors'
+        'text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-xs font-medium transition-colors'
 </script>
 
 <svelte:window onkeydown={onWindowKeydown} />
 
 <div
     bind:this={root}
-    class="not-prose mt-3 flex w-full max-w-[570px] flex-col items-start gap-2 text-sm"
+    class="not-prose mt-3 flex w-full max-w-xl flex-col items-start gap-2 text-sm"
     data-testid={pending ? 'question-card' : 'question-answer'}>
     <button
         type="button"
@@ -126,7 +126,7 @@
         <span
             class={cn(
                 'flex size-3.5 items-center justify-center rounded-full',
-                pending && 'border-muted-foreground/50 border-[1.5px]',
+                pending && 'border-muted-foreground/50 border-2',
             )}>
             {#if pending}
                 <span class="bg-muted-foreground/80 size-1.5 animate-pulse rounded-full"></span>
@@ -136,11 +136,11 @@
         </span>
         <span
             class={cn(
-                'text-[12px] leading-4 font-medium',
-                pending && 'bg-secondary text-foreground/75 rounded-full px-2.5 py-[3px]',
+                'text-xs leading-4 font-medium',
+                pending && 'bg-secondary text-foreground/75 rounded-full px-2.5 py-0.5',
             )}>
             {#if asker}
-                <CornerDownRight class="mr-0.5 inline size-3 align-[-2px]" />{asker}
+                <CornerDownRight class="mr-0.5 inline size-3 align-text-bottom" />{asker}
                 {pending ? 'is asking' : 'asked'}
             {:else}
                 {pending ? 'Asking a question' : 'Asked a question'}
@@ -153,17 +153,16 @@
         <div
             class={cn(
                 'bg-card border-border/80 w-full rounded-2xl border p-1.5',
-                pending &&
-                    'shadow-[0_1px_2px_rgb(15_23_42/0.04),0_8px_24px_-12px_rgb(15_23_42/0.10)] dark:shadow-[0_1px_2px_rgb(0_0_0/0.18),0_10px_26px_-12px_rgb(0_0_0/0.38)]',
+                pending && 'shadow-md dark:shadow-lg',
             )}>
             <div class="flex items-start gap-3 py-2 pr-1.5 pl-2.5">
-                <span class="min-w-0 flex-1 text-[14.5px] leading-[22px] font-medium"
+                <span class="min-w-0 flex-1 text-sm leading-5.5 font-medium"
                     >{question.question}</span>
                 {#if pending}
                     <Button
                         variant="ghost"
                         size="sm"
-                        class="text-muted-foreground h-[26px] cursor-pointer px-2 text-[12.5px]"
+                        class="text-muted-foreground h-6.5 cursor-pointer px-2 text-xs"
                         disabled={sending}
                         onclick={skip}>Skip</Button>
                 {/if}
@@ -185,15 +184,15 @@
                         class={cn(
                             rowClass,
                             option.description && 'items-start',
-                            pending && 'group hover:bg-foreground/[0.045] cursor-pointer',
-                            checked && 'bg-foreground/[0.035]',
+                            pending && 'group hover:bg-foreground/5 cursor-pointer',
+                            checked && 'bg-foreground/4',
                             !pending && !checked && 'opacity-55',
                         )}
                         onclick={() => choose(option.label)}>
                         <span
                             class={cn(
                                 badgeClass,
-                                'bg-foreground/[0.055]',
+                                'bg-foreground/5',
                                 pending && 'group-hover:bg-foreground/10',
                                 checked &&
                                     'bg-foreground/10 border-foreground/15 text-foreground/80',
@@ -207,15 +206,14 @@
                         <span class="min-w-0 flex-1">
                             <span class="block text-sm leading-5">{option.label}</span>
                             {#if option.description}
-                                <span
-                                    class="text-muted-foreground block text-[12.5px] leading-[18px]"
+                                <span class="text-muted-foreground block text-xs leading-4.5"
                                     >{option.description}</span>
                             {/if}
                         </span>
                         {#if pending && !question.allowMultiple}
                             <ArrowRight
                                 class={cn(
-                                    'text-muted-foreground mr-1 size-[15px] shrink-0 opacity-50',
+                                    'text-muted-foreground mr-1 size-4 shrink-0 opacity-50',
                                     option.description && 'mt-1.5',
                                 )} />
                         {/if}
@@ -226,12 +224,12 @@
                     <label
                         class={cn(
                             rowClass,
-                            'focus-within:bg-foreground/[0.045] hover:bg-foreground/[0.045] cursor-text',
+                            'focus-within:bg-foreground/5 hover:bg-foreground/5 cursor-text',
                         )}>
                         <span
                             class={cn(
                                 badgeClass,
-                                'bg-foreground/[0.055]',
+                                'bg-foreground/5',
                                 question.allowMultiple &&
                                     typed &&
                                     'bg-foreground/10 border-foreground/15 text-foreground/80',
@@ -257,7 +255,7 @@
                         {/if}
                     </label>
                 {:else if answer?.text}
-                    <div class={cn(rowClass, 'bg-foreground/[0.035]')}>
+                    <div class={cn(rowClass, 'bg-foreground/4')}>
                         <span
                             class={cn(
                                 badgeClass,
@@ -272,11 +270,11 @@
             {#if pending && question.allowMultiple}
                 <div
                     class="border-border/70 mt-1.5 flex items-center justify-between gap-2 border-t pt-2 pr-1 pl-2.5">
-                    <span class="text-muted-foreground text-[12.5px]"
+                    <span class="text-muted-foreground text-xs"
                         >{count > 0 ? `${count} selected` : 'Nothing selected yet'}</span>
                     <Button
                         size="sm"
-                        class="h-[30px] cursor-pointer px-3 text-[13px]"
+                        class="h-7.5 cursor-pointer px-3 text-sm"
                         disabled={count === 0 || sending}
                         onclick={submitMultiple}>Send</Button>
                 </div>
@@ -284,9 +282,8 @@
         </div>
     {:else if !pending}
         <div
-            class="border-border/80 bg-card/60 flex w-full items-center gap-2.5 rounded-xl border py-[7px] pr-3 pl-2">
-            <span
-                class={cn(badgeClass, 'bg-foreground/[0.055] size-6 rounded-[7px] text-[11.5px]')}>
+            class="border-border/80 bg-card/60 flex w-full items-center gap-2.5 rounded-xl border py-1.5 pr-3 pl-2">
+            <span class={cn(badgeClass, 'bg-foreground/5 size-6 rounded-md text-xs')}>
                 {#if status === 'skipped'}
                     <Minus class="size-3" />
                 {:else if answeredIndex >= 0}
@@ -298,13 +295,12 @@
                 {/if}
             </span>
             <span
-                class="flex min-w-0 flex-1 flex-col gap-0 text-[13.5px] leading-5 sm:flex-row sm:items-baseline sm:gap-2">
+                class="flex min-w-0 flex-1 flex-col gap-0 text-sm leading-5 sm:flex-row sm:items-baseline sm:gap-2">
                 <span class="text-muted-foreground min-w-0 truncate">{question.question}</span>
                 {#if status === 'skipped'}
                     <span class="text-muted-foreground italic">Skipped</span>
                 {:else}
-                    <span class="min-w-[30%] truncate font-medium"
-                        >{answeredLabels.join(', ')}</span>
+                    <span class="min-w-1/3 truncate font-medium">{answeredLabels.join(', ')}</span>
                 {/if}
             </span>
         </div>
