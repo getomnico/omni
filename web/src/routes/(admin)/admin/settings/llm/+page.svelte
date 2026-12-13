@@ -1,11 +1,11 @@
 <script lang="ts">
     import { deserialize, enhance } from '$app/forms'
+    import { invalidateAll } from '$app/navigation'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
     import * as Alert from '$lib/components/ui/alert'
     import * as Select from '$lib/components/ui/select'
-    import * as RadioGroup from '$lib/components/ui/radio-group'
     import * as Command from '$lib/components/ui/command'
     import * as Popover from '$lib/components/ui/popover'
     import * as AlertDialog from '$lib/components/ui/alert-dialog'
@@ -24,10 +24,11 @@
         Plus,
         Server,
         Trash2,
-        X,
+        TriangleAlert,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import { MODEL_TIERS, MODEL_TIER_LABELS, type ModelTier } from '$lib/model-selection'
+    import type { ActionResult } from '@sveltejs/kit'
     import type { PageData } from './$types'
     import anthropicIcon from '$lib/images/icons/anthropic.svg'
     import openaiIcon from '$lib/images/icons/openai.svg'
@@ -47,6 +48,13 @@
         | 'azure_foundry'
         | 'vertex_ai'
     type ModelRole = 'default' | 'secondary' | 'unassigned'
+    type AssignedRole = Exclude<ModelRole, 'unassigned'>
+    type Provider = (typeof data.providers)[number]
+    type Model = Provider['models'][number]
+    type ConnectionFailure = Awaited<typeof data.connectionErrors>[string]
+    type Problem =
+        | { kind: 'connection'; key: string; provider: Provider; failure: ConnectionFailure }
+        | { kind: 'tier'; key: string; provider: Provider; model: Model }
 
     interface ProviderFormState {
         id?: string
@@ -128,6 +136,10 @@
         { value: 'on', label: 'Always allow image input' },
         { value: 'off', label: 'Never allow image input' },
     ]
+    const assignedRoles: { role: AssignedRole; title: string; hint: string }[] = [
+        { role: 'default', title: 'Default model', hint: 'Chat and agent responses' },
+        { role: 'secondary', title: 'Secondary model', hint: 'Quick, lightweight tasks' },
+    ]
     const roleOptions: { value: ModelRole; label: string; hint: string }[] = [
         { value: 'default', label: 'Default', hint: 'Chat and agent responses' },
         { value: 'secondary', label: 'Secondary', hint: 'Quick, lightweight tasks' },
@@ -204,11 +216,23 @@
         if (result.type === 'success' && result.data?.rated === false) unratedModelKey = key
     }
 
-    let selectedModel = $state<(typeof data.providers)[number]['models'][number] | null>(null)
-    let selectedProvider = $state<(typeof data.providers)[number] | null>(null)
-    let selectedModelRole = $state<ModelRole>('unassigned')
-    let modelDetailOpen = $state(false)
-    let isRoleSubmitting = $state(false)
+    let rolePickerOpen = $state<AssignedRole | null>(null)
+    let modelListProviderId = $state<string | null>(null)
+    let modelListSearch = $state('')
+    let modelDeleteForm = $state<HTMLFormElement | null>(null)
+    let modelDeleteId = $state<string | null>(null)
+
+    let connectionErrors = $state<Record<string, ConnectionFailure>>({})
+    $effect(() => {
+        const pending = data.connectionErrors
+        let stale = false
+        void pending.then((errors) => {
+            if (!stale) connectionErrors = errors
+        })
+        return () => {
+            stale = true
+        }
+    })
 
     let confirmDialogOpen = $state(false)
     let confirmTitle = $state('')
@@ -222,6 +246,43 @@
             meta: providerMeta[provider.providerType as ProviderType],
         })),
     )
+    let allModels = $derived(
+        data.providers.flatMap((provider) => provider.models.map((model) => ({ provider, model }))),
+    )
+    let roleHolders = $derived<Record<AssignedRole, { provider: Provider; model: Model } | null>>({
+        default: allModels.find(({ model }) => model.isDefault) ?? null,
+        secondary: allModels.find(({ model }) => model.isSecondary) ?? null,
+    })
+    let problems = $derived<Problem[]>([
+        ...data.providers
+            .filter((provider) => provider.id in connectionErrors)
+            .map((provider) => ({
+                kind: 'connection' as const,
+                key: `connection-${provider.id}`,
+                provider,
+                failure: connectionErrors[provider.id],
+            })),
+        ...allModels
+            .filter(({ model }) => model.routing !== null && model.routing.routingTier === null)
+            .map(({ provider, model }) => ({
+                kind: 'tier' as const,
+                key: `tier-${model.id}`,
+                provider,
+                model,
+            })),
+    ])
+    let hasConnectionError = $derived(problems.some((problem) => problem.kind === 'connection'))
+    let modelListProvider = $derived(
+        data.providers.find((provider) => provider.id === modelListProviderId) ?? null,
+    )
+    let modelListModels = $derived.by(() => {
+        const models = modelListProvider?.models ?? []
+        const query = modelListSearch.trim().toLowerCase()
+        if (!query) return models
+        return models.filter((model) =>
+            `${model.displayName} ${model.modelId}`.toLowerCase().includes(query),
+        )
+    })
     let configuredSingletonTypes = $derived(
         data.providers
             .map((provider) => provider.providerType as ProviderType)
@@ -258,14 +319,73 @@
         return fallback
     }
 
-    function providerRole(model: (typeof data.providers)[number]['models'][number]): ModelRole {
-        if (model.isDefault) return 'default'
-        if (model.isSecondary) return 'secondary'
-        return 'unassigned'
+    function connectionSummary(provider: Provider): string {
+        const apiUrl = provider.config.apiUrl
+        if (
+            provider.providerType === 'openai_compatible' &&
+            typeof apiUrl === 'string' &&
+            URL.canParse(apiUrl)
+        )
+            return `OpenAI-compatible API at ${new URL(apiUrl).host}`
+        return providerMeta[provider.providerType as ProviderType].description
     }
 
-    function tierLabel(tier: ModelTier | null): string {
-        return tier ? MODEL_TIER_LABELS[tier] : 'Not rated'
+    function connectionFailureReason(failure: ConnectionFailure): string {
+        if (failure.statusCode === 401 || failure.statusCode === 403)
+            return 'The provider rejected the credentials.'
+        if (failure.statusCode === 404) return "The provider's address wasn't found."
+        if (failure.statusCode === 429) return 'The provider is rate limiting requests.'
+        if (failure.statusCode !== null && failure.statusCode >= 500)
+            return 'The provider returned a server error.'
+        return 'Check the connection settings.'
+    }
+
+    function modelCountLabel(provider: Provider): string {
+        const count = provider.models.length
+        return count === 1 ? 'View 1 model' : `View ${count} models`
+    }
+
+    async function postAction(action: string, fields: Record<string, string>): Promise<void> {
+        const formData = new FormData()
+        for (const [name, value] of Object.entries(fields)) formData.set(name, value)
+        const response = await fetch(`?/${action}`, {
+            method: 'POST',
+            body: formData,
+            headers: { 'x-sveltekit-action': 'true' },
+        })
+        const result: ActionResult = deserialize(await response.text())
+        if (result.type === 'success') {
+            await invalidateAll()
+            toast.success(actionMessage(result.data, 'message', 'Saved'))
+        } else if (result.type === 'failure') {
+            toast.error(actionMessage(result.data, 'error', 'Something went wrong'))
+        } else {
+            toast.error('Something went wrong')
+        }
+    }
+
+    async function assignRole(role: AssignedRole, modelId: string | null) {
+        rolePickerOpen = null
+        const current = roleHolders[role]
+        if (modelId === (current?.model.id ?? null)) return
+        if (modelId) await postAction('setModelRole', { id: modelId, role })
+        else if (current)
+            await postAction('setModelRole', { id: current.model.id, role: 'unassigned' })
+    }
+
+    function openModelList(provider: Provider) {
+        modelListSearch = ''
+        modelListProviderId = provider.id
+    }
+
+    function requestModelDelete(model: Model) {
+        if (!modelDeleteForm) return
+        modelDeleteId = model.id
+        requestConfirm(
+            'Remove model',
+            `Are you sure you want to remove "${model.displayName}"? Existing chats using this model will fall back to the default.`,
+            modelDeleteForm,
+        )
     }
 
     function roleLabel(role: ModelRole): string {
@@ -285,7 +405,7 @@
         dialogOpen = true
     }
 
-    function openEditDialog(provider: (typeof data.providers)[number]) {
+    function openEditDialog(provider: Provider) {
         providerPickerOpen = false
         editMode = true
         editingHasApiKey = provider.hasApiKey
@@ -304,17 +424,8 @@
         dialogOpen = true
     }
 
-    function openModelDetail(
-        provider: (typeof data.providers)[number],
-        model: (typeof data.providers)[number]['models'][number],
-    ) {
-        selectedProvider = provider
-        selectedModel = model
-        selectedModelRole = providerRole(model)
-        modelDetailOpen = true
-    }
-
     function openAddModelDialog(providerId: string) {
+        modelListProviderId = null
         modelFormState = { ...emptyModelForm, providerId }
         unratedModelKey = null
         modelDialogOpen = true
@@ -407,40 +518,176 @@
         </header>
 
         {#if connectedProviders.length > 0}
-            <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-                {#each connectedProviders as { provider, meta } (provider.id)}
-                    <section
-                        class="bg-card overflow-hidden rounded-2xl border shadow-none"
-                        aria-labelledby={`provider-${provider.id}`}>
-                        <header class="flex items-center gap-3 px-4 py-3">
-                            {#if meta.icon}
-                                <div
-                                    class="bg-background flex h-8 w-8 shrink-0 items-center justify-center rounded-md border">
-                                    <img src={meta.icon} alt="" class="h-5 w-5 object-contain" />
-                                </div>
-                            {:else}
-                                <div
-                                    class="bg-background flex h-8 w-8 shrink-0 items-center justify-center rounded-md border">
-                                    <Server class="text-muted-foreground h-4 w-4" />
-                                </div>
-                            {/if}
-                            <div class="min-w-0">
-                                <h2
-                                    id={`provider-${provider.id}`}
-                                    class="truncate text-base font-semibold">
-                                    {provider.name}
-                                </h2>
-                                <p class="text-muted-foreground mt-0.5 text-sm">
-                                    {provider.models.length}
-                                    {provider.models.length === 1 ? 'model' : 'models'}
+            {#if problems.length > 0}
+                <section
+                    aria-label="Needs attention"
+                    class={`bg-card divide-y rounded-xl border ${hasConnectionError ? 'border-destructive' : ''}`}>
+                    {#each problems as problem (problem.key)}
+                        <div class="flex items-center gap-3 py-3 pr-3 pl-4">
+                            {#if problem.kind === 'connection'}
+                                <TriangleAlert class="text-destructive h-4 w-4 shrink-0" />
+                                <p class="min-w-0 flex-1 text-sm" title={problem.failure.detail}>
+                                    <span class="font-semibold">{problem.provider.name}</span>
+                                    can't connect. {connectionFailureReason(problem.failure)}
                                 </p>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    class="shrink-0 cursor-pointer"
+                                    onclick={() => openEditDialog(problem.provider)}>
+                                    Edit connection
+                                </Button>
+                            {:else}
+                                <Info class="text-muted-foreground h-4 w-4 shrink-0" />
+                                <p class="min-w-0 flex-1 text-sm">
+                                    <span class="font-semibold">{problem.model.displayName}</span>
+                                    on {problem.provider.name} needs a tier before Auto can use it.
+                                </p>
+                                <DropdownMenu.Root>
+                                    <DropdownMenu.Trigger>
+                                        {#snippet child({ props })}
+                                            <Button
+                                                {...props}
+                                                variant="outline"
+                                                size="sm"
+                                                class="shrink-0 cursor-pointer">
+                                                Set a tier
+                                            </Button>
+                                        {/snippet}
+                                    </DropdownMenu.Trigger>
+                                    <DropdownMenu.Content align="end" class="w-36">
+                                        {#each MODEL_TIERS as tier (tier)}
+                                            <DropdownMenu.Item
+                                                class="cursor-pointer"
+                                                onclick={() =>
+                                                    postAction('setModelTier', {
+                                                        id: problem.model.id,
+                                                        tier,
+                                                    })}>
+                                                {MODEL_TIER_LABELS[tier]}
+                                            </DropdownMenu.Item>
+                                        {/each}
+                                    </DropdownMenu.Content>
+                                </DropdownMenu.Root>
+                            {/if}
+                        </div>
+                    {/each}
+                </section>
+            {/if}
+
+            {#if allModels.length > 0}
+                <section aria-labelledby="models-in-use">
+                    <h2 id="models-in-use" class="mb-3 text-base font-semibold">
+                        Models Omni uses
+                    </h2>
+                    <div class="bg-card divide-y rounded-xl border">
+                        {#each assignedRoles as { role, title, hint } (role)}
+                            {@const holder = roleHolders[role]}
+                            <div
+                                class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:gap-4">
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-sm font-semibold">{title}</p>
+                                    <p class="text-muted-foreground text-sm">{hint}</p>
+                                </div>
+                                <Popover.Root
+                                    open={rolePickerOpen === role}
+                                    onOpenChange={(open) => (rolePickerOpen = open ? role : null)}>
+                                    <Popover.Trigger
+                                        aria-label={`Change the ${title.toLowerCase()}`}
+                                        class="bg-background hover:bg-muted/60 flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 text-left text-sm sm:w-[340px]">
+                                        {#if holder}
+                                            {@render providerLogo(holder.provider, 'sm')}
+                                            <span class="min-w-0 flex-1 truncate font-medium"
+                                                >{holder.model.displayName}</span>
+                                            <span class="text-muted-foreground shrink-0 text-xs"
+                                                >{holder.provider.name}</span>
+                                        {:else}
+                                            <span class="text-muted-foreground min-w-0 flex-1"
+                                                >{role === 'secondary'
+                                                    ? 'Same as the default model'
+                                                    : 'Choose a model'}</span>
+                                        {/if}
+                                        <ChevronsUpDown
+                                            class="text-muted-foreground h-4 w-4 shrink-0" />
+                                    </Popover.Trigger>
+                                    <Popover.Content
+                                        class="w-[var(--bits-popover-anchor-width)] p-0"
+                                        align="end">
+                                        <Command.Root>
+                                            <Command.Input placeholder="Search models" />
+                                            <Command.List>
+                                                <Command.Empty>No models found.</Command.Empty>
+                                                {#if role === 'secondary'}
+                                                    <Command.Group>
+                                                        <Command.Item
+                                                            value="same as the default model"
+                                                            class="cursor-pointer"
+                                                            onSelect={() => assignRole(role, null)}>
+                                                            <span class="flex-1"
+                                                                >Same as the default model</span>
+                                                            {#if !holder}<Check
+                                                                    class="h-4 w-4" />{/if}
+                                                        </Command.Item>
+                                                    </Command.Group>
+                                                {/if}
+                                                {#each data.providers as provider (provider.id)}
+                                                    {@const choices =
+                                                        role === 'secondary'
+                                                            ? provider.models.filter(
+                                                                  (model) => !model.isDefault,
+                                                              )
+                                                            : provider.models}
+                                                    {#if choices.length > 0}
+                                                        <Command.Group heading={provider.name}>
+                                                            {#each choices as model (model.id)}
+                                                                <Command.Item
+                                                                    value={`${model.displayName} ${model.modelId} ${provider.name}`}
+                                                                    class="cursor-pointer"
+                                                                    onSelect={() =>
+                                                                        assignRole(role, model.id)}>
+                                                                    <span
+                                                                        class="min-w-0 flex-1 truncate"
+                                                                        >{model.displayName}</span>
+                                                                    {#if holder?.model.id === model.id}<Check
+                                                                            class="h-4 w-4" />{/if}
+                                                                </Command.Item>
+                                                            {/each}
+                                                        </Command.Group>
+                                                    {/if}
+                                                {/each}
+                                            </Command.List>
+                                        </Command.Root>
+                                    </Popover.Content>
+                                </Popover.Root>
                             </div>
-                            <div class="ml-auto flex shrink-0 items-center gap-2">
-                                <span
-                                    class="text-muted-foreground hidden items-center gap-1.5 text-xs sm:inline-flex">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-green-600"></span>
-                                    Connected
-                                </span>
+                        {/each}
+                    </div>
+                </section>
+            {/if}
+
+            <section aria-labelledby="providers-heading">
+                <h2 id="providers-heading" class="mb-3 text-base font-semibold">Providers</h2>
+                <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    {#each connectedProviders as { provider } (provider.id)}
+                        <article
+                            class="bg-card rounded-xl border px-[18px] pt-[18px] pb-3.5"
+                            aria-labelledby={`provider-${provider.id}`}>
+                            <div class="flex items-start gap-3.5">
+                                {@render providerLogo(provider, 'lg')}
+                                <div class="min-w-0 flex-1 pt-px">
+                                    <h3
+                                        id={`provider-${provider.id}`}
+                                        class="truncate text-base font-semibold">
+                                        {provider.name}
+                                    </h3>
+                                    {#if provider.id in connectionErrors}
+                                        <p class="text-destructive text-sm">Can't connect</p>
+                                    {:else}
+                                        <p class="text-muted-foreground truncate text-sm">
+                                            {connectionSummary(provider)}
+                                        </p>
+                                    {/if}
+                                </div>
                                 <DropdownMenu.Root>
                                     <DropdownMenu.Trigger>
                                         {#snippet child({ props })}
@@ -448,7 +695,7 @@
                                                 {...props}
                                                 variant="ghost"
                                                 size="icon"
-                                                class="text-muted-foreground hover:text-foreground h-9 w-9 cursor-pointer"
+                                                class="text-muted-foreground hover:text-foreground -mt-1 -mr-2 h-9 w-9 shrink-0 cursor-pointer"
                                                 aria-label={`Actions for ${provider.name}`}>
                                                 <MoreHorizontal class="h-5 w-5" />
                                             </Button>
@@ -475,83 +722,58 @@
                                     </DropdownMenu.Content>
                                 </DropdownMenu.Root>
                             </div>
-                        </header>
-                        <div class="border-t">
-                            {#if provider.models.length > 0}
-                                <div class="flex flex-col gap-1 p-2">
-                                    {#each provider.models as model (model.id)}
-                                        {@const role = providerRole(model)}
-                                        <button
-                                            type="button"
-                                            class="group hover:bg-sidebar-accent hover:text-sidebar-accent-foreground dark:hover:bg-sidebar-accent/50 focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground focus-visible:ring-sidebar-ring flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-md px-4 text-left transition-colors focus-visible:ring-2"
-                                            onclick={() => openModelDetail(provider, model)}>
-                                            <span
-                                                class="min-w-0 flex-1 truncate text-sm font-medium"
-                                                >{model.displayName}</span>
-                                            {#if model.routing}
-                                                <span
-                                                    class="text-muted-foreground shrink-0 rounded-full border px-2 py-0.5 text-xs">
-                                                    {tierLabel(model.routing.routingTier)}
-                                                </span>
-                                            {/if}
-                                            {#if role !== 'unassigned'}
-                                                <span
-                                                    class={`inline-flex shrink-0 items-center gap-1.5 text-xs ${role === 'default' ? 'text-amber-700 dark:text-amber-400' : 'text-blue-700 dark:text-blue-400'}`}>
-                                                    <span
-                                                        class={`h-1.5 w-1.5 rounded-full ${role === 'default' ? 'bg-amber-600' : 'bg-blue-600'}`}
-                                                    ></span>
-                                                    {roleLabel(role)}
-                                                </span>
-                                            {/if}
-                                            <span
-                                                class="text-muted-foreground/60 shrink-0 text-lg leading-none opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-                                                aria-hidden="true">›</span>
-                                        </button>
-                                    {/each}
-                                </div>
-                            {:else}
-                                <p class="text-muted-foreground px-5 py-6 text-sm">
-                                    No models configured yet.
-                                </p>
-                            {/if}
-                            <div class="p-2">
+                            <div class="mt-4 flex items-center justify-between gap-3">
+                                {#if provider.models.length > 0}
+                                    <button
+                                        type="button"
+                                        class="text-primary cursor-pointer text-sm font-medium hover:underline"
+                                        onclick={() => openModelList(provider)}>
+                                        {modelCountLabel(provider)}
+                                    </button>
+                                {:else}
+                                    <span class="text-muted-foreground text-sm">No models yet</span>
+                                {/if}
                                 <Button
-                                    variant="ghost"
+                                    variant="outline"
                                     size="sm"
-                                    class="cursor-pointer gap-2"
+                                    class="cursor-pointer gap-1.5"
                                     onclick={() => openAddModelDialog(provider.id)}>
                                     <Plus class="h-4 w-4" />
                                     Add model
                                 </Button>
                             </div>
-                        </div>
-                    </section>
-                    <form
-                        method="POST"
-                        action="?/delete"
-                        use:enhance={() =>
-                            async ({ result, update }) => {
-                                await update()
-                                confirmDialogOpen = false
-                                if (result.type === 'success')
-                                    toast.success(
-                                        actionMessage(result.data, 'message', 'Provider deleted'),
-                                    )
-                                else if (result.type === 'failure')
-                                    toast.error(
-                                        actionMessage(
-                                            result.data,
-                                            'error',
-                                            'Could not remove provider',
-                                        ),
-                                    )
-                            }}
-                        class="hidden"
-                        bind:this={providerDeleteForms[provider.id]}>
-                        <input type="hidden" name="id" value={provider.id} />
-                    </form>
-                {/each}
-            </div>
+                        </article>
+                        <form
+                            method="POST"
+                            action="?/delete"
+                            use:enhance={() =>
+                                async ({ result, update }) => {
+                                    await update()
+                                    confirmDialogOpen = false
+                                    if (result.type === 'success')
+                                        toast.success(
+                                            actionMessage(
+                                                result.data,
+                                                'message',
+                                                'Provider deleted',
+                                            ),
+                                        )
+                                    else if (result.type === 'failure')
+                                        toast.error(
+                                            actionMessage(
+                                                result.data,
+                                                'error',
+                                                'Could not remove provider',
+                                            ),
+                                        )
+                                }}
+                            class="hidden"
+                            bind:this={providerDeleteForms[provider.id]}>
+                            <input type="hidden" name="id" value={provider.id} />
+                        </form>
+                    {/each}
+                </div>
+            </section>
         {:else}
             <div
                 class="border-muted-foreground/20 bg-card rounded-2xl border border-dashed px-6 py-12 text-center">
@@ -807,147 +1029,123 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<!-- Model detail dialog -->
-<Dialog.Root bind:open={modelDetailOpen}>
-    <Dialog.Content class="gap-0 overflow-hidden p-0 sm:max-w-xl">
-        {#if selectedModel && selectedProvider}
-            {@const meta = providerMeta[selectedProvider.providerType as ProviderType]}
-            <div class="border-b px-6 py-4 pr-14">
-                <div class="flex items-center gap-3">
-                    <div
-                        class="bg-background flex h-8 w-8 shrink-0 items-center justify-center rounded-md border">
-                        {#if meta?.icon}
-                            <img src={meta.icon} alt="" class="h-5 w-5 object-contain" />
-                        {:else}
-                            <Server class="text-muted-foreground h-4 w-4" />
-                        {/if}
-                    </div>
-                    <div class="min-w-0">
-                        <Dialog.Title>{selectedModel.displayName}</Dialog.Title>
-                        <Dialog.Description class="mt-1 font-mono text-sm"
-                            >{selectedModel.modelId}<span class="mx-2 font-sans">·</span><span
-                                class="font-sans">{selectedProvider.name}</span
-                            ></Dialog.Description>
-                    </div>
+<!-- Model list dialog -->
+<Dialog.Root
+    open={modelListProvider !== null}
+    onOpenChange={(open) => {
+        if (!open) modelListProviderId = null
+    }}>
+    <Dialog.Content class="gap-0 overflow-hidden p-0 sm:max-w-lg">
+        {#if modelListProvider}
+            {@const provider = modelListProvider}
+            <div class="flex items-center gap-3.5 py-4 pr-14 pl-5">
+                {@render providerLogo(provider, 'lg')}
+                <div class="min-w-0 flex-1">
+                    <Dialog.Title class="truncate">{provider.name}</Dialog.Title>
+                    <Dialog.Description class="mt-0.5">
+                        {provider.models.length}
+                        {provider.models.length === 1 ? 'model' : 'models'}
+                    </Dialog.Description>
                 </div>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    class="shrink-0 cursor-pointer gap-1.5"
+                    onclick={() => openAddModelDialog(provider.id)}>
+                    <Plus class="h-4 w-4" />
+                    Add model
+                </Button>
             </div>
-            <form
-                id="model-role-form"
-                method="POST"
-                action="?/setModelRole"
-                use:enhance={() => {
-                    isRoleSubmitting = true
-                    return async ({ result, update }) => {
-                        isRoleSubmitting = false
-                        if (result.type === 'success') {
-                            await update()
-                            modelDetailOpen = false
-                            toast.success(
-                                actionMessage(result.data, 'message', 'Model role updated'),
-                            )
-                        } else if (result.type === 'failure')
-                            toast.error(
-                                actionMessage(result.data, 'error', 'Could not update model role'),
-                            )
-                    }
-                }}>
-                <input type="hidden" name="id" value={selectedModel.id} />
-                <input type="hidden" name="role" value={selectedModelRole} />
-                <div class="px-6 py-6">
-                    <h3 class="mb-3 text-sm font-semibold">Model role</h3>
-                    <RadioGroup.Root bind:value={selectedModelRole} class="gap-0">
-                        <div class="rounded-xl border">
-                            {#each roleOptions as option, index (option.value)}
-                                {@const optionId = `model-role-${option.value}`}
-                                <Label
-                                    for={optionId}
-                                    class={`flex cursor-pointer items-center gap-3 py-3 pr-6 pl-3 transition-colors ${selectedModelRole === option.value ? 'dark:bg-muted/50 bg-[#f4f3ef]' : 'dark:hover:bg-muted/40 hover:bg-[#faf9f6]'} ${index > 0 ? 'border-t' : 'rounded-t-xl'} ${index === roleOptions.length - 1 ? 'rounded-b-xl' : ''}`}>
-                                    <RadioGroup.Item id={optionId} value={option.value} />
-                                    <span>
-                                        <span class="block text-sm font-medium"
-                                            >{option.label}</span>
-                                        <span class="text-muted-foreground block text-xs"
-                                            >{option.hint}</span>
-                                    </span>
-                                </Label>
-                            {/each}
+            {#if provider.models.length > 8}
+                <div class="px-5 pb-3.5">
+                    <Input
+                        bind:value={modelListSearch}
+                        placeholder="Filter models"
+                        aria-label="Filter models" />
+                </div>
+            {/if}
+            <ul class="max-h-[60vh] divide-y overflow-y-auto border-t">
+                {#each modelListModels as model (model.id)}
+                    <li class="flex min-h-11 items-center gap-3 py-1 pr-2 pl-5">
+                        <div class="min-w-0 flex-1">
+                            <p class="truncate text-sm font-medium">{model.displayName}</p>
+                            {#if model.modelId !== model.displayName}
+                                <p class="text-muted-foreground truncate font-mono text-xs">
+                                    {model.modelId}
+                                </p>
+                            {/if}
                         </div>
-                    </RadioGroup.Root>
-                    {#if selectedModel.routing}
-                        <div
-                            class="text-muted-foreground mt-6 flex items-center justify-between text-sm">
-                            <span>Tier</span>
-                            <span>{tierLabel(selectedModel.routing.routingTier)}</span>
-                        </div>
-                    {/if}
-                    <div
-                        class={`text-muted-foreground flex items-center justify-between text-sm ${selectedModel.routing ? 'mt-3' : 'mt-6'}`}>
-                        <span>Image input</span>
-                        {#if data.visionByModelId?.[selectedModel.id]}
-                            <span
-                                class="inline-flex items-center gap-2 text-green-700 dark:text-green-400">
-                                <Check class="h-4 w-4" />
-                                Supported
-                            </span>
-                        {:else}
-                            <span class="inline-flex items-center gap-2">
-                                <X class="h-4 w-4" />
-                                Not supported
+                        {#if model.isDefault || model.isSecondary}
+                            <span class="text-muted-foreground shrink-0 text-xs">
+                                {model.isDefault && model.isSecondary
+                                    ? 'Default and secondary'
+                                    : model.isDefault
+                                      ? 'Default'
+                                      : 'Secondary'}
                             </span>
                         {/if}
-                    </div>
-                </div>
-            </form>
-            <div class="flex items-center justify-between border-t px-6 py-5">
-                <form
-                    method="POST"
-                    action="?/deleteModel"
-                    use:enhance={() =>
-                        async ({ result, update }) => {
-                            await update()
-                            confirmDialogOpen = false
-                            if (result.type === 'success') {
-                                modelDetailOpen = false
-                                toast.success(
-                                    actionMessage(result.data, 'message', 'Model deleted'),
-                                )
-                            } else if (result.type === 'failure')
-                                toast.error(
-                                    actionMessage(result.data, 'error', 'Could not remove model'),
-                                )
-                        }}>
-                    <input type="hidden" name="id" value={selectedModel.id} />
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        class="text-destructive hover:text-destructive -ml-4 cursor-pointer"
-                        onclick={(event) =>
-                            requestConfirm(
-                                'Remove model',
-                                `Are you sure you want to remove "${selectedModel?.displayName}"? Existing chats using this model will fall back to the default.`,
-                                (event.currentTarget as HTMLElement).closest(
-                                    'form',
-                                ) as HTMLFormElement,
-                            )}>Remove model</Button>
-                </form>
-                <div class="flex gap-3">
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        class="cursor-pointer"
-                        onclick={() => (modelDetailOpen = false)}>Cancel</Button>
-                    <Button
-                        type="submit"
-                        form="model-role-form"
-                        disabled={isRoleSubmitting}
-                        class="cursor-pointer"
-                        >{#if isRoleSubmitting}<Loader2
-                                class="mr-2 h-4 w-4 animate-spin" />Saving...{:else}Save changes{/if}</Button>
-                </div>
-            </div>
+                        <DropdownMenu.Root>
+                            <DropdownMenu.Trigger>
+                                {#snippet child({ props })}
+                                    <Button
+                                        {...props}
+                                        variant="ghost"
+                                        size="icon"
+                                        class="text-muted-foreground hover:text-foreground h-8 w-8 shrink-0 cursor-pointer"
+                                        aria-label={`Actions for ${model.displayName}`}>
+                                        <MoreHorizontal class="h-4 w-4" />
+                                    </Button>
+                                {/snippet}
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Content align="end" class="w-44">
+                                <DropdownMenu.Item
+                                    class="text-destructive hover:text-destructive focus:text-destructive cursor-pointer"
+                                    onclick={() => requestModelDelete(model)}>
+                                    <Trash2 class="mr-2 h-4 w-4" />
+                                    Remove model
+                                </DropdownMenu.Item>
+                            </DropdownMenu.Content>
+                        </DropdownMenu.Root>
+                    </li>
+                {:else}
+                    <li class="text-muted-foreground px-5 py-6 text-sm">No models found.</li>
+                {/each}
+            </ul>
         {/if}
     </Dialog.Content>
 </Dialog.Root>
+
+<form
+    method="POST"
+    action="?/deleteModel"
+    class="hidden"
+    bind:this={modelDeleteForm}
+    use:enhance={() =>
+        async ({ result, update }) => {
+            await update()
+            confirmDialogOpen = false
+            if (result.type === 'success')
+                toast.success(actionMessage(result.data, 'message', 'Model deleted'))
+            else if (result.type === 'failure')
+                toast.error(actionMessage(result.data, 'error', 'Could not remove model'))
+        }}>
+    <input type="hidden" name="id" value={modelDeleteId} />
+</form>
+
+{#snippet providerLogo(provider: Provider, size: 'sm' | 'lg')}
+    {@const icon = providerMeta[provider.providerType as ProviderType].icon}
+    <span
+        class={`flex shrink-0 items-center justify-center border bg-white text-slate-600 ${size === 'lg' ? 'h-10 w-10 rounded-[10px]' : 'h-[22px] w-[22px] rounded-md'}`}>
+        {#if icon}
+            <img
+                src={icon}
+                alt=""
+                class={`object-contain ${size === 'lg' ? 'h-6 w-6' : 'h-3.5 w-3.5'}`} />
+        {:else}
+            <Server class={size === 'lg' ? 'h-5 w-5' : 'h-3.5 w-3.5'} />
+        {/if}
+    </span>
+{/snippet}
 
 <!-- Add/discover model dialog -->
 <Dialog.Root bind:open={modelDialogOpen}>
