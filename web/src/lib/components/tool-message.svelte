@@ -68,6 +68,7 @@
         run_bash: { loading: 'Running', loaded: 'Ran' },
         run_python: { loading: 'Running', loaded: 'Ran' },
         present_artifact: { loading: 'Presenting', loaded: 'Presented' },
+        render_widget: { loading: 'Building widget', loaded: 'Built widget' },
         search_people: { loading: 'Searching people', loaded: 'Searched people' },
         search_chats: { loading: 'Searching chats', loaded: 'Searched chats' },
         read_chat: { loading: 'Reading chat', loaded: 'Read chat' },

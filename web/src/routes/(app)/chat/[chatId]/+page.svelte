@@ -102,6 +102,14 @@
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
     import { z } from 'zod'
+    import { setWidgetHost } from '$lib/widgets/context'
+    import {
+        collectWidgetForms,
+        collectWidgetResponses,
+        parseWidgetResponse,
+        widgetFormKey,
+    } from '$lib/widgets/response'
+    import WidgetResponseBubble from '$lib/components/widgets/widget-response-bubble.svelte'
     import type { ChatFeedbackType } from '$lib/extensions/types'
 
     let { data }: PageProps = $props()
@@ -390,6 +398,7 @@
         run_bash: ['Running command', 'Executing'],
         run_python: ['Running code', 'Executing script'],
         present_artifact: ['Preparing result', 'Finalizing'],
+        render_widget: ['Building widget', 'Laying it out'],
         send_email: ['Sending email', 'Preparing email'],
     }
 
@@ -530,6 +539,13 @@
     let bottomPadding = $state<number | null>(null)
 
     let processedMessages = $derived(processMessages(chatMessages))
+    let widgetForms = $derived(collectWidgetForms(processedMessages))
+    let widgetResponses = $derived(collectWidgetResponses(processedMessages))
+    setWidgetHost({
+        sendMessage: (text) => handleSubmit(ulid(), text),
+        responseFor: (widgetId, formId) =>
+            widgetResponses.get(widgetFormKey(widgetId, formId)) ?? null,
+    })
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
     let assistantMessageIds = $derived(
         processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
@@ -2414,21 +2430,31 @@
         }
     }
 
-    async function handleSubmit(clientMessageId = ulid()) {
-        if (isSending) return
+    /**
+     * Sends the composer's contents, or, given `widgetText`, a message from a
+     * widget (a follow-up button or form answers) that leaves the composer as is.
+     */
+    async function handleSubmit(
+        clientMessageId = ulid(),
+        widgetText: string | null = null,
+    ): Promise<boolean> {
+        if (isSending) return false
 
-        const userMsg = userMessage.trim()
-        const readyAttachments = pendingUploads.filter((u) => !u.uploading)
-        if (pendingUploads.some((u) => u.uploading)) {
-            return
+        const fromComposer = widgetText === null
+        const userMsg = fromComposer ? userMessage.trim() : widgetText
+        const readyAttachments = fromComposer ? pendingUploads.filter((u) => !u.uploading) : []
+        if (fromComposer && pendingUploads.some((u) => u.uploading)) {
+            return false
         }
-        if (!userMsg && readyAttachments.length === 0 && mentionedDocs.length === 0) return
+        const submitMentionedDocs = fromComposer ? [...mentionedDocs] : []
+        if (!userMsg && readyAttachments.length === 0 && submitMentionedDocs.length === 0) {
+            return false
+        }
 
         const displayPath = getDisplayPath(chatMessages)
         const parentId = displayPath.length > 0 ? displayPath[displayPath.length - 1].id : undefined
 
         const attachmentIds = readyAttachments.map((u) => u.id)
-        const submitMentionedDocs = [...mentionedDocs]
 
         isSending = true
 
@@ -2451,7 +2477,7 @@
         } catch (err) {
             isSending = false
             console.error('Failed to send message to chat session', err)
-            return
+            return false
         }
 
         if (!response.ok) {
@@ -2461,7 +2487,9 @@
                     retryAfterRun?: boolean
                 } | null
                 if (body?.retryAfterRun) {
-                    setTimeout(() => void handleSubmit(clientMessageId), 150)
+                    return new Promise((resolve) =>
+                        setTimeout(() => resolve(handleSubmit(clientMessageId, widgetText)), 150),
+                    )
                 } else {
                     void resumeActiveStreamIfNeeded()
                     toast.info(
@@ -2471,7 +2499,7 @@
             } else {
                 console.error('Failed to send message to chat session')
             }
-            return
+            return false
         }
 
         // Success — build optimistic message and clear composer
@@ -2482,13 +2510,15 @@
             persisted?: boolean
         }
         if (responseBody.persisted) {
-            userMessage = ''
-            mentionedDocs = []
-            pendingUploads = []
+            if (fromComposer) {
+                userMessage = ''
+                mentionedDocs = []
+                pendingUploads = []
+            }
             isSending = false
             await invalidate(`app:chat:${data.chat.id}`)
             void resumeActiveStreamIfNeeded()
-            return
+            return true
         }
         const { messageId } = responseBody
         const wasQueued = responseBody.queued === true
@@ -2539,9 +2569,11 @@
         }
 
         // Clear composer state only on success. Failure leaves DOM intact.
-        userMessage = ''
-        mentionedDocs = []
-        pendingUploads = []
+        if (fromComposer) {
+            userMessage = ''
+            mentionedDocs = []
+            pendingUploads = []
+        }
         isSending = false
         if (wasQueued) {
             const placeholder = { ...newUserMessage, parentId: null }
@@ -2567,6 +2599,7 @@
         if (!wasQueued) {
             streamResponse(data.chat.id)
         }
+        return true
     }
 
     const attachInlineCitations: Attachment = (container: Element) => {
@@ -2713,6 +2746,7 @@
         {@const mentions = message.content.filter(
             (b): b is MentionMessageContent => b.type === 'mention',
         )}
+        {@const widgetResponse = firstText ? parseWidgetResponse(firstText.text) : null}
         <div class="flex max-w-[80%] flex-col items-end gap-1">
             {#if mentions.length > 0}
                 <div class="mb-2 flex flex-wrap justify-end gap-1">
@@ -2740,7 +2774,14 @@
                     {/each}
                 </div>
             {/if}
-            {#if firstText}
+            {#if widgetResponse}
+                <WidgetResponseBubble
+                    response={widgetResponse}
+                    form={widgetForms.get(
+                        widgetFormKey(widgetResponse.widgetId, widgetResponse.formId),
+                    ) ?? null}
+                    {queued} />
+            {:else if firstText}
                 <div
                     class={cn(
                         queued ? 'bg-chat-queued-message/40' : 'bg-secondary',
@@ -2768,16 +2809,18 @@
                         onclick={() => handleEdit(message.origMessageId, firstText?.text ?? '')}>
                         <RotateCcw class="h-3.5 w-3.5" />
                     </Button>
-                    <Button
-                        size="icon"
-                        variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
-                        onclick={() => {
-                            editingMessageId = message.origMessageId
-                            editingContent = firstText?.text ?? ''
-                        }}>
-                        <Pencil class="h-3.5 w-3.5" />
-                    </Button>
+                    {#if !widgetResponse}
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                            onclick={() => {
+                                editingMessageId = message.origMessageId
+                                editingContent = firstText?.text ?? ''
+                            }}>
+                            <Pencil class="h-3.5 w-3.5" />
+                        </Button>
+                    {/if}
                     <Button
                         size="icon"
                         variant="ghost"
@@ -3294,7 +3337,9 @@
                         bind:value={userMessage}
                         bind:mentionedDocs
                         inputMode="chat"
-                        onSubmit={handleSubmit}
+                        onSubmit={async () => {
+                            await handleSubmit()
+                        }}
                         onInput={(v) => (userMessage = v)}
                         onAttachClick={() => uploadInputEl?.click()}
                         onFilesDropped={(files) => handleFilesSelected(files)}

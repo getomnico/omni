@@ -19,6 +19,7 @@
         formatDuration,
         groupToolCallContent,
         isToolCallComplete,
+        isShownWidget,
         isToolCallFailed,
         partitionStreamingWork,
         splitToolCallContent,
@@ -26,6 +27,7 @@
     } from '$lib/utils/tool-call-display'
     import { fly, slide } from 'svelte/transition'
     import ThinkingIndicator from './thinking-indicator.svelte'
+    import WidgetView from './widgets/widget-view.svelte'
 
     type Props = {
         content: MessageContent
@@ -76,7 +78,11 @@
 
     let workExpanded = $state<string>()
     let contentParts = $derived(splitToolCallContent(content))
-    let allWorkItems = $derived(groupToolCallContent(contentParts.work))
+    let allWorkItems = $derived(
+        groupToolCallContent(contentParts.work.filter((block) => !isShownWidget(block))),
+    )
+    // Widgets shown before the model's last working step still belong in view.
+    let earlyWidgets = $derived(contentParts.work.filter(isShownWidget))
     let workItems = $derived(
         allWorkItems.filter((item) =>
             item.type === 'tools'
@@ -96,11 +102,7 @@
     )
     let finalResponseBlocks = $derived(contentParts.response)
     let hasCollapsibleWork = $derived(workItems.length > 0)
-    let hasFinalResponse = $derived(
-        finalResponseBlocks.some(
-            (block) => stripThinkingContent(block.text, 'thinking').trim().length > 0,
-        ),
-    )
+    let hasFinalResponse = $derived(finalResponseBlocks.some(hasVisibleResponse))
     let allToolsComplete = $derived(
         toolBlocks.length > 0 && toolBlocks.every((block) => isToolCallComplete(block)),
     )
@@ -108,17 +110,18 @@
     // response text has started streaming yet. This replaces the per-row shimmer
     // while the agent decides what to do next.
     let awaitingModel = $derived(
-        isStreaming &&
-            allToolsComplete &&
-            !finalResponseBlocks.some(
-                (block) => stripThinkingContent(block.text, 'thinking').trim().length > 0,
-            ),
+        isStreaming && allToolsComplete && !finalResponseBlocks.some(hasVisibleResponse),
     )
     let canCollapseWork = $derived(
         !isStreaming && !hasError && hasFinalResponse && allToolsComplete && hasCollapsibleWork,
     )
     let streamingPartition = $derived(partitionStreamingWork(workItems, isStreaming || isPaused))
     let duration = $derived(formatDuration(startedAt, completedAt))
+
+    function hasVisibleResponse(block: (typeof finalResponseBlocks)[number]): boolean {
+        if (block.type === 'tool') return true
+        return stripThinkingContent(block.text, 'thinking').trim().length > 0
+    }
 
     function blockRenderKey(block: MessageContent[number]): string {
         if (block.type === 'text') return `text:${block.id}`
@@ -215,6 +218,11 @@
 {/snippet}
 
 {#snippet artifactList()}
+    {#each earlyWidgets as widget (widget.toolUse.id)}
+        <div class="my-3" in:fly={{ y: 4, duration: 300 }}>
+            <WidgetView message={widget} />
+        </div>
+    {/each}
     <div class="space-y-2">
         {#each artifactItems as item (workItemKey(item))}
             <div in:fly={{ y: 4, duration: 300 }}>
@@ -282,13 +290,19 @@
 {/if}
 
 {#each finalResponseBlocks as block (blockRenderKey(block))}
-    <div class="min-w-0 overflow-x-auto">
-        <MarkdownMessage
-            content={stripThinkingContent(block.text, 'thinking')}
-            citations={block.citations}
-            {isStreaming}
-            {onCitationActivate} />
-    </div>
+    {#if block.type === 'tool'}
+        <div class="my-3" in:fly={{ y: 4, duration: 300 }}>
+            <WidgetView message={block} />
+        </div>
+    {:else}
+        <div class="min-w-0 overflow-x-auto">
+            <MarkdownMessage
+                content={stripThinkingContent(block.text, 'thinking')}
+                citations={block.citations}
+                {isStreaming}
+                {onCitationActivate} />
+        </div>
+    {/if}
 {/each}
 
 <style>

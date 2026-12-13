@@ -153,6 +153,7 @@ from tools.meta_handler import (
 )
 from tools.omni_tool_result import OAuthRequiredPayload
 from tools.sandbox_handler import SandboxToolHandler
+from tools.widget_handler import WidgetToolHandler
 from tools.search_handler import fetch_operator_values
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
@@ -425,6 +426,10 @@ async def _build_registry(
         sandbox_handler = SandboxToolHandler(sandbox_url=SANDBOX_URL)
         registry.register(sandbox_handler)
         always_on_handlers.append(sandbox_handler)
+
+    widget_handler = WidgetToolHandler(sandbox_url=SANDBOX_URL)
+    registry.register(widget_handler)
+    always_on_handlers.append(widget_handler)
 
     skills_dir = pathlib.Path(__file__).resolve().parent.parent / "skills"
     skill_handler = SkillHandler(
