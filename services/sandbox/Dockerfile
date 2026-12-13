@@ -28,10 +28,11 @@ RUN if [ "$BUILD_MODE" = "debug" ]; then \
 FROM python:3.12-slim-bookworm AS runtime
 ARG BUILD_MODE=release
 
-# Install curl for healthcheck, git for per-chat file versioning, and common
-# data processing libraries for user code
+# Install curl for healthcheck, git for per-chat file versioning, LibreOffice
+# for Office-to-PDF previews, and common data processing libraries for user code
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends curl git nodejs npm && \
+    apt-get install -y --no-install-recommends curl git nodejs npm \
+        libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-dejavu-core && \
     rm -rf /var/lib/apt/lists/*
 
 ENV MPLBACKEND=Agg

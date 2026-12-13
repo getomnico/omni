@@ -14,7 +14,7 @@ import pathlib
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 from anthropic.types import (
@@ -1629,16 +1629,18 @@ async def download_artifact(
     v: str | None = Query(
         None, description="Optional git SHA pinning the file version"
     ),
+    preview: Literal["pdf"] | None = Query(
+        None, description="Serve a PDF rendition of an Office document"
+    ),
 ):
     try:
         params = {"chat_id": chat_id, "path": path}
         if v:
             params["version"] = v
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(
-                f"{SANDBOX_URL}/files/download",
-                params=params,
-            )
+        endpoint = "/files/preview-pdf" if preview == "pdf" else "/files/download"
+        # Office conversions can take a while on large decks.
+        async with httpx.AsyncClient(timeout=120.0 if preview else 30.0) as client:
+            resp = await client.get(f"{SANDBOX_URL}{endpoint}", params=params)
 
             if resp.status_code == 404:
                 raise HTTPException(status_code=404, detail="Artifact not found")

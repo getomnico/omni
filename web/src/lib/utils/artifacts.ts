@@ -10,6 +10,7 @@ export type ArtifactKind =
     | 'html'
     | 'docx'
     | 'xlsx'
+    | 'pptx'
     | 'markdown'
     | 'text'
     | 'other'
@@ -36,6 +37,7 @@ const MIME_KINDS: Readonly<Record<string, ArtifactKind>> = {
     'text/html': 'html',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
 }
 
 // Non-text/* mimes that still preview fine in the plain-text viewer.
@@ -55,6 +57,7 @@ const EXT_KINDS: Readonly<Record<string, ArtifactKind>> = {
     htm: 'html',
     docx: 'docx',
     xlsx: 'xlsx',
+    pptx: 'pptx',
     md: 'markdown',
     markdown: 'markdown',
     txt: 'text',
@@ -176,6 +179,8 @@ export function artifactKindLabel(kind: ArtifactKind): string {
             return 'Word document'
         case 'xlsx':
             return 'Excel workbook'
+        case 'pptx':
+            return 'PowerPoint presentation'
         case 'markdown':
             return 'Markdown'
         case 'text':
@@ -183,6 +188,12 @@ export function artifactKindLabel(kind: ArtifactKind): string {
         default:
             return 'File'
     }
+}
+
+// URL of the server-rendered PDF of an Office artifact, preserving any
+// existing query (such as the version pin).
+export function pdfPreviewUrl(url: string): string {
+    return `${url}${url.includes('?') ? '&' : '?'}preview=pdf`
 }
 
 export function formatArtifactSize(sizeBytes: number): string {
