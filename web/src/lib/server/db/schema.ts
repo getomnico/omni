@@ -315,6 +315,8 @@ export const toolApprovals = pgTable('tool_approvals', {
     oauthStartUrl: text('oauth_start_url'),
     // Set when a sub-agent asked for the approval.
     agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
+    // The user's reply to an `ask_user_question` call.
+    answer: jsonb('answer'),
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),

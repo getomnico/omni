@@ -155,6 +155,7 @@ from tools.omni_tool_result import OAuthRequiredPayload
 from tools.sandbox_handler import SandboxToolHandler
 from tools.widget_handler import WidgetToolHandler
 from tools.search_handler import fetch_operator_values
+from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
 
@@ -411,6 +412,10 @@ async def _build_registry(
     )
     registry.register(chat_history_handler)
     always_on_handlers.append(chat_history_handler)
+
+    ask_user_handler = AskUserHandler()
+    registry.register(ask_user_handler)
+    always_on_handlers.append(ask_user_handler)
 
     content_storage = getattr(request.app.state, "content_storage", None)
     document_handler = DocumentToolHandler(

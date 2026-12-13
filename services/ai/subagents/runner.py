@@ -57,6 +57,7 @@ from tools import (
     ToolRegistry,
     ToolResult,
 )
+from tools.ask_user_handler import TOOL_NAME as ASK_USER_TOOL_NAME
 from tools.meta_handler import LOADER_TOOL_NAMES
 from tools.turn_builder import build_turn_tools
 
@@ -91,6 +92,8 @@ class SubagentToolset:
             tool
             for tool in tools
             if tool["name"] not in SUBAGENT_TOOL_NAMES
+            # Sub-agents report to the main agent, which is the one that asks.
+            and tool["name"] != ASK_USER_TOOL_NAME
             and (
                 allowed_tools is None
                 or tool["name"] in allowed_tools

@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
 import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
+import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
 
 type ActiveToolCallContext = {
     toolCallIds: Set<string>
@@ -46,10 +47,11 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 
     try {
         const body = await request.json()
-        const { approvalId, approvalIds, decision } = body as {
+        const { approvalId, approvalIds, decision, answer } = body as {
             approvalId?: string
             approvalIds?: string[]
             decision: 'approved' | 'denied'
+            answer?: unknown
         }
         const ids = approvalIds ?? (approvalId ? [approvalId] : [])
 
@@ -74,6 +76,17 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
                 return json({ error: 'Forbidden' }, { status: 403 })
             }
             approvals.push(approval)
+        }
+
+        const isQuestion = approvals.every((approval) => approval.toolName === ASK_USER_TOOL_NAME)
+        const questionAnswer = parseQuestionAnswer(answer)
+        if (decision === 'approved' && approvals.some((a) => a.toolName === ASK_USER_TOOL_NAME)) {
+            if (approvals.length !== 1 || !isQuestion || !questionAnswer) {
+                return json(
+                    { error: 'A question is answered on its own, with a non-empty answer' },
+                    { status: 400 },
+                )
+            }
         }
 
         const { toolCallIds, parentMessageIdsByToolCallId } = await activeToolCallContext(chatId)
@@ -117,7 +130,10 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
                 content: [
                     {
                         type: 'text',
-                        text: 'The user denied approval for this tool call.',
+                        text:
+                            approval.toolName === ASK_USER_TOOL_NAME
+                                ? 'The user skipped the question without answering.'
+                                : 'The user denied approval for this tool call.',
                     },
                 ],
                 is_error: true,
@@ -138,6 +154,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             ids,
             decision,
             locals.user.id,
+            decision === 'approved' && questionAnswer ? questionAnswer : undefined,
         )
 
         logger.info('Tool approval resolved', {

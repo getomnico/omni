@@ -45,6 +45,7 @@
         MentionMessageContent,
         MessageContent,
         ApprovalRequiredEvent,
+        ApprovalRequiredItem,
         OAuthRequired,
         OAuthRequiredEvent,
         OmniUploadBlock,
@@ -60,6 +61,8 @@
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import QuestionCard from '$lib/components/question-card.svelte'
+    import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
@@ -2271,27 +2274,44 @@
         }, 5000)
     }
 
-    async function handleApproval(decision: 'approved' | 'denied') {
-        console.log('Tool approval decision requested', { decision, pendingApproval })
-        if (!pendingApproval) {
-            console.warn('Tool approval decision ignored because no pending approval is set', {
-                decision,
-            })
+    const questionPending = $derived(
+        (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).some(
+            (approval) => approval.tool_name === ASK_USER_TOOL_NAME,
+        ),
+    )
+
+    function actionApprovals(): ApprovalRequiredItem[] {
+        return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
+            (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
+        )
+    }
+
+    function handleApproval(decision: 'approved' | 'denied') {
+        return submitApprovals(actionApprovals(), decision)
+    }
+
+    function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
+        return submitApprovals([approval], 'approved', answer)
+    }
+
+    function handleQuestionSkip(approval: ApprovalRequiredItem) {
+        return submitApprovals([approval], 'denied')
+    }
+
+    async function submitApprovals(
+        items: ApprovalRequiredItem[],
+        decision: 'approved' | 'denied',
+        answer?: QuestionAnswer,
+    ) {
+        if (!pendingApproval || items.length === 0) {
+            console.warn('Tool approval decision ignored because nothing is pending', { decision })
             return
         }
 
-        const approvalIds = pendingApproval.approvals?.map((approval) => approval.approval_id) ?? [
-            pendingApproval.approval_id,
-        ]
+        const approvalIds = items.map((approval) => approval.approval_id)
         const approvalId = approvalIds[0]
 
         try {
-            console.log('Submitting tool approval decision', {
-                decision,
-                approvalId,
-                approvalIds,
-                chatId: data.chat.id,
-            })
             const response = await fetch(`/api/chat/${data.chat.id}/approve`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2299,21 +2319,14 @@
                     approvalId,
                     approvalIds,
                     decision,
+                    answer,
                 }),
-            })
-            console.log('Tool approval decision response received', {
-                decision,
-                approvalId,
-                approvalIds,
-                status: response.status,
-                ok: response.ok,
             })
 
             if (!response.ok) {
                 const responseText = await response.text().catch(() => null)
                 console.error('Failed to submit approval decision', {
                     decision,
-                    approvalId,
                     approvalIds,
                     status: response.status,
                     responseText,
@@ -2325,9 +2338,7 @@
                 denialMessageId?: string | null
                 resume?: boolean
             }
-            const approvalItems = (pendingApproval.approvals ?? [pendingApproval]).filter(
-                (approval) => !approval.agent_run_id,
-            )
+            const approvalItems = items.filter((approval) => !approval.agent_run_id)
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {
@@ -2346,7 +2357,10 @@
                         content: [
                             {
                                 type: 'text',
-                                text: 'The user denied approval for this tool call.',
+                                text:
+                                    approval.tool_name === ASK_USER_TOOL_NAME
+                                        ? 'The user skipped the question without answering.'
+                                        : 'The user denied approval for this tool call.',
                             },
                         ],
                         is_error: true,
@@ -2369,15 +2383,15 @@
                 }
             }
 
-            pendingApproval = null
-            console.log('Cleared pending tool approval', { decision, approvalId, approvalIds })
+            // Questions are answered one at a time, so others can still be waiting.
+            const resolved = new Set(approvalIds)
+            const remaining = (pendingApproval.approvals ?? [pendingApproval]).filter(
+                (approval) => !resolved.has(approval.approval_id),
+            )
+            pendingApproval =
+                remaining.length > 0 ? { ...remaining[0], approvals: remaining } : null
 
-            if (responseBody.resume) {
-                console.log('Resuming stream after approval', {
-                    approvalId,
-                    approvalIds,
-                    chatId: data.chat.id,
-                })
+            if (responseBody.resume && remaining.length === 0) {
                 // Re-trigger stream to resume execution
                 streamResponse(data.chat.id)
             }
@@ -2439,6 +2453,16 @@
         widgetText: string | null = null,
     ): Promise<boolean> {
         if (isSending) return false
+
+        const pendingQuestion = (
+            pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+        ).find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)
+        const typedAnswer = userMessage.trim()
+        if (widgetText === null && pendingQuestion && typedAnswer) {
+            userMessage = ''
+            await handleQuestionAnswer(pendingQuestion, { selected: [], text: typedAnswer })
+            return true
+        }
 
         const fromComposer = widgetText === null
         const userMsg = fromComposer ? userMessage.trim() : widgetText
@@ -2706,6 +2730,23 @@
             )}>
             {formatMessageTimestamp(message.createdAt)}
         </span>
+    {/if}
+{/snippet}
+
+{#snippet pendingApprovalCards(pending: ApprovalRequiredEvent)}
+    {@const all = pending.approvals ?? [pending]}
+    {@const actions = all.filter((approval) => approval.tool_name !== ASK_USER_TOOL_NAME)}
+    {@const asked = all.find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)}
+    {@const question = asked ? parseQuestion(asked.tool_input) : null}
+    {#if asked && question}
+        <QuestionCard
+            {question}
+            status="pending"
+            asker={asked.subagent_title}
+            onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
+            onSkip={() => handleQuestionSkip(asked)} />
+    {:else if actions.length > 0}
+        <ToolApprovalCard approvals={actions} onDecide={handleApproval} />
     {/if}
 {/snippet}
 
@@ -3215,9 +3256,7 @@
                                 </div>
                             {/if}
                             {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
-                                <ToolApprovalCard
-                                    approvals={pendingApproval.approvals ?? [pendingApproval]}
-                                    onDecide={handleApproval} />
+                                {@render pendingApprovalCards(pendingApproval)}
                             {/if}
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
@@ -3253,9 +3292,7 @@
                 {/each}
 
                 {#if pendingApproval && !oauthBlockerActive && processedMessages[processedMessages.length - 1]?.role !== 'assistant'}
-                    <ToolApprovalCard
-                        approvals={pendingApproval.approvals ?? [pendingApproval]}
-                        onDecide={handleApproval} />
+                    {@render pendingApprovalCards(pendingApproval)}
                 {/if}
 
                 <!-- Streaming AI Response -->
@@ -3346,7 +3383,7 @@
                         attachments={uploadChips}
                         modeSelectorEnabled={false}
                         placeholders={{
-                            chat: 'Ask a follow-up...',
+                            chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
                             search: 'Search for something else...',
                         }}
                         {isStreaming}
