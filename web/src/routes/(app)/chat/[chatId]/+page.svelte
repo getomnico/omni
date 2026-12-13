@@ -2258,6 +2258,12 @@
         }, 5000)
     }
 
+    const questionPending = $derived(
+        (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).some(
+            (approval) => approval.tool_name === ASK_USER_TOOL_NAME,
+        ),
+    )
+
     function actionApprovals(): ApprovalRequiredItem[] {
         return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
             (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
@@ -2424,6 +2430,16 @@
 
     async function handleSubmit(clientMessageId = ulid()) {
         if (isSending) return
+
+        const pendingQuestion = (
+            pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+        ).find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)
+        const typedAnswer = userMessage.trim()
+        if (pendingQuestion && typedAnswer) {
+            userMessage = ''
+            await handleQuestionAnswer(pendingQuestion, { selected: [], text: typedAnswer })
+            return
+        }
 
         const userMsg = userMessage.trim()
         const readyAttachments = pendingUploads.filter((u) => !u.uploading)
@@ -2692,6 +2708,7 @@
     {#if asked && question}
         <QuestionCard
             {question}
+            status="pending"
             asker={asked.subagent_title}
             onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
             onSkip={() => handleQuestionSkip(asked)} />
@@ -3321,7 +3338,7 @@
                         attachments={uploadChips}
                         modeSelectorEnabled={false}
                         placeholders={{
-                            chat: 'Ask a follow-up...',
+                            chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
                             search: 'Search for something else...',
                         }}
                         {isStreaming}
