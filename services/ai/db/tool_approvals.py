@@ -46,6 +46,8 @@ class ToolApproval:
     agent_run_id: str | None = None
     delegate_tool_call_id: str | None = None
     subagent_title: str | None = None
+    # The user's reply to an `ask_user_question` call.
+    answer: dict[str, Any] | None = None
 
     @property
     def chat_tool_call_id(self) -> str | None:
@@ -75,6 +77,7 @@ class ToolApproval:
             agent_run_id=_strip(row.get("agent_run_id")),
             delegate_tool_call_id=row.get("delegate_tool_call_id"),
             subagent_title=row.get("subagent_title"),
+            answer=_jsonb_object_or_none(row.get("answer")),
         )
 
 
@@ -92,11 +95,17 @@ def _jsonb_value(value: Any) -> dict[str, Any]:
     return decoded
 
 
+def _jsonb_object_or_none(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return _jsonb_value(value)
+
+
 _COLUMNS = """
     a.id, a.chat_id, a.user_id, a.tool_name, a.tool_input, a.status,
     a.created_at, a.resolved_at, a.resolved_by, a.approval_type,
     a.tool_call_id, a.source_id, a.source_type, a.provider, a.oauth_start_url,
-    a.agent_run_id,
+    a.agent_run_id, a.answer,
     COALESCE(r.waiting_tool_call_id, r.tool_call_id) AS delegate_tool_call_id,
     r.title AS subagent_title
 """

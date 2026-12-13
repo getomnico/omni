@@ -80,6 +80,8 @@ from tools import (
     ToolRegistry,
     ToolResult,
 )
+from tools.ask_user_handler import TOOL_NAME as ASK_USER_TOOL_NAME
+from tools.ask_user_handler import validate_question_input
 from tools.turn_builder import build_turn_tools
 
 if TYPE_CHECKING:
@@ -1690,6 +1692,22 @@ async def stream_generator(
                             _unavailable_while_subagents_run(tool_call)
                         )
 
+            for tool_call in tool_calls:
+                if (
+                    tool_call["name"] == ASK_USER_TOOL_NAME
+                    and tool_call["id"] not in parse_errors_by_tool_call_id
+                ):
+                    problem = validate_question_input(tool_call["input"])
+                    if problem is not None:
+                        parse_errors_by_tool_call_id[tool_call["id"]] = (
+                            ToolResultBlockParam(
+                                type="tool_result",
+                                tool_use_id=tool_call["id"],
+                                content=[{"type": "text", "text": problem}],
+                                is_error=True,
+                            )
+                        )
+
             # Preflight credentials before asking for user approval. This keeps
             # blocked write tools from showing an approval card before the user
             # has connected the OAuth credential needed to run them.
@@ -1816,7 +1834,11 @@ async def stream_generator(
                             content=[
                                 {
                                     "type": "text",
-                                    "text": "The user denied approval for this tool call.",
+                                    "text": (
+                                        "The user skipped the question without answering."
+                                        if tool_call["name"] == ASK_USER_TOOL_NAME
+                                        else "The user denied approval for this tool call."
+                                    ),
                                 }
                             ],
                             is_error=True,
@@ -1829,7 +1851,7 @@ async def stream_generator(
                 async for item in execute_tool_with_progress(
                     registry,
                     tool_call,
-                    context,
+                    dataclasses.replace(context, approval=normal_intervention),
                     subagents.progress if subagents is not None else None,
                 ):
                     if isinstance(item, ToolResult):
