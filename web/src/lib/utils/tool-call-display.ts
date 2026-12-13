@@ -1,4 +1,5 @@
 import type { MessageContent, TextMessageContent, ToolMessageContent } from '$lib/types/message'
+import { RENDER_WIDGET_TOOL_NAME } from '$lib/widgets/schema'
 
 const TOOL_INPUT_KEYS: Record<string, string> = {
     search: 'query',
@@ -12,6 +13,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     run_bash: 'command',
     run_python: 'code',
     present_artifact: 'title',
+    render_widget: 'title',
     search_people: 'query',
     search_chats: 'query',
     read_chat: 'chat_id',
@@ -40,28 +42,37 @@ export type ToolCallDisplayItem =
 
 export type ToolCallContentParts = {
     work: MessageContent
-    response: TextMessageContent[]
+    // Final text, plus any widgets shown alongside it, in order.
+    response: Array<TextMessageContent | ToolMessageContent>
+}
+
+/** A widget the model rendered, which shows in the conversation rather than the work log. */
+export function isShownWidget(block: MessageContent[number]): block is ToolMessageContent {
+    return (
+        block.type === 'tool' &&
+        block.toolUse.name === RENDER_WIDGET_TOOL_NAME &&
+        block.status !== 'failed'
+    )
 }
 
 /**
- * The final assistant text is everything after the last tool call. Text before
- * a tool call is model narration and belongs to the expandable work history.
+ * The final assistant response is everything after the last working tool call.
+ * Text before a tool call is model narration and belongs to the expandable work
+ * history; widgets count as part of the response wherever they fall after it.
  */
 export function splitToolCallContent(content: MessageContent): ToolCallContentParts {
-    const lastToolIndex = content.findLastIndex((block) => block.type === 'tool')
-
-    if (lastToolIndex === -1) {
-        return {
-            work: [],
-            response: content.filter((block): block is TextMessageContent => block.type === 'text'),
-        }
-    }
+    const lastToolIndex = content.findLastIndex(
+        (block) => block.type === 'tool' && !isShownWidget(block),
+    )
 
     return {
-        work: content.slice(0, lastToolIndex + 1),
+        work: lastToolIndex === -1 ? [] : content.slice(0, lastToolIndex + 1),
         response: content
             .slice(lastToolIndex + 1)
-            .filter((block): block is TextMessageContent => block.type === 'text'),
+            .filter(
+                (block): block is TextMessageContent | ToolMessageContent =>
+                    block.type === 'text' || isShownWidget(block),
+            ),
     }
 }
 
