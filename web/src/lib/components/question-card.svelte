@@ -284,12 +284,9 @@
         </div>
     {:else if !pending}
         <div
-            class="border-border/80 bg-card/60 flex w-full items-start gap-2.5 rounded-xl border py-[7px] pr-3 pl-2">
+            class="border-border/80 bg-card/60 flex w-full items-center gap-2.5 rounded-xl border py-[7px] pr-3 pl-2">
             <span
-                class={cn(
-                    badgeClass,
-                    'bg-foreground/[0.055] mt-px size-6 rounded-[7px] text-[11.5px]',
-                )}>
+                class={cn(badgeClass, 'bg-foreground/[0.055] size-6 rounded-[7px] text-[11.5px]')}>
                 {#if status === 'skipped'}
                     <Minus class="size-3" />
                 {:else if answeredIndex >= 0}
