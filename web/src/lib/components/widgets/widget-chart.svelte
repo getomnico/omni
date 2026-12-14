@@ -48,8 +48,21 @@
 
     function formatAxis(value: unknown): string {
         if (typeof value !== 'number') return String(value)
-        return `${element.value_prefix ?? ''}${compact.format(value)}${element.value_suffix ?? ''}`
+        // A suffix often already names a scale ("M", "k"), and compact notation would add a
+        // second one, as in "1.5KM".
+        const digits = element.value_suffix ? value.toLocaleString() : compact.format(value)
+        return `${element.value_prefix ?? ''}${digits}${element.value_suffix ?? ''}`
     }
+
+    // layerchart leaves 20px for the y axis labels, so longer ones spill out of the card. Size
+    // the gutter from the widest label the data can produce, at ~7px per character.
+    let chartPadding = $derived.by(() => {
+        const values = element.data.flatMap((row) =>
+            series.map((s) => row[s.key]).filter((v): v is number => typeof v === 'number'),
+        )
+        const widest = Math.max(0, ...values.map((v) => formatAxis(v).length)) + 1
+        return { top: 8, right: 8, bottom: showLegend ? 56 : 24, left: widest * 7 + 8 }
+    })
 
     let axisProps = $derived({
         yAxis: { format: formatAxis },
@@ -99,6 +112,7 @@
             {#if element.kind === 'bar'}
                 <BarChart
                     data={element.data}
+                    padding={chartPadding}
                     x={element.x_key}
                     {series}
                     seriesLayout={barLayout}
@@ -118,6 +132,7 @@
             {:else if element.kind === 'line'}
                 <LineChart
                     data={element.data}
+                    padding={chartPadding}
                     x={element.x_key}
                     xScale={scalePoint().padding(0.3)}
                     yBaseline={null}
@@ -132,6 +147,7 @@
             {:else}
                 <AreaChart
                     data={element.data}
+                    padding={chartPadding}
                     x={element.x_key}
                     xScale={scalePoint().padding(0.3)}
                     {series}
