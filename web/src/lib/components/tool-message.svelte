@@ -123,6 +123,10 @@
     let isRunning = $derived(
         isStreaming && !needsAuth && !needsApproval && !hasError && !isComplete,
     )
+    // Stopping a response persists the tool call without a result, so it never completes.
+    let isStopped = $derived(
+        !isStreaming && !needsAuth && !needsApproval && !hasError && !isComplete,
+    )
     let isSearch = $derived(
         toolName === 'search' || toolName === 'search_documents' || toolName === 'web_search',
     )
@@ -203,14 +207,16 @@
               ? 'Needs approval'
               : hasError
                 ? 'Failed'
-                : isComplete
-                  ? ToolIndicators[toolName]?.loaded || 'Completed'
-                  : ToolIndicators[toolName]?.loading || 'Running',
+                : isStopped
+                  ? 'Stopped'
+                  : isComplete
+                    ? ToolIndicators[toolName]?.loaded || 'Completed'
+                    : ToolIndicators[toolName]?.loading || 'Running',
     )
 
     function localToolSummary(message: ToolMessageContent): string {
         const indicator = ToolIndicators[toolName]
-        const verb = isComplete ? indicator.loaded : indicator.loading
+        const verb = isStopped ? 'Stopped' : isComplete ? indicator.loaded : indicator.loading
         const value = stringInput(message, toolInputKey)
         const detail =
             value === null
@@ -228,6 +234,7 @@
         if (isLocalTool && toolName in ToolIndicators) return localToolSummary(primaryMessage)
         if (toolName === 'run_python') {
             if (hasError) return 'Failed to run script'
+            if (isStopped) return 'Stopped script'
             if (messages.length > 1) {
                 return `${isComplete ? 'Wrote' : 'Writing'} ${messages.length} scripts`
             }
@@ -235,6 +242,7 @@
         }
         if (toolName === 'run_bash') {
             if (hasError) return 'Failed to run command'
+            if (isStopped) return 'Stopped command'
             if (messages.length > 1) {
                 return `${isComplete ? 'Ran' : 'Running'} ${messages.length} commands`
             }
@@ -244,15 +252,18 @@
         if (isSearch) {
             const verb = hasError
                 ? 'Failed'
-                : isComplete
-                  ? toolName === 'web_search'
-                      ? 'Searched web'
-                      : 'Searched'
-                  : toolName === 'web_search'
-                    ? 'Searching web'
-                    : 'Searching'
+                : isStopped
+                  ? 'Stopped'
+                  : isComplete
+                    ? toolName === 'web_search'
+                        ? 'Searched web'
+                        : 'Searched'
+                    : toolName === 'web_search'
+                      ? 'Searching web'
+                      : 'Searching'
             if (messages.length > 1) {
                 if (hasError) return `Failed after ${messages.length} searches`
+                if (isStopped) return `Stopped after ${messages.length} searches`
                 if (isComplete && resultCount > 0) return `Ran ${messages.length} searches ·`
                 if (isComplete) return `Ran ${messages.length} searches`
                 return `Running ${messages.length} searches`
@@ -263,7 +274,8 @@
         if (messages.length > 1) {
             const count = messages.length
             if (isConnectorAction) return `${statusIndicator}: ${connectorDisplayName} ×${count}`
-            const blocked = needsAuth || needsApproval || hasError ? statusIndicator : null
+            const blocked =
+                needsAuth || needsApproval || hasError || isStopped ? statusIndicator : null
             return groupedToolSummary(toolName, count, isComplete, blocked, statusIndicator)
         }
 
