@@ -66,11 +66,26 @@ export type ToolRequest = ToolCall & {
     approvalId: string | null;
 };
 
+/**
+ * How the app decided about a command. The app asks the user itself, so the workspace only
+ * records the answer; it can't approve a command for the app.
+ */
+export interface CommandDecision {
+    decision: 'approved' | 'declined' | 'allowed_by_prefix';
+    /** The stored prefix that let the command run without asking. */
+    prefix: string | null;
+    decided_at: string;
+    /** Null when the command didn't run, or was stopped or timed out. */
+    exit_code: number | null;
+}
+
 export interface ToolResult {
     id: string;
     ok: boolean;
     content: string | null;
     error: string | null;
+    /** Set for commands the app decided about; null for file tools and refused commands. */
+    command: CommandDecision | null;
 }
 
 export type FileToolRequest = ToolRequest & FileToolCall;
@@ -81,8 +96,6 @@ export interface RootAnnouncement {
     label: string;
     read_only: boolean;
     allow_commands: boolean;
-    /** Commands starting with one of these run without asking. The workspace skips its approval card for them. */
-    command_prefixes: string[];
 }
 
 export const DEFAULT_READ_LIMIT = 2000;

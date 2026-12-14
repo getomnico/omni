@@ -360,6 +360,9 @@ test('asks on the device, then runs and reports the exit code', { skip: !unix },
         assert.equal(outcome, 'confirmed');
         assert.equal(exitCode, 1);
         assert.equal(result.ok, true);
+        assert.equal(result.command!.decision, 'approved');
+        assert.equal(result.command!.exit_code, 1);
+        assert.ok(!Number.isNaN(Date.parse(result.command!.decided_at)));
         assert.match(result.content!, /^hello\n\n\[Exit code 1, after /);
         assert.deepEqual(
             h.asked.map(({ command, folderLabel, offeredPrefix, noPrefixReason }) => ({
@@ -383,6 +386,12 @@ test('"Always allow" stores the prefix, and later matching commands run without 
         assert.deepEqual(h.allowed, ['echo hi']);
         const second = await h.run('echo hi again');
         assert.equal(second.outcome, 'allowed-by-prefix');
+        assert.deepEqual({ ...second.result.command, decided_at: null }, {
+            decision: 'allowed_by_prefix',
+            prefix: 'echo hi',
+            decided_at: null,
+            exit_code: 0,
+        });
         assert.match(second.result.content!, /^hi again\n/);
         assert.equal(h.asked.length, 1);
         // A chained command never rides on an allowed prefix.
@@ -400,6 +409,8 @@ test('a declined command does not run', { skip: !unix }, async () => {
         assert.equal(outcome, 'declined');
         assert.equal(result.ok, false);
         assert.match(result.error!, /chose not to run/);
+        assert.equal(result.command!.decision, 'declined');
+        assert.equal(result.command!.exit_code, null);
         assert.throws(() => readFileSync(path.join(h.dir, 'made.txt')));
     } finally {
         h.cleanup();
@@ -413,6 +424,7 @@ test('refuses when commands are off or the folder is read-only, without asking',
             const { result, outcome } = await h.run('git status');
             assert.equal(outcome, 'refused');
             assert.equal(result.ok, false);
+            assert.equal(result.command, null);
             assert.equal(h.asked.length, 0);
         } finally {
             h.cleanup();
@@ -472,16 +484,16 @@ test('grant files from before commands load with commands off, and bad prefixes 
         assert.deepEqual(
             store.announcement(),
             [
-                { root_id: 'a', label: 'a', read_only: false, allow_commands: false, command_prefixes: [] },
-                { root_id: 'b', label: 'b', read_only: false, allow_commands: true, command_prefixes: ['npm test'] },
-                { root_id: 'c', label: 'c', read_only: true, allow_commands: false, command_prefixes: [] },
+                { root_id: 'a', label: 'a', read_only: false, allow_commands: false },
+                { root_id: 'b', label: 'b', read_only: false, allow_commands: true },
+                { root_id: 'c', label: 'c', read_only: true, allow_commands: false },
             ],
         );
         store.addCommandPrefix('b', 'git status');
         assert.throws(() => store.addCommandPrefix('b', 'bash'));
         store.update('b', { readOnly: true });
         assert.equal(store.get('b')!.allowCommands, false);
-        assert.deepEqual(store.announcement()[1].command_prefixes, []);
+        assert.deepEqual(store.get('b')!.commandPrefixes, ['npm test', 'git status']);
         store.removeCommandPrefix('b', 'npm test');
         assert.deepEqual(store.get('b')!.commandPrefixes, ['git status']);
     } finally {

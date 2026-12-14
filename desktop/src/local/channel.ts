@@ -293,7 +293,7 @@ export class DeviceChannel {
             const id = err instanceof BadRequestError ? err.id : null;
             const message = err instanceof Error ? err.message : 'Bad request';
             this.log(`Bad tool request: ${message}`);
-            if (id !== null) await this.sendResult({ id, ok: false, content: null, error: message });
+            if (id !== null) await this.sendResult({ id, ok: false, content: null, error: message, command: null });
             return;
         }
         await this.sendResult(await this.options.handle(request));

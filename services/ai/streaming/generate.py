@@ -1787,9 +1787,7 @@ async def stream_generator(
             for tool_call in tool_calls:
                 if tool_call["id"] in parse_errors_by_tool_call_id:
                     continue
-                if not registry.requires_approval(
-                    tool_call["name"]
-                ) or registry.approval_waived(tool_call["name"], tool_call["input"]):
+                if not registry.requires_approval(tool_call["name"]):
                     continue
                 if tool_call["id"] in oauth_required_ids:
                     continue

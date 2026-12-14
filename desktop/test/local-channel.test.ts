@@ -96,12 +96,13 @@ function channel(ws: FakeWorkspace, overrides: Partial<ConstructorParameters<typ
         origin: ws.origin,
         deviceToken: TOKEN,
         fetch: (url, init) => fetch(url, init),
-        roots: () => [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false, command_prefixes: [] }],
+        roots: () => [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false }],
         handle: async (request): Promise<ToolResult> => ({
             id: request.id,
             ok: true,
             content: `ran ${request.tool} on ${request.input.path}`,
             error: null,
+            command: null,
         }),
         cancel: () => {},
         isAsleep: async () => false,
@@ -128,7 +129,7 @@ test('sends folders after ready, runs requests and posts results', async () => {
         ch.start();
         await ws.waitFor(() => ws.roots.length === 1 && ch.isConnected);
         assert.deepEqual(ws.roots[0], {
-            roots: [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false, command_prefixes: [] }],
+            roots: [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false }],
         });
 
         const request = { id: 'q1', chat_id: 'c1', root_id: 'r1', tool: 'local_read_file', input: { path: 'README.md' }, approval_id: null };
@@ -136,7 +137,7 @@ test('sends folders after ready, runs requests and posts results', async () => {
         ws.streams[0].write(`event: tool_request\ndata: {"id":"q2","chat_id":"c1","root_id":"r1","tool":"format_disk","input":{}}\n\n`);
         await ws.waitFor(() => ws.results.length === 2);
         const byId = Object.fromEntries((ws.results as ToolResult[]).map((r) => [r.id, r]));
-        assert.deepEqual(byId.q1, { id: 'q1', ok: true, content: 'ran local_read_file on README.md', error: null });
+        assert.deepEqual(byId.q1, { id: 'q1', ok: true, content: 'ran local_read_file on README.md', error: null, command: null });
         assert.equal(byId.q2.ok, false);
         assert.match(byId.q2.error!, /Unknown tool/);
 

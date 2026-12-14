@@ -1,7 +1,7 @@
 import { alwaysAllowRefusal, matchingPrefix, suggestPrefix } from './command-policy.ts';
 import { describeRun, runCommand } from './command-runner.ts';
 import { realRoot, ToolError } from './paths.ts';
-import { capContent, type CommandToolRequest, type ToolResult } from './protocol.ts';
+import { capContent, type CommandDecision, type CommandToolRequest, type ToolResult } from './protocol.ts';
 import { type GrantLookup, lookup } from './tools.ts';
 
 export interface ConfirmRequest {
@@ -32,8 +32,13 @@ export interface CommandResult {
     exitCode: number | null;
 }
 
-function refused(request: CommandToolRequest, error: string, outcome: CommandOutcome): CommandResult {
-    return { result: { id: request.id, ok: false, content: null, error }, outcome, exitCode: null };
+function refused(
+    request: CommandToolRequest,
+    error: string,
+    outcome: CommandOutcome,
+    decision: CommandDecision | null = null,
+): CommandResult {
+    return { result: { id: request.id, ok: false, content: null, error, command: decision }, outcome, exitCode: null };
 }
 
 /**
@@ -61,7 +66,14 @@ export async function executeCommand(
 
     const { command, timeoutSeconds } = request.input;
     let outcome: CommandOutcome = 'allowed-by-prefix';
-    if (matchingPrefix(command, grant.commandPrefixes) === null) {
+    const prefix = matchingPrefix(command, grant.commandPrefixes);
+    let decision: CommandDecision = {
+        decision: 'allowed_by_prefix',
+        prefix,
+        decided_at: new Date().toISOString(),
+        exit_code: null,
+    };
+    if (prefix === null) {
         const offeredPrefix = suggestPrefix(command);
         const answer = await deps.confirm({
             command,
@@ -70,10 +82,19 @@ export async function executeCommand(
             noPrefixReason: offeredPrefix === null ? alwaysAllowRefusal(command) : null,
             signal,
         });
+        // Stopped before the user answered: nobody decided, so there's nothing to record.
         if (signal.aborted) return refused(request, 'Stopped before the command ran', 'declined');
-        if (!answer.run) return refused(request, 'The user chose not to run this command', 'declined');
+        const decidedAt = new Date().toISOString();
+        if (!answer.run)
+            return refused(request, 'The user chose not to run this command', 'declined', {
+                decision: 'declined',
+                prefix: null,
+                decided_at: decidedAt,
+                exit_code: null,
+            });
         if (answer.alwaysAllow && offeredPrefix !== null) deps.allowPrefix(grant.rootId, offeredPrefix);
         outcome = 'confirmed';
+        decision = { decision: 'approved', prefix: null, decided_at: decidedAt, exit_code: null };
     }
 
     let cwd: string;
@@ -83,13 +104,25 @@ export async function executeCommand(
         if (!grant.allowCommands) throw new ToolError(`Commands were turned off for ${grant.label}`);
         cwd = await realRoot(grant);
     } catch (err) {
-        return refused(request, err instanceof ToolError ? err.message : "The folder couldn't be opened", 'refused');
+        return refused(
+            request,
+            err instanceof ToolError ? err.message : "The folder couldn't be opened",
+            'refused',
+            decision,
+        );
     }
 
     const run = await runCommand({ command, cwd, timeoutSeconds, signal });
+    const exitCode = run.end.kind === 'exited' ? run.end.code : null;
     return {
-        result: { id: request.id, ok: true, content: capContent(describeRun(run, timeoutSeconds)), error: null },
+        result: {
+            id: request.id,
+            ok: true,
+            content: capContent(describeRun(run, timeoutSeconds)),
+            error: null,
+            command: { ...decision, exit_code: exitCode },
+        },
         outcome,
-        exitCode: run.end.kind === 'exited' ? run.end.code : null,
+        exitCode,
     };
 }

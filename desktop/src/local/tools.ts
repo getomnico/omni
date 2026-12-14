@@ -291,9 +291,9 @@ export async function execute(request: FileToolRequest, getGrant: GrantLookup): 
         const content = capContent(await run(request, getGrant));
         // The folder may have been removed while the tool ran; don't send what it read.
         lookup(getGrant, request.rootId);
-        return { id: request.id, ok: true, content, error: null };
+        return { id: request.id, ok: true, content, error: null, command: null };
     } catch (err) {
         const error = err instanceof ToolError ? err.message : systemError(err);
-        return { id: request.id, ok: false, content: null, error };
+        return { id: request.id, ok: false, content: null, error, command: null };
     }
 }
