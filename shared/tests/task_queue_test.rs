@@ -123,7 +123,13 @@ async fn test_active_deduplication_is_per_type_and_allows_terminal_requeue() {
     duplicate.deduplication_key = Some("document-1".to_string());
 
     assert_eq!(queue.enqueue_bulk(&[first.clone()]).await.unwrap().len(), 1);
-    assert!(queue.enqueue_bulk(&[duplicate.clone()]).await.unwrap().is_empty());
+    assert!(
+        queue
+            .enqueue_bulk(&[duplicate.clone()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let claim = queue
         .claim_bulk(&pool, "test", "worker", &claim_opts(1))
