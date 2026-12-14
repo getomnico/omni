@@ -44,6 +44,8 @@ class FakeDevice:
     redis_client: object
     device_id: str
     respond: Responder
+    # What the device answers when a request is stopped, like the app reporting a killed command.
+    on_cancel: dict | None = None
     requests: list[dict] = field(default_factory=list)
     cancels: list[str] = field(default_factory=list)
 
@@ -58,6 +60,11 @@ class FakeDevice:
                 payload = json.loads(message["data"])
                 if payload["type"] == "tool_cancel":
                     self.cancels.append(payload["request_id"])
+                    if self.on_cancel is not None:
+                        await self.redis_client.rpush(
+                            request_result_key(payload["request_id"]),
+                            json.dumps({"id": payload["request_id"], **self.on_cancel}),
+                        )
                     continue
                 if payload["type"] != "tool_request":
                     continue
@@ -76,9 +83,9 @@ class FakeDevice:
 
 @contextlib.asynccontextmanager
 async def online_device(
-    redis_client, device_id: str, respond: Responder
+    redis_client, device_id: str, respond: Responder, on_cancel: dict | None = None
 ) -> AsyncIterator[FakeDevice]:
-    device = FakeDevice(redis_client, device_id, respond)
+    device = FakeDevice(redis_client, device_id, respond, on_cancel)
     subscribed = asyncio.Event()
     task = asyncio.create_task(device.run(subscribed))
     await subscribed.wait()
@@ -579,6 +586,9 @@ class TestLocalCommands:
     ):
         monkeypatch.setattr("tools.local_tool_handler.DEVICE_CONFIRM_SECONDS", 0)
         monkeypatch.setattr("tools.local_tool_handler.COMMAND_RESULT_MARGIN_SECONDS", 0)
+        monkeypatch.setattr(
+            "tools.local_tool_handler.STOPPED_COMMAND_RESULT_SECONDS", 0.2
+        )
         chat_id, _user_id, model_id = seeded_chat
         await attach_folder(db_pool, chat_id, device_id)
         await share_roots(redis_client, device_id, allow_commands=True)
@@ -609,3 +619,57 @@ class TestLocalCommands:
         text, is_error = tool_result_text(llm, 1)
         assert is_error
         assert "didn't answer within 1 seconds" in text
+        assert await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id) == []
+
+    @pytest.mark.asyncio
+    async def test_a_command_stopped_after_the_user_approved_it_is_recorded(
+        self,
+        seeded_chat,
+        device_id,
+        db_pool,
+        redis_client,
+        redis_keys,
+        monkeypatch,
+    ):
+        monkeypatch.setattr("tools.local_tool_handler.DEVICE_CONFIRM_SECONDS", 0)
+        monkeypatch.setattr("tools.local_tool_handler.COMMAND_RESULT_MARGIN_SECONDS", 0)
+        chat_id, _user_id, model_id = seeded_chat
+        await attach_folder(db_pool, chat_id, device_id)
+        await share_roots(redis_client, device_id, allow_commands=True)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": "local_run_command",
+                        "input": {"command": "sleep 100", "timeout_seconds": 1},
+                    },
+                ),
+                ("text", "It took too long."),
+            ],
+            model_id,
+        )
+        stopped = {
+            "ok": True,
+            "content": "(no output)\n\n[Stopped by the user, after 1.0 s.]",
+            "error": None,
+            "command": {
+                "decision": "approved",
+                "prefix": None,
+                "decided_at": DECIDED_AT,
+                "exit_code": None,
+            },
+        }
+
+        async with online_device(
+            redis_client, device_id, lambda _request: None, on_cancel=stopped
+        ) as device:
+            await run_stream(llm, redis_client, model_id, chat_id)
+
+        assert device.cancels == [device.requests[0]["id"]]
+        [run] = await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id)
+        assert (run.command, run.decision, run.exit_code) == (
+            "sleep 100",
+            CommandDecisionKind.APPROVED,
+            None,
+        )
