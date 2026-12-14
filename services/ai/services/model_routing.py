@@ -22,6 +22,7 @@ from db.uploads import UploadsRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_router
 from prompts import SOURCE_DISPLAY_NAMES
 from provider_cache import ProviderCache
+from provider_health import ProviderHealth, probe, provider_health
 from providers import TokenUsage
 from routing import (
     AttachmentSummary,
@@ -83,6 +84,7 @@ async def load_routable_models(
         models.append(
             RoutableModel(
                 record_id=record.id,
+                provider_id=record.model_provider_id,
                 display_name=record.display_name,
                 tier=tier,
                 score=entry.score if entry is not None else 0,
@@ -92,6 +94,46 @@ async def load_routable_models(
             )
         )
     return models
+
+
+async def filter_available_models(
+    provider_cache: ProviderCache,
+    models: list[RoutableModel],
+    health: ProviderHealth = provider_health,
+) -> tuple[list[RoutableModel], list[FallbackReason]]:
+    """Drop models whose provider is down, probing providers with no recent result.
+
+    When every provider is down the full list is returned: the chat fails
+    either way, and its error then names the real problem.
+    """
+    to_probe: dict[str, RoutableModel] = {}
+    for model in models:
+        if health.status(model.provider_id) is None:
+            to_probe.setdefault(model.provider_id, model)
+
+    async def check(model: RoutableModel) -> bool:
+        resolved = await provider_cache.resolve_for_model(model.record_id)
+        if resolved is None:
+            return False
+        return await resolved.provider.health_check(model=resolved.model_name)
+
+    await asyncio.gather(
+        *(
+            probe(health, provider_id, lambda m=model: check(m))
+            for provider_id, model in to_probe.items()
+        )
+    )
+
+    available = [m for m in models if health.status(m.provider_id) is not False]
+    if models and not available:
+        logger.warning("No model provider is answering; routing without health info")
+        return models, [FallbackReason.ALL_PROVIDERS_DOWN]
+    if len(available) < len(models):
+        logger.info(
+            "Auto routing skips %d model(s) from providers that are down",
+            len(models) - len(available),
+        )
+    return available, []
 
 
 async def load_connected_apps(user_id: str) -> tuple[str, ...] | None:
@@ -206,12 +248,16 @@ async def _route_first_message(
     provider_cache: ProviderCache, chat: Chat, message: ChatMessage
 ) -> RouteResult:
     tier_list = load_tier_list()
-    connected_apps, models = await asyncio.gather(
+    connected_apps, rated_models = await asyncio.gather(
         load_connected_apps(chat.user_id),
         load_routable_models(provider_cache, tier_list),
     )
+    models, health_fallbacks = await filter_available_models(
+        provider_cache, rated_models
+    )
     routing_input = await build_routing_input(chat, message, connected_apps)
     router, fallbacks = await _core_router(provider_cache, chat)
+    fallbacks = [*health_fallbacks, *fallbacks]
     return await route(routing_input, models, router, fallbacks)
 
 

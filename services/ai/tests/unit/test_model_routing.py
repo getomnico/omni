@@ -63,6 +63,7 @@ def _model(
 ) -> RoutableModel:
     return RoutableModel(
         record_id=record_id,
+        provider_id=record_id,
         display_name=record_id,
         tier=tier,
         score=score,

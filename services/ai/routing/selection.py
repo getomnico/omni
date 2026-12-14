@@ -16,6 +16,7 @@ PROMPT_OVERHEAD_TOKENS = 30_000
 @dataclass(frozen=True)
 class RoutableModel:
     record_id: str
+    provider_id: str
     display_name: str
     tier: ModelTier
     # Custom models rated by the admin have no score and rank last in their tier.
