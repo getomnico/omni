@@ -48,7 +48,10 @@
 
     function formatAxis(value: unknown): string {
         if (typeof value !== 'number') return String(value)
-        return `${element.value_prefix ?? ''}${compact.format(value)}${element.value_suffix ?? ''}`
+        // A suffix often already names a scale ("M", "k"), and compact notation would add a
+        // second one, as in "1.5KM".
+        const digits = element.value_suffix ? value.toLocaleString() : compact.format(value)
+        return `${element.value_prefix ?? ''}${digits}${element.value_suffix ?? ''}`
     }
 
     let axisProps = $derived({
