@@ -545,11 +545,8 @@ mod tests {
         // PDF explicit
         assert!(allowed.contains(&"application/pdf"));
         // Microsoft Office
-        assert!(
-            allowed.contains(
-                &"application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            )
-        );
+        assert!(allowed
+            .contains(&"application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
         assert!(allowed.contains(&"application/msword"));
         assert!(
             allowed.contains(&"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
