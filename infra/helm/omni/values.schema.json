@@ -90,6 +90,9 @@
         "image": {
           "type": "string"
         },
+        "imageOverride": {
+          "type": "string"
+        },
         "redis": {
           "type": "boolean"
         },
