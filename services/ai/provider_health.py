@@ -1,15 +1,17 @@
 """Which model providers are answering, as far as recent calls can tell.
 
 Auto routing only picks models whose provider is up. Health comes from two
-sources: failed chat calls, and a probe before routing when nothing recent is
-known. Both expire after ``HEALTH_TTL_SECONDS``, so a provider that comes back
-(for example after its credits are topped up) is picked again within a minute.
+sources: failed chat calls, and probes. Routing waits briefly for a provider
+it has never seen. After ``HEALTH_TTL_SECONDS`` a result is refreshed in the
+background and the last known one is used meanwhile, so a slow provider never
+holds up a chat, and one that comes back (for example after its credits are
+topped up) is picked again soon.
 """
 
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 
 from db.model_providers import ModelsRepository
 from providers import ProviderError
@@ -17,7 +19,10 @@ from providers import ProviderError
 logger = logging.getLogger(__name__)
 
 HEALTH_TTL_SECONDS = 60.0
-PROBE_TIMEOUT_SECONDS = 2.0
+# How long routing waits for the first probe of a provider.
+PROBE_WAIT_SECONDS = 2.0
+# A probe still running after this has hung; its result is dropped.
+PROBE_ABANDON_SECONDS = 30.0
 
 # Statuses that say the provider can't serve anyone: bad or revoked key, no
 # credits, no access, rate or quota limit, or an outage.
@@ -37,42 +42,54 @@ class ProviderHealth:
         self._clock = clock
         # provider id -> (is_up, when it was recorded)
         self._seen: dict[str, tuple[bool, float]] = {}
+        self._probes: dict[str, asyncio.Task[None]] = {}
 
     def status(self, provider_id: str) -> bool | None:
-        """True or False while a recent result exists, else None (unknown)."""
+        """The last known result, however old, or None if never seen."""
         entry = self._seen.get(provider_id)
-        if entry is None:
-            return None
-        is_up, at = entry
-        if self._clock() - at > HEALTH_TTL_SECONDS:
-            del self._seen[provider_id]
-            return None
-        return is_up
+        return None if entry is None else entry[0]
+
+    def is_stale(self, provider_id: str) -> bool:
+        entry = self._seen.get(provider_id)
+        return entry is None or self._clock() - entry[1] > HEALTH_TTL_SECONDS
 
     def record(self, provider_id: str, is_up: bool) -> None:
         self._seen[provider_id] = (is_up, self._clock())
+
+    def start_probe(
+        self, provider_id: str, check: Callable[[], Awaitable[bool]]
+    ) -> asyncio.Task[None]:
+        """Probe in the background; a probe already running is reused."""
+        running = self._probes.get(provider_id)
+        if running is not None:
+            return running
+
+        async def run() -> None:
+            try:
+                is_up = await asyncio.wait_for(check(), PROBE_ABANDON_SECONDS)
+            except Exception:
+                logger.warning(
+                    "Health probe of provider %s failed to run",
+                    provider_id,
+                    exc_info=True,
+                )
+                return
+            self.record(provider_id, is_up)
+
+        task = asyncio.create_task(run())
+        self._probes[provider_id] = task
+        task.add_done_callback(lambda _: self._probes.pop(provider_id, None))
+        return task
 
 
 provider_health = ProviderHealth()
 
 
-async def probe(
-    health: ProviderHealth,
-    provider_id: str,
-    check: Callable[[], Awaitable[bool]],
-) -> None:
-    """Run ``check`` and record the result. A slow or crashed probe records nothing."""
-    try:
-        is_up = await asyncio.wait_for(check(), timeout=PROBE_TIMEOUT_SECONDS)
-    except TimeoutError:
-        logger.info("Health probe of provider %s timed out", provider_id)
-        return
-    except Exception:
-        logger.warning(
-            "Health probe of provider %s crashed", provider_id, exc_info=True
-        )
-        return
-    health.record(provider_id, is_up)
+async def wait_for_probes(tasks: Iterable[asyncio.Task[None]]) -> None:
+    """Wait up to ``PROBE_WAIT_SECONDS``; unfinished probes keep running."""
+    pending = list(tasks)
+    if pending:
+        await asyncio.wait(pending, timeout=PROBE_WAIT_SECONDS)
 
 
 async def record_call_failure(

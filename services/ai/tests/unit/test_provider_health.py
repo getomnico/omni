@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 import provider_health
@@ -5,7 +7,6 @@ from provider_health import (
     HEALTH_TTL_SECONDS,
     ProviderHealth,
     is_provider_level_failure,
-    probe,
 )
 from providers import ProviderError, ProviderType
 from routing import FallbackReason, ModelTier
@@ -22,12 +23,14 @@ class _Clock:
 
 
 class _Provider:
-    def __init__(self, up: bool) -> None:
+    def __init__(self, up: bool, delay: float = 0.0) -> None:
         self.up = up
+        self.delay = delay
         self.checks = 0
 
     async def health_check(self, *, model: str | None = None) -> bool:
         self.checks += 1
+        await asyncio.sleep(self.delay)
         return self.up
 
 
@@ -67,14 +70,17 @@ def _error(status: int | None, overflow: bool = False) -> ProviderError:
     )
 
 
-def test_status_expires():
+def test_status_outlives_the_ttl_but_goes_stale():
     clock = _Clock()
     health = ProviderHealth(clock)
     assert health.status("p") is None
+    assert health.is_stale("p")
     health.record("p", False)
     assert health.status("p") is False
+    assert not health.is_stale("p")
     clock.now = HEALTH_TTL_SECONDS + 1
-    assert health.status("p") is None
+    assert health.status("p") is False
+    assert health.is_stale("p")
 
 
 @pytest.mark.parametrize(
@@ -101,8 +107,44 @@ async def test_crashed_probe_records_nothing():
     async def crash() -> bool:
         raise RuntimeError
 
-    await probe(health, "p", crash)
+    await health.start_probe("p", crash)
     assert health.status("p") is None
+
+
+@pytest.mark.asyncio
+async def test_slow_first_probe_finishes_in_the_background(monkeypatch):
+    monkeypatch.setattr(provider_health, "PROBE_WAIT_SECONDS", 0.05)
+    provider = _Provider(False, delay=0.2)
+    health = ProviderHealth()
+    models = [_model("a", "pa")]
+
+    available, _ = await filter_available_models(
+        _Cache({"a": provider}), models, health
+    )
+    assert available == models  # unknown while the probe runs
+    assert health.status("pa") is None
+
+    await asyncio.sleep(0.3)
+    assert health.status("pa") is False
+
+
+@pytest.mark.asyncio
+async def test_stale_result_is_used_while_it_refreshes():
+    clock = _Clock()
+    health = ProviderHealth(clock)
+    health.record("pa", False)
+    clock.now = HEALTH_TTL_SECONDS + 1
+    health.record("pb", True)
+    provider = _Provider(True)
+    models = [_model("a", "pa"), _model("b", "pb")]
+
+    available, _ = await filter_available_models(
+        _Cache({"a": provider, "b": provider}), models, health
+    )
+    assert [m.record_id for m in available] == ["b"]  # old result still applies
+
+    await asyncio.sleep(0.05)
+    assert health.status("pa") is True  # refreshed for the next chat
 
 
 @pytest.mark.asyncio

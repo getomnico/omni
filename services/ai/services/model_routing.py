@@ -22,7 +22,7 @@ from db.uploads import UploadsRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_router
 from prompts import SOURCE_DISPLAY_NAMES
 from provider_cache import ProviderCache
-from provider_health import ProviderHealth, probe, provider_health
+from provider_health import ProviderHealth, provider_health, wait_for_probes
 from providers import TokenUsage
 from routing import (
     AttachmentSummary,
@@ -101,15 +101,11 @@ async def filter_available_models(
     models: list[RoutableModel],
     health: ProviderHealth = provider_health,
 ) -> tuple[list[RoutableModel], list[FallbackReason]]:
-    """Drop models whose provider is down, probing providers with no recent result.
+    """Drop models whose provider is down. Stale results are refreshed in the background.
 
     When every provider is down the full list is returned: the chat fails
     either way, and its error then names the real problem.
     """
-    to_probe: dict[str, RoutableModel] = {}
-    for model in models:
-        if health.status(model.provider_id) is None:
-            to_probe.setdefault(model.provider_id, model)
 
     async def check(model: RoutableModel) -> bool:
         resolved = await provider_cache.resolve_for_model(model.record_id)
@@ -117,12 +113,16 @@ async def filter_available_models(
             return False
         return await resolved.provider.health_check(model=resolved.model_name)
 
-    await asyncio.gather(
-        *(
-            probe(health, provider_id, lambda m=model: check(m))
-            for provider_id, model in to_probe.items()
-        )
-    )
+    unknown: list[asyncio.Task[None]] = []
+    seen: set[str] = set()
+    for model in models:
+        if model.provider_id in seen or not health.is_stale(model.provider_id):
+            continue
+        seen.add(model.provider_id)
+        task = health.start_probe(model.provider_id, lambda m=model: check(m))
+        if health.status(model.provider_id) is None:
+            unknown.append(task)
+    await wait_for_probes(unknown)
 
     available = [m for m in models if health.status(m.provider_id) is not False]
     if models and not available:
