@@ -20,7 +20,6 @@ export const MAX_RESULT_BODY_BYTES = 512 * 1024
 const MAX_ROOTS = 50
 const MAX_ROOT_ID_LENGTH = 64
 const MAX_ROOT_LABEL_LENGTH = 200
-const MAX_COMMAND_PREFIXES = 100
 const MAX_COMMAND_PREFIX_LENGTH = 200
 
 export interface DeviceRoot {
@@ -29,8 +28,6 @@ export interface DeviceRoot {
     readOnly: boolean
     /** Whether the user lets the assistant ask to run commands in this folder. */
     allowCommands: boolean
-    /** Commands starting with one of these run without an approval card; the device decides for itself. */
-    commandPrefixes: string[]
 }
 
 export interface ToolRequest {
@@ -42,11 +39,22 @@ export interface ToolRequest {
     approval_id: string | null
 }
 
+export type CommandDecisionKind = 'approved' | 'declined' | 'allowed_by_prefix'
+
+/** How the desktop app decided about a command. The app asks the user; the workspace only records it. */
+export interface CommandDecision {
+    decision: CommandDecisionKind
+    prefix: string | null
+    decided_at: string
+    exit_code: number | null
+}
+
 export interface ToolResultPayload {
     id: string
     ok: boolean
     content: string | null
     error: string | null
+    command: CommandDecision | null
 }
 
 export type CloseReason = 'replaced' | 'revoked'
@@ -288,13 +296,7 @@ export function parseRoots(body: unknown): ParsedRoots {
     const seen = new Set<string>()
     for (const entry of body.roots) {
         if (!isRecord(entry)) return { ok: false, error: 'Each root must be an object' }
-        const {
-            root_id: rootId,
-            label,
-            read_only: readOnly,
-            allow_commands: allowCommands,
-            command_prefixes: commandPrefixes,
-        } = entry
+        const { root_id: rootId, label, read_only: readOnly, allow_commands: allowCommands } = entry
         if (
             typeof rootId !== 'string' ||
             rootId.length === 0 ||
@@ -315,31 +317,14 @@ export function parseRoots(body: unknown): ParsedRoots {
         if (typeof allowCommands !== 'boolean') {
             return { ok: false, error: 'Each root needs a boolean allow_commands' }
         }
-        if (
-            !Array.isArray(commandPrefixes) ||
-            commandPrefixes.length > MAX_COMMAND_PREFIXES ||
-            !commandPrefixes.every(
-                (prefix): prefix is string =>
-                    typeof prefix === 'string' &&
-                    prefix.trim().length > 0 &&
-                    prefix.length <= MAX_COMMAND_PREFIX_LENGTH,
-            )
-        ) {
-            return {
-                ok: false,
-                error: `Each root needs command_prefixes: at most ${MAX_COMMAND_PREFIXES} strings of 1 to ${MAX_COMMAND_PREFIX_LENGTH} characters`,
-            }
-        }
         if (seen.has(rootId)) return { ok: false, error: `Duplicate root_id ${rootId}` }
         seen.add(rootId)
-        // Commands are never offered on a read-only folder, whatever the device says.
-        const commands = allowCommands && !readOnly
         roots.push({
             rootId,
             label: label.trim(),
             readOnly,
-            allowCommands: commands,
-            commandPrefixes: commands ? commandPrefixes : [],
+            // Commands are never offered on a read-only folder, whatever the device says.
+            allowCommands: allowCommands && !readOnly,
         })
     }
     return { ok: true, roots }
@@ -352,7 +337,6 @@ export async function setDeviceRoots(deviceId: string, roots: DeviceRoot[]): Pro
         label: root.label,
         read_only: root.readOnly,
         allow_commands: root.allowCommands,
-        command_prefixes: root.commandPrefixes,
     }))
     await redis.setEx(deviceRootsKey(deviceId), PRESENCE_TTL_SECONDS, JSON.stringify(stored))
 }
@@ -373,9 +357,40 @@ export async function getDeviceRoots(deviceId: string): Promise<DeviceRoot[] | n
 
 export type ParsedResult = { ok: true; result: ToolResultPayload } | { ok: false; error: string }
 
+const COMMAND_DECISIONS: readonly CommandDecisionKind[] = [
+    'approved',
+    'declined',
+    'allowed_by_prefix',
+]
+
+function parseCommandDecision(raw: unknown): CommandDecision | null | undefined {
+    if (raw === null || raw === undefined) return null
+    if (!isRecord(raw)) return undefined
+    const { decision, prefix, decided_at: decidedAt, exit_code: exitCode } = raw
+    if (!COMMAND_DECISIONS.includes(decision as CommandDecisionKind)) return undefined
+    const validPrefix =
+        prefix === null ||
+        (typeof prefix === 'string' &&
+            prefix.length > 0 &&
+            prefix.length <= MAX_COMMAND_PREFIX_LENGTH)
+    if (!validPrefix || (decision === 'allowed_by_prefix') !== (prefix !== null)) return undefined
+    if (typeof decidedAt !== 'string' || Number.isNaN(Date.parse(decidedAt))) return undefined
+    if (!(exitCode === null || Number.isInteger(exitCode))) return undefined
+    return {
+        decision: decision as CommandDecisionKind,
+        prefix: prefix as string | null,
+        decided_at: new Date(decidedAt).toISOString(),
+        exit_code: exitCode as number | null,
+    }
+}
+
 export function parseToolResult(body: unknown): ParsedResult {
     if (!isRecord(body)) return { ok: false, error: 'Body must be an object' }
     const { id, ok, content, error } = body
+    const command = parseCommandDecision(body.command)
+    if (command === undefined) {
+        return { ok: false, error: 'command must be null or a valid command decision' }
+    }
     if (typeof id !== 'string' || id.length === 0) return { ok: false, error: 'id is required' }
     if (typeof ok !== 'boolean') return { ok: false, error: 'ok must be a boolean' }
     if (!(content === null || content === undefined || typeof content === 'string')) {
@@ -389,7 +404,7 @@ export function parseToolResult(body: unknown): ParsedResult {
     }
     return {
         ok: true,
-        result: { id, ok, content: content ?? null, error: error ?? null },
+        result: { id, ok, content: content ?? null, error: error ?? null, command },
     }
 }
 

@@ -220,13 +220,37 @@ describe('device channel', () => {
         expect(receivers).toBe(1)
         expect(await channel.next()).toEqual({ event: 'tool_request', data: request })
 
-        const result = { id: request.id, ok: true, content: '1\thello', error: null }
+        const result = { id: request.id, ok: true, content: '1\thello', error: null, command: null }
         expect((await postResult(device, result)).status).toBe(202)
         const popped = await redis.blPop(keys.requestResultKey(request.id), 1)
         expect(JSON.parse(popped!.element)).toEqual(result)
 
         expect((await postResult(device, result)).status).toBe(409)
         await channel.cancel()
+    })
+
+    it("relays the app's decision about a command and turns away malformed ones", async () => {
+        const device = await createDevice()
+        const { request } = await sendRequest(device.id)
+        const command = {
+            decision: 'allowed_by_prefix',
+            prefix: 'npm test',
+            decided_at: '2026-12-14T10:00:00.000Z',
+            exit_code: 1,
+        }
+        const result = { id: request.id, ok: true, content: 'failed', error: null }
+        for (const bad of [
+            { ...command, decision: 'maybe' },
+            { ...command, prefix: null },
+            { ...command, decision: 'approved' },
+            { ...command, decided_at: 'yesterday' },
+            { ...command, exit_code: 1.5 },
+        ]) {
+            expect((await postResult(device, { ...result, command: bad })).status).toBe(400)
+        }
+        expect((await postResult(device, { ...result, command })).status).toBe(202)
+        const popped = await redis.blPop(keys.requestResultKey(request.id), 1)
+        expect(JSON.parse(popped!.element)).toEqual({ ...result, command })
     })
 
     it('relays a cancel to the device', async () => {
@@ -326,7 +350,6 @@ describe('device channel', () => {
                 label: 'notes',
                 read_only: false,
                 allow_commands: false,
-                command_prefixes: [],
             },
         ])
         expect(response.status).toBe(204)
@@ -336,7 +359,6 @@ describe('device channel', () => {
                 label: 'notes',
                 readOnly: false,
                 allowCommands: false,
-                commandPrefixes: [],
             },
         ])
 
@@ -346,14 +368,12 @@ describe('device channel', () => {
                 label: 'notes',
                 read_only: false,
                 allow_commands: true,
-                command_prefixes: ['npm test'],
             },
             {
                 root_id: 'root-2',
                 label: 'docs',
                 read_only: true,
                 allow_commands: true,
-                command_prefixes: ['git status'],
             },
         ])
         expect(await keys.getDeviceRoots(device.id)).toEqual([
@@ -362,14 +382,12 @@ describe('device channel', () => {
                 label: 'notes',
                 readOnly: false,
                 allowCommands: true,
-                commandPrefixes: ['npm test'],
             },
             {
                 rootId: 'root-2',
                 label: 'docs',
                 readOnly: true,
                 allowCommands: false,
-                commandPrefixes: [],
             },
         ])
 
@@ -387,35 +405,23 @@ describe('device channel', () => {
                     label: 'x',
                     read_only: false,
                     allow_commands: false,
-                    command_prefixes: [],
                 },
             ],
             [{ root_id: 'a', label: 'x' }],
-            [{ root_id: 'a', label: 'x', read_only: false, command_prefixes: [] }],
-            [{ root_id: 'a', label: 'x', read_only: false, allow_commands: true }],
-            [
-                {
-                    root_id: 'a',
-                    label: 'x',
-                    read_only: false,
-                    allow_commands: true,
-                    command_prefixes: [''],
-                },
-            ],
+            [{ root_id: 'a', label: 'x', read_only: false }],
+            [{ root_id: 'a', label: 'x', read_only: false, allow_commands: 'yes' }],
             [
                 {
                     root_id: 'a',
                     label: 'x',
                     read_only: false,
                     allow_commands: false,
-                    command_prefixes: [],
                 },
                 {
                     root_id: 'a',
                     label: 'y',
                     read_only: false,
                     allow_commands: false,
-                    command_prefixes: [],
                 },
             ],
         ]
@@ -436,7 +442,6 @@ describe('chat folders', () => {
                 label: 'notes',
                 read_only: false,
                 allow_commands: false,
-                command_prefixes: [],
             },
         ])
 

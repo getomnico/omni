@@ -15,6 +15,7 @@ from ulid import ULID
 
 import routers.chat as chat_module
 from db import ChatsRepository
+from db.local_command_runs import CommandDecisionKind, LocalCommandRunsRepository
 from db.tool_approvals import (
     ToolApprovalsRepository,
     ToolApprovalStatus,
@@ -66,7 +67,7 @@ class FakeDevice:
                 if result is not None:
                     await self.redis_client.rpush(
                         request_result_key(request["id"]),
-                        json.dumps({"id": request["id"], **result}),
+                        json.dumps({"id": request["id"], "command": None, **result}),
                     )
         finally:
             await pubsub.unsubscribe()
@@ -116,6 +117,9 @@ async def device_id(seeded_chat, db_pool) -> AsyncIterator[str]:
             await conn.execute(
                 "DELETE FROM tool_approvals WHERE chat_id = $1", _chat_id
             )
+            await conn.execute(
+                "DELETE FROM local_command_runs WHERE chat_id = $1", _chat_id
+            )
             await conn.execute("DELETE FROM devices WHERE id = $1", device_id)
 
 
@@ -138,14 +142,12 @@ async def share_roots(
     device_id: str,
     read_only: bool = False,
     allow_commands: bool = False,
-    command_prefixes: list[str] | None = None,
 ) -> None:
     root = {
         "root_id": ROOT_ID,
         "label": ROOT_LABEL,
         "read_only": read_only,
         "allow_commands": allow_commands,
-        "command_prefixes": command_prefixes or [],
     }
     await redis_client.set(device_roots_key(device_id), json.dumps([root]), ex=90)
 
@@ -429,8 +431,43 @@ class TestLocalTools:
         }
 
 
+DECIDED_AT = "2026-12-14T10:00:00Z"
+
+
 def ran(request: dict) -> dict:
-    return {"ok": True, "content": "Exit code 0\n\nnothing to commit", "error": None}
+    return {
+        "ok": True,
+        "content": "nothing to commit\n\n[Exit code 0, after 0.1 s.]",
+        "error": None,
+        "command": {
+            "decision": "approved",
+            "prefix": None,
+            "decided_at": DECIDED_AT,
+            "exit_code": 0,
+        },
+    }
+
+
+def declined(request: dict) -> dict:
+    return {
+        "ok": False,
+        "content": None,
+        "error": "The user chose not to run this command",
+        "command": {
+            "decision": "declined",
+            "prefix": None,
+            "decided_at": DECIDED_AT,
+            "exit_code": None,
+        },
+    }
+
+
+def ran_without_decision(request: dict) -> dict:
+    return {"ok": True, "content": "done", "error": None, "command": None}
+
+
+def command_call(command: str) -> tuple[str, dict]:
+    return ("tool_call", {"name": "local_run_command", "input": {"command": command}})
 
 
 class TestLocalCommands:
@@ -449,82 +486,86 @@ class TestLocalCommands:
         assert "local_run_command" not in llm.calls[0]["system_prompt"]
 
     @pytest.mark.asyncio
-    async def test_command_waits_for_approval(
+    async def test_the_app_decides_and_the_workspace_records_it(
+        self, seeded_chat, device_id, db_pool, redis_client, redis_keys
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        await attach_folder(db_pool, chat_id, device_id)
+        await share_roots(redis_client, device_id, allow_commands=True)
+        llm = GatedRecordingLLM(
+            [command_call("git status"), ("text", "Clean.")], model_id
+        )
+
+        async with online_device(redis_client, device_id, ran) as device:
+            events = await run_stream(llm, redis_client, model_id, chat_id)
+
+        assert "local_run_command" in tool_names(llm)
+        assert "local_run_command" in llm.calls[0]["system_prompt"]
+        assert not any(event[0] == "approval_required" for event in events)
+        assert events[-1][0] == "end_of_stream"
+        assert [r["input"] for r in device.requests] == [{"command": "git status"}]
+        assert device.requests[0]["approval_id"] is None
+        assert tool_result_text(llm, 1) == (
+            "nothing to commit\n\n[Exit code 0, after 0.1 s.]",
+            False,
+        )
+        approvals = await ToolApprovalsRepository().list_for_chat(
+            chat_id=chat_id, statuses=set(ToolApprovalStatus)
+        )
+        assert approvals == []
+
+        [run] = await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id)
+        assert (run.user_id, run.device_id, run.root_label, run.command) == (
+            user_id,
+            device_id,
+            ROOT_LABEL,
+            "git status",
+        )
+        assert run.decision == CommandDecisionKind.APPROVED
+        assert run.exit_code == 0
+        assert run.decided_at.isoformat() == "2026-12-14T10:00:00+00:00"
+        assert run.tool_call_id is not None
+
+    @pytest.mark.asyncio
+    async def test_a_declined_command_is_recorded(
         self, seeded_chat, device_id, db_pool, redis_client, redis_keys
     ):
         chat_id, _user_id, model_id = seeded_chat
         await attach_folder(db_pool, chat_id, device_id)
         await share_roots(redis_client, device_id, allow_commands=True)
-        call = {"command": "git status"}
         llm = GatedRecordingLLM(
-            [
-                ("tool_call", {"name": "local_run_command", "input": call}),
-                ("text", "Clean."),
-            ],
-            model_id,
+            [command_call("rm -r build"), ("text", "Okay, I won't.")], model_id
         )
 
-        async with online_device(redis_client, device_id, ran) as device:
-            events = await run_stream(llm, redis_client, model_id, chat_id)
-            assert "local_run_command" in tool_names(llm)
-            assert "local_run_command" in llm.calls[0]["system_prompt"]
-            assert any(event[0] == "approval_required" for event in events)
-            assert device.requests == []
+        async with online_device(redis_client, device_id, declined):
+            await run_stream(llm, redis_client, model_id, chat_id)
 
-            approvals = await ToolApprovalsRepository().list_for_chat(
-                chat_id=chat_id,
-                approval_type=ToolApprovalType.APPROVAL,
-                statuses={ToolApprovalStatus.PENDING},
-            )
-            assert [a.tool_name for a in approvals] == ["local_run_command"]
-            await ToolApprovalsRepository().update_status(
-                approvals[0].id, ToolApprovalStatus.APPROVED
-            )
-            events = await run_stream(llm, redis_client, model_id, chat_id)
-
-        assert events[-1][0] == "end_of_stream"
-        assert [r["input"] for r in device.requests] == [call]
-        assert device.requests[0]["approval_id"] == approvals[0].id
-        assert device.cancels == []
-        assert tool_result_text(llm, 1) == ("Exit code 0\n\nnothing to commit", False)
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "chose not to run" in text
+        [run] = await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id)
+        assert (run.command, run.decision, run.exit_code) == (
+            "rm -r build",
+            CommandDecisionKind.DECLINED,
+            None,
+        )
 
     @pytest.mark.asyncio
-    async def test_always_allowed_prefix_skips_the_card(
+    async def test_a_command_result_without_the_apps_decision_is_refused(
         self, seeded_chat, device_id, db_pool, redis_client, redis_keys
     ):
         chat_id, _user_id, model_id = seeded_chat
         await attach_folder(db_pool, chat_id, device_id)
-        await share_roots(
-            redis_client, device_id, allow_commands=True, command_prefixes=["npm test"]
-        )
-        llm = GatedRecordingLLM(
-            [
-                (
-                    "tool_call",
-                    {
-                        "name": "local_run_command",
-                        "input": {"command": "npm test -- --runInBand"},
-                    },
-                ),
-                (
-                    "tool_call",
-                    {
-                        "name": "local_run_command",
-                        "input": {"command": "npm test | tee out.txt"},
-                    },
-                ),
-                ("text", "Done."),
-            ],
-            model_id,
-        )
+        await share_roots(redis_client, device_id, allow_commands=True)
+        llm = GatedRecordingLLM([command_call("ls"), ("text", "Hm.")], model_id)
 
-        async with online_device(redis_client, device_id, ran) as device:
-            events = await run_stream(llm, redis_client, model_id, chat_id)
+        async with online_device(redis_client, device_id, ran_without_decision):
+            await run_stream(llm, redis_client, model_id, chat_id)
 
-        assert [r["approval_id"] for r in device.requests] == [None]
-        approvals = [event for event in events if event[0] == "approval_required"]
-        assert len(approvals) == 1
-        assert "npm test | tee out.txt" in json.dumps(approvals[0][1])
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "could not be read" in text
+        assert await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id) == []
 
     @pytest.mark.asyncio
     async def test_unanswered_command_is_cancelled_on_the_device(
@@ -540,9 +581,7 @@ class TestLocalCommands:
         monkeypatch.setattr("tools.local_tool_handler.COMMAND_RESULT_MARGIN_SECONDS", 0)
         chat_id, _user_id, model_id = seeded_chat
         await attach_folder(db_pool, chat_id, device_id)
-        await share_roots(
-            redis_client, device_id, allow_commands=True, command_prefixes=["sleep"]
-        )
+        await share_roots(redis_client, device_id, allow_commands=True)
         llm = GatedRecordingLLM(
             [
                 (

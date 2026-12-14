@@ -12,14 +12,19 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 import redis.asyncio as aioredis
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from db.chat_local_folders import ChatLocalFolder
+from db.local_command_runs import (
+    CommandDecisionKind,
+    LocalCommandRun,
+    LocalCommandRunsRepository,
+)
 from db.tool_approvals import ToolApprovalStatus
-from tools.local_command_policy import is_always_allowed
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -71,7 +76,17 @@ class DeviceRoot(BaseModel):
     label: str
     read_only: bool
     allow_commands: bool
-    command_prefixes: list[str]
+
+
+class CommandDecision(BaseModel):
+    """How the desktop app decided about a command. The app asks the user itself."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: CommandDecisionKind
+    prefix: str | None
+    decided_at: datetime
+    exit_code: int | None
 
 
 class DeviceToolResult(BaseModel):
@@ -81,6 +96,7 @@ class DeviceToolResult(BaseModel):
     ok: bool
     content: str | None
     error: str | None
+    command: CommandDecision | None
 
 
 @dataclass(frozen=True)
@@ -302,14 +318,14 @@ class LocalToolHandler:
         redis_client: aioredis.Redis,
         read_only: bool,
         allow_commands: bool,
-        command_prefixes: list[str],
+        command_runs: LocalCommandRunsRepository,
         timeout_seconds: float = RESULT_TIMEOUT_SECONDS,
     ) -> None:
         self._folder = folder
         self._redis = redis_client
         self._read_only = read_only
         self._allow_commands = allow_commands
-        self._command_prefixes = command_prefixes
+        self._command_runs = command_runs
         self._timeout_seconds = timeout_seconds
 
     @classmethod
@@ -326,7 +342,7 @@ class LocalToolHandler:
             redis_client=redis_client,
             read_only=read_only,
             allow_commands=allow_commands,
-            command_prefixes=root.command_prefixes if allow_commands and root else [],
+            command_runs=LocalCommandRunsRepository(),
             timeout_seconds=RESULT_TIMEOUT_SECONDS,
         )
 
@@ -360,17 +376,9 @@ class LocalToolHandler:
         return tool_name in self._tool_names()
 
     def requires_approval(self, tool_name: str) -> bool:
-        if tool_name == RUN_COMMAND:
-            return True
+        # Commands are approved in the desktop app, where a compromised workspace can't answer
+        # for the user; the workspace only records the app's decision.
         return tool_name in EDIT_TOOLS and self._folder.edits_approval_id is None
-
-    def approval_waived(self, tool_name: str, tool_input: dict) -> bool:
-        command = tool_input.get("command")
-        return (
-            tool_name == RUN_COMMAND
-            and isinstance(command, str)
-            and is_always_allowed(command, self._command_prefixes)
-        )
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -391,9 +399,6 @@ class LocalToolHandler:
             if approval_id is None:
                 return _error("This change to a local file was not approved.")
         elif tool_name == RUN_COMMAND:
-            approval_id = approved_id
-            if approval_id is None and not self.approval_waived(tool_name, tool_input):
-                return _error("This command was not approved.")
             try:
                 command_timeout = _command_timeout(tool_input)
             except ValueError as err:
@@ -462,6 +467,23 @@ class LocalToolHandler:
             logger.exception("Malformed local tool result from device %s", device_id)
             return _error("The desktop app sent a result that could not be read.")
 
+        # Every command that ran carries the app's decision; a refused one (commands off,
+        # folder gone) has none, and file tools never do.
+        decision_fits = (
+            result.command is not None
+            if tool_name == RUN_COMMAND and result.ok
+            else tool_name == RUN_COMMAND or result.command is None
+        )
+        if not decision_fits:
+            logger.error(
+                "Device %s sent a %s result with a command decision that doesn't fit",
+                device_id,
+                tool_name,
+            )
+            return _error("The desktop app sent a result that could not be read.")
+        if result.command is not None:
+            await self._record_command(tool_input, result.command, context)
+
         if not result.ok:
             if result.error is None:
                 raise ValueError(
@@ -470,3 +492,32 @@ class LocalToolHandler:
             return _error(result.error)
         text = "Done." if result.content is None else _cap_content(result.content)
         return ToolResult(content=[{"type": "text", "text": text}])
+
+    async def _record_command(
+        self, tool_input: dict, decision: CommandDecision, context: ToolContext
+    ) -> None:
+        if context.user_id is None:
+            raise ValueError("Local commands run only in a user's chat")
+        command = tool_input.get("command")
+        if not isinstance(command, str):
+            raise ValueError("A command that ran must have its command text")
+        try:
+            await self._command_runs.record(
+                LocalCommandRun(
+                    chat_id=context.chat_id,
+                    user_id=context.user_id,
+                    device_id=self._folder.device_id,
+                    tool_call_id=context.tool_call_id,
+                    root_label=self._folder.root_label,
+                    command=command,
+                    decision=decision.decision,
+                    prefix=decision.prefix,
+                    decided_at=decision.decided_at,
+                    exit_code=decision.exit_code,
+                )
+            )
+        except Exception:
+            # The command already ran; losing the record mustn't hide its output from the model.
+            logger.exception(
+                "Could not record local command decision for chat %s", context.chat_id
+            )

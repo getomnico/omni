@@ -68,7 +68,6 @@ export function announce(g: Grant): RootAnnouncement {
         label: g.label,
         read_only: g.readOnly,
         allow_commands: g.allowCommands,
-        command_prefixes: g.allowCommands ? [...g.commandPrefixes] : [],
     };
 }
 
