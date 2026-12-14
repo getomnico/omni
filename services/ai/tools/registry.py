@@ -85,6 +85,15 @@ class ToolHandler(Protocol):
         ...
 
 
+@runtime_checkable
+class ApprovalWaiver(Protocol):
+    """A handler whose approval depends on the call's input, not only its name."""
+
+    def approval_waived(self, tool_name: str, tool_input: dict) -> bool:
+        """Whether this call skips the approval requires_approval asks for."""
+        ...
+
+
 class ToolRegistry:
     """Collects tools from all handlers and dispatches tool calls."""
 
@@ -113,6 +122,14 @@ class ToolRegistry:
             if handler.can_handle(tool_name):
                 return handler.requires_approval(tool_name)
         return True  # Unknown tools require approval by default
+
+    def approval_waived(self, tool_name: str, tool_input: dict) -> bool:
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                return isinstance(handler, ApprovalWaiver) and handler.approval_waived(
+                    tool_name, tool_input
+                )
+        return False
 
     async def check_oauth_required(
         self, tool_name: str, tool_input: dict, context: ToolContext

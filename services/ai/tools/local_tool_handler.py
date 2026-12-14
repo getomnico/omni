@@ -7,6 +7,7 @@ workspace never sees absolute paths.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from db.chat_local_folders import ChatLocalFolder
 from db.tool_approvals import ToolApprovalStatus
+from tools.local_command_policy import is_always_allowed
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -28,14 +30,21 @@ GREP = "local_grep"
 READ_FILE = "local_read_file"
 EDIT_FILE = "local_edit_file"
 WRITE_FILE = "local_write_file"
+RUN_COMMAND = "local_run_command"
 
 READ_TOOLS = frozenset({LIST_DIR, GLOB, GREP, READ_FILE})
 EDIT_TOOLS = frozenset({EDIT_FILE, WRITE_FILE})
 
 RESULT_TIMEOUT_SECONDS = 60
 # Outlives the wait, so omni-web can still tell a late result from an unknown one.
-REQUEST_TTL_SECONDS = 75
+REQUEST_TTL_MARGIN_SECONDS = 15
 MAX_CONTENT_BYTES = 256 * 1024
+
+# The desktop app's limits (desktop/src/local/command-runner.ts and service.ts).
+DEFAULT_COMMAND_TIMEOUT_SECONDS = 120
+MAX_COMMAND_TIMEOUT_SECONDS = 600
+DEVICE_CONFIRM_SECONDS = 300
+COMMAND_RESULT_MARGIN_SECONDS = 30
 
 
 # omni-web uses the same keys (web/src/lib/server/desktopChannel.ts).
@@ -61,6 +70,8 @@ class DeviceRoot(BaseModel):
     root_id: str
     label: str
     read_only: bool
+    allow_commands: bool
+    command_prefixes: list[str]
 
 
 class DeviceToolResult(BaseModel):
@@ -95,6 +106,9 @@ class DeviceToolRequest:
                 },
             }
         )
+
+    def cancel_message(self) -> str:
+        return json.dumps({"type": "tool_cancel", "request_id": self.id})
 
 
 _PATH_PROPERTY = {
@@ -212,6 +226,32 @@ _TOOL_DEFINITIONS: dict[str, ToolParam] = {
             "required": ["path", "content"],
         },
     },
+    RUN_COMMAND: {
+        "name": RUN_COMMAND,
+        "description": (
+            "Run a shell command in the user's local folder, such as a test run or "
+            "git status, with the user's shell. The folder is the working directory. "
+            "There is no terminal and no input, so don't start servers, watchers or "
+            "anything interactive. Returns the exit code and the output, cut to its "
+            "start and end when long. The user approves each command unless they "
+            "always allow it."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "The command to run."},
+                "timeout_seconds": {
+                    "type": "integer",
+                    "description": (
+                        "Stop the command after this many seconds. "
+                        f"At most {MAX_COMMAND_TIMEOUT_SECONDS}."
+                    ),
+                    "default": DEFAULT_COMMAND_TIMEOUT_SECONDS,
+                },
+            },
+            "required": ["command"],
+        },
+    },
 }
 
 
@@ -228,6 +268,17 @@ def _cap_content(content: str) -> str:
         f"{kept}\n\n[Cut at {MAX_CONTENT_BYTES // 1024} KB. "
         "Read a smaller part to see the rest.]"
     )
+
+
+def _command_timeout(tool_input: dict) -> int:
+    value = tool_input.get("timeout_seconds")
+    if value is None:
+        return DEFAULT_COMMAND_TIMEOUT_SECONDS
+    if not isinstance(value, int) or not 1 <= value <= MAX_COMMAND_TIMEOUT_SECONDS:
+        raise ValueError(
+            f"timeout_seconds must be a whole number from 1 to {MAX_COMMAND_TIMEOUT_SECONDS}"
+        )
+    return value
 
 
 async def read_device_root(
@@ -250,11 +301,15 @@ class LocalToolHandler:
         folder: ChatLocalFolder,
         redis_client: aioredis.Redis,
         read_only: bool,
+        allow_commands: bool,
+        command_prefixes: list[str],
         timeout_seconds: float = RESULT_TIMEOUT_SECONDS,
     ) -> None:
         self._folder = folder
         self._redis = redis_client
         self._read_only = read_only
+        self._allow_commands = allow_commands
+        self._command_prefixes = command_prefixes
         self._timeout_seconds = timeout_seconds
 
     @classmethod
@@ -264,10 +319,14 @@ class LocalToolHandler:
         root = await read_device_root(redis_client, folder.device_id, folder.root_id)
         # An offline device still gets the edit tools; each call then says it's offline.
         read_only = root is not None and root.read_only
+        # Commands need the device's current word that the folder allows them.
+        allow_commands = root is not None and root.allow_commands
         return cls(
             folder=folder,
             redis_client=redis_client,
             read_only=read_only,
+            allow_commands=allow_commands,
+            command_prefixes=root.command_prefixes if allow_commands and root else [],
             timeout_seconds=RESULT_TIMEOUT_SECONDS,
         )
 
@@ -279,8 +338,16 @@ class LocalToolHandler:
     def read_only(self) -> bool:
         return self._read_only
 
+    @property
+    def allow_commands(self) -> bool:
+        return self._allow_commands
+
     def _tool_names(self) -> frozenset[str]:
-        return READ_TOOLS if self._read_only else READ_TOOLS | EDIT_TOOLS
+        if self._read_only:
+            return READ_TOOLS
+        if self._allow_commands:
+            return READ_TOOLS | EDIT_TOOLS | {RUN_COMMAND}
+        return READ_TOOLS | EDIT_TOOLS
 
     def get_tools(self) -> list[ToolParam]:
         return [
@@ -293,7 +360,17 @@ class LocalToolHandler:
         return tool_name in self._tool_names()
 
     def requires_approval(self, tool_name: str) -> bool:
+        if tool_name == RUN_COMMAND:
+            return True
         return tool_name in EDIT_TOOLS and self._folder.edits_approval_id is None
+
+    def approval_waived(self, tool_name: str, tool_input: dict) -> bool:
+        command = tool_input.get("command")
+        return (
+            tool_name == RUN_COMMAND
+            and isinstance(command, str)
+            and is_always_allowed(command, self._command_prefixes)
+        )
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -301,17 +378,30 @@ class LocalToolHandler:
         if not self.can_handle(tool_name):
             return _error(f"Unknown local tool: {tool_name}")
 
+        approval = context.approval
+        approved_id = (
+            approval.id
+            if approval is not None and approval.status == ToolApprovalStatus.APPROVED
+            else None
+        )
         approval_id: str | None = None
+        timeout_seconds = self._timeout_seconds
         if tool_name in EDIT_TOOLS:
-            approval = context.approval
-            approval_id = (
-                approval.id
-                if approval is not None
-                and approval.status == ToolApprovalStatus.APPROVED
-                else self._folder.edits_approval_id
-            )
+            approval_id = approved_id or self._folder.edits_approval_id
             if approval_id is None:
                 return _error("This change to a local file was not approved.")
+        elif tool_name == RUN_COMMAND:
+            approval_id = approved_id
+            if approval_id is None and not self.approval_waived(tool_name, tool_input):
+                return _error("This command was not approved.")
+            try:
+                command_timeout = _command_timeout(tool_input)
+            except ValueError as err:
+                return _error(str(err))
+            # The device may ask the user first, then runs the command to its timeout.
+            timeout_seconds = (
+                DEVICE_CONFIRM_SECONDS + command_timeout + COMMAND_RESULT_MARGIN_SECONDS
+            )
 
         request = DeviceToolRequest(
             id=str(uuid.uuid4()),
@@ -325,7 +415,12 @@ class LocalToolHandler:
         request_key = request_device_key(request.id)
         result_key = request_result_key(request.id)
 
-        await self._redis.set(request_key, device_id, ex=REQUEST_TTL_SECONDS)
+        await self._redis.set(
+            request_key,
+            device_id,
+            ex=int(timeout_seconds) + REQUEST_TTL_MARGIN_SECONDS,
+        )
+        answered = False
         try:
             receivers = await self._redis.publish(
                 device_channel_key(device_id), request.channel_message()
@@ -336,12 +431,18 @@ class LocalToolHandler:
                     "isn't connected. Ask the user to open the Omni desktop app, "
                     "then try again."
                 )
-            popped = await self._redis.blpop(
-                [result_key], timeout=self._timeout_seconds
-            )
+            popped = await self._redis.blpop([result_key], timeout=timeout_seconds)
+            answered = popped is not None
         finally:
             # A result that arrives after this is turned away as unknown.
             await self._redis.delete(request_key)
+            if not answered and tool_name == RUN_COMMAND:
+                # Stopped or timed out: the device ends the command and closes its question.
+                await asyncio.shield(
+                    self._redis.publish(
+                        device_channel_key(device_id), request.cancel_message()
+                    )
+                )
 
         if popped is None:
             logger.warning(
@@ -351,7 +452,7 @@ class LocalToolHandler:
                 context.chat_id,
             )
             return _error(
-                f"The desktop app didn't answer within {int(self._timeout_seconds)} "
+                f"The desktop app didn't answer within {int(timeout_seconds)} "
                 "seconds. It may be busy or have lost its connection."
             )
 

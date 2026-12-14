@@ -20,11 +20,17 @@ export const MAX_RESULT_BODY_BYTES = 512 * 1024
 const MAX_ROOTS = 50
 const MAX_ROOT_ID_LENGTH = 64
 const MAX_ROOT_LABEL_LENGTH = 200
+const MAX_COMMAND_PREFIXES = 100
+const MAX_COMMAND_PREFIX_LENGTH = 200
 
 export interface DeviceRoot {
     rootId: string
     label: string
     readOnly: boolean
+    /** Whether the user lets the assistant ask to run commands in this folder. */
+    allowCommands: boolean
+    /** Commands starting with one of these run without an approval card; the device decides for itself. */
+    commandPrefixes: string[]
 }
 
 export interface ToolRequest {
@@ -47,6 +53,7 @@ export type CloseReason = 'replaced' | 'revoked'
 
 type ChannelMessage =
     | { type: 'tool_request'; request: ToolRequest }
+    | { type: 'tool_cancel'; request_id: string }
     | { type: 'close'; reason: CloseReason; except_connection_id: string | null }
 
 type ChannelListener = (message: string) => void
@@ -79,6 +86,12 @@ function parseChannelMessage(raw: string): ChannelMessage {
             throw new Error('Malformed close message')
         }
         return { type: 'close', reason, except_connection_id: except }
+    }
+    if (value.type === 'tool_cancel') {
+        if (typeof value.request_id !== 'string' || value.request_id.length === 0) {
+            throw new Error('Malformed tool cancel')
+        }
+        return { type: 'tool_cancel', request_id: value.request_id }
     }
     if (value.type === 'tool_request' && isRecord(value.request)) {
         const r = value.request
@@ -212,6 +225,8 @@ export async function openDeviceChannel(deviceId: string): Promise<Response> {
         }
         if (message.type === 'tool_request') {
             write(sseEvent('tool_request', message.request))
+        } else if (message.type === 'tool_cancel') {
+            write(sseEvent('tool_cancel', { id: message.request_id }))
         } else if (message.except_connection_id !== connectionId) {
             closeWith(message.reason)
         }
@@ -273,7 +288,13 @@ export function parseRoots(body: unknown): ParsedRoots {
     const seen = new Set<string>()
     for (const entry of body.roots) {
         if (!isRecord(entry)) return { ok: false, error: 'Each root must be an object' }
-        const { root_id: rootId, label, read_only: readOnly } = entry
+        const {
+            root_id: rootId,
+            label,
+            read_only: readOnly,
+            allow_commands: allowCommands,
+            command_prefixes: commandPrefixes,
+        } = entry
         if (
             typeof rootId !== 'string' ||
             rootId.length === 0 ||
@@ -291,9 +312,35 @@ export function parseRoots(body: unknown): ParsedRoots {
         if (typeof readOnly !== 'boolean') {
             return { ok: false, error: 'Each root needs a boolean read_only' }
         }
+        if (typeof allowCommands !== 'boolean') {
+            return { ok: false, error: 'Each root needs a boolean allow_commands' }
+        }
+        if (
+            !Array.isArray(commandPrefixes) ||
+            commandPrefixes.length > MAX_COMMAND_PREFIXES ||
+            !commandPrefixes.every(
+                (prefix): prefix is string =>
+                    typeof prefix === 'string' &&
+                    prefix.trim().length > 0 &&
+                    prefix.length <= MAX_COMMAND_PREFIX_LENGTH,
+            )
+        ) {
+            return {
+                ok: false,
+                error: `Each root needs command_prefixes: at most ${MAX_COMMAND_PREFIXES} strings of 1 to ${MAX_COMMAND_PREFIX_LENGTH} characters`,
+            }
+        }
         if (seen.has(rootId)) return { ok: false, error: `Duplicate root_id ${rootId}` }
         seen.add(rootId)
-        roots.push({ rootId, label: label.trim(), readOnly })
+        // Commands are never offered on a read-only folder, whatever the device says.
+        const commands = allowCommands && !readOnly
+        roots.push({
+            rootId,
+            label: label.trim(),
+            readOnly,
+            allowCommands: commands,
+            commandPrefixes: commands ? commandPrefixes : [],
+        })
     }
     return { ok: true, roots }
 }
@@ -304,6 +351,8 @@ export async function setDeviceRoots(deviceId: string, roots: DeviceRoot[]): Pro
         root_id: root.rootId,
         label: root.label,
         read_only: root.readOnly,
+        allow_commands: root.allowCommands,
+        command_prefixes: root.commandPrefixes,
     }))
     await redis.setEx(deviceRootsKey(deviceId), PRESENCE_TTL_SECONDS, JSON.stringify(stored))
 }

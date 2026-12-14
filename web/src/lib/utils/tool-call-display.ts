@@ -29,6 +29,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     local_grep: 'pattern',
     local_edit_file: 'path',
     local_write_file: 'path',
+    local_run_command: 'command',
 }
 
 /** The input field that best describes a call. Connector actions have none. */

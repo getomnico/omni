@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isValidPrefix } from './command-policy.ts';
 import { deniedReason, type Grant } from './paths.ts';
 import type { RootAnnouncement } from './protocol.ts';
 
 export const MAX_GRANTS = 50;
+export const MAX_COMMAND_PREFIXES = 100;
 const MAX_LABEL_CHARS = 200;
 
 interface StoredFile {
@@ -16,7 +18,10 @@ export class GrantError extends Error {}
 
 function parseGrant(raw: unknown): Grant | null {
     if (typeof raw !== 'object' || raw === null) return null;
-    const { rootId, path: p, label, readOnly, allowEnvFiles } = raw as Record<string, unknown>;
+    const { rootId, path: p, label, readOnly, allowEnvFiles, allowCommands, commandPrefixes } = raw as Record<
+        string,
+        unknown
+    >;
     if (
         typeof rootId !== 'string' ||
         typeof p !== 'string' ||
@@ -26,7 +31,18 @@ function parseGrant(raw: unknown): Grant | null {
     ) {
         return null;
     }
-    return { rootId, path: p, label, readOnly, allowEnvFiles };
+    // Folders shared before commands existed have neither field; commands stay off for them.
+    return {
+        rootId,
+        path: p,
+        label,
+        readOnly,
+        allowEnvFiles,
+        allowCommands: allowCommands === true && !readOnly,
+        commandPrefixes: Array.isArray(commandPrefixes)
+            ? commandPrefixes.filter((x): x is string => typeof x === 'string' && isValidPrefix(x))
+            : [],
+    };
 }
 
 function load(file: string): StoredFile {
@@ -44,6 +60,20 @@ function load(file: string): StoredFile {
         // A grant that doesn't parse is dropped rather than guessed at.
         folders: folders.filter((g): g is Grant => g !== null),
     };
+}
+
+export function announce(g: Grant): RootAnnouncement {
+    return {
+        root_id: g.rootId,
+        label: g.label,
+        read_only: g.readOnly,
+        allow_commands: g.allowCommands,
+        command_prefixes: g.allowCommands ? [...g.commandPrefixes] : [],
+    };
+}
+
+function copy(grant: Grant): Grant {
+    return { ...grant, commandPrefixes: [...grant.commandPrefixes] };
 }
 
 /** Whether a resolved path is the top of a drive, such as "/" or "C:\". */
@@ -64,12 +94,12 @@ export class GrantStore {
     }
 
     list(): Grant[] {
-        return this.state.folders.map((g) => ({ ...g }));
+        return this.state.folders.map(copy);
     }
 
     get(rootId: string): Grant | null {
         const found = this.state.folders.find((g) => g.rootId === rootId);
-        return found ? { ...found } : null;
+        return found ? copy(found) : null;
     }
 
     get noticeShown(): boolean {
@@ -83,7 +113,7 @@ export class GrantStore {
 
     /** What the workspace is told: ids, labels and whether edits are allowed. */
     announcement(): RootAnnouncement[] {
-        return this.state.folders.map((g) => ({ root_id: g.rootId, label: g.label, read_only: g.readOnly }));
+        return this.state.folders.map(announce);
     }
 
     /** Shares a folder. Sharing one that's already shared returns the existing grant. */
@@ -100,7 +130,7 @@ export class GrantStore {
         const reason = deniedReason(parts, true);
         if (reason !== null) throw new GrantError(`That folder can't be shared: ${reason}.`);
         const existing = this.state.folders.find((g) => g.path === abs);
-        if (existing) return { ...existing };
+        if (existing) return copy(existing);
         if (this.state.folders.length >= MAX_GRANTS)
             throw new GrantError(`You can share up to ${MAX_GRANTS} folders. Remove one first.`);
 
@@ -110,10 +140,12 @@ export class GrantStore {
             label: this.uniqueLabel(path.basename(abs) || abs),
             readOnly: false,
             allowEnvFiles: false,
+            allowCommands: false,
+            commandPrefixes: [],
         };
         this.state.folders.push(grant);
         this.changed();
-        return { ...grant };
+        return copy(grant);
     }
 
     remove(rootId: string): void {
@@ -122,12 +154,37 @@ export class GrantStore {
         if (this.state.folders.length !== before) this.changed();
     }
 
-    update(rootId: string, change: { readOnly?: boolean; allowEnvFiles?: boolean }): void {
-        const grant = this.state.folders.find((g) => g.rootId === rootId);
-        if (!grant) throw new GrantError('That folder is no longer shared.');
+    update(rootId: string, change: { readOnly?: boolean; allowEnvFiles?: boolean; allowCommands?: boolean }): void {
+        const grant = this.find(rootId);
         if (change.readOnly !== undefined) grant.readOnly = change.readOnly;
         if (change.allowEnvFiles !== undefined) grant.allowEnvFiles = change.allowEnvFiles;
+        if (change.allowCommands !== undefined) grant.allowCommands = change.allowCommands;
+        // Commands can change any file, so a read-only folder never runs them.
+        if (grant.readOnly) grant.allowCommands = false;
         this.changed();
+    }
+
+    addCommandPrefix(rootId: string, prefix: string): void {
+        const grant = this.find(rootId);
+        if (!isValidPrefix(prefix)) throw new GrantError(`"${prefix}" can't be always allowed.`);
+        if (grant.commandPrefixes.includes(prefix)) return;
+        if (grant.commandPrefixes.length >= MAX_COMMAND_PREFIXES)
+            throw new GrantError(`A folder can have up to ${MAX_COMMAND_PREFIXES} always-allowed commands.`);
+        grant.commandPrefixes.push(prefix);
+        this.changed();
+    }
+
+    removeCommandPrefix(rootId: string, prefix: string): void {
+        const grant = this.find(rootId);
+        const before = grant.commandPrefixes.length;
+        grant.commandPrefixes = grant.commandPrefixes.filter((p) => p !== prefix);
+        if (grant.commandPrefixes.length !== before) this.changed();
+    }
+
+    private find(rootId: string): Grant {
+        const grant = this.state.folders.find((g) => g.rootId === rootId);
+        if (!grant) throw new GrantError('That folder is no longer shared.');
+        return grant;
     }
 
     onChange(listener: () => void): () => void {

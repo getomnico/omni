@@ -21,7 +21,9 @@
         <p class="muted">
             Omni can list, search and read files in these folders, and changes files only after
             you approve. Files it reads are sent to your workspace and to the AI model it uses.
-            .ssh, cloud credentials, browser profiles and .env files are never shared.
+            .ssh, cloud credentials, browser profiles and .env files are never shared. In folders
+            where you allow commands, Omni can ask to run them, and you approve each one here on
+            this computer.
         </p>
 
         <section>
@@ -38,7 +40,7 @@
                         <th>Time</th>
                         <th>Request</th>
                         <th>Folder</th>
-                        <th>Path</th>
+                        <th>Path or command</th>
                         <th>Result</th>
                     </tr>
                 </thead>
@@ -55,7 +57,14 @@
                 </div>
                 <label><input type="checkbox" data-field="readOnly" /> Read-only</label>
                 <label><input type="checkbox" data-field="allowEnvFiles" /> Share .env files</label>
+                <label title="Not available for read-only folders">
+                    <input type="checkbox" data-field="allowCommands" /> Allow commands
+                </label>
                 <button type="button" class="secondary" data-field="remove">Remove</button>
+                <div class="prefixes" data-field="prefixes" hidden>
+                    <span class="muted">Always allowed:</span>
+                    <ul data-field="prefixList"></ul>
+                </div>
             </li>
         </template>
         <script src="folders.js"></script>

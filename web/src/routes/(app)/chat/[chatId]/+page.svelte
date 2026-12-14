@@ -2756,7 +2756,10 @@
             onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
             onSkip={() => handleQuestionSkip(asked)} />
     {:else if actions.length > 0}
-        <ToolApprovalCard approvals={actions} onDecide={handleApproval} />
+        <ToolApprovalCard
+            approvals={actions}
+            onDecide={handleApproval}
+            folderLabel={chatFolder.folder?.label ?? null} />
     {/if}
 {/snippet}
 

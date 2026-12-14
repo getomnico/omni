@@ -96,13 +96,14 @@ function channel(ws: FakeWorkspace, overrides: Partial<ConstructorParameters<typ
         origin: ws.origin,
         deviceToken: TOKEN,
         fetch: (url, init) => fetch(url, init),
-        roots: () => [{ root_id: 'r1', label: 'project', read_only: false }],
+        roots: () => [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false, command_prefixes: [] }],
         handle: async (request): Promise<ToolResult> => ({
             id: request.id,
             ok: true,
             content: `ran ${request.tool} on ${request.input.path}`,
             error: null,
         }),
+        cancel: () => {},
         isAsleep: async () => false,
         onRevoked: () => {},
         ...overrides,
@@ -126,7 +127,9 @@ test('sends folders after ready, runs requests and posts results', async () => {
     try {
         ch.start();
         await ws.waitFor(() => ws.roots.length === 1 && ch.isConnected);
-        assert.deepEqual(ws.roots[0], { roots: [{ root_id: 'r1', label: 'project', read_only: false }] });
+        assert.deepEqual(ws.roots[0], {
+            roots: [{ root_id: 'r1', label: 'project', read_only: false, allow_commands: false, command_prefixes: [] }],
+        });
 
         const request = { id: 'q1', chat_id: 'c1', root_id: 'r1', tool: 'local_read_file', input: { path: 'README.md' }, approval_id: null };
         ws.streams[0].write(`event: tool_request\ndata: ${JSON.stringify(request)}\n\n`);
@@ -139,6 +142,24 @@ test('sends folders after ready, runs requests and posts results', async () => {
 
         ch.rootsChanged();
         await ws.waitFor(() => ws.roots.length === 2);
+    } finally {
+        ch.stop();
+        await ws.close();
+    }
+});
+
+test('tool_cancel events reach the app, and bad ones are dropped', async () => {
+    const ws = await fakeWorkspace();
+    const cancelled: string[] = [];
+    const ch = channel(ws, { cancel: (id) => cancelled.push(id) });
+    try {
+        ch.start();
+        await ws.waitFor(() => ch.isConnected);
+        ws.streams[0].write('event: tool_cancel\ndata: {"id":""}\n\n');
+        ws.streams[0].write('event: tool_cancel\ndata: {"id":"q7"}\n\n');
+        await ws.waitFor(() => cancelled.length === 1);
+        assert.deepEqual(cancelled, ['q7']);
+        assert.ok(ch.isConnected);
     } finally {
         ch.stop();
         await ws.close();

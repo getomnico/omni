@@ -18,9 +18,11 @@
     type Props = {
         approvals: ApprovalRequiredItem[]
         onDecide: (decision: Decision, allowEditsForChat?: boolean) => Promise<void> | void
+        /** The chat's local folder, named on local command approvals. */
+        folderLabel: string | null
     }
 
-    let { approvals, onDecide }: Props = $props()
+    let { approvals, onDecide, folderLabel }: Props = $props()
 
     let sending = $state<Decision | null>(null)
 
@@ -29,7 +31,16 @@
     function localActionLabel(toolName: string): string | null {
         if (toolName === 'local_edit_file') return 'edit a file'
         if (toolName === 'local_write_file') return 'write a file'
+        if (toolName === 'local_run_command')
+            return folderLabel ? `run a command in ${folderLabel}` : 'run a command'
         return null
+    }
+
+    function localCommand(approval: ApprovalRequiredItem): string | null {
+        const command = approval.tool_input.command
+        return approval.tool_name === 'local_run_command' && typeof command === 'string'
+            ? command
+            : null
     }
 
     const items = $derived(
@@ -40,7 +51,10 @@
                 details: compactApproval(approval.tool_input),
                 action:
                     localActionLabel(approval.tool_name) ?? approvalActionLabel(approval.tool_name),
-                hasPreview: localEditPreview(approval.tool_name, approval.tool_input) !== null,
+                command: localCommand(approval),
+                hasPreview:
+                    localEditPreview(approval.tool_name, approval.tool_input) !== null ||
+                    localCommand(approval) !== null,
                 icon: sourceType ? getSourceIconPath(sourceType) : null,
             }
         }),
@@ -125,6 +139,16 @@
     </div>
 {/snippet}
 
+{#snippet localPreview(approval: ApprovalRequiredItem, command: string | null)}
+    {#if command !== null}
+        <pre
+            class="bg-muted text-foreground mt-1.5 max-h-42 overflow-auto rounded-md px-2.5 py-2 font-mono text-[12.5px] leading-normal break-words whitespace-pre-wrap"
+            data-testid="local-command">{command}</pre>
+    {:else}
+        <LocalEditDiff toolName={approval.tool_name} input={approval.tool_input} />
+    {/if}
+{/snippet}
+
 {#snippet inlineFields(fields: ApprovalInputDisplayField[])}
     <div class="text-muted-foreground truncate text-[12.5px] leading-[18px]">
         {#each fields as field, i (field.label)}
@@ -173,9 +197,7 @@
                     {item.action}
                 </div>
                 {#if item.hasPreview}
-                    <LocalEditDiff
-                        toolName={item.approval.tool_name}
-                        input={item.approval.tool_input} />
+                    {@render localPreview(item.approval, item.command)}
                 {:else}
                     {#if item.details.inline.length > 0}
                         {@render inlineFields(item.details.inline)}
@@ -221,9 +243,7 @@
                 {#if expanded}
                     <div class="mr-3 mb-1.5 ml-9 space-y-1">
                         {#if item.hasPreview}
-                            <LocalEditDiff
-                                toolName={item.approval.tool_name}
-                                input={item.approval.tool_input} />
+                            {@render localPreview(item.approval, item.command)}
                         {:else if item.details.inline.length > 0}
                             {@render inlineFields(item.details.inline)}
                         {/if}

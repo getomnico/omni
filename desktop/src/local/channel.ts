@@ -1,5 +1,6 @@
 import {
     BadRequestError,
+    parseToolCancel,
     parseToolRequest,
     type RootAnnouncement,
     type ToolRequest,
@@ -25,6 +26,8 @@ export interface ChannelOptions {
     fetch: FetchFn;
     roots: () => RootAnnouncement[];
     handle: (request: ToolRequest) => Promise<ToolResult>;
+    /** The workspace stopped waiting for a request, for example because the user pressed Stop. */
+    cancel: (requestId: string) => void;
     /**
      * Whether the workspace is asleep. Asked before every reconnect, so the app never wakes a
      * workspace just to reconnect. Must not wake it itself.
@@ -268,6 +271,9 @@ export class DeviceChannel {
             case 'tool_request':
                 void this.runRequest(event.data);
                 return null;
+            case 'tool_cancel':
+                this.cancelRequest(event.data);
+                return null;
             case 'close': {
                 const reason = parseCloseReason(event.data);
                 if (reason === 'revoked') return 'revoked';
@@ -291,6 +297,14 @@ export class DeviceChannel {
             return;
         }
         await this.sendResult(await this.options.handle(request));
+    }
+
+    private cancelRequest(data: string): void {
+        try {
+            this.options.cancel(parseToolCancel(JSON.parse(data)));
+        } catch (err) {
+            this.log(`Bad cancel: ${(err as Error).message}`);
+        }
     }
 
     private async sendResult(result: ToolResult): Promise<void> {
