@@ -721,8 +721,7 @@
         </header>
 
         {#if connectedProviders.length > 0}
-            <div
-                class="flex flex-col gap-3 border-b sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex flex-col gap-3 border-b sm:flex-row sm:items-end sm:justify-between">
                 <div role="tablist" aria-label="View by" class="flex gap-6">
                     {#each views as { value, label, Icon, count } (value)}
                         <button
