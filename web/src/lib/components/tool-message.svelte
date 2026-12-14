@@ -23,6 +23,7 @@
     import { cn } from '$lib/utils'
     import { connectorActionTitle } from '$lib/utils/approval-display'
     import {
+        groupedToolSummary,
         isToolCallComplete,
         isToolCallFailed,
         toolInputKey as inputKeyForTool,
@@ -78,22 +79,6 @@
         skill_search: { loading: 'Searching skills', loaded: 'Searched skills' },
         load_skill: { loading: 'Loading skill', loaded: 'Loaded skill' },
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
-    }
-
-    const ToolCallNouns: Record<string, string> = {
-        fetch_web_page: 'web pages',
-        read_document: 'documents',
-        write_file: 'files',
-        edit_file: 'files',
-        read_file: 'files',
-        search_people: 'people searches',
-        search_chats: 'chat searches',
-        read_chat: 'chats',
-        tool_search: 'tool searches',
-        load_tool: 'tools',
-        skill_search: 'skill searches',
-        load_skill: 'skills',
-        send_email: 'emails',
     }
 
     const ToolApprovalColors: Record<ToolApprovalStatus, string> = {
@@ -248,9 +233,9 @@
 
         if (messages.length > 1) {
             const count = messages.length
-            const noun = ToolCallNouns[toolName]
             if (isConnectorAction) return `${statusIndicator}: ${connectorDisplayName} ×${count}`
-            return noun ? `${statusIndicator} ${count} ${noun}` : `${statusIndicator} ×${count}`
+            const blocked = needsAuth || needsApproval || hasError ? statusIndicator : null
+            return groupedToolSummary(toolName, count, isComplete, blocked, statusIndicator)
         }
 
         const detail = isConnectorAction ? connectorDisplayName : inputSummary(primaryMessage)
