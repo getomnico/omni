@@ -88,6 +88,7 @@
         local_grep: { loading: 'Searching', loaded: 'Searched' },
         local_edit_file: { loading: 'Editing', loaded: 'Edited' },
         local_write_file: { loading: 'Writing', loaded: 'Wrote' },
+        local_run_command: { loading: 'Running', loaded: 'Ran' },
     }
 
     const ToolApprovalColors: Record<ToolApprovalStatus, string> = {
@@ -371,6 +372,8 @@
                         <Folder class="h-4 w-4 shrink-0" />
                     {:else if toolName === 'local_glob' || toolName === 'local_grep'}
                         <Search class="h-4 w-4 shrink-0" />
+                    {:else if toolName === 'local_run_command'}
+                        <Terminal class="h-4 w-4 shrink-0 text-green-600" />
                     {:else if toolName === 'local_write_file'}
                         <Pencil class="h-4 w-4 shrink-0 text-amber-600" />
                     {:else if toolName === 'local_edit_file'}

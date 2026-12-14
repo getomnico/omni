@@ -1218,6 +1218,7 @@ class StreamChatHandler:
                     local_folder_section(
                         build_result.local_tool_handler.folder_label,
                         build_result.local_tool_handler.read_only,
+                        build_result.local_tool_handler.allow_commands,
                     )
                     if build_result.local_tool_handler is not None
                     else None
