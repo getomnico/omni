@@ -84,6 +84,8 @@ class FallbackReason(StrEnum):
     NO_VISION_MODEL = "no_vision_model"
     NO_FITTING_MODEL = "no_fitting_model"
     NO_RATED_MODEL = "no_rated_model"
+    # No provider with a rated model is answering, so all of them were kept.
+    ALL_PROVIDERS_DOWN = "all_providers_down"
 
 
 class RoutingDecision(BaseModel):

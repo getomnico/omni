@@ -36,6 +36,7 @@ from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
 from extensions import enforce_usage_gates
 from memory import MemoryMode
 from prompts import with_message_context
+from provider_health import record_call_failure
 from providers import LLMProvider, ProviderError
 from services.citations import (
     CITATION_INSTRUCTION,
@@ -247,6 +248,8 @@ async def event_stream_with_context_retry(
                 if should_emit_progress:
                     yield CompactionEnd()
                 continue
+            if usage_ctx.model_id is not None:
+                await record_call_failure(usage_ctx.model_id, e)
             raise
         finally:
             try:
