@@ -129,8 +129,17 @@ impl PersonRepository {
         limit: i64,
         filter: &PersonSearchFilter,
     ) -> Result<Vec<PersonSearchResult>, DatabaseError> {
+        // The manager filter names one person. Word matching alone would also take in the reports
+        // of everyone who shares a first or last name with them, so when someone's full name,
+        // employee ID or email matches exactly, only their reports count.
         Ok(sqlx::query_as::<_, PersonSearchResult>(
             r#"
+            WITH exact_manager AS (
+                SELECT id FROM people
+                WHERE $6::text IS NOT NULL
+                  AND (lower(display_name) = lower($6) OR employee_id = $6
+                       OR lower(email) = lower($6))
+            )
             SELECT p.id, p.email, p.display_name, p.given_name, p.middle_name,
                    p.surname, p.job_title, p.department, p.division, p.company_name,
                    p.office_location, p.work_country, p.employee_id, p.employee_type,
@@ -147,8 +156,10 @@ impl PersonRepository {
               AND ($3::text IS NULL OR p.office_location @@@ $3)
               AND ($4::text IS NULL OR p.work_country @@@ $4)
               AND ($5::text IS NULL OR p.employee_type @@@ $5)
-              AND ($6::text IS NULL OR m.display_name @@@ $6
-                    OR m.employee_id = $6)
+              AND ($6::text IS NULL
+                    OR p.manager_id IN (SELECT id FROM exact_manager)
+                    OR (NOT EXISTS (SELECT 1 FROM exact_manager)
+                        AND m.display_name @@@ $6))
               AND ($7::text IS NULL OR p.job_title @@@ $7)
             ORDER BY score DESC LIMIT $8
             "#,
