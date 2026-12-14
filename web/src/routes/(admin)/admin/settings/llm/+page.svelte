@@ -1539,21 +1539,23 @@
 {/snippet}
 
 {#snippet roleBadges(model: Model)}
-    {#each roleOf(model) as role (role)}
-        <span
-            class="bg-muted text-foreground inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium"
-            title={role === 'default'
-                ? 'Default for chat and agent responses'
-                : 'For quick, lightweight tasks'}>
-            {#if role === 'default'}
-                <Star class="h-3 w-3" />
-                Default
-            {:else}
-                <Zap class="h-3 w-3" />
-                Secondary
-            {/if}
-        </span>
-    {/each}
+    <span class="flex shrink-0 items-center gap-1.5">
+        {#each roleOf(model) as role (role)}
+            <span
+                class="bg-muted text-foreground inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium"
+                title={role === 'default'
+                    ? 'Default for chat and agent responses'
+                    : 'For quick, lightweight tasks'}>
+                {#if role === 'default'}
+                    <Star class="h-3 w-3" />
+                    Default
+                {:else}
+                    <Zap class="h-3 w-3" />
+                    Secondary
+                {/if}
+            </span>
+        {/each}
+    </span>
 {/snippet}
 
 {#snippet tierTag(provider: Provider, model: Model)}
