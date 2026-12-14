@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmDialog } from '$lib/components/confirm'
     import { openConnectorOAuth } from '$lib/oauth/connect'
     import { goto, invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
@@ -122,12 +123,13 @@
     }
 
     async function deleteSource() {
-        if (
-            !confirm(
-                `Delete ${source.name}? This permanently removes the connection and all stored credentials.`,
-            )
-        )
-            return
+        const confirmed = await confirmDialog({
+            title: `Delete ${source.name}?`,
+            message: 'This permanently removes the connection and all stored credentials.',
+            confirmLabel: 'Delete',
+            destructive: true,
+        })
+        if (!confirmed) return
         isDeleting = true
         try {
             const response = await fetch(`/api/remote-mcp/${source.id}`, { method: 'DELETE' })

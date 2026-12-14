@@ -26,6 +26,7 @@ const rootsRoute = await import('../../routes/api/desktop/channel/roots/+server'
 const folderRoute = await import('../../routes/api/chat/[chatId]/local-folder/+server')
 const foldersRoute = await import('../../routes/api/local-folders/+server')
 const approveRoute = await import('../../routes/api/chat/[chatId]/approve/+server')
+const pickRoute = await import('../../routes/api/desktop/folders/pick/+server')
 const keys = await import('./desktopChannel')
 
 let db: PostgresJsDatabase<typeof schema>
@@ -555,5 +556,45 @@ describe('chat folders', () => {
         )
         expect(response.status).toBe(200)
         expect((await chatLocalFolderRepository.get(chatId))?.editsApprovalId).toBe(approvalId)
+    })
+})
+
+describe('folder picker', () => {
+    it('asks the app over the channel and returns the folder it shared', async () => {
+        const device = await createDevice()
+        const channel = await openChannel(device)
+        const pending = pickRoute.POST(
+            sessionEvent('/api/desktop/folders/pick', 'POST', {}, { deviceId: device.id }) as never,
+        )
+        const asked = await channel.next()
+        expect(asked?.event).toBe('pick_folder')
+        const id = (asked?.data as { id: string }).id
+        const folder = { root_id: 'r1', label: 'notes', read_only: false, allow_commands: false }
+        const posted = await postResult(device, {
+            id,
+            ok: true,
+            content: JSON.stringify(folder),
+            error: null,
+        })
+        expect(posted.status).toBe(202)
+        const response = await pending
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+            folder: { root_id: 'r1', label: 'notes', read_only: false },
+        })
+        await channel.cancel()
+    })
+
+    it("refuses another user's device and a device that isn't connected", async () => {
+        const other = await createDevice(await createTestUser(db))
+        const refused = await pickRoute.POST(
+            sessionEvent('/api/desktop/folders/pick', 'POST', {}, { deviceId: other.id }) as never,
+        )
+        expect(refused.status).toBe(404)
+        const mine = await createDevice()
+        const offline = await pickRoute.POST(
+            sessionEvent('/api/desktop/folders/pick', 'POST', {}, { deviceId: mine.id }) as never,
+        )
+        expect(offline.status).toBe(409)
     })
 })

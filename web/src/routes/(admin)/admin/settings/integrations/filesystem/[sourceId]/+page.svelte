@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Label } from '$lib/components/ui/label'
@@ -7,7 +8,6 @@
     import * as Alert from '$lib/components/ui/alert'
     import { AlertCircle, Loader2, HardDrive } from '@lucide/svelte'
     import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { FilesystemSourceConfig } from '$lib/types'
     import FilesystemConnectorForm from '$lib/components/filesystem-connector-form.svelte'
@@ -93,16 +93,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     $effect(() => {
         const extensionsChanged =
