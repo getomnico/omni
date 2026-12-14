@@ -77,9 +77,10 @@ export function splitToolCallContent(content: MessageContent): ToolCallContentPa
 }
 
 /**
- * Groups tool calls emitted by the same assistant message and having the same
- * tool name. The first occurrence determines the group's position in the
- * timeline, while later result updates append to the existing group.
+ * Groups tool calls having the same tool name when they come from the same
+ * assistant message, or follow one another with nothing in between. The first
+ * occurrence determines the group's position in the timeline, while later
+ * result updates append to the existing group.
  */
 export function groupToolCallContent(content: MessageContent): ToolCallDisplayItem[] {
     const items: ToolCallDisplayItem[] = []
@@ -91,6 +92,12 @@ export function groupToolCallContent(content: MessageContent): ToolCallDisplayIt
             continue
         }
         if (block.type !== 'tool') continue
+
+        const last = items[items.length - 1]
+        if (last?.type === 'tools' && last.group.toolName === block.toolUse.name) {
+            last.group.messages.push(block)
+            continue
+        }
 
         const batchId = block.batchId ?? `tool:${block.toolUse.id}`
         const key = `${batchId}:${block.toolUse.name}`

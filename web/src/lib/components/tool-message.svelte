@@ -80,6 +80,22 @@
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
     }
 
+    const ToolCallNouns: Record<string, string> = {
+        fetch_web_page: 'web pages',
+        read_document: 'documents',
+        write_file: 'files',
+        edit_file: 'files',
+        read_file: 'files',
+        search_people: 'people searches',
+        search_chats: 'chat searches',
+        read_chat: 'chats',
+        tool_search: 'tool searches',
+        load_tool: 'tools',
+        skill_search: 'skill searches',
+        load_skill: 'skills',
+        send_email: 'emails',
+    }
+
     const ToolApprovalColors: Record<ToolApprovalStatus, string> = {
         [ToolApprovalStatus.Pending]: 'text-warning-foreground',
         [ToolApprovalStatus.Approved]: 'text-success-foreground',
@@ -198,10 +214,16 @@
     let summary = $derived.by(() => {
         if (toolName === 'run_python') {
             if (hasError) return 'Failed to run script'
+            if (messages.length > 1) {
+                return `${isComplete ? 'Wrote' : 'Writing'} ${messages.length} scripts`
+            }
             return isComplete ? 'Wrote script' : 'Writing script'
         }
         if (toolName === 'run_bash') {
             if (hasError) return 'Failed to run command'
+            if (messages.length > 1) {
+                return `${isComplete ? 'Ran' : 'Running'} ${messages.length} commands`
+            }
             return isComplete ? 'Ran command' : 'Running command'
         }
 
@@ -222,6 +244,13 @@
                 return `Running ${messages.length} searches`
             }
             return `${verb}: ${stringInput(primaryMessage, 'query') ?? 'missing query'}`
+        }
+
+        if (messages.length > 1) {
+            const count = messages.length
+            const noun = ToolCallNouns[toolName]
+            if (isConnectorAction) return `${statusIndicator}: ${connectorDisplayName} ×${count}`
+            return noun ? `${statusIndicator} ${count} ${noun}` : `${statusIndicator} ×${count}`
         }
 
         const detail = isConnectorAction ? connectorDisplayName : inputSummary(primaryMessage)

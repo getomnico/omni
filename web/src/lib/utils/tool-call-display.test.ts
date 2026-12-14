@@ -41,15 +41,29 @@ describe('tool call display helpers', () => {
         expect(items[1]).toMatchObject({ type: 'tools', group: { toolName: 'run_bash' } })
     })
 
-    it('keeps same-type calls from later iterations separate', () => {
+    it('groups consecutive same-type calls from later iterations', () => {
         const content: MessageContent = [
-            tool('search-1', 'search', 'assistant-1'),
-            tool('search-2', 'search', 'assistant-2'),
+            tool('bash-1', 'run_bash', 'assistant-1'),
+            tool('bash-2', 'run_bash', 'assistant-2'),
+            tool('bash-3', 'run_bash', 'assistant-3'),
         ]
 
         const items = groupToolCallContent(content)
 
-        expect(items).toHaveLength(2)
+        expect(items).toHaveLength(1)
+        expect(items[0].type === 'tools' && items[0].group.messages).toHaveLength(3)
+    })
+
+    it('keeps same-type calls separate when another call or text sits between them', () => {
+        const content: MessageContent = [
+            tool('search-1', 'search', 'assistant-1'),
+            tool('bash-1', 'run_bash', 'assistant-2'),
+            tool('search-2', 'search', 'assistant-3'),
+            { id: 3, type: 'text', text: 'Checking more.' },
+            tool('search-3', 'search', 'assistant-4'),
+        ]
+
+        expect(groupToolCallContent(content)).toHaveLength(5)
     })
 
     it('puts only text after the final tool into the final response', () => {
