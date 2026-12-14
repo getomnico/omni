@@ -15,6 +15,7 @@ import {
 import {
     createPushSource,
     deletePushSource,
+    revokePushSource,
     completeOpenRuns,
     pushPersonEvents,
     PushSourceNotFoundError,
@@ -107,6 +108,7 @@ const handle: Handle = async ({ event, resolve }) => {
             await pushPersonEvents(source.id, { upserts: [person] })
             await pushPersonEvents(source.id, { deletedEmails: [person.email] })
             await completeOpenRuns()
+            await revokePushSource(source.id)
         } finally {
             await deletePushSource(source.id).catch((err: unknown) => {
                 if (!(err instanceof PushSourceNotFoundError)) throw err

@@ -131,6 +131,23 @@ export async function createPushSource({
 }
 
 /**
+ * Turns the source off for good, for when whatever pushes into it lost its access. Unlike
+ * `deletePushSource`, what it reported stays, and the Sources page lists it as revoked.
+ * Revoking a revoked source does nothing.
+ */
+export async function revokePushSource(sourceId: string): Promise<void> {
+    const found = await db
+        .update(sources)
+        .set({ isActive: false, updatedAt: new Date() })
+        .where(and(eq(sources.id, sourceId), eq(sources.isDeleted, false)))
+        .returning({ id: sources.id })
+    if (found.length === 0) {
+        throw new PushSourceNotFoundError(sourceId)
+    }
+    forgetRun(sourceId, openRuns.get(sourceId))
+}
+
+/**
  * Marks the source deleted. The connector manager then removes everything it
  * reported, including its entries on people.
  */

@@ -40,6 +40,7 @@ Then import these from `$lib/server/sources/push-sources`:
 
 - `createPushSource({ name, sourceType, config, actor })` creates an org-wide source with no sync interval and returns it. It throws `NotAPushSourceTypeError` unless a push connector owns `sourceType`. `actor` must be a user actor, who is recorded as the source's creator.
 - `pushPersonEvents(sourceId, { upserts, deletedEmails })` sends a batch of changes: a `person_sync` event for each `PersonSyncRecord` in `upserts` and a `person_deleted` event for each email in `deletedEmails`. The events go into the source's open sync run, which is opened on the first call and completed after 30 seconds without calls, so a burst of calls is one run. If another web server already has a run open for the source, the call joins it. The indexer stores each person in `people.source_data` for this source, as it does for a connector. If sending fails, it marks the run failed and throws `ConnectorManagerRequestError`.
+- `revokePushSource(sourceId)` turns the source off when whatever pushes into it loses its access, for example a revoked SCIM token. The source and what it reported stay, and the Sources page shows it as revoked. It throws `PushSourceNotFoundError` if there is no such source.
 - `deletePushSource(sourceId)` deletes the source. Background cleanup then removes everything it reported, including its entries on people. It throws `PushSourceNotFoundError` if there is no such source.
 
 Call it once for each change as it happens. There's no need to batch changes yourself. `completeOpenRuns()` completes every open run at once, for example on shutdown.
@@ -48,18 +49,18 @@ Call it once for each change as it happens. There's no need to batch changes you
 
 These are the places an extension can hook into core:
 
-| Extension point                   | Type                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Admin settings nav items          | `OmniExtension.adminNav` (`AdminNavItem`)                                                               |
-| The `chat.afterMessages` slot     | `OmniExtension.slots` (`ChatSlotProps`)                                                                 |
-| Chat page data                    | `OmniServerExtension.chatPageLoad` (`ChatPageLoadContext`)                                              |
-| Request handle                    | `OmniServerExtension.handle`                                                                            |
-| Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                                                                 |
-| Pages in the `(extensions)` group | SvelteKit routes                                                                                        |
-| Vite config                       | `web/vite.extensions.ts`                                                                                |
-| User functions                    | `createUser`, `updateUserProfile`, `setUserActive`                                                      |
-| Push sources                      | `registerPushConnector`, `createPushSource`, `pushPersonEvents`, `deletePushSource`, `completeOpenRuns` |
-| Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)                                                  |
+| Extension point                   | Type                                                                                                                        |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Admin settings nav items          | `OmniExtension.adminNav` (`AdminNavItem`)                                                                                   |
+| The `chat.afterMessages` slot     | `OmniExtension.slots` (`ChatSlotProps`)                                                                                     |
+| Chat page data                    | `OmniServerExtension.chatPageLoad` (`ChatPageLoadContext`)                                                                  |
+| Request handle                    | `OmniServerExtension.handle`                                                                                                |
+| Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                                                                                     |
+| Pages in the `(extensions)` group | SvelteKit routes                                                                                                            |
+| Vite config                       | `web/vite.extensions.ts`                                                                                                    |
+| User functions                    | `createUser`, `updateUserProfile`, `setUserActive`                                                                          |
+| Push sources                      | `registerPushConnector`, `createPushSource`, `pushPersonEvents`, `revokePushSource`, `deletePushSource`, `completeOpenRuns` |
+| Event actors                      | `Actor` (`userActor`, `systemActor`, `anonymousActor`)                                                                      |
 
 The types live in `src/lib/extensions/types.ts`, `src/lib/server/extensions/types.ts`, `src/lib/server/extensions/events.ts`, `src/lib/server/users.ts` and `src/lib/server/sources/push-sources.ts` and `src/lib/server/db/connectors.ts`.
 

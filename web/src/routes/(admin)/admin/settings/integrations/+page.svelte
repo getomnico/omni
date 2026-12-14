@@ -361,7 +361,11 @@
                                                     >{source.name}</span>
                                                 <span
                                                     class={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${getStatusColor(source.isActive)}`}>
-                                                    {source.isActive ? 'Enabled' : 'Disabled'}
+                                                    {source.isActive
+                                                        ? 'Enabled'
+                                                        : isPushed
+                                                          ? 'Revoked'
+                                                          : 'Disabled'}
                                                 </span>
                                                 {#if !isSyncDisabled && health === 'unhealthy'}
                                                     <span
