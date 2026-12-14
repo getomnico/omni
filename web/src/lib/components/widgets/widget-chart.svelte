@@ -39,7 +39,7 @@
     )
     let barLayout = $derived<'stack' | 'group'>(element.stacked ? 'stack' : 'group')
     let areaLayout = $derived<'stack' | 'overlap'>(element.stacked ? 'stack' : 'overlap')
-    let showLegend = $derived(element.kind === 'pie' || series.length > 1)
+    let showLegend = $derived(series.length > 1)
 
     function formatValue(value: unknown): string {
         if (typeof value !== 'number') return String(value)
@@ -100,13 +100,22 @@
                 c={element.x_key}
                 cRange={element.data.map((_, i) => PALETTE[i % PALETTE.length])}
                 innerRadius={0.6}
-                padding={8}
-                legend={{ placement: 'bottom' }}>
+                padding={8}>
                 {#snippet tooltip()}
                     <Chart.Tooltip hideLabel formatter={tooltipRow} />
                 {/snippet}
             </PieChart>
         </Chart.Container>
+        <ul class="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">
+            {#each element.data as row, i}
+                <li class="flex items-center gap-1.5">
+                    <span
+                        class="size-2.5 shrink-0 rounded-[2px]"
+                        style:background={PALETTE[i % PALETTE.length]}></span>
+                    <span>{row[element.x_key]}</span>
+                </li>
+            {/each}
+        </ul>
     {:else}
         <Chart.Container {config} class="aspect-auto h-64 w-full">
             {#if element.kind === 'bar'}
