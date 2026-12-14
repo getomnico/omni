@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="stylesheet" href="page.css" />
+        <link rel="stylesheet" href="approve.css" />
+        <title>Run a command?</title>
+    </head>
+    <body>
+        <main class="approve">
+            <h1>Run this command in <span id="folder"></span>?</h1>
+            <pre id="command"></pre>
+            <p>It runs on this computer with your access, so it can change or delete files.</p>
+            <label id="always" hidden>
+                <input type="checkbox" id="always-allow" />
+                <span>Always allow commands that start with <code id="prefix"></code> in this folder</span>
+            </label>
+            <p id="no-prefix" hidden></p>
+            <div class="actions">
+                <button type="button" id="decline" class="secondary">Don't run</button>
+                <button type="button" id="run">Run</button>
+            </div>
+        </main>
+        <script src="bridge.js"></script>
+        <script src="approve.js"></script>
+    </body>
+</html>

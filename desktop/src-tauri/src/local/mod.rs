@@ -8,5 +8,6 @@ pub mod grants;
 pub mod log;
 pub mod paths;
 pub mod protocol;
+pub mod service;
 pub mod tools;
 pub mod walk;
