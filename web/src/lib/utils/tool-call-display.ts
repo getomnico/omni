@@ -119,6 +119,43 @@ export function groupToolCallContent(content: MessageContent): ToolCallDisplayIt
     return items
 }
 
+// How a row of several calls of one tool reads, e.g. "Read 3 documents". The single-call labels
+// already name their object ("Searched people"), so a count can't just be put after them.
+const GROUPED_TOOL_LABELS: Record<string, { loading: string; loaded: string; noun: string }> = {
+    fetch_web_page: { loading: 'Fetching', loaded: 'Fetched', noun: 'web pages' },
+    read_document: { loading: 'Reading', loaded: 'Read', noun: 'documents' },
+    write_file: { loading: 'Writing', loaded: 'Wrote', noun: 'files' },
+    edit_file: { loading: 'Editing', loaded: 'Edited', noun: 'files' },
+    read_file: { loading: 'Reading', loaded: 'Read', noun: 'files' },
+    present_artifact: { loading: 'Presenting', loaded: 'Presented', noun: 'artifacts' },
+    search_people: { loading: 'Running', loaded: 'Ran', noun: 'people searches' },
+    search_chats: { loading: 'Running', loaded: 'Ran', noun: 'chat searches' },
+    read_chat: { loading: 'Reading', loaded: 'Read', noun: 'chats' },
+    tool_search: { loading: 'Running', loaded: 'Ran', noun: 'tool searches' },
+    load_tool: { loading: 'Loading', loaded: 'Loaded', noun: 'tools' },
+    load_tool_set: { loading: 'Loading', loaded: 'Loaded', noun: 'tool sets' },
+    skill_search: { loading: 'Running', loaded: 'Ran', noun: 'skill searches' },
+    load_skill: { loading: 'Loading', loaded: 'Loaded', noun: 'skills' },
+    send_email: { loading: 'Sending', loaded: 'Sent', noun: 'emails' },
+}
+
+/**
+ * The summary of a row grouping `count` calls of one built-in tool. `blocked` is the status to
+ * show instead of the verb when the calls need auth or approval, or one failed.
+ */
+export function groupedToolSummary(
+    toolName: string,
+    count: number,
+    isComplete: boolean,
+    blocked: string | null,
+    fallback: string,
+): string {
+    const label = GROUPED_TOOL_LABELS[toolName]
+    if (!label) return `${blocked ?? fallback} ×${count}`
+    if (blocked) return `${blocked} (${count} ${label.noun})`
+    return `${isComplete ? label.loaded : label.loading} ${count} ${label.noun}`
+}
+
 export function isToolCallComplete(message: ToolMessageContent): boolean {
     return message.status !== 'running'
 }

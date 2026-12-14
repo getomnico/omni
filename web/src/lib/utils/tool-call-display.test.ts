@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MessageContent, ToolMessageContent } from '$lib/types/message'
 import {
     formatDuration,
+    groupedToolSummary,
     groupToolCallContent,
     isToolCallComplete,
     isToolCallFailed,
@@ -235,5 +236,31 @@ describe('partitionStreamingWork', () => {
 
         expect(partition.collapseActive).toBe(false)
         expect(partition.visible).toBe(items)
+    })
+})
+
+describe('groupedToolSummary', () => {
+    it('counts the calls without repeating the noun', () => {
+        expect(groupedToolSummary('search_people', 3, true, null, 'Searched people')).toBe(
+            'Ran 3 people searches',
+        )
+        expect(groupedToolSummary('fetch_web_page', 2, false, null, 'Fetching web page')).toBe(
+            'Fetching 2 web pages',
+        )
+        expect(groupedToolSummary('read_document', 4, true, null, 'Read')).toBe('Read 4 documents')
+        expect(groupedToolSummary('send_email', 2, true, null, 'Sent email')).toBe('Sent 2 emails')
+    })
+
+    it('shows a blocking status next to the count', () => {
+        expect(groupedToolSummary('send_email', 2, false, 'Needs approval', 'Sending email')).toBe(
+            'Needs approval (2 emails)',
+        )
+        expect(groupedToolSummary('write_file', 3, true, 'Failed', 'Failed')).toBe(
+            'Failed (3 files)',
+        )
+    })
+
+    it('falls back to a multiplier for tools without a noun', () => {
+        expect(groupedToolSummary('some_new_tool', 2, true, null, 'Completed')).toBe('Completed ×2')
     })
 })
