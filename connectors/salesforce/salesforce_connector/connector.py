@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from fastapi.responses import JSONResponse, Response
 from omni_connector import (
+    SourceTypeAliases,
     ActionDefinition,
     Connector,
     OAuthCredentialFlow,
@@ -119,7 +120,9 @@ SYNCED_GROUP_TYPES = (
     "RoleAndSubordinatesInternal",
 )
 
-_RECORD_PARSERS: dict[SalesforceObjectName, Callable[[Mapping[str, object]], RecordModel]] = {
+_RECORD_PARSERS: dict[
+    SalesforceObjectName, Callable[[Mapping[str, object]], RecordModel]
+] = {
     SalesforceObjectName.ACCOUNT: AccountRecord.from_record,
     SalesforceObjectName.CONTACT: ContactRecord.from_record,
     SalesforceObjectName.OPPORTUNITY: OpportunityRecord.from_record,
@@ -192,7 +195,9 @@ def resolved_fingerprint(objects: tuple[ResolvedObject, ...]) -> str:
         }
         for obj in objects
     ]
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 def _build_source_binding(organization_id: str | None) -> OAuthSourceBinding:
@@ -229,8 +234,16 @@ class SalesforceConnector(Connector):
         return ["salesforce"]
 
     @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="salesforce", aliases=["sf"]),
+        ]
+
+    @property
     def description(self) -> str:
-        return "Index Salesforce accounts, contacts, opportunities, leads, cases and tasks"
+        return (
+            "Index Salesforce accounts, contacts, opportunities, leads, cases and tasks"
+        )
 
     @property
     def sync_modes(self) -> list[str]:
@@ -239,13 +252,25 @@ class SalesforceConnector(Connector):
     @property
     def search_operators(self) -> list[SearchOperator]:
         return [
-            SearchOperator(operator="owner", attribute_key="owner_email", value_type="person"),
-            SearchOperator(operator="status", attribute_key="status", value_type="text"),
-            SearchOperator(operator="priority", attribute_key="priority", value_type="text"),
+            SearchOperator(
+                operator="owner", attribute_key="owner_email", value_type="person"
+            ),
+            SearchOperator(
+                operator="status", attribute_key="status", value_type="text"
+            ),
+            SearchOperator(
+                operator="priority", attribute_key="priority", value_type="text"
+            ),
             SearchOperator(operator="stage", attribute_key="stage", value_type="text"),
-            SearchOperator(operator="account", attribute_key="account_name", value_type="text"),
-            SearchOperator(operator="industry", attribute_key="industry", value_type="text"),
-            SearchOperator(operator="lead_source", attribute_key="lead_source", value_type="text"),
+            SearchOperator(
+                operator="account", attribute_key="account_name", value_type="text"
+            ),
+            SearchOperator(
+                operator="industry", attribute_key="industry", value_type="text"
+            ),
+            SearchOperator(
+                operator="lead_source", attribute_key="lead_source", value_type="text"
+            ),
         ]
 
     @property
@@ -322,8 +347,10 @@ class SalesforceConnector(Connector):
             token_uri = payload.get("token_uri")
             if isinstance(token_uri, str):
                 parsed = urlparse(token_uri)
-                if parsed.scheme and parsed.netloc and parsed.path.endswith(
-                    "/services/oauth2/token"
+                if (
+                    parsed.scheme
+                    and parsed.netloc
+                    and parsed.path.endswith("/services/oauth2/token")
                 ):
                     login_url = f"{parsed.scheme}://{parsed.netloc}"
         return cls._salesforce_login_url(login_url or "https://login.salesforce.com")
@@ -381,7 +408,9 @@ class SalesforceConnector(Connector):
         )
         expected_org_id = stored_binding.get("organization_id")
         expected_org_id = (
-            expected_org_id if isinstance(expected_org_id, str) and expected_org_id else None
+            expected_org_id
+            if isinstance(expected_org_id, str) and expected_org_id
+            else None
         )
 
         # Organization identity only ever comes from a provider-verified
@@ -407,7 +436,9 @@ class SalesforceConnector(Connector):
             and asserted_org_id
             and asserted_org_id != actual_org_id
         ):
-            raise ValueError("Salesforce OAuth organization does not match the credential")
+            raise ValueError(
+                "Salesforce OAuth organization does not match the credential"
+            )
 
         # The SDK source-binding contract is a field bag (organization_id,
         # instance_url); build it in whichever representation the installed
@@ -428,7 +459,9 @@ class SalesforceConnector(Connector):
                 expected_url = self._salesforce_instance_url(expected_instance)
                 actual_url = self._salesforce_instance_url(actual_instance)
             except ValueError as exc:
-                raise ValueError("Salesforce OAuth instance does not match the source") from exc
+                raise ValueError(
+                    "Salesforce OAuth instance does not match the source"
+                ) from exc
             if urlparse(expected_url).hostname != urlparse(actual_url).hostname:
                 raise ValueError("Salesforce OAuth instance does not match the source")
 
@@ -476,7 +509,9 @@ class SalesforceConnector(Connector):
                     status_code=403,
                 )
         try:
-            source_config = SalesforceSourceConfig.from_mapping(source.config if source else None)
+            source_config = SalesforceSourceConfig.from_mapping(
+                source.config if source else None
+            )
             source_config.validate()
         except ValueError as exc:
             return JSONResponse({"status": "error", "error": str(exc)}, status_code=400)
@@ -544,11 +579,15 @@ class SalesforceConnector(Connector):
         run_checkpoint = SalesforceCheckpoint.from_mapping(checkpoint)
 
         try:
-            completed = await self._run_scheduled_sync(client, config, run_checkpoint, ctx)
+            completed = await self._run_scheduled_sync(
+                client, config, run_checkpoint, ctx
+            )
             if ctx.is_cancelled():
                 # A cancelled run must not promote its partially covered
                 # checkpoint to the source baseline.
-                logger.info("Sync cancelled before completion; not publishing checkpoint")
+                logger.info(
+                    "Sync cancelled before completion; not publishing checkpoint"
+                )
                 return
             await ctx.complete(checkpoint=completed.without_progress().to_json())
             logger.info(
@@ -656,9 +695,12 @@ class SalesforceConnector(Connector):
             fields = tuple(selectable_fields)
             required = {"Id"}
             if not required.issubset(fields):
-                logger.warning("Skipping %s: Id field is not accessible", item.name.value)
+                logger.warning(
+                    "Skipping %s: Id field is not accessible", item.name.value
+                )
                 await ctx.emit_error(
-                    f"{item.name.value}:*", "Salesforce object Id field is not accessible"
+                    f"{item.name.value}:*",
+                    "Salesforce object Id field is not accessible",
                 )
                 continue
             if (
@@ -733,7 +775,9 @@ class SalesforceConnector(Connector):
         fields = ("Id", parent_field, "UserOrGroupId", access_level_field, "RowCause")
         missing = [field for field in fields if not describe.can_select(field)]
         if missing:
-            reason = f"Share object {share_object} is missing fields: {', '.join(missing)}"
+            reason = (
+                f"Share object {share_object} is missing fields: {', '.join(missing)}"
+            )
             logger.warning(reason)
             await ctx.emit_error(f"{item.name.value}:*", reason)
             return None, reason
@@ -808,7 +852,10 @@ class SalesforceConnector(Connector):
         removed = tuple(
             sorted(
                 set(checkpoint.objects)
-                - {item.name.value for item in enabled_object_configs(config.enabled_objects)}
+                - {
+                    item.name.value
+                    for item in enabled_object_configs(config.enabled_objects)
+                }
             )
         )
         if removed:
@@ -840,7 +887,9 @@ class SalesforceConnector(Connector):
     ) -> SalesforceCheckpoint:
         """One-shot sync: people, shares, records, deletes."""
         mode = (
-            SyncRunMode.INCREMENTAL if ctx.sync_mode == SyncMode.INCREMENTAL else SyncRunMode.FULL
+            SyncRunMode.INCREMENTAL
+            if ctx.sync_mode == SyncMode.INCREMENTAL
+            else SyncRunMode.FULL
         )
         fallback_window_end = datetime.now(UTC)
         progress = self._resume_progress(checkpoint, ctx, mode, fallback_window_end)
@@ -850,7 +899,10 @@ class SalesforceConnector(Connector):
         window_end = self._progress_window_end(progress, fallback_window_end)
 
         enabled_now = tuple(
-            sorted(item.name.value for item in enabled_object_configs(config.enabled_objects))
+            sorted(
+                item.name.value
+                for item in enabled_object_configs(config.enabled_objects)
+            )
         )
 
         # The schema fingerprint is a candidate in run progress and only
@@ -879,7 +931,9 @@ class SalesforceConnector(Connector):
                 # under the old fingerprint. Forcing reconciliation must
                 # invalidate that marker so the object is re-scanned.
                 records_completed=tuple(
-                    name for name in progress.records_completed if name not in full_reconciliation
+                    name
+                    for name in progress.records_completed
+                    if name not in full_reconciliation
                 ),
                 pending_schema_fingerprint=schema_fp,
             ),
@@ -926,7 +980,10 @@ class SalesforceConnector(Connector):
             replace(
                 progress,
                 full_reconciliation=tuple(
-                    sorted(set(progress.full_reconciliation) | share_result.reconciliation_objects)
+                    sorted(
+                        set(progress.full_reconciliation)
+                        | share_result.reconciliation_objects
+                    )
                 ),
                 pending_share_snapshot=share_result.snapshot,
                 pending_changed_parents=pending_changed,
@@ -1019,14 +1076,18 @@ class SalesforceConnector(Connector):
         )
 
     @staticmethod
-    def _changed_owner_ids(previous: PeopleState | None, current: PeopleState) -> frozenset[str]:
+    def _changed_owner_ids(
+        previous: PeopleState | None, current: PeopleState
+    ) -> frozenset[str]:
         """Owners whose email/role/active permission signature changed."""
         if previous is None:
             return frozenset()
         prev = previous.permission_signatures
         cur = current.permission_signatures
         return frozenset(
-            user_id for user_id in set(prev) | set(cur) if prev.get(user_id) != cur.get(user_id)
+            user_id
+            for user_id in set(prev) | set(cur)
+            if prev.get(user_id) != cur.get(user_id)
         )
 
     async def _sync_people(
@@ -1099,16 +1160,21 @@ class SalesforceConnector(Connector):
                 raise PermissionDependencyError(
                     "GroupMember object is not available; group membership cannot be resolved"
                 )
-            fields = await self._selectable_fields(client, "GroupMember", GROUP_MEMBER_FIELDS)
+            fields = await self._selectable_fields(
+                client, "GroupMember", GROUP_MEMBER_FIELDS
+            )
             missing = sorted({"Id", "GroupId", "UserOrGroupId"} - set(fields))
             if missing:
                 raise PermissionDependencyError(
-                    "Required GroupMember fields are not queryable: " + ", ".join(missing)
+                    "Required GroupMember fields are not queryable: "
+                    + ", ".join(missing)
                 )
             async for page in iter_query_pages(
                 client, f"SELECT {', '.join(fields)} FROM GroupMember"
             ):
-                group_members.extend(GroupMemberRecord.from_record(r) for r in page.records)
+                group_members.extend(
+                    GroupMemberRecord.from_record(r) for r in page.records
+                )
                 await self._heartbeat(ctx)
 
             if "UserRole" in available_objects:
@@ -1116,7 +1182,8 @@ class SalesforceConnector(Connector):
                 missing = sorted({"Id", "ParentRoleId"} - set(fields))
                 if missing:
                     raise PermissionDependencyError(
-                        "Required UserRole fields are not queryable: " + ", ".join(missing)
+                        "Required UserRole fields are not queryable: "
+                        + ", ".join(missing)
                     )
                 async for page in iter_query_pages(
                     client, f"SELECT {', '.join(fields)} FROM UserRole"
@@ -1135,7 +1202,9 @@ class SalesforceConnector(Connector):
         await self._emit_people(directory, users, snapshot, previous, ctx)
         return directory, snapshot
 
-    def _people_state(self, directory: SalesforceDirectory, users: list[UserRecord]) -> PeopleState:
+    def _people_state(
+        self, directory: SalesforceDirectory, users: list[UserRecord]
+    ) -> PeopleState:
         user_fingerprints: dict[str, str] = {}
         active_emails: set[str] = set()
         for user in users:
@@ -1208,7 +1277,10 @@ class SalesforceConnector(Connector):
 
         for group_email, member_emails, name in directory.group_memberships():
             members = tuple(sorted(member_emails))
-            if previous is not None and previous.memberships.get(group_email) == members:
+            if (
+                previous is not None
+                and previous.memberships.get(group_email) == members
+            ):
                 continue
             await ctx.emit_group_membership(
                 group_email=group_email,
@@ -1252,7 +1324,9 @@ class SalesforceConnector(Connector):
                     prior = previous.grants.get(obj.config.share_object)
                     if prior is not None:
                         snapshot_grants[obj.config.share_object] = prior
-        previous_grants = previous.grants if previous is not None and not previous.oversized else {}
+        previous_grants = (
+            previous.grants if previous is not None and not previous.oversized else {}
+        )
         total_entries = sum(len(grants) for grants in snapshot_grants.values())
 
         for obj in objects:
@@ -1291,17 +1365,22 @@ class SalesforceConnector(Connector):
                 raise
             except SalesforceClientError as e:
                 logger.warning("Failed to sync %s shares: %s", plan.share_object, e)
-                await ctx.emit_error(f"{obj.config.name}:*", f"Failed to fetch shares: {e}")
+                await ctx.emit_error(
+                    f"{obj.config.name}:*", f"Failed to fetch shares: {e}"
+                )
                 # The whole object's share state is unknown; keep its previous
                 # diff state and let the caller skip it.
                 unresolved.add(obj.config.name.value)
                 if previous is not None and plan.share_object in previous.grants:
-                    snapshot_grants[plan.share_object] = previous.grants[plan.share_object]
+                    snapshot_grants[plan.share_object] = previous.grants[
+                        plan.share_object
+                    ]
                     total_entries += len(previous.grants[plan.share_object])
                 continue
 
             fingerprint_map = {
-                parent_id: grants.fingerprint() for parent_id, grants in object_grants.items()
+                parent_id: grants.fingerprint()
+                for parent_id, grants in object_grants.items()
             }
             snapshot_grants[plan.share_object] = fingerprint_map
             total_entries += len(fingerprint_map)
@@ -1332,7 +1411,8 @@ class SalesforceConnector(Connector):
             reconciliation = {
                 obj.config.name.value
                 for obj in objects
-                if obj.share_plan is not None and obj.config.name.value not in unresolved
+                if obj.share_plan is not None
+                and obj.config.name.value not in unresolved
             }
             snapshot = ShareSnapshot(
                 grants={},
@@ -1446,7 +1526,9 @@ class SalesforceConnector(Connector):
         state = checkpoint.state_for(obj.config.name)
         watermark = state.watermark
         if obj.has_system_modstamp:
-            watermark = (window_end - timedelta(seconds=DELTA_OVERLAP_SECONDS)).isoformat()
+            watermark = (
+                window_end - timedelta(seconds=DELTA_OVERLAP_SECONDS)
+            ).isoformat()
         return self._with_object_state(
             checkpoint,
             obj.config.name,
@@ -1486,7 +1568,9 @@ class SalesforceConnector(Connector):
         else:
             window_start = None
 
-        cursor = progress.record_cursor if progress.current_object == config.name else None
+        cursor = (
+            progress.record_cursor if progress.current_object == config.name else None
+        )
         if force_full:
             # A forced reconciliation restarts from the committed boundary; a
             # cursor from an interrupted delta pass is not a valid Id keyset.
@@ -1506,7 +1590,9 @@ class SalesforceConnector(Connector):
                 return checkpoint
             if delta:
                 assert window_start is not None
-                soql = delta_scan_soql(config.name, obj.fields, cursor, window_start, window_end)
+                soql = delta_scan_soql(
+                    config.name, obj.fields, cursor, window_start, window_end
+                )
             else:
                 soql = full_scan_soql(config.name, obj.fields, cursor)
             page = await client.query(soql)
@@ -1592,7 +1678,9 @@ class SalesforceConnector(Connector):
                 days=DELETION_RETENTION_DAYS - DELETION_WINDOW_MARGIN_DAYS
             )
             bounded = False
-        requested_start = base - timedelta(seconds=DELTA_OVERLAP_SECONDS) if bounded else base
+        requested_start = (
+            base - timedelta(seconds=DELTA_OVERLAP_SECONDS) if bounded else base
+        )
 
         result = await client.get_deleted(config.name, requested_start, window_end)
         earliest = result.earliest_date_available
@@ -1801,7 +1889,9 @@ class SalesforceConnector(Connector):
             if isinstance(owner_id, str) and owner_id.startswith(USER_ID_PREFIX)
             else None
         )
-        grants = directory.owner_grants(owner_id, source_config.grant_access_using_hierarchies)
+        grants = directory.owner_grants(
+            owner_id, source_config.grant_access_using_hierarchies
+        )
         share_grant = share_grants.get(record.id)
         if share_grant is not None:
             grants = grants.merge(share_grant)

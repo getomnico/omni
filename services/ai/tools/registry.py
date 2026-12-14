@@ -40,8 +40,8 @@ class ToolContext:
     skip_permission_check: bool = False
     # Set per call by the agent loop.
     tool_call_id: str | None = None
-    # The user's approval of this call, when it needed one.
-    approval_id: str | None = None
+    # The approval that let this call run, when the tool needed one.
+    approval: ToolApproval | None = None
     emit_progress: ToolProgressSink | None = None
 
 
@@ -93,6 +93,12 @@ class ToolRegistry:
 
     def register(self, handler: ToolHandler) -> None:
         self._handlers.append(handler)
+
+    def with_handler_replaced(self, old: ToolHandler, new: ToolHandler) -> ToolRegistry:
+        copy = ToolRegistry()
+        for handler in self._handlers:
+            copy.register(new if handler is old else handler)
+        return copy
 
     def get_all_tools(self) -> list[ToolParam]:
         """Collect tool definitions from all handlers for LLM injection."""

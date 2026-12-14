@@ -2,6 +2,7 @@ pub mod config;
 pub mod connector_client;
 pub mod credential_service;
 pub mod handlers;
+pub mod manifest_registry;
 pub mod models;
 pub mod remote_mcp;
 pub mod scheduler;
@@ -11,17 +12,17 @@ pub mod sync_manager;
 
 use anyhow::Result as AnyhowResult;
 use axum::{
+    Router,
     extract::DefaultBodyLimit,
     middleware,
     routing::{get, post, put},
-    Router,
 };
 use config::ConnectorManagerConfig;
 use redis::Client as RedisClient;
 use remote_mcp::{gateway::RemoteMcpGateway, registry};
 use shared::{
-    telemetry::{self, TelemetryConfig},
     DatabasePool, ObjectStorage,
+    telemetry::{self, TelemetryConfig},
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -68,10 +69,7 @@ pub fn create_app(state: AppState) -> Router {
         .route("/resources", get(handlers::list_resources))
         .route("/prompt", post(handlers::get_prompt))
         .route("/prompts", get(handlers::list_prompts))
-        .route(
-            "/oauth/validate",
-            post(handlers::validate_oauth_credential),
-        )
+        .route("/oauth/validate", post(handlers::validate_oauth_credential))
         .route(
             "/oauth/credential-ready",
             post(handlers::oauth_credential_ready),

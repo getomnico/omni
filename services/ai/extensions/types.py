@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from routing.types import ModelRouter
     from services.usage import UsageContext
     from state import AppState
+    from tools.registry import ToolHandler
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,11 @@ class AIExtension:
 
     async def startup(self, app_state: AppState) -> None:
         return None
+
+    async def tool_handlers(self, app_state: AppState) -> list[ToolHandler]:
+        """Tools to offer the model, called each time a chat or agent run
+        builds its tools. Return an empty list to offer none."""
+        return []
 
     async def shutdown(self) -> None:
         return None

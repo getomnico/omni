@@ -6,6 +6,7 @@ import { agentRuns, toolApprovals } from './schema'
 import type { ToolApproval } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
+import type { QuestionAnswer } from '$lib/types/question'
 
 type CreateToolApprovalOptions = {
     approvalType?: 'approval' | 'oauth'
@@ -81,15 +82,19 @@ export class ToolApprovalRepository {
             .select({
                 approval: toolApprovals,
                 delegateToolCallId: agentRuns.toolCallId,
+                waitingToolCallId: agentRuns.waitingToolCallId,
                 subagentTitle: agentRuns.title,
             })
             .from(toolApprovals)
             .leftJoin(agentRuns, eq(agentRuns.id, toolApprovals.agentRunId))
             .where(where)
             .orderBy(asc(toolApprovals.createdAt))
-        return rows.map(({ approval, delegateToolCallId, subagentTitle }) => ({
+        return rows.map(({ approval, delegateToolCallId, waitingToolCallId, subagentTitle }) => ({
             ...approval,
-            chatToolCallId: approval.agentRunId === null ? approval.toolCallId : delegateToolCallId,
+            chatToolCallId:
+                approval.agentRunId === null
+                    ? approval.toolCallId
+                    : (waitingToolCallId ?? delegateToolCallId),
             subagentTitle,
         }))
     }
@@ -171,6 +176,7 @@ export class ToolApprovalRepository {
         approvalId: string,
         status: 'approved' | 'denied',
         resolvedBy: string,
+        answer?: QuestionAnswer,
     ): Promise<ToolApproval | null> {
         const [approval] = await this.db
             .update(toolApprovals)
@@ -178,6 +184,7 @@ export class ToolApprovalRepository {
                 status,
                 resolvedAt: new Date(),
                 resolvedBy,
+                ...(answer ? { answer } : {}),
             })
             .where(eq(toolApprovals.id, approvalId))
             .returning()
@@ -189,10 +196,11 @@ export class ToolApprovalRepository {
         approvalIds: string[],
         status: 'approved' | 'denied',
         resolvedBy: string,
+        answer?: QuestionAnswer,
     ): Promise<ToolApproval[]> {
         const resolved: ToolApproval[] = []
         for (const approvalId of approvalIds) {
-            const approval = await this.resolve(approvalId, status, resolvedBy)
+            const approval = await this.resolve(approvalId, status, resolvedBy, answer)
             if (approval) resolved.push(approval)
         }
         return resolved

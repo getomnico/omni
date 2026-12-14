@@ -31,12 +31,15 @@
     const initialAuthType: string = data.source.authType ?? ''
     const initialWriteToolsEnabled =
         (data.source.config as Record<string, unknown>).write_tools_enabled !== false
+    const initialDestructiveToolsEnabled =
+        (data.source.config as Record<string, unknown>).destructive_tools_enabled === true
 
     let name = $state(initialName)
     let endpointUrl = $state(initialEndpointUrl)
     let authType = $state<string>(initialAuthType)
     let bearerToken = $state('')
     let writeToolsEnabled = $state(initialWriteToolsEnabled)
+    let destructiveToolsEnabled = $state(initialDestructiveToolsEnabled)
     let isTesting = $state(false)
     let isSaving = $state(false)
     let isDeleting = $state(false)
@@ -48,6 +51,7 @@
             endpointUrl !== initialEndpointUrl ||
             authType !== initialAuthType ||
             writeToolsEnabled !== initialWriteToolsEnabled ||
+            destructiveToolsEnabled !== initialDestructiveToolsEnabled ||
             Boolean(bearerToken),
     )
 
@@ -60,6 +64,7 @@
             bearerToken: includeSecret ? bearerToken : undefined,
             sourceId: source.id,
             writeToolsEnabled,
+            destructiveToolsEnabled,
         }
     }
 
@@ -230,6 +235,13 @@
                 <label class="flex items-center gap-2 text-sm">
                     <input type="checkbox" bind:checked={writeToolsEnabled} />
                     Expose write-capable tools
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                    <input
+                        type="checkbox"
+                        bind:checked={destructiveToolsEnabled}
+                        disabled={!writeToolsEnabled} />
+                    Expose tools the server marks as destructive, such as delete tools
                 </label>
                 <div class="flex flex-wrap items-center gap-2">
                     <Button

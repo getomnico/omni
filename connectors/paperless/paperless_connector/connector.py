@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from omni_connector import Connector, SyncContext
+from omni_connector import Connector, SyncContext, SourceTypeAliases
 from omni_connector.models import SearchOperator
 
 from .client import AuthenticationError, PaperlessClient, PaperlessError
@@ -34,6 +34,12 @@ class PaperlessConnector(Connector):
         return ["paperless_ngx"]
 
     @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="paperless_ngx", aliases=["paperless"]),
+        ]
+
+    @property
     def description(self) -> str:
         return "Index documents and their OCR content from paperless-ngx"
 
@@ -44,8 +50,14 @@ class PaperlessConnector(Connector):
     @property
     def search_operators(self) -> list[SearchOperator]:
         return [
-            SearchOperator(operator="correspondent", attribute_key="correspondent", value_type="text"),
-            SearchOperator(operator="type", attribute_key="document_type", value_type="text"),
+            SearchOperator(
+                operator="correspondent",
+                attribute_key="correspondent",
+                value_type="text",
+            ),
+            SearchOperator(
+                operator="type", attribute_key="document_type", value_type="text"
+            ),
             SearchOperator(operator="tag", attribute_key="tags", value_type="text"),
         ]
 
@@ -110,7 +122,9 @@ class PaperlessConnector(Connector):
                     doc = await client.parse_document(raw)
                     content = generate_document_content(doc)
                     content_id = await ctx.content_storage.save(content, "text/plain")
-                    omni_doc = map_document_to_omni(doc, content_id, ctx.source_id, base_url)
+                    omni_doc = map_document_to_omni(
+                        doc, content_id, ctx.source_id, base_url
+                    )
                     await ctx.emit(omni_doc)
                     docs_since_checkpoint += 1
                 except Exception as e:
@@ -125,9 +139,7 @@ class PaperlessConnector(Connector):
                     )
                     docs_since_checkpoint = 0
 
-            await ctx.complete(
-                checkpoint={"last_sync_at": sync_started_at.isoformat()}
-            )
+            await ctx.complete(checkpoint={"last_sync_at": sync_started_at.isoformat()})
             logger.info(
                 "Sync completed: %d scanned, %d emitted",
                 ctx.documents_scanned,

@@ -101,6 +101,14 @@ class DocumentEvent(BaseModel):
         return base
 
 
+class DirectoryTier(str, Enum):
+    """How authoritative a source is about the people it reports."""
+
+    IDENTITY_PROVIDER = "identity_provider"
+    HR = "hr"
+    APP = "app"
+
+
 class PersonSyncRecord(BaseModel):
     """A single source-provenanced person upsert record.
     Mirrors Rust shared::models::PersonSyncRecord.
@@ -128,6 +136,8 @@ class PersonSyncRecord(BaseModel):
     employment_end_date: str | None = None
     manager_external_id: str | None = None
     source_updated_at: str | None = None
+    # Set by identity provider and HR sources, whose values win over other apps'.
+    directory_tier: DirectoryTier | None = None
 
 
 class GroupMembershipSyncEvent(BaseModel):
@@ -262,6 +272,11 @@ class ActionDefinition(BaseModel):
     # Provenance of this action: native actions are declared by the connector
     # itself, mcp actions were discovered from its MCP server.
     origin: ActionOrigin = "native"
+
+
+class SourceTypeAliases(BaseModel):
+    source_type: str
+    aliases: list[str] = Field(default_factory=list)
 
 
 class SearchOperator(BaseModel):
@@ -411,6 +426,7 @@ class ConnectorManifest(BaseModel):
     connector_id: str
     connector_url: str
     source_types: list[str] = Field(default_factory=list)
+    source_type_aliases: list[SourceTypeAliases] = Field(default_factory=list)
     description: str | None = None
     # Deprecated compatibility catalog. New and migrated connectors should
     # publish actions in source_capabilities; source-specific definitions win

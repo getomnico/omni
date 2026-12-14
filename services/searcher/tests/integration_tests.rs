@@ -8,7 +8,8 @@ use axum::{
 use common::SearcherTestFixture;
 use serde_json::{Value, json};
 use shared::db::repositories::{
-    DocumentRepository, GroupRepository, PersonRepository, PersonSearchFilter, PersonUpsert,
+    DocumentRepository, GroupRepository, PersonRepository, PersonSearchFilter, PersonSearchResult,
+    PersonUpsert,
 };
 use shared::models::DocumentPermissions;
 use shared::test_utils::TEST_USER_ID;
@@ -1963,6 +1964,52 @@ async fn test_people_search_manager_filter_and_manager_name() -> Result<()> {
         )
         .await?;
     assert_eq!(results.len(), 2);
+
+    // Another manager who shares a surname: a full-name filter takes only Maya's reports, while
+    // a name that matches no one exactly still falls back to word matching.
+    sqlx::query(
+        r#"
+        INSERT INTO people (
+            id, email, display_name, job_title, department, office_location,
+            employee_id, manager_id, is_active, source_data
+        ) VALUES
+        (
+            'mgr2-id-00000001', 'mgr2@example.com', 'Arjun Rao',
+            'Sales Lead', 'Sales', 'Paris', 'EMP-5', NULL, true, '{}'
+        ),
+        (
+            'rep3-id-00000001', 'r3@example.com', 'Sara Four',
+            'Associate', 'Sales', 'Paris', 'EMP-6', 'mgr2-id-00000001', true, '{}'
+        )
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    let manager_filter = |manager: &str| PersonSearchFilter {
+        manager: Some(manager.to_string()),
+        ..Default::default()
+    };
+    let emails_for = |results: Vec<PersonSearchResult>| {
+        let mut emails: Vec<String> = results.into_iter().map(|r| r.email).collect();
+        emails.sort();
+        emails
+    };
+    let results = person_repo
+        .search_people("example.com", 10, &manager_filter("maya rao"))
+        .await?;
+    assert_eq!(emails_for(results), ["r1@example.com", "r2@example.com"]);
+    let results = person_repo
+        .search_people("example.com", 10, &manager_filter("mgr2@example.com"))
+        .await?;
+    assert_eq!(emails_for(results), ["r3@example.com"]);
+    let results = person_repo
+        .search_people("example.com", 10, &manager_filter("Rao"))
+        .await?;
+    assert_eq!(
+        emails_for(results),
+        ["r1@example.com", "r2@example.com", "r3@example.com"]
+    );
 
     // manager_name is resolved from the manager_id self-join.
     let results = person_repo

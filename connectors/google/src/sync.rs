@@ -356,7 +356,7 @@ use omni_connector_sdk::RateLimiter;
 use omni_connector_sdk::SdkClient;
 use omni_connector_sdk::{
     AuthType, ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions,
-    ServiceCredential, ServiceProvider, Source, SourceType, SyncType,
+    ServiceCredential, Source, SyncType,
 };
 use serde_json::json;
 
@@ -1010,7 +1010,7 @@ impl SyncManager {
 
         let creds =
             credentials.ok_or_else(|| anyhow!("Google sync requires service credentials"))?;
-        if creds.provider != ServiceProvider::Google {
+        if creds.provider != "google" {
             return Err(anyhow!(
                 "Expected Google credentials for source {}, found {:?}",
                 source_id,
@@ -1097,11 +1097,10 @@ impl SyncManager {
             existing_state.directory_people = Some(people);
         }
 
-        let native_source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
+        let native_source_type = source.source_type.clone();
 
-        let result = match native_source_type {
-            SourceType::GoogleDrive => {
+        let result = match native_source_type.as_str() {
+            "google_drive" => {
                 self.sync_drive_source_internal(
                     source,
                     &config,
@@ -1112,7 +1111,7 @@ impl SyncManager {
                 )
                 .await
             }
-            SourceType::Gmail => {
+            "gmail" => {
                 self.sync_gmail_source_internal(
                     source,
                     service_creds,
@@ -1123,7 +1122,7 @@ impl SyncManager {
                 )
                 .await
             }
-            SourceType::GoogleChat => {
+            "google_chat" => {
                 self.sync_google_chat_source_internal(
                     source,
                     service_creds,
@@ -1139,7 +1138,7 @@ impl SyncManager {
 
         // SA-direct is polling-only: skip webhook registration entirely (it
         // would impersonate the source creator, which SA-direct must never do).
-        if result.is_ok() && native_source_type == SourceType::GoogleDrive && !is_sa_direct {
+        if result.is_ok() && native_source_type == "google_drive" && !is_sa_direct {
             self.ensure_webhook_registered(source_id).await;
         }
 
@@ -2259,8 +2258,7 @@ impl SyncManager {
         ctx: &SyncContext,
     ) -> Result<GoogleSyncCheckpoint> {
         let sync_run_id = ctx.sync_run_id();
-        let native_source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
+        let native_source_type = source.source_type.clone();
         let service_auth = Arc::new(self.create_auth(service_creds, native_source_type).await?);
 
         // Parse filters; will error on malformed config.
@@ -2953,13 +2951,10 @@ impl SyncManager {
         // SA-direct must have been validated at the request boundary; re-validate
         // defensively so a config edited behind the sync path still fails closed.
         config
-            .validate(SourceType::GoogleDrive, service_creds.auth_type)
+            .validate("google_drive", service_creds.auth_type)
             .map_err(anyhow::Error::msg)?;
 
-        let service_auth = Arc::new(
-            self.create_auth(service_creds, SourceType::GoogleDrive)
-                .await?,
-        );
+        let service_auth = Arc::new(self.create_auth(service_creds, "google_drive").await?);
         let access_token = service_auth.get_self_access_token().await?;
         let sa_email = match service_auth.as_ref() {
             crate::auth::GoogleAuth::ServiceAccount(sa) => sa.client_email().to_string(),
@@ -3664,8 +3659,7 @@ impl SyncManager {
         // Drive parents during scope evaluation.
         self.folder_cache.clear();
 
-        let native_source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
+        let native_source_type = source.source_type.clone();
 
         // SA-direct mode: index the selected shared drives as the SA itself.
         if matches!(
@@ -4085,8 +4079,7 @@ impl SyncManager {
     ) -> Result<GoogleSyncCheckpoint> {
         let sync_run_id = ctx.sync_run_id();
 
-        let native_source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
+        let native_source_type = source.source_type.clone();
         let service_auth = Arc::new(self.create_auth(service_creds, native_source_type).await?);
 
         let (_drive_cutoff_date, gmail_cutoff_date) = self.get_cutoff_date()?;
@@ -4346,19 +4339,13 @@ impl SyncManager {
         _known_groups: HashSet<String>,
         ctx: &SyncContext,
     ) -> Result<GoogleSyncCheckpoint> {
-        let service_auth = Arc::new(
-            self.create_auth(service_creds, SourceType::GoogleChat)
-                .await?,
-        );
+        let service_auth = Arc::new(self.create_auth(service_creds, "google_chat").await?);
         if service_auth.is_oauth() {
             return Err(anyhow!(
                 "Google Chat sync currently requires a service account with domain-wide delegation"
             ));
         }
-        let drive_auth = Arc::new(
-            self.create_auth(service_creds, SourceType::GoogleDrive)
-                .await?,
-        );
+        let drive_auth = Arc::new(self.create_auth(service_creds, "google_drive").await?);
 
         let domain = crate::auth::get_domain_from_credentials(service_creds)?;
         let admin_email = admin_email(service_creds)?;
@@ -5351,7 +5338,7 @@ impl SyncManager {
             .context("Failed to fetch credentials via SDK")?;
 
         // Verify it's a Google credentials record
-        if creds.provider != ServiceProvider::Google {
+        if creds.provider != "google" {
             return Err(anyhow::anyhow!(
                 "Expected Google credentials for source {}, found {:?}",
                 source_id,
@@ -5366,7 +5353,7 @@ impl SyncManager {
     pub async fn create_auth(
         &self,
         creds: &ServiceCredential,
-        source_type: SourceType,
+        source_type: impl AsRef<str>,
     ) -> Result<GoogleAuth> {
         match creds.auth_type {
             AuthType::OAuth => {
@@ -5581,9 +5568,7 @@ impl SyncManager {
         };
 
         let service_creds = self.get_service_credentials(source_id).await?;
-        let auth = self
-            .create_auth(&service_creds, SourceType::GoogleDrive)
-            .await?;
+        let auth = self.create_auth(&service_creds, "google_drive").await?;
         let user_email = match auth.oauth_user_email() {
             Some(oauth_email) => oauth_email.to_string(),
             None => admin_email(&service_creds)?.to_string(),
@@ -5656,9 +5641,7 @@ impl SyncManager {
         resource_id: &str,
     ) -> Result<()> {
         let service_creds = self.get_service_credentials(source_id).await?;
-        let auth = self
-            .create_auth(&service_creds, SourceType::GoogleDrive)
-            .await?;
+        let auth = self.create_auth(&service_creds, "google_drive").await?;
         let user_email = match auth.oauth_user_email() {
             Some(oauth_email) => oauth_email.to_string(),
             None => admin_email(&service_creds)?.to_string(),
@@ -6400,13 +6383,7 @@ impl SyncManager {
         service_creds: &ServiceCredential,
         ctx: &SyncContext,
     ) -> HashSet<String> {
-        let native_source_type = match SourceType::try_from(source.source_type.as_str()) {
-            Ok(source_type) => source_type,
-            Err(e) => {
-                warn!("Skipping group sync for unsupported source type: {}", e);
-                return HashSet::new();
-            }
-        };
+        let native_source_type = source.source_type.clone();
         let service_auth = match self.create_auth(service_creds, native_source_type).await {
             Ok(auth) => auth,
             Err(e) => {
@@ -6472,16 +6449,7 @@ impl SyncManager {
         service_creds: &ServiceCredential,
         ctx: &SyncContext,
     ) -> HashSet<String> {
-        let native_source_type = match SourceType::try_from(source.source_type.as_str()) {
-            Ok(source_type) => source_type,
-            Err(e) => {
-                warn!(
-                    "Skipping SA-direct group sync for unsupported source type: {}",
-                    e
-                );
-                return HashSet::new();
-            }
-        };
+        let native_source_type = source.source_type.clone();
         let service_auth = match self.create_auth(service_creds, native_source_type).await {
             Ok(auth) => auth,
             Err(e) => {
@@ -6560,9 +6528,7 @@ impl SyncManager {
         previous: Option<&DirectoryPeopleState>,
         ctx: &SyncContext,
     ) -> Result<Option<DirectoryPeopleState>> {
-        let source_type = SourceType::try_from(source.source_type.as_str())
-            .map_err(|e| anyhow!("Unsupported source type: {}", e))?;
-        let service_auth = self.create_auth(service_creds, source_type).await?;
+        let service_auth = self.create_auth(service_creds, &source.source_type).await?;
         // OAuth single-user sources don't have Admin API access.
         if service_auth.is_oauth() {
             return Ok(None);

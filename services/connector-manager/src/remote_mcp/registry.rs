@@ -1,10 +1,10 @@
-use crate::remote_mcp::gateway::{GatewayError, RemoteMcpGateway, REMOTE_MCP_CONNECTOR_ID_PREFIX};
-use futures::{stream, StreamExt};
+use crate::remote_mcp::gateway::{GatewayError, REMOTE_MCP_CONNECTOR_ID_PREFIX, RemoteMcpGateway};
+use futures::{StreamExt, stream};
 use redis::AsyncCommands;
 use serde_json::json;
+use shared::DatabasePool;
 use shared::db::repositories::SourceRepository;
 use shared::models::{IntegrationType, Source};
-use shared::DatabasePool;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::time::Duration;

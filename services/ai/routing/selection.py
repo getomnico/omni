@@ -16,6 +16,7 @@ PROMPT_OVERHEAD_TOKENS = 30_000
 @dataclass(frozen=True)
 class RoutableModel:
     record_id: str
+    provider_id: str
     display_name: str
     tier: ModelTier
     # Custom models rated by the admin have no score and rank last in their tier.
@@ -33,7 +34,7 @@ class ModelPick:
 
 
 def auto_available(models: list[RoutableModel]) -> bool:
-    return len({m.tier for m in models}) >= 2
+    return len(models) > 0
 
 
 def tier_search_order(tier: ModelTier) -> list[ModelTier]:

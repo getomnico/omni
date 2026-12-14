@@ -17,6 +17,7 @@ from .mcp_config import (
     MCP_AUTH_REQUIRED_MESSAGE,
     MCP_AUTH_STATUS_FILE_ENV,
     McpServer,
+    McpToolPolicy,
     StdioMcpServer,
 )
 from .mcp_config import HttpMcpServer as HttpMcpServer
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+
 class McpAdapter:
     """Bridges an external MCP server into Omni's connector protocol.
 
@@ -45,8 +47,11 @@ class McpAdapter:
     successful discovery so manifest builds don't require live auth.
     """
 
-    def __init__(self, server: McpServer) -> None:
+    def __init__(
+        self, server: McpServer, tool_policy: McpToolPolicy | None = None
+    ) -> None:
         self._server = server
+        self._tool_policy = tool_policy or McpToolPolicy()
         self._cached_actions: list[ActionDefinition] | None = None
         self._cached_resources: list[McpResourceDefinition] | None = None
         self._cached_prompts: list[McpPromptDefinition] | None = None
@@ -348,19 +353,25 @@ class McpAdapter:
 
     # -- internal helpers to convert MCP types to Omni models --
 
-    @staticmethod
-    async def _fetch_actions(session: ClientSession) -> list[ActionDefinition]:
+    async def _fetch_actions(self, session: ClientSession) -> list[ActionDefinition]:
         result = await session.list_tools()
         actions: list[ActionDefinition] = []
         for tool in result.tools:
-            is_read_only = bool(tool.annotations and tool.annotations.readOnlyHint)
+            annotations = tool.annotations
+            mode = self._tool_policy.tool_mode(
+                tool.name,
+                read_only_hint=annotations.readOnlyHint if annotations else None,
+                destructive_hint=annotations.destructiveHint if annotations else None,
+            )
+            if mode is None:
+                continue
             actions.append(
                 ActionDefinition(
                     name=tool.name,
                     description=tool.description or "",
                     input_schema=tool.inputSchema
                     or {"type": "object", "properties": {}},
-                    mode="read" if is_read_only else "write",
+                    mode=mode,
                     credential_scope="user",
                     # MCP tools are not admin-only by default.
                     admin_only=False,

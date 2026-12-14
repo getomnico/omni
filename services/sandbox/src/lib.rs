@@ -98,6 +98,7 @@ pub fn create_app(state: Arc<AppState>) -> Router {
         .route("/files/versions", post(handlers::file_versions))
         .route("/files/stat", post(handlers::file_stat))
         .route("/files/download", get(handlers::download_file))
+        .route("/files/preview-pdf", get(handlers::preview_pdf))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

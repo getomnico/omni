@@ -8,8 +8,15 @@ from .exceptions import (
     SdkClientError,
     SyncCancelledError,
 )
-from .mcp_config import HttpMcpServer, McpServer, StdioMcpServer
+from .mcp_config import (
+    HttpMcpServer,
+    McpServer,
+    McpToolMode,
+    McpToolPolicy,
+    StdioMcpServer,
+)
 from .models import (
+    AccessMode,
     ActionCredentialScope,
     ActionDefinition,
     ActionOrigin,
@@ -31,7 +38,6 @@ from .models import (
     McpPromptArgument,
     McpPromptDefinition,
     McpResourceDefinition,
-    AccessMode,
     OAuthCredentialFlow,
     OAuthCredentialReadyRequest,
     OAuthCredentialValidationRequest,
@@ -41,11 +47,13 @@ from .models import (
     OAuthSourceBinding,
     PersonDeletedEvent,
     PersonSyncEvent,
+    DirectoryTier,
     PersonSyncRecord,
     PromptRequest,
     ResourceRequest,
     SdkSourceSyncData,
     SearchOperator,
+    SourceTypeAliases,
     SkillRequest,
     SkillResponse,
     Source,
@@ -76,6 +84,7 @@ __all__ = [
     "GroupMembershipSyncEvent",
     "PersonDeletedEvent",
     "PersonSyncEvent",
+    "DirectoryTier",
     "PersonSyncRecord",
     "EventType",
     "ActionCredentialScope",
@@ -98,6 +107,7 @@ __all__ = [
     "PromptRequest",
     "ResourceRequest",
     "SearchOperator",
+    "SourceTypeAliases",
     "Source",
     "SyncMode",
     "SdkSourceSyncData",
@@ -112,6 +122,8 @@ __all__ = [
     "McpServer",
     "StdioMcpServer",
     "HttpMcpServer",
+    "McpToolMode",
+    "McpToolPolicy",
     # MCP models
     "McpResourceDefinition",
     "McpPromptDefinition",

@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 from anthropic.types import MessageParam, ToolResultBlockParam, ToolUseBlockParam
 
-from routers.chat import _loaded_tools_from_history
+from tools.meta_handler import loaded_tools_from_history
 from tools.connector_handler import ConnectorAction, ConnectorToolHandler
 
 
@@ -46,36 +46,42 @@ async def test_chat_resume_restores_loaded_tool_from_successful_tool_call():
     )
 
     messages = [
-        cast(MessageParam, {
-            "role": "assistant",
-            "content": [
-                ToolUseBlockParam(
-                    type="tool_use",
-                    id="toolu_1",
-                    name="load_tool",
-                    input={"tool_name": "gmail__send_email"},
-                )
-            ],
-        }),
-        cast(MessageParam, {
-            "role": "user",
-            "content": [
-                ToolResultBlockParam(
-                    type="tool_result",
-                    tool_use_id="toolu_1",
-                    content=[
-                        {
-                            "type": "text",
-                            "text": "Loaded tool: gmail__send_email",
-                        }
-                    ],
-                    is_error=False,
-                )
-            ],
-        }),
+        cast(
+            MessageParam,
+            {
+                "role": "assistant",
+                "content": [
+                    ToolUseBlockParam(
+                        type="tool_use",
+                        id="toolu_1",
+                        name="load_tool",
+                        input={"tool_name": "gmail__send_email"},
+                    )
+                ],
+            },
+        ),
+        cast(
+            MessageParam,
+            {
+                "role": "user",
+                "content": [
+                    ToolResultBlockParam(
+                        type="tool_result",
+                        tool_use_id="toolu_1",
+                        content=[
+                            {
+                                "type": "text",
+                                "text": "Loaded tool: gmail__send_email",
+                            }
+                        ],
+                        is_error=False,
+                    )
+                ],
+            },
+        ),
     ]
 
-    loaded = _loaded_tools_from_history(messages, connector_handler)
+    loaded = loaded_tools_from_history(messages, connector_handler)
     names = {t["name"] for t in connector_handler.filtered_tools(loaded)}
     assert names == {"gmail__send_email"}
 
@@ -90,39 +96,45 @@ async def test_chat_resume_restores_unique_exact_tool_search_match():
     )
 
     messages = [
-        cast(MessageParam, {
-            "role": "assistant",
-            "content": [
-                ToolUseBlockParam(
-                    type="tool_use",
-                    id="toolu_1",
-                    name="tool_search",
-                    input={"query": "add_comment"},
-                )
-            ],
-        }),
-        cast(MessageParam, {
-            "role": "user",
-            "content": [
-                ToolResultBlockParam(
-                    type="tool_result",
-                    tool_use_id="toolu_1",
-                    content=[
-                        {
-                            "type": "text",
-                            "text": (
-                                "Exact match loaded and now callable: "
-                                "windshift__add_comment"
-                            ),
-                        }
-                    ],
-                    is_error=False,
-                )
-            ],
-        }),
+        cast(
+            MessageParam,
+            {
+                "role": "assistant",
+                "content": [
+                    ToolUseBlockParam(
+                        type="tool_use",
+                        id="toolu_1",
+                        name="tool_search",
+                        input={"query": "add_comment"},
+                    )
+                ],
+            },
+        ),
+        cast(
+            MessageParam,
+            {
+                "role": "user",
+                "content": [
+                    ToolResultBlockParam(
+                        type="tool_result",
+                        tool_use_id="toolu_1",
+                        content=[
+                            {
+                                "type": "text",
+                                "text": (
+                                    "Exact match loaded and now callable: "
+                                    "windshift__add_comment"
+                                ),
+                            }
+                        ],
+                        is_error=False,
+                    )
+                ],
+            },
+        ),
     ]
 
-    loaded = _loaded_tools_from_history(messages, connector_handler)
+    loaded = loaded_tools_from_history(messages, connector_handler)
 
     assert loaded == {"windshift__add_comment"}
 
@@ -136,31 +148,39 @@ async def test_chat_resume_restores_tools_from_exact_source_search():
         ]
     )
     messages = [
-        cast(MessageParam, {
-            "role": "assistant",
-            "content": [
-                ToolUseBlockParam(
-                    type="tool_use",
-                    id="toolu_1",
-                    name="tool_search",
-                    input={"query": "windshift"},
-                )
-            ],
-        }),
-        cast(MessageParam, {
-            "role": "user",
-            "content": [
-                ToolResultBlockParam(
-                    type="tool_result",
-                    tool_use_id="toolu_1",
-                    content=[{"type": "text", "text": "Exact source match loaded."}],
-                    is_error=False,
-                )
-            ],
-        }),
+        cast(
+            MessageParam,
+            {
+                "role": "assistant",
+                "content": [
+                    ToolUseBlockParam(
+                        type="tool_use",
+                        id="toolu_1",
+                        name="tool_search",
+                        input={"query": "windshift"},
+                    )
+                ],
+            },
+        ),
+        cast(
+            MessageParam,
+            {
+                "role": "user",
+                "content": [
+                    ToolResultBlockParam(
+                        type="tool_result",
+                        tool_use_id="toolu_1",
+                        content=[
+                            {"type": "text", "text": "Exact source match loaded."}
+                        ],
+                        is_error=False,
+                    )
+                ],
+            },
+        ),
     ]
 
-    loaded = _loaded_tools_from_history(messages, connector_handler)
+    loaded = loaded_tools_from_history(messages, connector_handler)
 
     assert loaded == {"windshift__add_comment", "windshift__delete_comment"}
 
@@ -176,30 +196,36 @@ async def test_chat_resume_restores_loaded_tool_set_from_tool_call():
     )
 
     messages = [
-        cast(MessageParam, {
-            "role": "assistant",
-            "content": [
-                ToolUseBlockParam(
-                    type="tool_use",
-                    id="toolu_1",
-                    name="load_tool_set",
-                    input={"source_type": "gmail"},
-                )
-            ],
-        }),
-        cast(MessageParam, {
-            "role": "user",
-            "content": [
-                ToolResultBlockParam(
-                    type="tool_result",
-                    tool_use_id="toolu_1",
-                    content=[{"type": "text", "text": "Loaded tool set."}],
-                    is_error=False,
-                )
-            ],
-        }),
+        cast(
+            MessageParam,
+            {
+                "role": "assistant",
+                "content": [
+                    ToolUseBlockParam(
+                        type="tool_use",
+                        id="toolu_1",
+                        name="load_tool_set",
+                        input={"source_type": "gmail"},
+                    )
+                ],
+            },
+        ),
+        cast(
+            MessageParam,
+            {
+                "role": "user",
+                "content": [
+                    ToolResultBlockParam(
+                        type="tool_result",
+                        tool_use_id="toolu_1",
+                        content=[{"type": "text", "text": "Loaded tool set."}],
+                        is_error=False,
+                    )
+                ],
+            },
+        ),
     ]
 
-    loaded = _loaded_tools_from_history(messages, connector_handler)
+    loaded = loaded_tools_from_history(messages, connector_handler)
     names = {t["name"] for t in connector_handler.filtered_tools(loaded)}
     assert names == {"gmail__send_email", "gmail__list_threads"}

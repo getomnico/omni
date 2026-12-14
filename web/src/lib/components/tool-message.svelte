@@ -22,7 +22,9 @@
     import { ToolApprovalStatus } from '$lib/types/message'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
     import { cn } from '$lib/utils'
+    import { connectorActionTitle } from '$lib/utils/approval-display'
     import {
+        groupedToolSummary,
         isToolCallComplete,
         isToolCallFailed,
         toolInputKey as inputKeyForTool,
@@ -70,6 +72,7 @@
         run_bash: { loading: 'Running', loaded: 'Ran' },
         run_python: { loading: 'Running', loaded: 'Ran' },
         present_artifact: { loading: 'Presenting', loaded: 'Presented' },
+        render_widget: { loading: 'Building widget', loaded: 'Built widget' },
         search_people: { loading: 'Searching people', loaded: 'Searched people' },
         search_chats: { loading: 'Searching chats', loaded: 'Searched chats' },
         read_chat: { loading: 'Reading chat', loaded: 'Read chat' },
@@ -134,7 +137,7 @@
         connectorSourceType ? getSourceIconPath(connectorSourceType) : null,
     )
     let connectorDisplayName = $derived(
-        isConnectorAction ? toolName.replace('__', ' > ') : toolName,
+        isConnectorAction ? connectorActionTitle(toolName) : toolName,
     )
     let toolInputKey = $derived(inputKeyForTool(toolName))
 
@@ -224,10 +227,16 @@
         if (isLocalTool && toolName in ToolIndicators) return localToolSummary(primaryMessage)
         if (toolName === 'run_python') {
             if (hasError) return 'Failed to run script'
+            if (messages.length > 1) {
+                return `${isComplete ? 'Wrote' : 'Writing'} ${messages.length} scripts`
+            }
             return isComplete ? 'Wrote script' : 'Writing script'
         }
         if (toolName === 'run_bash') {
             if (hasError) return 'Failed to run command'
+            if (messages.length > 1) {
+                return `${isComplete ? 'Ran' : 'Running'} ${messages.length} commands`
+            }
             return isComplete ? 'Ran command' : 'Running command'
         }
 
@@ -248,6 +257,13 @@
                 return `Running ${messages.length} searches`
             }
             return `${verb}: ${stringInput(primaryMessage, 'query') ?? 'missing query'}`
+        }
+
+        if (messages.length > 1) {
+            const count = messages.length
+            if (isConnectorAction) return `${statusIndicator}: ${connectorDisplayName} ×${count}`
+            const blocked = needsAuth || needsApproval || hasError ? statusIndicator : null
+            return groupedToolSummary(toolName, count, isComplete, blocked, statusIndicator)
         }
 
         const detail = isConnectorAction ? connectorDisplayName : inputSummary(primaryMessage)

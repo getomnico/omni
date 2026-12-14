@@ -1616,6 +1616,7 @@ mod tests {
             top_department: None,
             manager_external_id: None,
             source_updated_at: None,
+            directory_tier: None,
         }
     }
 

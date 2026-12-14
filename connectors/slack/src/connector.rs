@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use omni_connector_sdk::{
-    Connector, SearchOperator, ServiceCredential, Source, SourceType, SyncContext,
-    SyncRequestValidationError, SyncType,
+    Connector, SearchOperator, ServiceCredential, Source, SyncContext, SyncRequestValidationError,
+    SyncType,
 };
 use serde_json::Value as JsonValue;
 use std::result::Result as StdResult;
@@ -99,8 +99,8 @@ impl Connector for SlackConnector {
         Some("Connect to Slack messages and files".to_string())
     }
 
-    fn source_types(&self) -> Vec<SourceType> {
-        vec![SourceType::Slack]
+    fn source_types(&self) -> Vec<String> {
+        vec!["slack".to_string()]
     }
 
     fn sync_modes(&self) -> Vec<SyncType> {
@@ -181,7 +181,7 @@ mod tests {
     use super::*;
     use omni_connector_sdk::SdkClient;
     use serde_json::json;
-    use shared::models::{AuthType, IntegrationType, ServiceProvider, SourceScope, UserFilterMode};
+    use shared::models::{AuthType, IntegrationType, SourceScope, UserFilterMode};
     use time::OffsetDateTime;
 
     fn connector() -> SlackConnector {
@@ -196,7 +196,7 @@ mod tests {
         Source {
             id: "source-1".to_string(),
             name: "Slack".to_string(),
-            source_type: SourceType::Slack.to_string(),
+            source_type: "slack".to_string(),
             integration_type: IntegrationType::Connector,
             config: json!({}),
             is_active: true,
@@ -220,7 +220,7 @@ mod tests {
             id: "creds-1".to_string(),
             source_id: "source-1".to_string(),
             user_id: None,
-            provider: ServiceProvider::Slack,
+            provider: "slack".to_string(),
             auth_type: AuthType::BotToken,
             principal_email: None,
             credentials,

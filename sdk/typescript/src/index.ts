@@ -12,6 +12,12 @@ export type {
   McpServer,
   StdioMcpServer,
 } from './mcp-adapter.js';
+export {
+  mcpToolMode,
+  type McpToolHints,
+  type McpToolMode,
+  type McpToolPolicy,
+} from './mcp-tool-policy.js';
 export { createServer } from './server.js';
 
 export {
@@ -21,6 +27,7 @@ export {
   DocumentPermissionsSchema,
   DocumentSchema,
   ConnectorEventSchema,
+  DirectoryTierSchema,
   PersonSyncRecordSchema,
   PersonSyncEventSchema,
   PersonDeletedEventSchema,
@@ -32,6 +39,7 @@ export {
   OAuthCredentialValidationResponseSchema,
   OAuthSourceBindingSchema,
   SearchOperatorSchema,
+  SourceTypeAliasesSchema,
   McpResourceDefinitionSchema,
   McpPromptArgumentSchema,
   McpPromptDefinitionSchema,
@@ -54,6 +62,7 @@ export {
   type DocumentPermissions,
   type Document,
   type ConnectorEvent,
+  type DirectoryTier,
   type PersonSyncRecord,
   type PersonSyncEvent,
   type PersonSyncEventPayload,
@@ -67,6 +76,7 @@ export {
   type OAuthCredentialValidationResponse,
   type OAuthSourceBinding,
   type SearchOperator,
+  type SourceTypeAliases,
   type McpResourceDefinition,
   type McpPromptArgument,
   type McpPromptDefinition,

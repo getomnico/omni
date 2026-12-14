@@ -5,6 +5,7 @@ import { logger } from '$lib/server/logger'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { supportsDataSync } from '$lib/types'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
 
 type SyncMode = 'incremental' | 'full'
 
@@ -52,6 +53,12 @@ export const POST: RequestHandler = async ({ params, request, fetch, locals }) =
             throw error(403, 'Admin access required')
         }
         if (!supportsDataSync(source.integrationType)) {
+            throw error(400, 'Source does not support data sync')
+        }
+        // Only pull connectors sync. A push source's data is sent in by an
+        // extension, so there is nothing for the connector manager to start.
+        const owner = await getSourceTypeOwner(source.sourceType)
+        if (owner?.deliveryMode !== 'pull') {
             throw error(400, 'Source does not support data sync')
         }
         if (isSyncDisabledConfig(source.config)) {

@@ -23,7 +23,14 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
     }
 
     const version = url.searchParams.get('v')
-    const versionSuffix = version ? `?v=${encodeURIComponent(version)}` : ''
+    const preview = url.searchParams.get('preview')
+    if (preview !== null && preview !== 'pdf') {
+        throw error(400, 'Unsupported preview type')
+    }
+    const query = new URLSearchParams()
+    if (version) query.set('v', version)
+    if (preview) query.set('preview', preview)
+    const versionSuffix = query.size > 0 ? `?${query}` : ''
 
     try {
         const response = await fetch(

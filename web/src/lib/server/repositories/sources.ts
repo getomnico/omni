@@ -1,6 +1,6 @@
 import { db } from '$lib/server/db'
 import { sources } from '$lib/server/db/schema'
-import { eq, desc, sql, and, or } from 'drizzle-orm'
+import { eq, desc, sql, and, or, inArray } from 'drizzle-orm'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 
 export class SourcesRepository {
@@ -63,6 +63,20 @@ export class SourcesRepository {
                 ),
             )
             .orderBy(desc(sources.createdAt))
+    }
+
+    async getUserScopeBySourceTypes(sourceTypes: string[]): Promise<Source[]> {
+        if (sourceTypes.length === 0) return []
+        return await db
+            .select()
+            .from(sources)
+            .where(
+                and(
+                    eq(sources.scope, 'user'),
+                    eq(sources.isDeleted, false),
+                    inArray(sources.sourceType, sourceTypes),
+                ),
+            )
     }
 
     async getOrgWide(): Promise<Source[]> {

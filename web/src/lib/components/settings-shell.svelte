@@ -75,7 +75,22 @@
             id: 'integrations',
             href: '/admin/settings/integrations',
             label: 'Sources',
+            tabLabel: 'Sources',
             icon: Cable,
+        },
+        {
+            id: 'oauth-apps',
+            href: '/admin/settings/integrations?tab=oauth',
+            label: 'OAuth Apps',
+            icon: Cable,
+            parent: 'integrations',
+        },
+        {
+            id: 'mcp-sources',
+            href: '/admin/settings/integrations?tab=mcp',
+            label: 'MCP',
+            icon: Cable,
+            parent: 'integrations',
         },
         {
             id: 'llm',
@@ -133,9 +148,21 @@
     const isActive = (entry: AdminNavEntry) =>
         [entry.item, ...entry.tabs].some((item) => isWithin(page.url.pathname, item))
 
-    const activeTabs = $derived(
-        sections.flatMap((section) => section.entries).find(isActive)?.tabs ?? [],
-    )
+    const tabParam = (tab: AdminNavItem) => new URL(tab.href, page.url).searchParams.get('tab')
+
+    // Query-string tabs only show on their parent page itself, not on its sub-pages.
+    const activeTabs = $derived.by(() => {
+        const tabs = sections.flatMap((section) => section.entries).find(isActive)?.tabs ?? []
+        const hasQueryTabs = tabs.some((tab) => tabParam(tab))
+        return hasQueryTabs && page.url.pathname !== tabs[0].href ? [] : tabs
+    })
+
+    const isCurrentTab = (tab: AdminNavItem) => {
+        const wanted = tabParam(tab)
+        if (wanted) return page.url.searchParams.get('tab') === wanted
+        const ownsQueryTabs = activeTabs.some((t) => tabParam(t))
+        return ownsQueryTabs ? !page.url.searchParams.get('tab') : isWithin(page.url.pathname, tab)
+    }
 </script>
 
 <Sidebar.Provider>
@@ -195,7 +222,7 @@
             {#if activeTabs.length}
                 <nav class="flex shrink-0 gap-6 overflow-x-auto border-b px-6 pt-3">
                     {#each activeTabs as tab (tab.id)}
-                        {@const current = isWithin(page.url.pathname, tab)}
+                        {@const current = isCurrentTab(tab)}
                         <a
                             href={tab.href}
                             aria-current={current ? 'page' : undefined}

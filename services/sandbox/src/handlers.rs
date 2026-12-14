@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::Response;
 use tokio::fs;
+use tokio::process::Command;
 
 use crate::executor::{run_command, truncate_output};
 use crate::models::*;
@@ -537,10 +539,10 @@ pub async fn file_versions(
     ))
 }
 
-pub async fn download_file(
-    State(state): State<Arc<AppState>>,
-    Query(req): Query<FileDownloadQuery>,
-) -> Result<Response, SandboxError> {
+async fn read_artifact_bytes(
+    state: &AppState,
+    req: &FileDownloadQuery,
+) -> Result<(PathBuf, Vec<u8>), SandboxError> {
     let chat_dir = get_chat_dir(&state.config.scratch_dir, &req.chat_id)?;
 
     if !chat_dir.exists() {
@@ -564,6 +566,14 @@ pub async fn download_file(
             .await
             .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?
     };
+    Ok((file_path, body))
+}
+
+pub async fn download_file(
+    State(state): State<Arc<AppState>>,
+    Query(req): Query<FileDownloadQuery>,
+) -> Result<Response, SandboxError> {
+    let (file_path, body) = read_artifact_bytes(&state, &req).await?;
 
     let content_type = mime_guess::from_path(&file_path)
         .first_or_octet_stream()
@@ -576,6 +586,90 @@ pub async fn download_file(
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(axum::body::Body::from(body))
         .unwrap())
+}
+
+const PDF_CONVERSION_TIMEOUT: Duration = Duration::from_secs(90);
+const CONVERTIBLE_EXTENSIONS: [&str; 6] = ["docx", "doc", "pptx", "ppt", "xlsx", "xls"];
+
+/// Converts an Office document to PDF with headless LibreOffice so the web UI
+/// can show a faithful, paginated preview.
+pub async fn preview_pdf(
+    State(state): State<Arc<AppState>>,
+    Query(req): Query<FileDownloadQuery>,
+) -> Result<Response, SandboxError> {
+    let extension = Path::new(&req.path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| CONVERTIBLE_EXTENSIONS.contains(&ext.as_str()))
+        .ok_or_else(|| SandboxError::BadRequest("File type cannot be converted to PDF".into()))?;
+
+    let (_, body) = read_artifact_bytes(&state, &req).await?;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| SandboxError::Internal(e.to_string()))?
+        .as_nanos();
+    let work_dir =
+        std::env::temp_dir().join(format!("omni-preview-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&work_dir)
+        .await
+        .map_err(|e| SandboxError::Internal(format!("Cannot create work dir: {e}")))?;
+
+    let result = convert_to_pdf(&work_dir, &extension, &body).await;
+    let _ = fs::remove_dir_all(&work_dir).await;
+    let pdf = result?;
+
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/pdf")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(axum::body::Body::from(pdf))
+        .unwrap())
+}
+
+async fn convert_to_pdf(
+    work_dir: &Path,
+    extension: &str,
+    body: &[u8],
+) -> Result<Vec<u8>, SandboxError> {
+    let input = work_dir.join(format!("input.{extension}"));
+    fs::write(&input, body)
+        .await
+        .map_err(|e| SandboxError::Internal(format!("Cannot stage file: {e}")))?;
+
+    // A private profile dir lets concurrent conversions run side by side.
+    let profile = work_dir.join("profile");
+    let child = Command::new("soffice")
+        .arg(format!(
+            "-env:UserInstallation=file://{}",
+            profile.display()
+        ))
+        .args([
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+        ])
+        .arg(work_dir)
+        .arg(&input)
+        .kill_on_drop(true)
+        .output();
+
+    let output = tokio::time::timeout(PDF_CONVERSION_TIMEOUT, child)
+        .await
+        .map_err(|_| SandboxError::Internal("PDF conversion timed out".into()))?
+        .map_err(|e| SandboxError::Internal(format!("Cannot run soffice: {e}")))?;
+    if !output.status.success() {
+        return Err(SandboxError::Internal(format!(
+            "PDF conversion failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+
+    fs::read(work_dir.join("input.pdf"))
+        .await
+        .map_err(|e| SandboxError::Internal(format!("Conversion produced no PDF: {e}")))
 }
 
 #[cfg(test)]

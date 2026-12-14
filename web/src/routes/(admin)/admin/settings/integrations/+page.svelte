@@ -8,6 +8,7 @@
         CardFooter,
     } from '$lib/components/ui/card'
     import { Button } from '$lib/components/ui/button'
+    import ConnectorListItem from '$lib/components/connectors/connector-list-item.svelte'
     import * as ButtonGroup from '$lib/components/ui/button-group/index.js'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import * as Popover from '$lib/components/ui/popover'
@@ -46,6 +47,7 @@
         HardDrive,
         KeyRound,
         Mail,
+        Plug,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import GoogleWorkspaceSetup from '$lib/components/google-workspace-setup.svelte'
@@ -70,6 +72,7 @@
     import NextcloudConnectorSetup from '$lib/components/nextcloud-connector-setup.svelte'
     import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
+    import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
@@ -103,13 +106,10 @@
     let sourceHealth = $state<Map<SourceId, 'healthy' | 'unhealthy'>>(data.sourceHealth)
     let documentCounts = $state<Record<SourceId, number>>({})
     let eventSource = $state<EventSource | null>(null)
-    let activeTab = $state(
-        page.url.searchParams.get('tab') === 'oauth'
-            ? 'oauth'
-            : page.url.searchParams.get('tab') === 'mcp'
-              ? 'mcp'
-              : 'sources',
-    )
+    const activeTab = $derived.by(() => {
+        const tab = page.url.searchParams.get('tab')
+        return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
+    })
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
     let redirectUriCopied = $state(false)
     const googleAdsOAuthConfigured = $derived(
@@ -184,15 +184,14 @@
 
     let activeSetup = $state<string | null>(null)
 
-    function handleConnect(integrationId: string) {
-        // Without domain-wide delegation, the only org-level step for Google is
-        // registering the OAuth app that users connect through.
-        if (integrationId === 'google' && !data.googleDwdEnabled) {
-            activeOAuthProvider =
-                data.oauthProviders.find((provider) => provider.provider === 'google') ?? null
-            return
-        }
-        activeSetup = integrationId
+    function setUpOrg(card: ConnectorCard) {
+        activeSetup = card.id
+    }
+
+    function scopesForProvider(provider: string): string[] {
+        return (
+            data.connectorCards.find((card) => card.oauthProvider === provider)?.oauthScopes ?? []
+        )
     }
 
     function usesDomainWideDelegation(sourceType: string): boolean {
@@ -268,6 +267,14 @@
         slack: slackLogo,
     }
 
+    const connectorFallbackIcons: Record<string, typeof Plug> = {
+        web: Globe,
+        filesystem: HardDrive,
+        imap: Mail,
+        paperless_ngx: HardDrive,
+        nextcloud: Cloud,
+    }
+
     function getIntegrationIcon(integrationId: string): string | null {
         return integrationIcons[integrationId] ?? null
     }
@@ -306,30 +313,7 @@
             </p>
         </div>
 
-        <Tabs.Root bind:value={activeTab}>
-            <div class="mb-6 border-b pb-2">
-                <Tabs.List
-                    variant="line"
-                    class="w-full max-w-md gap-6 p-0"
-                    aria-label="Integration settings">
-                    <Tabs.Trigger
-                        value="sources"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        Sources
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="oauth"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        OAuth Apps
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="mcp"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        MCP
-                    </Tabs.Trigger>
-                </Tabs.List>
-            </div>
-
+        <Tabs.Root value={activeTab}>
             <Tabs.Content value="sources" class="space-y-8">
                 <!-- Connected Sources Section -->
                 <div class="space-y-4">
@@ -345,6 +329,7 @@
                         <div class="space-y-2">
                             {#each data.connectedSources as source (source.id)}
                                 {@const isSyncDisabled = isSyncDisabledSource(source)}
+                                {@const isPushed = data.pushSourceIds.includes(source.id)}
                                 {@const noun = getSourceNoun(source.sourceType as SourceType)}
                                 {@const sync = latestSyncRuns.get(source.id)}
                                 {@const health = sourceHealth.get(source.id)}
@@ -473,7 +458,7 @@
                                         </div>
                                     </div>
                                     <div class="flex gap-2">
-                                        {#if source.isActive && !isSyncDisabled}
+                                        {#if source.isActive && !isSyncDisabled && !isPushed}
                                             <ButtonGroup.Root>
                                                 <Button
                                                     variant="default"
@@ -534,7 +519,7 @@
                                                 </DropdownMenu.Root>
                                             </ButtonGroup.Root>
                                         {/if}
-                                        {#if data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType)}
+                                        {#if !isPushed && (data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType))}
                                             <Button
                                                 variant="ghost"
                                                 size="sm"
@@ -625,76 +610,29 @@
                     </div>
                 {/if}
 
-                <!-- Available Integrations Section -->
+                <!-- Connectors -->
                 <div class="space-y-4">
                     <div>
-                        <h2 class="text-xl font-semibold">Available Integrations</h2>
+                        <h2 class="text-xl font-semibold">Connectors</h2>
                         <p class="text-muted-foreground text-sm">
-                            Connect apps at the organization level to sync shared data with Omni
+                            Connect an app once and everyone in your organization can search it.
                         </p>
                     </div>
 
-                    <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                        {#each data.availableIntegrations as integration (integration.id)}
-                            <Card class="flex flex-col">
-                                <CardHeader>
-                                    <CardTitle class="flex items-center gap-3">
-                                        {#if getIntegrationIcon(integration.id)}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <img
-                                                    src={getIntegrationIcon(integration.id)}
-                                                    alt={integration.name}
-                                                    class="h-6 w-6 object-contain" />
-                                            </div>
-                                        {:else if integration.id === 'web'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Globe class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if integration.id === 'filesystem'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <HardDrive class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if integration.id === 'imap'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Mail class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if integration.id === 'paperless_ngx'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <HardDrive class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {:else if integration.id === 'nextcloud'}
-                                            <div
-                                                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                                <Cloud class="h-6 w-6 text-slate-700" />
-                                            </div>
-                                        {/if}
-                                        <span>{integration.name}</span>
-                                    </CardTitle>
-                                    <CardDescription>
-                                        {integration.id === 'google' && !data.googleDwdEnabled
-                                            ? 'Set up an OAuth app, then each user connects their own Drive and Gmail from their Integrations page.'
-                                            : integration.description}
-                                    </CardDescription>
-                                </CardHeader>
-                                <CardContent class="flex-1" />
-                                <CardFooter class="flex gap-2">
-                                    <Button
-                                        size="sm"
-                                        class="cursor-pointer"
-                                        onclick={() => handleConnect(integration.id)}>
-                                        {integration.id === 'google' && !data.googleDwdEnabled
-                                            ? 'Set up OAuth app'
-                                            : 'Connect'}
-                                    </Button>
-                                </CardFooter>
-                            </Card>
+                    <ul class="-mx-3 grid gap-x-8 gap-y-1 sm:grid-cols-2">
+                        {#each data.connectorCards as card (card.id)}
+                            <li>
+                                <ConnectorListItem
+                                    name={card.name}
+                                    description={card.description}
+                                    icon={getIntegrationIcon(card.id)}
+                                    fallbackIcon={connectorFallbackIcons[card.id] ?? Plug}
+                                    disabled={!card.org.available}
+                                    title={card.org.available ? undefined : card.org.reason}
+                                    onclick={() => setUpOrg(card)} />
+                            </li>
                         {/each}
-                    </div>
+                    </ul>
                 </div>
             </Tabs.Content>
 
@@ -922,6 +860,7 @@
         registrationRequiresInitialAccessToken={activeOAuthProvider.registrationRequiresInitialAccessToken}
         config={activeOAuthProvider.config}
         redirectUri={data.oauthRedirectUri}
+        scopes={scopesForProvider(activeOAuthProvider.provider)}
         onSaved={closeOAuthDialog}
         onCancel={closeOAuthDialog} />
 {/if}

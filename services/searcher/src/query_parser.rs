@@ -4,7 +4,6 @@ use chrono::{Datelike, LocalResult, NaiveDate, TimeZone};
 use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::Value as JsonValue;
-use shared::SourceType;
 use shared::db::repositories::PersonRepository;
 use shared::models::UserConfiguration;
 use shared::models::{AttributeFilter, DateFilter};
@@ -27,8 +26,9 @@ impl PersonLookup for PersonRepository {
 pub struct ParsedQuery {
     pub cleaned_query: String,
     pub attribute_filters: HashMap<String, AttributeFilter>,
-    pub source_types: Vec<SourceType>,
-    pub boosted_source_types: Vec<SourceType>,
+    pub source_types: Vec<String>,
+    /// Source types named as a bare word in the query ("standup slack"); ranked higher, not filtered.
+    pub boosted_source_types: Vec<String>,
     pub content_types: Vec<String>,
     pub date_filter: Option<DateFilter>,
     /// Strict author filter from explicit `by:` operator
@@ -72,10 +72,11 @@ async fn parse_with_now(
     remaining = extract_natural_dates(&remaining, &mut result, timezone, now_utc);
 
     // Phase 3: Extract natural language patterns (from/by/in)
-    remaining = extract_natural_patterns(&remaining, &mut result, person_lookup).await;
+    remaining =
+        extract_natural_patterns(&remaining, &mut result, person_lookup, operator_registry).await;
 
-    // Phase 4: Check if any word is a known source alias
-    remaining = extract_source_word(&remaining, &mut result);
+    // Phase 4: Check if any word is a registered source name or alias
+    remaining = extract_source_word(&remaining, &mut result, operator_registry).await;
 
     // Clean up extra whitespace
     result.cleaned_query = remaining.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -110,6 +111,15 @@ async fn extract_operators(
         .collect();
 
     for (full_match, operator, value) in matches {
+        let resolved_source_types = if operator == "in" {
+            match operator_registry.resolve_source_type(&value).await {
+                Some(resolved) => resolved,
+                // Not a registered source type or alias: leave it in the query as plain text.
+                None => continue,
+            }
+        } else {
+            Vec::new()
+        };
         remaining = remaining.replacen(&full_match, "", 1);
 
         match operator.as_str() {
@@ -118,9 +128,7 @@ async fn extract_operators(
                 result.person_filters.push(value);
             }
             "in" => {
-                result
-                    .source_types
-                    .extend_from_slice(resolve_source_alias(&value));
+                result.source_types.extend(resolved_source_types);
             }
             "type" => {
                 apply_type_filter(&value, &mut result.content_types);
@@ -271,6 +279,7 @@ async fn extract_natural_patterns(
     query: &str,
     result: &mut ParsedQuery,
     person_lookup: &dyn PersonLookup,
+    operator_registry: &OperatorRegistry,
 ) -> String {
     let mut remaining = query.to_string();
 
@@ -294,33 +303,31 @@ async fn extract_natural_patterns(
         }
     }
 
-    // "in <source>" — only match known source aliases
+    // "in <source>" — only match registered source types and aliases
     let in_re = Regex::new(r"(?i)\bin\s+(\w+)\b").unwrap();
-    if let Some(cap) = in_re.captures(&remaining) {
-        let value = cap[1].to_string();
-        let sources = resolve_source_alias(&value);
-        if !sources.is_empty() {
-            result.source_types.extend_from_slice(sources);
-            remaining = remaining.replacen(cap.get(0).unwrap().as_str(), "", 1);
-        }
+    if let Some(cap) = in_re.captures(&remaining)
+        && let Some(sources) = operator_registry.resolve_source_type(&cap[1]).await
+    {
+        result.source_types.extend(sources);
+        remaining = remaining.replacen(cap.get(0).unwrap().as_str(), "", 1);
     }
 
     remaining
 }
 
-fn extract_source_word(query: &str, result: &mut ParsedQuery) -> String {
+async fn extract_source_word(
+    query: &str,
+    result: &mut ParsedQuery,
+    operator_registry: &OperatorRegistry,
+) -> String {
     let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return trimmed.to_string();
-    }
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() < 2 {
         return trimmed.to_string();
     }
     for (i, word) in words.iter().enumerate() {
-        let sources = resolve_source_alias(word);
-        if !sources.is_empty() {
-            result.boosted_source_types.extend_from_slice(sources);
+        if let Some(sources) = operator_registry.resolve_source_type(word).await {
+            result.boosted_source_types.extend(sources);
             let remaining: Vec<&str> = words
                 .iter()
                 .enumerate()
@@ -331,38 +338,6 @@ fn extract_source_word(query: &str, result: &mut ParsedQuery) -> String {
         }
     }
     trimmed.to_string()
-}
-
-fn resolve_source_alias(alias: &str) -> &'static [SourceType] {
-    match alias.to_lowercase().as_str() {
-        "drive" | "gdrive" | "google_drive" => &[SourceType::GoogleDrive],
-        "gmail" => &[SourceType::Gmail],
-        "email" | "mail" => &[SourceType::Gmail, SourceType::Outlook, SourceType::Imap],
-        "imap" => &[SourceType::Imap],
-        "nextcloud" => &[SourceType::Nextcloud],
-        "ms_teams" | "msteams" => &[SourceType::MsTeams],
-        "outlook_calendar" => &[SourceType::OutlookCalendar],
-        "google_chat" | "gchat" | "chat" => &[SourceType::GoogleChat],
-        "google_ads" | "googleads" | "ads" => &[SourceType::GoogleAds],
-        "slack" => &[SourceType::Slack],
-        "confluence" | "wiki" => &[SourceType::Confluence],
-        "jira" => &[SourceType::Jira],
-        "github" | "gh" => &[SourceType::Github],
-        "notion" => &[SourceType::Notion],
-        "onedrive" | "one_drive" => &[SourceType::OneDrive],
-        "sharepoint" | "share_point" => &[SourceType::SharePoint],
-        "outlook" => &[SourceType::Outlook],
-        "hubspot" => &[SourceType::Hubspot],
-        "fireflies" => &[SourceType::Fireflies],
-        "clickup" | "click_up" => &[SourceType::Clickup],
-        "paperless" | "paperless_ngx" => &[SourceType::PaperlessNgx],
-        "web" | "website" => &[SourceType::Web],
-        "darwinbox" => &[SourceType::Darwinbox],
-        "salesforce" | "sf" => &[SourceType::Salesforce],
-        "snowflake" | "sfdata" => &[SourceType::Snowflake],
-        "zendesk" => &[SourceType::Zendesk],
-        _ => &[],
-    }
 }
 
 fn apply_type_filter(value: &str, content_types: &mut Vec<String>) {
@@ -461,7 +436,7 @@ fn parse_date_value(value: &str, is_before: bool, timezone: Tz) -> Option<Offset
 mod tests {
     use super::*;
     use crate::operator_registry::OperatorRegistry;
-    use shared::models::SearchOperator;
+    use shared::models::{SearchOperator, SourceTypeAliases};
 
     use std::collections::HashSet;
 
@@ -526,6 +501,26 @@ mod tests {
                 value_type: "person".to_string(),
             },
         ])
+        .with_source_types(test_source_types())
+    }
+
+    fn test_source_types() -> Vec<SourceTypeAliases> {
+        let entry = |source_type: &str, aliases: &[&str]| SourceTypeAliases {
+            source_type: source_type.to_string(),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+        };
+        vec![
+            entry("google_drive", &["drive", "gdrive"]),
+            entry("gmail", &["email", "mail"]),
+            entry("imap", &["email", "mail"]),
+            entry("outlook", &["email", "mail"]),
+            entry("slack", &[]),
+            entry("google_ads", &["googleads", "ads"]),
+            entry("darwinbox", &[]),
+            entry("salesforce", &["sf"]),
+            entry("confluence", &["wiki"]),
+            entry("github", &["gh"]),
+        ]
     }
 
     fn test_parse(query: &str) -> ParsedQuery {
@@ -621,24 +616,14 @@ mod tests {
     fn test_in_operator() {
         let parsed = test_parse("in:drive meeting notes");
         assert_eq!(parsed.cleaned_query, "meeting notes");
-        assert_eq!(parsed.source_types, vec![SourceType::GoogleDrive]);
+        assert_eq!(parsed.source_types, vec!["google_drive".to_string()]);
     }
 
     #[test]
-    fn test_in_operator_gmail() {
-        let parsed = test_parse("in:gmail invoice");
-        assert_eq!(parsed.source_types, vec![SourceType::Gmail]);
-    }
-
-    #[test]
-    fn test_in_operator_email_covers_every_mail_source() {
-        for alias in &["email", "mail"] {
-            let parsed = test_parse(&format!("in:{} invoice", alias));
-            assert_eq!(
-                parsed.source_types,
-                vec![SourceType::Gmail, SourceType::Outlook, SourceType::Imap]
-            );
-        }
+    fn test_in_operator_unknown_source_stays_free_text() {
+        let parsed = test_parse("in:acme_docs invoice");
+        assert_eq!(parsed.cleaned_query, "in:acme_docs invoice");
+        assert!(parsed.source_types.is_empty());
     }
 
     #[test]
@@ -647,7 +632,7 @@ mod tests {
         assert_eq!(parsed.cleaned_query, "invoice");
         assert_eq!(
             parsed.source_types,
-            vec![SourceType::Gmail, SourceType::Imap]
+            vec!["gmail".to_string(), "imap".to_string()]
         );
     }
 
@@ -656,7 +641,22 @@ mod tests {
         for alias in &["google_ads", "googleads", "ads"] {
             let parsed = test_parse(&format!("in:{} campaign", alias));
             assert_eq!(parsed.cleaned_query, "campaign");
-            assert_eq!(parsed.source_types, vec![SourceType::GoogleAds]);
+            assert_eq!(parsed.source_types, vec!["google_ads".to_string()]);
+        }
+    }
+
+    #[test]
+    fn test_in_operator_email_covers_every_mail_source() {
+        for alias in &["email", "mail"] {
+            let parsed = test_parse(&format!("in:{} invoice", alias));
+            assert_eq!(
+                parsed.source_types,
+                vec![
+                    "gmail".to_string(),
+                    "imap".to_string(),
+                    "outlook".to_string()
+                ]
+            );
         }
     }
 
@@ -664,18 +664,18 @@ mod tests {
     fn test_in_operator_darwinbox_alias() {
         let parsed = test_parse("in:darwinbox leave policy");
         assert_eq!(parsed.cleaned_query, "leave policy");
-        assert_eq!(parsed.source_types, vec![SourceType::Darwinbox]);
+        assert_eq!(parsed.source_types, vec!["darwinbox".to_string()]);
     }
 
     #[test]
     fn test_in_operator_salesforce_alias() {
         let parsed = test_parse("in:salesforce open opportunities");
         assert_eq!(parsed.cleaned_query, "open opportunities");
-        assert_eq!(parsed.source_types, vec![SourceType::Salesforce]);
+        assert_eq!(parsed.source_types, vec!["salesforce".to_string()]);
 
         let parsed = test_parse("in:sf cases");
         assert_eq!(parsed.cleaned_query, "cases");
-        assert_eq!(parsed.source_types, vec![SourceType::Salesforce]);
+        assert_eq!(parsed.source_types, vec!["salesforce".to_string()]);
     }
 
     #[test]
@@ -877,7 +877,7 @@ mod tests {
     fn test_natural_language_in_source() {
         let parsed = test_parse("in slack standup");
         assert_eq!(parsed.cleaned_query, "standup");
-        assert_eq!(parsed.source_types, vec![SourceType::Slack]);
+        assert_eq!(parsed.source_types, vec!["slack".to_string()]);
     }
 
     #[test]
@@ -892,14 +892,24 @@ mod tests {
         let parsed = test_parse("standup slack");
         assert_eq!(parsed.cleaned_query, "standup");
         assert!(parsed.source_types.is_empty());
-        assert_eq!(parsed.boosted_source_types, vec![SourceType::Slack]);
+        assert_eq!(parsed.boosted_source_types, vec!["slack".to_string()]);
+    }
+
+    #[test]
+    fn test_source_word_alias_extraction() {
+        let parsed = test_parse("roadmap gdrive");
+        assert_eq!(parsed.cleaned_query, "roadmap");
+        assert_eq!(
+            parsed.boosted_source_types,
+            vec!["google_drive".to_string()]
+        );
     }
 
     #[test]
     fn test_source_word_alone_not_extracted() {
         let parsed = test_parse("slack");
         assert_eq!(parsed.cleaned_query, "slack");
-        assert!(parsed.source_types.is_empty());
+        assert!(parsed.boosted_source_types.is_empty());
     }
 
     #[test]
@@ -938,55 +948,9 @@ mod tests {
     fn test_combined_operators() {
         let parsed = test_parse("in:slack from:sarah status:done standup");
         assert_eq!(parsed.cleaned_query, "standup");
-        assert_eq!(parsed.source_types, vec![SourceType::Slack]);
+        assert_eq!(parsed.source_types, vec!["slack".to_string()]);
         assert!(parsed.attribute_filters.contains_key("sender"));
         assert!(parsed.attribute_filters.contains_key("status"));
-    }
-
-    #[test]
-    fn test_source_alias_resolution() {
-        let cases = vec![
-            ("drive", SourceType::GoogleDrive),
-            ("gdrive", SourceType::GoogleDrive),
-            ("google_drive", SourceType::GoogleDrive),
-            ("gmail", SourceType::Gmail),
-            ("imap", SourceType::Imap),
-            ("google_ads", SourceType::GoogleAds),
-            ("googleads", SourceType::GoogleAds),
-            ("ads", SourceType::GoogleAds),
-            ("slack", SourceType::Slack),
-            ("confluence", SourceType::Confluence),
-            ("wiki", SourceType::Confluence),
-            ("jira", SourceType::Jira),
-            ("github", SourceType::Github),
-            ("gh", SourceType::Github),
-            ("notion", SourceType::Notion),
-            ("onedrive", SourceType::OneDrive),
-            ("sharepoint", SourceType::SharePoint),
-            ("outlook", SourceType::Outlook),
-            ("hubspot", SourceType::Hubspot),
-            ("fireflies", SourceType::Fireflies),
-            ("clickup", SourceType::Clickup),
-            ("click_up", SourceType::Clickup),
-            ("paperless", SourceType::PaperlessNgx),
-            ("paperless_ngx", SourceType::PaperlessNgx),
-            ("web", SourceType::Web),
-            ("website", SourceType::Web),
-        ];
-
-        for (alias, expected) in cases {
-            assert_eq!(
-                resolve_source_alias(alias),
-                [expected],
-                "Failed for alias: {}",
-                alias
-            );
-        }
-    }
-
-    #[test]
-    fn test_unknown_source_alias() {
-        assert!(resolve_source_alias("unknown").is_empty());
     }
 
     #[test]
@@ -1030,7 +994,7 @@ mod tests {
     fn test_case_insensitivity() {
         let parsed = test_parse("FROM:sarah IN:Drive report");
         assert!(parsed.attribute_filters.contains_key("sender"));
-        assert_eq!(parsed.source_types, vec![SourceType::GoogleDrive]);
+        assert_eq!(parsed.source_types, vec!["google_drive".to_string()]);
     }
 
     #[test]
@@ -1086,11 +1050,12 @@ mod tests {
 
     #[test]
     fn test_empty_registry_universal_operators_still_work() {
-        let registry = OperatorRegistry::with_operators(vec![]);
+        let registry =
+            OperatorRegistry::with_operators(vec![]).with_source_types(test_source_types());
         let parsed =
             test_parse_with_registry("in:slack type:pdf before:2024-01-01 report", &registry);
         assert_eq!(parsed.cleaned_query, "report");
-        assert_eq!(parsed.source_types, vec![SourceType::Slack]);
+        assert_eq!(parsed.source_types, vec!["slack".to_string()]);
         assert_eq!(parsed.content_types, vec!["pdf".to_string()]);
         assert!(parsed.date_filter.is_some());
     }

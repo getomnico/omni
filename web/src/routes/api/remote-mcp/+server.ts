@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { db } from '$lib/server/db'
 import { serviceCredentials, sources, type Source } from '$lib/server/db/schema'
+import { registerConnector, SourceTypeConflictError } from '$lib/server/db/connectors'
 import { encryptConfig } from '$lib/server/crypto/encryption'
 import { AuthType, IntegrationType, ServiceProvider } from '$lib/types'
 import {
@@ -164,6 +165,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         endpointUrl: String(body.endpointUrl ?? body.endpoint_url ?? ''),
         authType: body.authType ?? body.auth_type ?? null,
         writeToolsEnabled: body.writeToolsEnabled ?? body.write_tools_enabled,
+        destructiveToolsEnabled: body.destructiveToolsEnabled ?? body.destructive_tools_enabled,
     })
     const rawBearerToken = body.bearerToken ?? body.bearer_token
     const bearerToken = typeof rawBearerToken === 'string' ? rawBearerToken : null
@@ -183,6 +185,21 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     const [created] = await db.transaction(async (tx) => {
         await lockSourceSlug(tx, sourceType)
         await assertNoActiveSlugCollision(tx, sourceType)
+        try {
+            await registerConnector(
+                {
+                    id: `remote_mcp:${sourceType}`,
+                    displayName: name,
+                    origin: 'remote_mcp',
+                    deliveryMode: 'none',
+                    sourceTypes: [{ slug: sourceType }],
+                },
+                tx,
+            )
+        } catch (err) {
+            if (err instanceof SourceTypeConflictError) throw error(409, err.message)
+            throw err
+        }
 
         const inserted = await tx
             .insert(sources)

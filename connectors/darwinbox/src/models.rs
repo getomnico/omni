@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
+use omni_connector_sdk::DirectoryTier;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -389,6 +390,7 @@ impl EmployeeRecord {
             source_updated_at: normalize_darwinbox_timestamp(
                 self.latest_modified_any_attribute.as_deref(),
             ),
+            directory_tier: Some(DirectoryTier::Hr),
         })
     }
 

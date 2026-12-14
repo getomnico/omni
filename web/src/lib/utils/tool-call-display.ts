@@ -1,4 +1,5 @@
 import type { MessageContent, TextMessageContent, ToolMessageContent } from '$lib/types/message'
+import { RENDER_WIDGET_TOOL_NAME } from '$lib/widgets/schema'
 
 const TOOL_INPUT_KEYS: Record<string, string> = {
     search: 'query',
@@ -12,6 +13,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     run_bash: 'command',
     run_python: 'code',
     present_artifact: 'title',
+    render_widget: 'title',
     search_people: 'query',
     search_chats: 'query',
     read_chat: 'chat_id',
@@ -20,6 +22,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     skill_search: 'query',
     load_skill: 'skill',
     send_email: 'subject',
+    send_message: 'text',
     local_read_file: 'path',
     local_list_dir: 'path',
     local_glob: 'pattern',
@@ -45,35 +48,45 @@ export type ToolCallDisplayItem =
 
 export type ToolCallContentParts = {
     work: MessageContent
-    response: TextMessageContent[]
+    // Final text, plus any widgets shown alongside it, in order.
+    response: Array<TextMessageContent | ToolMessageContent>
+}
+
+/** A widget the model rendered, which shows in the conversation rather than the work log. */
+export function isShownWidget(block: MessageContent[number]): block is ToolMessageContent {
+    return (
+        block.type === 'tool' &&
+        block.toolUse.name === RENDER_WIDGET_TOOL_NAME &&
+        block.status !== 'failed'
+    )
 }
 
 /**
- * The final assistant text is everything after the last tool call. Text before
- * a tool call is model narration and belongs to the expandable work history.
+ * The final assistant response is everything after the last working tool call.
+ * Text before a tool call is model narration and belongs to the expandable work
+ * history; widgets count as part of the response wherever they fall after it.
  */
 export function splitToolCallContent(content: MessageContent): ToolCallContentParts {
-    const lastToolIndex = content.findLastIndex((block) => block.type === 'tool')
-
-    if (lastToolIndex === -1) {
-        return {
-            work: [],
-            response: content.filter((block): block is TextMessageContent => block.type === 'text'),
-        }
-    }
+    const lastToolIndex = content.findLastIndex(
+        (block) => block.type === 'tool' && !isShownWidget(block),
+    )
 
     return {
-        work: content.slice(0, lastToolIndex + 1),
+        work: lastToolIndex === -1 ? [] : content.slice(0, lastToolIndex + 1),
         response: content
             .slice(lastToolIndex + 1)
-            .filter((block): block is TextMessageContent => block.type === 'text'),
+            .filter(
+                (block): block is TextMessageContent | ToolMessageContent =>
+                    block.type === 'text' || isShownWidget(block),
+            ),
     }
 }
 
 /**
- * Groups tool calls emitted by the same assistant message and having the same
- * tool name. The first occurrence determines the group's position in the
- * timeline, while later result updates append to the existing group.
+ * Groups tool calls having the same tool name when they come from the same
+ * assistant message, or follow one another with nothing in between. The first
+ * occurrence determines the group's position in the timeline, while later
+ * result updates append to the existing group.
  */
 export function groupToolCallContent(content: MessageContent): ToolCallDisplayItem[] {
     const items: ToolCallDisplayItem[] = []
@@ -85,6 +98,12 @@ export function groupToolCallContent(content: MessageContent): ToolCallDisplayIt
             continue
         }
         if (block.type !== 'tool') continue
+
+        const last = items[items.length - 1]
+        if (last?.type === 'tools' && last.group.toolName === block.toolUse.name) {
+            last.group.messages.push(block)
+            continue
+        }
 
         const batchId = block.batchId ?? `tool:${block.toolUse.id}`
         const key = `${batchId}:${block.toolUse.name}`
@@ -104,6 +123,43 @@ export function groupToolCallContent(content: MessageContent): ToolCallDisplayIt
     }
 
     return items
+}
+
+// How a row of several calls of one tool reads, e.g. "Read 3 documents". The single-call labels
+// already name their object ("Searched people"), so a count can't just be put after them.
+const GROUPED_TOOL_LABELS: Record<string, { loading: string; loaded: string; noun: string }> = {
+    fetch_web_page: { loading: 'Fetching', loaded: 'Fetched', noun: 'web pages' },
+    read_document: { loading: 'Reading', loaded: 'Read', noun: 'documents' },
+    write_file: { loading: 'Writing', loaded: 'Wrote', noun: 'files' },
+    edit_file: { loading: 'Editing', loaded: 'Edited', noun: 'files' },
+    read_file: { loading: 'Reading', loaded: 'Read', noun: 'files' },
+    present_artifact: { loading: 'Presenting', loaded: 'Presented', noun: 'artifacts' },
+    search_people: { loading: 'Running', loaded: 'Ran', noun: 'people searches' },
+    search_chats: { loading: 'Running', loaded: 'Ran', noun: 'chat searches' },
+    read_chat: { loading: 'Reading', loaded: 'Read', noun: 'chats' },
+    tool_search: { loading: 'Running', loaded: 'Ran', noun: 'tool searches' },
+    load_tool: { loading: 'Loading', loaded: 'Loaded', noun: 'tools' },
+    load_tool_set: { loading: 'Loading', loaded: 'Loaded', noun: 'tool sets' },
+    skill_search: { loading: 'Running', loaded: 'Ran', noun: 'skill searches' },
+    load_skill: { loading: 'Loading', loaded: 'Loaded', noun: 'skills' },
+    send_email: { loading: 'Sending', loaded: 'Sent', noun: 'emails' },
+}
+
+/**
+ * The summary of a row grouping `count` calls of one built-in tool. `blocked` is the status to
+ * show instead of the verb when the calls need auth or approval, or one failed.
+ */
+export function groupedToolSummary(
+    toolName: string,
+    count: number,
+    isComplete: boolean,
+    blocked: string | null,
+    fallback: string,
+): string {
+    const label = GROUPED_TOOL_LABELS[toolName]
+    if (!label) return `${blocked ?? fallback} ×${count}`
+    if (blocked) return `${blocked} (${count} ${label.noun})`
+    return `${isComplete ? label.loaded : label.loading} ${count} ${label.noun}`
 }
 
 export function isToolCallComplete(message: ToolMessageContent): boolean {

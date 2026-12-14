@@ -45,6 +45,7 @@
         MentionMessageContent,
         MessageContent,
         ApprovalRequiredEvent,
+        ApprovalRequiredItem,
         OAuthRequired,
         OAuthRequiredEvent,
         OmniUploadBlock,
@@ -63,6 +64,8 @@
     import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
     import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
     import { ChatFolderState } from '$lib/desktop/chat-folder.svelte'
+    import QuestionCard from '$lib/components/question-card.svelte'
+    import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
@@ -105,6 +108,14 @@
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
     import { z } from 'zod'
+    import { setWidgetHost } from '$lib/widgets/context'
+    import {
+        collectWidgetForms,
+        collectWidgetResponses,
+        parseWidgetResponse,
+        widgetFormKey,
+    } from '$lib/widgets/response'
+    import WidgetResponseBubble from '$lib/components/widgets/widget-response-bubble.svelte'
     import type { ChatFeedbackType } from '$lib/extensions/types'
 
     let { data }: PageProps = $props()
@@ -398,6 +409,7 @@
         run_bash: ['Running command', 'Executing'],
         run_python: ['Running code', 'Executing script'],
         present_artifact: ['Preparing result', 'Finalizing'],
+        render_widget: ['Building widget', 'Laying it out'],
         send_email: ['Sending email', 'Preparing email'],
     }
 
@@ -538,6 +550,13 @@
     let bottomPadding = $state<number | null>(null)
 
     let processedMessages = $derived(processMessages(chatMessages))
+    let widgetForms = $derived(collectWidgetForms(processedMessages))
+    let widgetResponses = $derived(collectWidgetResponses(processedMessages))
+    setWidgetHost({
+        sendMessage: (text) => handleSubmit(ulid(), text),
+        responseFor: (widgetId, formId) =>
+            widgetResponses.get(widgetFormKey(widgetId, formId)) ?? null,
+    })
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
     let assistantMessageIds = $derived(
         processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
@@ -2263,27 +2282,45 @@
         }, 5000)
     }
 
-    async function handleApproval(decision: 'approved' | 'denied', allowEditsForChat = false) {
-        console.log('Tool approval decision requested', { decision, pendingApproval })
-        if (!pendingApproval) {
-            console.warn('Tool approval decision ignored because no pending approval is set', {
-                decision,
-            })
+    const questionPending = $derived(
+        (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).some(
+            (approval) => approval.tool_name === ASK_USER_TOOL_NAME,
+        ),
+    )
+
+    function actionApprovals(): ApprovalRequiredItem[] {
+        return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
+            (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
+        )
+    }
+
+    function handleApproval(decision: 'approved' | 'denied', allowEditsForChat = false) {
+        return submitApprovals(actionApprovals(), decision, undefined, allowEditsForChat)
+    }
+
+    function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
+        return submitApprovals([approval], 'approved', answer)
+    }
+
+    function handleQuestionSkip(approval: ApprovalRequiredItem) {
+        return submitApprovals([approval], 'denied')
+    }
+
+    async function submitApprovals(
+        items: ApprovalRequiredItem[],
+        decision: 'approved' | 'denied',
+        answer?: QuestionAnswer,
+        allowEditsForChat = false,
+    ) {
+        if (!pendingApproval || items.length === 0) {
+            console.warn('Tool approval decision ignored because nothing is pending', { decision })
             return
         }
 
-        const approvalIds = pendingApproval.approvals?.map((approval) => approval.approval_id) ?? [
-            pendingApproval.approval_id,
-        ]
+        const approvalIds = items.map((approval) => approval.approval_id)
         const approvalId = approvalIds[0]
 
         try {
-            console.log('Submitting tool approval decision', {
-                decision,
-                approvalId,
-                approvalIds,
-                chatId: data.chat.id,
-            })
             const response = await fetch(`/api/chat/${data.chat.id}/approve`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2292,21 +2329,14 @@
                     approvalIds,
                     decision,
                     ...(allowEditsForChat ? { allowEditsForChat } : {}),
+                    answer,
                 }),
-            })
-            console.log('Tool approval decision response received', {
-                decision,
-                approvalId,
-                approvalIds,
-                status: response.status,
-                ok: response.ok,
             })
 
             if (!response.ok) {
                 const responseText = await response.text().catch(() => null)
                 console.error('Failed to submit approval decision', {
                     decision,
-                    approvalId,
                     approvalIds,
                     status: response.status,
                     responseText,
@@ -2318,9 +2348,7 @@
                 denialMessageId?: string | null
                 resume?: boolean
             }
-            const approvalItems = (pendingApproval.approvals ?? [pendingApproval]).filter(
-                (approval) => !approval.agent_run_id,
-            )
+            const approvalItems = items.filter((approval) => !approval.agent_run_id)
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {
@@ -2339,7 +2367,10 @@
                         content: [
                             {
                                 type: 'text',
-                                text: 'The user denied approval for this tool call.',
+                                text:
+                                    approval.tool_name === ASK_USER_TOOL_NAME
+                                        ? 'The user skipped the question without answering.'
+                                        : 'The user denied approval for this tool call.',
                             },
                         ],
                         is_error: true,
@@ -2362,15 +2393,15 @@
                 }
             }
 
-            pendingApproval = null
-            console.log('Cleared pending tool approval', { decision, approvalId, approvalIds })
+            // Questions are answered one at a time, so others can still be waiting.
+            const resolved = new Set(approvalIds)
+            const remaining = (pendingApproval.approvals ?? [pendingApproval]).filter(
+                (approval) => !resolved.has(approval.approval_id),
+            )
+            pendingApproval =
+                remaining.length > 0 ? { ...remaining[0], approvals: remaining } : null
 
-            if (responseBody.resume) {
-                console.log('Resuming stream after approval', {
-                    approvalId,
-                    approvalIds,
-                    chatId: data.chat.id,
-                })
+            if (responseBody.resume && remaining.length === 0) {
                 // Re-trigger stream to resume execution
                 streamResponse(data.chat.id)
             }
@@ -2423,21 +2454,41 @@
         }
     }
 
-    async function handleSubmit(clientMessageId = ulid()) {
-        if (isSending) return
+    /**
+     * Sends the composer's contents, or, given `widgetText`, a message from a
+     * widget (a follow-up button or form answers) that leaves the composer as is.
+     */
+    async function handleSubmit(
+        clientMessageId = ulid(),
+        widgetText: string | null = null,
+    ): Promise<boolean> {
+        if (isSending) return false
 
-        const userMsg = userMessage.trim()
-        const readyAttachments = pendingUploads.filter((u) => !u.uploading)
-        if (pendingUploads.some((u) => u.uploading)) {
-            return
+        const pendingQuestion = (
+            pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+        ).find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)
+        const typedAnswer = userMessage.trim()
+        if (widgetText === null && pendingQuestion && typedAnswer) {
+            userMessage = ''
+            await handleQuestionAnswer(pendingQuestion, { selected: [], text: typedAnswer })
+            return true
         }
-        if (!userMsg && readyAttachments.length === 0 && mentionedDocs.length === 0) return
+
+        const fromComposer = widgetText === null
+        const userMsg = fromComposer ? userMessage.trim() : widgetText
+        const readyAttachments = fromComposer ? pendingUploads.filter((u) => !u.uploading) : []
+        if (fromComposer && pendingUploads.some((u) => u.uploading)) {
+            return false
+        }
+        const submitMentionedDocs = fromComposer ? [...mentionedDocs] : []
+        if (!userMsg && readyAttachments.length === 0 && submitMentionedDocs.length === 0) {
+            return false
+        }
 
         const displayPath = getDisplayPath(chatMessages)
         const parentId = displayPath.length > 0 ? displayPath[displayPath.length - 1].id : undefined
 
         const attachmentIds = readyAttachments.map((u) => u.id)
-        const submitMentionedDocs = [...mentionedDocs]
 
         isSending = true
 
@@ -2460,7 +2511,7 @@
         } catch (err) {
             isSending = false
             console.error('Failed to send message to chat session', err)
-            return
+            return false
         }
 
         if (!response.ok) {
@@ -2470,7 +2521,9 @@
                     retryAfterRun?: boolean
                 } | null
                 if (body?.retryAfterRun) {
-                    setTimeout(() => void handleSubmit(clientMessageId), 150)
+                    return new Promise((resolve) =>
+                        setTimeout(() => resolve(handleSubmit(clientMessageId, widgetText)), 150),
+                    )
                 } else {
                     void resumeActiveStreamIfNeeded()
                     toast.info(
@@ -2480,7 +2533,7 @@
             } else {
                 console.error('Failed to send message to chat session')
             }
-            return
+            return false
         }
 
         // Success — build optimistic message and clear composer
@@ -2491,13 +2544,15 @@
             persisted?: boolean
         }
         if (responseBody.persisted) {
-            userMessage = ''
-            mentionedDocs = []
-            pendingUploads = []
+            if (fromComposer) {
+                userMessage = ''
+                mentionedDocs = []
+                pendingUploads = []
+            }
             isSending = false
             await invalidate(`app:chat:${data.chat.id}`)
             void resumeActiveStreamIfNeeded()
-            return
+            return true
         }
         const { messageId } = responseBody
         const wasQueued = responseBody.queued === true
@@ -2548,9 +2603,11 @@
         }
 
         // Clear composer state only on success. Failure leaves DOM intact.
-        userMessage = ''
-        mentionedDocs = []
-        pendingUploads = []
+        if (fromComposer) {
+            userMessage = ''
+            mentionedDocs = []
+            pendingUploads = []
+        }
         isSending = false
         if (wasQueued) {
             const placeholder = { ...newUserMessage, parentId: null }
@@ -2576,6 +2633,7 @@
         if (!wasQueued) {
             streamResponse(data.chat.id)
         }
+        return true
     }
 
     const attachInlineCitations: Attachment = (container: Element) => {
@@ -2685,6 +2743,23 @@
     {/if}
 {/snippet}
 
+{#snippet pendingApprovalCards(pending: ApprovalRequiredEvent)}
+    {@const all = pending.approvals ?? [pending]}
+    {@const actions = all.filter((approval) => approval.tool_name !== ASK_USER_TOOL_NAME)}
+    {@const asked = all.find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)}
+    {@const question = asked ? parseQuestion(asked.tool_input) : null}
+    {#if asked && question}
+        <QuestionCard
+            {question}
+            status="pending"
+            asker={asked.subagent_title}
+            onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
+            onSkip={() => handleQuestionSkip(asked)} />
+    {:else if actions.length > 0}
+        <ToolApprovalCard approvals={actions} onDecide={handleApproval} />
+    {/if}
+{/snippet}
+
 {#snippet userMessageContent(message: ProcessedMessage, queued = false)}
     {#if editingMessageId === message.origMessageId}
         <div class="w-full max-w-[80%]">
@@ -2722,6 +2797,7 @@
         {@const mentions = message.content.filter(
             (b): b is MentionMessageContent => b.type === 'mention',
         )}
+        {@const widgetResponse = firstText ? parseWidgetResponse(firstText.text) : null}
         <div class="flex max-w-[80%] flex-col items-end gap-1">
             {#if mentions.length > 0}
                 <div class="mb-2 flex flex-wrap justify-end gap-1">
@@ -2749,7 +2825,14 @@
                     {/each}
                 </div>
             {/if}
-            {#if firstText}
+            {#if widgetResponse}
+                <WidgetResponseBubble
+                    response={widgetResponse}
+                    form={widgetForms.get(
+                        widgetFormKey(widgetResponse.widgetId, widgetResponse.formId),
+                    ) ?? null}
+                    {queued} />
+            {:else if firstText}
                 <div
                     class={cn(
                         queued ? 'bg-chat-queued-message/40' : 'bg-secondary',
@@ -2777,16 +2860,18 @@
                         onclick={() => handleEdit(message.origMessageId, firstText?.text ?? '')}>
                         <RotateCcw class="h-3.5 w-3.5" />
                     </Button>
-                    <Button
-                        size="icon"
-                        variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
-                        onclick={() => {
-                            editingMessageId = message.origMessageId
-                            editingContent = firstText?.text ?? ''
-                        }}>
-                        <Pencil class="h-3.5 w-3.5" />
-                    </Button>
+                    {#if !widgetResponse}
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                            onclick={() => {
+                                editingMessageId = message.origMessageId
+                                editingContent = firstText?.text ?? ''
+                            }}>
+                            <Pencil class="h-3.5 w-3.5" />
+                        </Button>
+                    {/if}
                     <Button
                         size="icon"
                         variant="ghost"
@@ -3195,9 +3280,7 @@
                                 </div>
                             {/if}
                             {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
-                                <ToolApprovalCard
-                                    approvals={pendingApproval.approvals ?? [pendingApproval]}
-                                    onDecide={handleApproval} />
+                                {@render pendingApprovalCards(pendingApproval)}
                             {/if}
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
@@ -3233,9 +3316,7 @@
                 {/each}
 
                 {#if pendingApproval && !oauthBlockerActive && processedMessages[processedMessages.length - 1]?.role !== 'assistant'}
-                    <ToolApprovalCard
-                        approvals={pendingApproval.approvals ?? [pendingApproval]}
-                        onDecide={handleApproval} />
+                    {@render pendingApprovalCards(pendingApproval)}
                 {/if}
 
                 <!-- Streaming AI Response -->
@@ -3329,7 +3410,9 @@
                         bind:value={userMessage}
                         bind:mentionedDocs
                         inputMode="chat"
-                        onSubmit={handleSubmit}
+                        onSubmit={async () => {
+                            await handleSubmit()
+                        }}
                         onInput={(v) => (userMessage = v)}
                         onAttachClick={() => uploadInputEl?.click()}
                         onFilesDropped={(files) => handleFilesSelected(files)}
@@ -3337,7 +3420,7 @@
                         {folderControl}
                         modeSelectorEnabled={false}
                         placeholders={{
-                            chat: 'Ask a follow-up...',
+                            chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
                             search: 'Search for something else...',
                         }}
                         {isStreaming}

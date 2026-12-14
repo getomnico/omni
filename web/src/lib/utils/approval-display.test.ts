@@ -1,25 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { compactApproval } from './approval-display'
+import { approvalSourceType, compactApproval, startsOpen } from './approval-display'
 
 describe('compactApproval', () => {
-    it('quotes the main text and keeps short inputs inline', () => {
+    it('keeps short inputs inline and the main text apart', () => {
         expect(compactApproval({ ticket_id: '4812', comment: 'Escalating.' })).toEqual({
             inline: [{ label: 'Ticket ID', value: '4812' }],
-            block: '"Escalating."',
+            long: [{ label: 'Comment', value: 'Escalating.' }],
         })
     })
 
-    it('shows several long or nested inputs in full, with labels', () => {
-        const { inline, block } = compactApproval({
-            body: 'Hello',
-            rows: [{ a: 1 }],
-        })
+    it('shows nested inputs in full', () => {
+        const { inline, long } = compactApproval({ body: 'Hello', rows: [{ a: 1 }] })
         expect(inline).toEqual([])
-        expect(block).toContain('Body:\nHello')
-        expect(block).toContain('"a": 1')
+        expect(long.map((field) => field.label)).toEqual(['Body', 'Rows'])
+        expect(long[1].value).toContain('"a": 1')
     })
 
-    it('has no block when every input is short', () => {
-        expect(compactApproval({ to: ['a@example.test'], draft: false }).block).toBeNull()
+    it('has no long inputs when every input is short', () => {
+        expect(compactApproval({ to: ['a@example.test'], draft: false }).long).toEqual([])
+    })
+})
+
+describe('startsOpen', () => {
+    it('opens text of up to four short lines', () => {
+        expect(startsOpen('one\ntwo\nthree\nfour')).toBe(true)
+        expect(startsOpen('one\ntwo\nthree\nfour\nfive')).toBe(false)
+        expect(startsOpen('x'.repeat(400))).toBe(false)
+    })
+})
+
+describe('approvalSourceType', () => {
+    const base = { approval_id: 'a', tool_input: {}, tool_call_id: 't' }
+    it('prefers the source type, then the tool name prefix', () => {
+        expect(
+            approvalSourceType({ ...base, tool_name: 'jira__x', source_type: 'confluence' }),
+        ).toBe('confluence')
+        expect(approvalSourceType({ ...base, tool_name: 'jira__x' })).toBe('jira')
+        expect(approvalSourceType({ ...base, tool_name: 'search' })).toBeNull()
     })
 })

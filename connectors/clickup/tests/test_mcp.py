@@ -20,6 +20,10 @@ class FakeMcpAdapter:
         self.headers_seen: dict[str, str] | None = None
         self.discovered = False
 
+    @property
+    def _has_cached_catalog(self) -> bool:
+        return self.discovered
+
     async def discover(self, **auth: Any) -> None:
         self.headers_seen = auth.get("headers")
         self.discovered = True

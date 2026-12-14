@@ -64,7 +64,10 @@ impl SearcherTestFixture {
             content_storage,
             suggested_questions_generator,
             title_index: title_index.clone(),
-            operator_registry: Arc::new(OperatorRegistry::new(test_env.redis_client.clone())),
+            operator_registry: Arc::new(OperatorRegistry::new(
+                test_env.redis_client.clone(),
+                test_env.db_pool.pool().clone(),
+            )),
         };
 
         let app = create_app(app_state);
