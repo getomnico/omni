@@ -76,6 +76,10 @@ export const DocumentEventSchema = z.discriminatedUnion('type', [
 ]);
 export type DocumentEvent = z.infer<typeof DocumentEventSchema>;
 
+// How authoritative a source is about the people it reports.
+export const DirectoryTierSchema = z.enum(['identity_provider', 'hr', 'app']);
+export type DirectoryTier = z.infer<typeof DirectoryTierSchema>;
+
 export const PersonSyncRecordSchema = z.object({
   external_id: z.string(),
   email: z.string(),
@@ -99,6 +103,8 @@ export const PersonSyncRecordSchema = z.object({
   employment_end_date: z.string().nullable().optional(),
   manager_external_id: z.string().nullable().optional(),
   source_updated_at: z.string().nullable().optional(),
+  // Set by identity provider and HR sources, whose values win over other apps'.
+  directory_tier: DirectoryTierSchema.nullable().optional(),
 });
 export type PersonSyncRecord = z.infer<typeof PersonSyncRecordSchema>;
 
@@ -159,6 +165,12 @@ export const ActionDefinitionSchema = z.object({
   origin: ActionOriginSchema.default('native'),
 });
 export type ActionDefinition = z.infer<typeof ActionDefinitionSchema>;
+
+export const SourceTypeAliasesSchema = z.object({
+  source_type: z.string(),
+  aliases: z.array(z.string()).default([]),
+});
+export type SourceTypeAliases = z.infer<typeof SourceTypeAliasesSchema>;
 
 export const SearchOperatorSchema = z.object({
   operator: z.string(),
@@ -284,6 +296,7 @@ export const ConnectorManifestSchema = z.object({
   // publish actions in source_capabilities; source-specific definitions win
   // over a legacy definition with the same name for that source.
   actions: z.array(ActionDefinitionSchema).default([]),
+  source_type_aliases: z.array(SourceTypeAliasesSchema).default([]),
   search_operators: z.array(SearchOperatorSchema).default([]),
   extra_schema: z.record(z.string(), z.unknown()).optional(),
   attributes_schema: z.record(z.string(), z.unknown()).optional(),
@@ -295,6 +308,7 @@ export const ConnectorManifestSchema = z.object({
   skills: z.array(ConnectorSkillDefinitionSchema).default([]),
   source_capabilities: z.array(ConnectorSourceCapabilitiesSchema).default([]),
   oauth: OAuthManifestConfigSchema.nullable().optional(),
+  access_modes: z.array(z.enum(['org_wide', 'per_user'])).default([]),
 });
 export type ConnectorManifest = z.infer<typeof ConnectorManifestSchema>;
 

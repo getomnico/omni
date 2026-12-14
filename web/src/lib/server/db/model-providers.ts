@@ -251,6 +251,16 @@ export async function setModelRole(
     })
 }
 
+export async function setModelTier(id: string, tier: ModelTier): Promise<boolean> {
+    const [updated] = await db
+        .update(models)
+        .set({ tier, updatedAt: new Date() })
+        .where(and(eq(models.id, id), eq(models.isDeleted, false)))
+        .returning({ id: models.id })
+
+    return !!updated
+}
+
 export async function setDefaultModel(id: string): Promise<boolean> {
     return await setModelRole(id, 'default')
 }

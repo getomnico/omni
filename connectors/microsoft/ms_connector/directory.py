@@ -7,7 +7,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-from omni_connector import PersonSyncRecord, SyncContext, SyncMode
+from omni_connector import DirectoryTier, PersonSyncRecord, SyncContext, SyncMode
 
 from .graph_client import GraphAPIError, GraphClient
 
@@ -84,6 +84,7 @@ class DirectoryUser(BaseModel):
             employee_type=self.employee_type,
             cost_center=org.cost_center if org else None,
             manager_external_id=self.manager.id if self.manager else None,
+            directory_tier=DirectoryTier.IDENTITY_PROVIDER,
         )
 
 

@@ -9,10 +9,12 @@
         open = $bindable(false),
         sourceId,
         sourceName,
+        onClose,
     }: {
         open: boolean
         sourceId: string
         sourceName: string
+        onClose?: () => void
     } = $props()
 
     let isRemoving = $state(false)
@@ -31,7 +33,8 @@
 
             toast.success(`${sourceName} has been removed`)
             open = false
-            goto('/admin/settings/integrations')
+            onClose?.()
+            await goto('/admin/settings/integrations', { invalidateAll: true })
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Failed to remove source')
         } finally {
@@ -40,7 +43,11 @@
     }
 </script>
 
-<AlertDialog.Root bind:open>
+<AlertDialog.Root
+    bind:open
+    onOpenChange={(isOpen) => {
+        if (!isOpen) onClose?.()
+    }}>
     <AlertDialog.Content>
         <AlertDialog.Header>
             <AlertDialog.Title>Remove {sourceName}?</AlertDialog.Title>

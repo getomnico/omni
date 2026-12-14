@@ -14,15 +14,13 @@ import pathlib
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx
 from anthropic.types import (
     ContentBlockParam,
     MessageParam,
     TextBlockParam,
-    ToolResultBlockParam,
-    ToolUseBlockParam,
 )
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -65,7 +63,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
-from extensions import UsageDeniedError, enforce_usage_gates
+from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import (
     MemoryMode,
     agent_key,
@@ -96,8 +94,7 @@ from state import AppState
 from streaming.generate import (
     active_path_tool_call_ids,
     drop_empty_assistant_messages,
-    interrupted_delegate_results,
-    message_content_blocks,
+    interrupted_subagent_results,
     prepare_and_stream_chat,
     repair_interrupted_tool_calls,
     resumable_batch_ids_for_interventions,
@@ -131,8 +128,9 @@ from subagents.handler import (
     DelegateToolHandler,
 )
 from subagents.repository import SubagentRunsRepository
-from subagents.results import end_interrupted_delegate
+from subagents.results import end_interrupted_call
 from subagents.runner import SubagentToolset
+from subagents.supervisor import SubagentSupervisor
 from tools import (
     ChatHistoryToolHandler,
     ConnectorToolHandler,
@@ -151,10 +149,16 @@ from tools.connector_handler import (
 )
 from tools.local_tool_handler import LocalToolHandler
 from tools.mcp_capability_handler import McpCapabilityHandler
-from tools.meta_handler import MetaToolHandler, OnLoad, exact_tool_names_for_query
+from tools.meta_handler import (
+    MetaToolHandler,
+    OnLoad,
+    loaded_tools_from_history,
+)
 from tools.omni_tool_result import OAuthRequiredPayload
 from tools.sandbox_handler import SandboxToolHandler
+from tools.widget_handler import WidgetToolHandler
 from tools.search_handler import fetch_operator_values
+from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
 
@@ -248,67 +252,6 @@ class RegistryResult:
     search_operators: list[SearchOperator]
     sources_fetch_succeeded: bool = False
     local_tool_handler: LocalToolHandler | None = None
-
-
-def _loaded_tools_from_history(
-    messages: list[MessageParam], connector_handler: ConnectorToolHandler
-) -> set[str]:
-    tool_calls: dict[str, ToolUseBlockParam] = {}
-    loaded: set[str] = set()
-
-    for message in messages:
-        for block in message_content_blocks(message):
-            match block["type"]:
-                case "tool_use":
-                    tool_use = cast(ToolUseBlockParam, block)
-                    tool_calls[tool_use["id"]] = tool_use
-                case "tool_result":
-                    tool_result = cast(ToolResultBlockParam, block)
-                    if tool_result.get("is_error", False):
-                        continue
-                    call = tool_calls.get(tool_result["tool_use_id"])
-                    if call is None:
-                        continue
-                    loaded.update(
-                        _loaded_tools_from_meta_call(
-                            call["name"], call["input"], connector_handler
-                        )
-                    )
-                case _:
-                    continue
-
-    return loaded
-
-
-def _loaded_tools_from_meta_call(
-    tool_name: str,
-    tool_input: dict[str, object],
-    connector_handler: ConnectorToolHandler,
-) -> set[str]:
-    if tool_name == "tool_search":
-        query = tool_input.get("query")
-        if isinstance(query, str):
-            return exact_tool_names_for_query(query, connector_handler.actions)
-    if tool_name == "load_tool":
-        requested = tool_input.get("tool_name")
-        if isinstance(requested, str) and requested in connector_handler.actions:
-            return {requested}
-    if tool_name == "load_tool_set":
-        source_id = tool_input.get("source_id")
-        if isinstance(source_id, str) and source_id:
-            return {
-                name
-                for name, action in connector_handler.actions.items()
-                if action.source_id == source_id
-            }
-        source_type = tool_input.get("source_type")
-        if isinstance(source_type, str) and source_type:
-            return {
-                name
-                for name, action in connector_handler.actions.items()
-                if action.source_type == source_type
-            }
-    return set()
 
 
 def _loaded_source_ids(
@@ -463,12 +406,20 @@ async def _build_registry(
     registry.register(people_handler)
     always_on_handlers.append(people_handler)
 
+    for extension_handler in await extension_tool_handlers(request.app.state):
+        registry.register(extension_handler)
+        always_on_handlers.append(extension_handler)
+
     chat_history_handler = ChatHistoryToolHandler(
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
     registry.register(chat_history_handler)
     always_on_handlers.append(chat_history_handler)
+
+    ask_user_handler = AskUserHandler()
+    registry.register(ask_user_handler)
+    always_on_handlers.append(ask_user_handler)
 
     content_storage = getattr(request.app.state, "content_storage", None)
     document_handler = DocumentToolHandler(
@@ -484,6 +435,10 @@ async def _build_registry(
         sandbox_handler = SandboxToolHandler(sandbox_url=SANDBOX_URL)
         registry.register(sandbox_handler)
         always_on_handlers.append(sandbox_handler)
+
+    widget_handler = WidgetToolHandler(sandbox_url=SANDBOX_URL)
+    registry.register(widget_handler)
+    always_on_handlers.append(widget_handler)
 
     skills_dir = pathlib.Path(__file__).resolve().parent.parent / "skills"
     skill_handler = SkillHandler(
@@ -550,14 +505,40 @@ async def _build_delegate_handler(
     compactor: ConversationCompactor,
     approvals_repo: ToolApprovalsRepository,
 ) -> DelegateToolHandler:
+    # Every sub-agent of the chat shares one fetch of sources, connector
+    # catalog, skills and operator values. Only the meta handler, which tracks
+    # the tools a sub-agent has loaded, is built per sub-agent.
+    shared: RegistryResult | None = None
+    shared_lock = asyncio.Lock()
+
     async def build_subagent_tools(loaded: set[str]) -> BuiltSubagentTools:
-        result = await _build_registry(
-            request, chat, is_admin=is_admin, loaded_toolsets=loaded
+        nonlocal shared
+        async with shared_lock:
+            if shared is None:
+                shared = await _build_registry(
+                    request, chat, is_admin=is_admin, loaded_toolsets=set()
+                )
+            result = shared
+        registry = result.registry
+        always_on_handlers = result.always_on_handlers
+        shared_meta = next(
+            (h for h in always_on_handlers if isinstance(h, MetaToolHandler)), None
         )
+        if shared_meta is not None and result.connector_handler is not None:
+            own_meta = MetaToolHandler(
+                connector_handler=result.connector_handler,
+                loaded=loaded,
+                on_load=_noop_on_load,
+                searcher_client=request.app.state.searcher_tool.client,
+            )
+            registry = registry.with_handler_replaced(shared_meta, own_meta)
+            always_on_handlers = [
+                own_meta if h is shared_meta else h for h in always_on_handlers
+            ]
         return BuiltSubagentTools(
             toolset=SubagentToolset(
-                registry=result.registry,
-                always_on_handlers=result.always_on_handlers,
+                registry=registry,
+                always_on_handlers=always_on_handlers,
                 connector_handler=result.connector_handler,
                 loaded_tools=loaded,
             ),
@@ -692,6 +673,10 @@ async def _build_agent_chat_registry(
     people_handler = PeopleSearchHandler(searcher_tool=request.app.state.searcher_tool)
     registry.register(people_handler)
     always_on_handlers.append(people_handler)
+
+    for extension_handler in await extension_tool_handlers(request.app.state):
+        registry.register(extension_handler)
+        always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
         chats_repo=ChatsRepository(),
@@ -1118,7 +1103,7 @@ class StreamChatHandler:
             )
             if build_result.connector_handler is not None:
                 loaded_toolsets.update(
-                    _loaded_tools_from_history(messages, build_result.connector_handler)
+                    loaded_tools_from_history(messages, build_result.connector_handler)
                 )
             registry = build_result.registry
 
@@ -1263,21 +1248,18 @@ class StreamChatHandler:
                         approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
                     )
             pending_interventions = kept_interventions
-        delegate_results = await interrupted_delegate_results(
+        delegate_results = await interrupted_subagent_results(
             messages,
             chat_id=chat_id,
             skip_tool_call_ids=preserved_batch_ids,
             resolved_by=chat.user_id,
         )
-        # Sub-agents still waiting on a `delegate` call the chat has moved
+        # Sub-agents still waiting on a tool call the chat has moved
         # past will never be resumed, so end them now.
         for tool_call_id in (
-            await SubagentRunsRepository().waiting_delegate_calls(chat_id)
-            - preserved_batch_ids
+            await SubagentRunsRepository().waiting_calls(chat_id) - preserved_batch_ids
         ):
-            await end_interrupted_delegate(
-                chat_id, tool_call_id, resolved_by=chat.user_id
-            )
+            await end_interrupted_call(chat_id, tool_call_id, resolved_by=chat.user_id)
 
         messages, repaired_tool_calls = repair_interrupted_tool_calls(
             messages,
@@ -1436,6 +1418,7 @@ class StreamChatHandler:
             on_usage=_on_compaction_usage,
             before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
         )
+        subagents: SubagentSupervisor | None = None
         if not chat.agent_id:
             delegate_handler = await _build_delegate_handler(
                 request,
@@ -1450,6 +1433,7 @@ class StreamChatHandler:
             )
             registry.register(delegate_handler)
             build_result.always_on_handlers.append(delegate_handler)
+            subagents = delegate_handler.supervisor
         initial_tools = build_turn_tools(
             build_result.always_on_handlers,
             build_result.connector_handler,
@@ -1486,6 +1470,7 @@ class StreamChatHandler:
             approvals_repo=approvals_repo,
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
+            subagents=subagents,
         )
         if routed:
             gen = _with_leading_event(await _model_selected_event(chat), gen)
@@ -1688,16 +1673,18 @@ async def download_artifact(
     v: str | None = Query(
         None, description="Optional git SHA pinning the file version"
     ),
+    preview: Literal["pdf"] | None = Query(
+        None, description="Serve a PDF rendition of an Office document"
+    ),
 ):
     try:
         params = {"chat_id": chat_id, "path": path}
         if v:
             params["version"] = v
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(
-                f"{SANDBOX_URL}/files/download",
-                params=params,
-            )
+        endpoint = "/files/preview-pdf" if preview == "pdf" else "/files/download"
+        # Office conversions can take a while on large decks.
+        async with httpx.AsyncClient(timeout=120.0 if preview else 30.0) as client:
+            resp = await client.get(f"{SANDBOX_URL}{endpoint}", params=params)
 
             if resp.status_code == 404:
                 raise HTTPException(status_code=404, detail="Artifact not found")

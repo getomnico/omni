@@ -11,7 +11,7 @@ from httpx import Response
 
 from tools.registry import ToolContext
 from tools.searcher_client import CapabilitySearchResponse, CapabilitySearchResult
-from tools.skill_handler import SkillHandler
+from tools.skill_handler import ConnectorSkill, SkillHandler
 
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 
@@ -330,8 +330,7 @@ class _FakeSkillsRepository:
 
     async def list_visible(self, user_id: str) -> list:
         return [
-            s for s in self.skills
-            if s.owner_id == user_id or s.visibility == "public"
+            s for s in self.skills if s.owner_id == user_id or s.visibility == "public"
         ]
 
     async def get_visible_by_id(self, skill_id: str, user_id: str):
@@ -582,7 +581,11 @@ async def test_library_skill_capability_uses_explicit_description(tmp_path):
     await handler.publish_skill_capabilities()
 
     assert searcher.upserts
-    cap = next(c for c in searcher.upserts[0].capabilities if c.id == f"skill:library:{skill_id}")
+    cap = next(
+        c
+        for c in searcher.upserts[0].capabilities
+        if c.id == f"skill:library:{skill_id}"
+    )
     assert cap.description == "Explicit short description for this skill."
     assert cap.data["description"] == "Explicit short description for this skill."
     assert "Explicit short description for this skill." in cap.search_text
@@ -624,3 +627,33 @@ async def test_library_skill_search_snippet_prefers_description(tmp_path):
     text = result.content[0]["text"]
     assert "Snippet description content." in text
     assert "Long body content that should not appear" not in text
+
+
+def _handler_with_connector_skill(skill_user_id: str | None) -> SkillHandler:
+    handler = SkillHandler(SKILLS_DIR, skill_user_id=skill_user_id)
+    handler._connector_skills_loaded = True
+    handler._connector_skills["mcp:some_prompt"] = ConnectorSkill(
+        skill_id="mcp:some_prompt",
+        title="Some Prompt",
+        description="d",
+        source_type="github",
+        source_id="src_1",
+    )
+    return handler
+
+
+def test_connector_skill_request_carries_actor_user_id():
+    """MCP-backed skills resolve credentials per user; the request must say who."""
+    handler = _handler_with_connector_skill("user-42")
+
+    assert handler._connector_skill_request("mcp:some_prompt") == {
+        "skill_id": "mcp:some_prompt",
+        "source_id": "src_1",
+        "user_id": "user-42",
+    }
+
+
+def test_connector_skill_request_without_actor_omits_user_id():
+    handler = _handler_with_connector_skill(None)
+
+    assert "user_id" not in handler._connector_skill_request("mcp:some_prompt")

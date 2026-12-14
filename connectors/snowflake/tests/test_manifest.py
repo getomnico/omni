@@ -48,7 +48,7 @@ class FakeAdapter:
     prompt_calls: list[tuple[str, object, dict[str, object]]] = []
     action_calls: list[tuple[str, dict[str, object], dict[str, object]]] = []
 
-    def __init__(self, server) -> None:
+    def __init__(self, server, tool_policy=None) -> None:
         self.endpoint = server.url
 
     async def discover(self, *, headers):
@@ -101,7 +101,9 @@ def source_context():
 
 
 @pytest.mark.asyncio
-async def test_get_manifest_groups_each_discovery_by_exact_source(monkeypatch, source_context):
+async def test_get_manifest_groups_each_discovery_by_exact_source(
+    monkeypatch, source_context
+):
     FakeAdapter.calls.clear()
     FakeAdapter.prompt_calls.clear()
     monkeypatch.setattr(connector_module, "McpAdapter", FakeAdapter)
@@ -121,7 +123,9 @@ async def test_get_manifest_groups_each_discovery_by_exact_source(monkeypatch, s
     assert first.actions == []
     assert first.mcp_catalog_loaded is True
     assert [group.source_id for group in first.source_capabilities] == ["one"]
-    assert [action.name for action in first.source_capabilities[0].actions] == ["inspect"]
+    assert [action.name for action in first.source_capabilities[0].actions] == [
+        "inspect"
+    ]
     assert [group.source_id for group in second.source_capabilities] == ["two"]
     assert {action.name for action in second.source_capabilities[0].actions} == {
         "inspect",
@@ -158,7 +162,11 @@ async def test_unchanged_source_manifest_uses_cache_and_no_cache_forces_refresh(
         force_refresh=True,
     )
 
-    assert first.source_capabilities == second.source_capabilities == refreshed.source_capabilities
+    assert (
+        first.source_capabilities
+        == second.source_capabilities
+        == refreshed.source_capabilities
+    )
     assert [headers for _endpoint, headers in FakeAdapter.calls] == [
         {"Authorization": "Bearer token-one"},
         {"Authorization": "Bearer token-two"},

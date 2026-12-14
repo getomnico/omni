@@ -1,6 +1,10 @@
 import type { ToolMessageContent } from './message'
 
 export const DELEGATE_TOOL_NAME = 'delegate'
+// The main agent and its sub-agents talk with the same two tools.
+export const SEND_MESSAGE_TOOL_NAME = 'send_message'
+// The delegate row shows what a wait brings back, so waits get no row of their own.
+export const WAIT_TOOL_NAME = 'wait'
 
 const SUBAGENT_STATUSES = [
     'running',
@@ -54,6 +58,7 @@ export type SubagentStreamEvent = SubagentEventBase &
               isError: boolean
           }
         | { type: 'subagent_waiting' }
+        | { type: 'subagent_message'; text: string }
         | { type: 'subagent_finished'; status: SubagentStatus; error: string | null }
     )
 
@@ -61,6 +66,7 @@ export const SUBAGENT_EVENT_TYPES = [
     'subagent_started',
     'subagent_step',
     'subagent_waiting',
+    'subagent_message',
     'subagent_finished',
 ] as const
 
@@ -108,6 +114,8 @@ export function parseSubagentEvent(type: SubagentEventType, json: string): Subag
         }
         case 'subagent_waiting':
             return { ...base, type }
+        case 'subagent_message':
+            return { ...base, type, text: stringField(data, 'text') }
         case 'subagent_finished':
             return {
                 ...base,

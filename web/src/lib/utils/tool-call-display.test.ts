@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MessageContent, ToolMessageContent } from '$lib/types/message'
 import {
     formatDuration,
+    groupedToolSummary,
     groupToolCallContent,
     isToolCallComplete,
     isToolCallFailed,
@@ -41,15 +42,29 @@ describe('tool call display helpers', () => {
         expect(items[1]).toMatchObject({ type: 'tools', group: { toolName: 'run_bash' } })
     })
 
-    it('keeps same-type calls from later iterations separate', () => {
+    it('groups consecutive same-type calls from later iterations', () => {
         const content: MessageContent = [
-            tool('search-1', 'search', 'assistant-1'),
-            tool('search-2', 'search', 'assistant-2'),
+            tool('bash-1', 'run_bash', 'assistant-1'),
+            tool('bash-2', 'run_bash', 'assistant-2'),
+            tool('bash-3', 'run_bash', 'assistant-3'),
         ]
 
         const items = groupToolCallContent(content)
 
-        expect(items).toHaveLength(2)
+        expect(items).toHaveLength(1)
+        expect(items[0].type === 'tools' && items[0].group.messages).toHaveLength(3)
+    })
+
+    it('keeps same-type calls separate when another call or text sits between them', () => {
+        const content: MessageContent = [
+            tool('search-1', 'search', 'assistant-1'),
+            tool('bash-1', 'run_bash', 'assistant-2'),
+            tool('search-2', 'search', 'assistant-3'),
+            { id: 3, type: 'text', text: 'Checking more.' },
+            tool('search-3', 'search', 'assistant-4'),
+        ]
+
+        expect(groupToolCallContent(content)).toHaveLength(5)
     })
 
     it('puts only text after the final tool into the final response', () => {
@@ -63,6 +78,37 @@ describe('tool call display helpers', () => {
 
         expect(parts.work).toHaveLength(2)
         expect(parts.response).toEqual([{ id: 2, type: 'text', text: 'Here is the answer.' }])
+    })
+
+    it('keeps widgets with the response, wherever they fall after the last working tool', () => {
+        const widget = {
+            ...tool('widget-1', 'render_widget', 'assistant-2'),
+            status: 'completed' as const,
+        }
+        const content: MessageContent = [
+            tool('search-1', 'search', 'assistant-1'),
+            { id: 1, type: 'text', text: 'Volume is up.' },
+            widget,
+            { id: 3, type: 'text', text: 'Billing is slipping most.' },
+        ]
+
+        const parts = splitToolCallContent(content)
+
+        expect(parts.work).toHaveLength(1)
+        expect(parts.response.map((block) => block.type)).toEqual(['text', 'tool', 'text'])
+    })
+
+    it('leaves failed widgets in the work log', () => {
+        const failed = {
+            ...tool('widget-1', 'render_widget', 'assistant-1'),
+            status: 'failed' as const,
+        }
+        const content: MessageContent = [failed, { id: 1, type: 'text', text: 'Done.' }]
+
+        const parts = splitToolCallContent(content)
+
+        expect(parts.work).toEqual([failed])
+        expect(parts.response).toHaveLength(1)
     })
 
     it('recognizes empty tool results as complete', () => {
@@ -190,5 +236,31 @@ describe('partitionStreamingWork', () => {
 
         expect(partition.collapseActive).toBe(false)
         expect(partition.visible).toBe(items)
+    })
+})
+
+describe('groupedToolSummary', () => {
+    it('counts the calls without repeating the noun', () => {
+        expect(groupedToolSummary('search_people', 3, true, null, 'Searched people')).toBe(
+            'Ran 3 people searches',
+        )
+        expect(groupedToolSummary('fetch_web_page', 2, false, null, 'Fetching web page')).toBe(
+            'Fetching 2 web pages',
+        )
+        expect(groupedToolSummary('read_document', 4, true, null, 'Read')).toBe('Read 4 documents')
+        expect(groupedToolSummary('send_email', 2, true, null, 'Sent email')).toBe('Sent 2 emails')
+    })
+
+    it('shows a blocking status next to the count', () => {
+        expect(groupedToolSummary('send_email', 2, false, 'Needs approval', 'Sending email')).toBe(
+            'Needs approval (2 emails)',
+        )
+        expect(groupedToolSummary('write_file', 3, true, 'Failed', 'Failed')).toBe(
+            'Failed (3 files)',
+        )
+    })
+
+    it('falls back to a multiplier for tools without a noun', () => {
+        expect(groupedToolSummary('some_new_tool', 2, true, null, 'Completed')).toBe('Completed ×2')
     })
 })

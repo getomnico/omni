@@ -1,4 +1,4 @@
-use omni_connector_sdk::{AuthType, ServiceCredential, ServiceProvider, Source};
+use omni_connector_sdk::{AuthType, ServiceCredential, Source};
 use omni_darwinbox_connector::actions::{action_definitions, action_policies, execute_action};
 use omni_darwinbox_connector::client::DarwinboxClient;
 use omni_darwinbox_connector::config::{
@@ -40,7 +40,7 @@ fn test_credential() -> ServiceCredential {
         id: "cred-1".to_string(),
         source_id: "source-1".to_string(),
         user_id: None,
-        provider: ServiceProvider::Darwinbox,
+        provider: "darwinbox".to_string(),
         auth_type: AuthType::BasicAuth,
         principal_email: None,
         credentials: json!({

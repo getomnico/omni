@@ -17,6 +17,7 @@ class WebProviderError(Exception):
 class WebSearchRequest:
     query: str
     limit: int = 10
+    objective: str | None = None
 
 
 @dataclass
@@ -49,6 +50,7 @@ class FetchedWebPage:
 
 class WebSearchProvider(ABC):
     provider_type: str
+    supports_objective: bool = False
 
     @abstractmethod
     async def search(self, request: WebSearchRequest) -> WebSearchResponse:

@@ -11,6 +11,7 @@ from typing import Any, TypedDict, cast
 
 from fastapi.responses import JSONResponse, Response
 from omni_connector import (
+    SourceTypeAliases,
     Connector,
     ConnectorSkillDefinition,
     SearchOperator,
@@ -179,10 +180,14 @@ class GoogleAdsConnector(Connector):
         return ["google_ads"]
 
     @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="google_ads", aliases=["googleads", "ads"]),
+        ]
+
+    @property
     def description(self) -> str:
-        return (
-            "Index Google Ads account structure and run live campaign analysis reports"
-        )
+        return "Search accounts and run campaign reports"
 
     @property
     def sync_modes(self) -> list[str]:

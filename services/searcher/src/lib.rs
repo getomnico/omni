@@ -10,14 +10,13 @@ pub mod typeahead;
 
 use anyhow::Result as AnyhowResult;
 use axum::{
-    middleware,
+    Router, middleware,
     routing::{get, post},
-    Router,
 };
 use redis::Client as RedisClient;
 use shared::{
-    telemetry::{self, TelemetryConfig},
     AIClient, DatabasePool, ObjectStorage, SearcherConfig, StorageFactory,
+    telemetry::{self, TelemetryConfig},
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -148,7 +147,10 @@ pub async fn run_server() -> AnyhowResult<()> {
     title_index.start_background_refresh(3600);
     info!("Typeahead index initialized, refresh interval: 3600s");
 
-    let operator_registry = Arc::new(OperatorRegistry::new(redis_client.clone()));
+    let operator_registry = Arc::new(OperatorRegistry::new(
+        redis_client.clone(),
+        db_pool.pool().clone(),
+    ));
     if let Err(e) = operator_registry.refresh().await {
         error!("Failed initial operator registry load: {}", e);
     }

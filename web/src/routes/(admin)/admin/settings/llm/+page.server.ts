@@ -13,12 +13,14 @@ import {
     setDefaultModel,
     setSecondaryModel,
     setModelRole,
+    setModelTier,
     createModelSeeds,
     MODEL_PROVIDER_TYPES,
     type ModelProviderConfig,
     type ModelProviderType,
     type ModelRole,
 } from '$lib/server/db/model-providers'
+import type { ModelProvider } from '$lib/server/db/schema'
 import { fetchAIModels, isModelRated, modelRouting } from '$lib/server/ai-models'
 import { MODEL_TIERS } from '$lib/model-selection'
 import { z } from 'zod'
@@ -79,6 +81,51 @@ async function testProviderConnection(
     }
 }
 
+interface ConnectionFailure {
+    detail: string
+    statusCode: number | null
+}
+
+/** The failure for each saved provider that can't list its models, keyed by provider id. */
+async function checkProviderConnections(
+    providers: ModelProvider[],
+): Promise<Record<string, ConnectionFailure>> {
+    const failures = await Promise.all(
+        providers.map(async (provider): Promise<[string, ConnectionFailure] | null> => {
+            const built = buildTestRequest(
+                provider.providerType as ModelProviderType,
+                provider.config as ModelProviderConfig,
+                null,
+            )
+            if ('error' in built) return [provider.id, { detail: built.error, statusCode: null }]
+
+            try {
+                const resp = await fetch(
+                    `${env.AI_SERVICE_URL}/admin/provider/${provider.providerType}/test`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(built),
+                        signal: AbortSignal.timeout(20000),
+                    },
+                )
+                if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
+                const body = (await resp.json()) as TestModelResponse
+                if (body.ok) return null
+                return [
+                    provider.id,
+                    { detail: body.error || 'Connection failed', statusCode: body.status_code },
+                ]
+            } catch (err) {
+                // An AI service outage says nothing about the provider itself.
+                logger.warn('Could not check provider connection', { providerId: provider.id, err })
+                return null
+            }
+        }),
+    )
+    return Object.fromEntries(failures.filter((failure) => failure !== null))
+}
+
 async function fetchProviderModels(
     providerType: ModelProviderType,
     config: ModelProviderConfig,
@@ -117,9 +164,6 @@ export const load: PageServerLoad = async ({ locals }) => {
 
     const providers = await listActiveProviders()
     const aiModels = await fetchAIModels()
-    const visionByModelId = Object.fromEntries(
-        [...aiModels.values()].map((m) => [m.id, m.supportsVision]),
-    )
 
     const providersWithModels = await Promise.all(
         providers.map(async (p) => {
@@ -144,7 +188,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 
     return {
         providers: providersWithModels,
-        visionByModelId,
+        // Not awaited, so the page renders before the providers have answered.
+        connectionErrors: checkProviderConnections(providers),
     }
 }
 
@@ -395,6 +440,26 @@ export const actions: Actions = {
         } catch (err) {
             console.error('Failed to set model role:', err)
             return fail(500, { error: 'Failed to set model role' })
+        }
+    },
+
+    setModelTier: async ({ request, locals }) => {
+        requireAdmin(locals)
+
+        const formData = await request.formData()
+        const id = formData.get('id') as string
+        if (!id) return fail(400, { error: 'Model ID is required' })
+        const tier = z.enum(MODEL_TIERS).safeParse(formData.get('tier'))
+        if (!tier.success) return fail(400, { error: 'Invalid model tier' })
+
+        try {
+            const updated = await setModelTier(id, tier.data)
+            if (!updated) return fail(404, { error: 'Model not found' })
+            await reloadAIProviders()
+            return { success: true, message: 'Tier set' }
+        } catch (err) {
+            console.error('Failed to set model tier:', err)
+            return fail(500, { error: 'Failed to set model tier' })
         }
     },
 

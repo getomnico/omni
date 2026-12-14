@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
+use shared::DatabasePool;
 use shared::db::repositories::{ConnectorConfigRepository, ServiceCredentialsRepo};
 use shared::models::{AuthType, ServiceCredential, Source};
-use shared::DatabasePool;
 use thiserror::Error;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
@@ -16,14 +16,6 @@ use crate::remote_mcp::gateway::{
     pinned_http_client_for_url, read_limited_response_text, validate_endpoint_for_gateway,
 };
 use crate::remote_mcp::oauth::{RemoteMcpOAuthConfig, TokenEndpointAuthMethod};
-
-/// Helper: serialises [`ServiceProvider`] to its JSON/DB string form.
-fn provider_to_string(p: &shared::models::ServiceProvider) -> String {
-    serde_json::to_value(p)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default()
-}
 
 const REFRESH_SKEW_SECONDS: i64 = 300;
 
@@ -311,7 +303,7 @@ impl CredentialService {
         }
 
         // Resolve provider string for connector-config lookup.
-        let provider_str = provider_to_string(&credential.provider);
+        let provider_str = credential.provider.clone();
         let config_repo = ConnectorConfigRepository::new(self.db_pool.pool().clone());
         let connector_config = config_repo
             .get_by_provider(&provider_str)
@@ -441,7 +433,10 @@ fn credential_refresh_config(
             "oauth_token_endpoint_auth_method",
         ),
     ] {
-        if let Some(value) = credential_json.get(credential_key).filter(|value| !value.is_null()) {
+        if let Some(value) = credential_json
+            .get(credential_key)
+            .filter(|value| !value.is_null())
+        {
             config_object.insert(config_key.to_string(), value.clone());
         }
     }
@@ -737,14 +732,14 @@ fn string_from(value: &JsonValue, key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use shared::models::{AuthType, ServiceProvider};
+    use shared::models::AuthType;
 
     fn credential(expires_at: Option<OffsetDateTime>) -> ServiceCredential {
         ServiceCredential {
             id: "cred_1".to_string(),
             source_id: "src_1".to_string(),
             user_id: Some("user_1".to_string()),
-            provider: ServiceProvider::RemoteMcp,
+            provider: "remote_mcp".to_string(),
             auth_type: AuthType::OAuth,
             principal_email: None,
             credentials: json!({"access_token":"old"}),
@@ -948,9 +943,9 @@ mod tests {
         use std::sync::Arc;
 
         use axum::{
+            Json, Router,
             extract::{Form, State},
             routing::post,
-            Json, Router,
         };
         use tokio::sync::Mutex as TokioMutex;
 
@@ -984,7 +979,7 @@ mod tests {
             id: "cred_1".to_string(),
             source_id: "src_1".to_string(),
             user_id: Some("user_1".to_string()),
-            provider: ServiceProvider::RemoteMcp,
+            provider: "remote_mcp".to_string(),
             auth_type: AuthType::OAuth,
             principal_email: None,
             credentials: json!({
@@ -1057,9 +1052,9 @@ mod tests {
         use std::sync::Arc;
 
         use axum::{
+            Json, Router,
             extract::{Form, State},
             routing::post,
-            Json, Router,
         };
         use tokio::sync::Mutex as TokioMutex;
 
@@ -1090,7 +1085,7 @@ mod tests {
             id: "cred_1".to_string(),
             source_id: "src_1".to_string(),
             user_id: Some("user_1".to_string()),
-            provider: ServiceProvider::RemoteMcp,
+            provider: "remote_mcp".to_string(),
             auth_type: AuthType::OAuth,
             principal_email: None,
             credentials: json!({

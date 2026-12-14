@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::result::Result as StdResult;
 
 use crate::context::SyncContext;
-use crate::mcp_adapter::McpServer;
+use crate::mcp_adapter::{McpServer, McpToolPolicy};
 use crate::models::OAuthManifestConfig;
 use crate::models::{ActionResponse, McpCredentials};
 use anyhow::Result;
@@ -15,7 +15,7 @@ use serde_json::Value as JsonValue;
 use shared::models::{
     AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
     OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
-    ServiceCredential, Source, SourceType, SyncType,
+    ServiceCredential, Source, SourceTypeAliases, SyncType,
 };
 
 #[derive(Debug, Clone)]
@@ -40,7 +40,7 @@ pub trait Connector: Send + Sync + 'static {
 
     fn name(&self) -> &'static str;
     fn version(&self) -> &'static str;
-    fn source_types(&self) -> Vec<SourceType>;
+    fn source_types(&self) -> Vec<String>;
 
     fn display_name(&self) -> String {
         self.name().to_string()
@@ -55,6 +55,12 @@ pub trait Connector: Send + Sync + 'static {
     }
 
     fn actions(&self) -> Vec<ActionDefinition> {
+        vec![]
+    }
+
+    /// Names users can type in place of a source type, e.g. `drive` for
+    /// `google_drive`. Every `source_type` must be one of `source_types()`.
+    fn source_type_aliases(&self) -> Vec<SourceTypeAliases> {
         vec![]
     }
 
@@ -86,6 +92,26 @@ pub trait Connector: Send + Sync + 'static {
     /// support. Returning `None` (the default) disables MCP for this connector.
     fn mcp_server(&self) -> Option<McpServer> {
         None
+    }
+
+    /// Which MCP tools this connector exposes, and with which mode. Override
+    /// to restrict the tool list, hide tools, allow tools the server marks
+    /// destructive, or fix the read/write mode of tools a vendor marks wrong.
+    fn mcp_tool_policy(&self) -> McpToolPolicy {
+        McpToolPolicy::default()
+    }
+
+    /// Refuse an MCP tool call before it reaches the MCP server. Called with
+    /// the agent's arguments and the trusted source row before every MCP
+    /// tool dispatch; an error is returned to the caller as a 400 action
+    /// failure.
+    fn validate_mcp_action(
+        &self,
+        _action: &str,
+        _params: &JsonValue,
+        _source: Option<&Source>,
+    ) -> Result<()> {
+        Ok(())
     }
 
     /// Return env vars for a stdio MCP subprocess. Used only when
@@ -201,6 +227,7 @@ pub trait Connector: Send + Sync + 'static {
                 .into_iter()
                 .map(|source_type| source_type.to_string())
                 .collect(),
+            source_type_aliases: self.source_type_aliases(),
             description: self.description(),
             actions: self.actions(),
             search_operators: self.search_operators(),

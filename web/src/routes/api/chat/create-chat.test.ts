@@ -43,7 +43,7 @@ describe('POST /api/chat', () => {
         vi.mocked(chatRepository.create).mockClear()
     })
 
-    it('creates an Auto chat with no model when two tiers are rated', async () => {
+    it('creates an Auto chat with no model when models are rated', async () => {
         aiModels.set('m1', model('m1', 'fast'))
         aiModels.set('m2', model('m2', 'frontier'))
 
@@ -59,10 +59,17 @@ describe('POST /api/chat', () => {
         )
     })
 
-    it('refuses Auto when rated models are all in one tier', async () => {
+    it('creates an Auto chat when only one tier is rated', async () => {
         aiModels.set('m1', model('m1', 'balanced'))
-        aiModels.set('m2', model('m2', 'balanced'))
-        aiModels.set('m3', model('m3', null))
+        aiModels.set('m2', model('m2', null))
+
+        const response = await createChat({ modelSelection: 'auto' })
+
+        expect(response.status).toBe(200)
+    })
+
+    it('refuses Auto when no model is rated', async () => {
+        aiModels.set('m1', model('m1', null))
 
         const response = await createChat({ modelSelection: 'auto' })
 

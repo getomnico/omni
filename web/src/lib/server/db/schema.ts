@@ -38,6 +38,31 @@ export const configuration = pgTable('configuration', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+/// One row per connector, whatever its origin. See services/migrations/126.
+export const connectors = pgTable('connectors', {
+    id: text('id').primaryKey(),
+    displayName: text('display_name').notNull(),
+    origin: text('origin').notNull(),
+    deliveryMode: text('delivery_mode').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+/// Each slug belongs to exactly one connector. `sources.source_type` references it.
+export const sourceTypes = pgTable('source_types', {
+    slug: text('slug').primaryKey(),
+    connectorId: text('connector_id')
+        .notNull()
+        .references(() => connectors.id),
+    aliases: text('aliases')
+        .array()
+        .notNull()
+        .default(sql`'{}'`),
+    defaultSyncIntervalSeconds: integer('default_sync_interval_seconds'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
 export const sources = pgTable('sources', {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
@@ -290,6 +315,8 @@ export const toolApprovals = pgTable('tool_approvals', {
     oauthStartUrl: text('oauth_start_url'),
     // Set when a sub-agent asked for the approval.
     agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
+    // The user's reply to an `ask_user_question` call.
+    answer: jsonb('answer'),
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),
@@ -376,6 +403,9 @@ export const agentRuns = pgTable('agent_runs', {
     // Sub-agent runs: the chat and the `delegate` tool call that started them.
     chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
     toolCallId: text('tool_call_id'),
+    // The sub-agent `wait` call that ended the chat run while this run
+    // waited for the user.
+    waitingToolCallId: text('waiting_tool_call_id'),
     taskIndex: integer('task_index'),
     title: text('title'),
     modelId: text('model_id'),

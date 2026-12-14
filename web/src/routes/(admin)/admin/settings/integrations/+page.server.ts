@@ -3,6 +3,7 @@ import { getConfig } from '$lib/server/config'
 import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
+import { listDeliveryModes } from '$lib/server/db/connectors'
 import {
     callbackUrl,
     clientConfigProviderForSource,
@@ -14,6 +15,8 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import type { SyncRun } from '$lib/server/db/schema'
 import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
+import type { ConnectorSetupInfo } from '$lib/connector-setup'
+import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
 
@@ -112,6 +115,11 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
         createdAt: new Date(run.created_at as string),
         updatedAt: new Date(run.updated_at as string),
     }
+}
+
+async function buildConnectorCards(connectorIds: string[]): Promise<ConnectorSetupInfo[]> {
+    const catalog = await loadConnectorCatalog()
+    return connectorIds.flatMap((id) => catalog.connectors.filter((c) => c.id === id))
 }
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
@@ -304,6 +312,13 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.error('Failed to fetch connector manager data', error)
     }
 
+    const connectorCards = await buildConnectorCards(
+        availableIntegrations.map((integration) => integration.id),
+    ).catch((error) => {
+        locals.logger.error('Failed to build connector cards', error)
+        return []
+    })
+
     // Load MCP tab data
     const mcpTab: {
         sources: {
@@ -335,11 +350,20 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.warn('Failed to fetch MCP tab data', error)
     }
 
+    // An extension pushes data into a push source, so it has no sync or
+    // settings here.
+    const deliveryModes = await listDeliveryModes()
+    const pushSourceIds = connectedSources
+        .filter((source) => deliveryModes.get(source.sourceType) === 'push')
+        .map((source) => source.id)
+
     return {
         connectedSources,
+        pushSourceIds,
         latestSyncRuns,
         sourceHealth,
         availableIntegrations,
+        connectorCards,
         oauthProviders,
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),

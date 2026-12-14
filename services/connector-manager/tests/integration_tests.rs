@@ -3,14 +3,18 @@ mod common;
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
+use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
 use serde_json::json;
-use shared::db::repositories::{ServiceCredentialsRepo, SyncRunRepository};
+use shared::db::repositories::{
+    ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
+    ServiceCredentialsRepo, SourceTypeRegistration, SyncRunRepository,
+};
 use shared::models::{
     ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType, ConnectorEvent,
     ConnectorManifest, DocumentMetadata, DocumentPermissions, IntegrationType, PersonSyncRecord,
-    ServiceCredential, ServiceProvider, SourceType, SyncStatus, SyncType,
+    ServiceCredential, SyncStatus, SyncType,
 };
 use shared::queue::EventQueue;
 use time::OffsetDateTime;
@@ -866,6 +870,7 @@ async fn test_source_cleanup_queues_people_deactivation_before_source_deletion()
                     top_department: None,
                     manager_external_id: None,
                     source_updated_at: None,
+                    directory_tier: None,
                 },
             },
         )
@@ -1634,6 +1639,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
                 top_department: None,
                 manager_external_id: None,
                 source_updated_at: None,
+                directory_tier: None,
             },
         })
         .await;
@@ -1669,6 +1675,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
                 top_department: None,
                 manager_external_id: None,
                 source_updated_at: None,
+                directory_tier: None,
             },
         })
         .await;
@@ -1799,7 +1806,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
 async fn register_action_manifest(
     fixture: &common::TestFixture,
     connector_id: &str,
-    source_type: SourceType,
+    source_type: &str,
     oauth: Option<serde_json::Value>,
     credential_scope: ActionCredentialScope,
     admin_only: bool,
@@ -1829,12 +1836,13 @@ async fn register_action_manifest(
             mode,
             credential_scope,
             required_scopes: None,
-            source_types: vec![source_type],
+            source_types: vec![source_type.to_string()],
             admin_only,
             hidden: false,
             actor_scoped,
             origin: ActionOrigin::Native,
         }],
+        source_type_aliases: vec![],
         search_operators: vec![],
         read_only: false,
         extra_schema: None,
@@ -1867,7 +1875,7 @@ async fn seed_org_credential(pool: &sqlx::PgPool, source_id: &str) -> String {
         id: id.clone(),
         source_id: source_id.to_string(),
         user_id: None,
-        provider: ServiceProvider::Darwinbox,
+        provider: "darwinbox".to_string(),
         auth_type: AuthType::ApiKey,
         principal_email: Some("org@example.com".to_string()),
         credentials: json!({"token": "org-token"}),
@@ -1891,7 +1899,7 @@ async fn seed_user_credential(pool: &sqlx::PgPool, source_id: &str) -> String {
         id: id.clone(),
         source_id: source_id.to_string(),
         user_id: Some("01JGF7V3E0Y2R1X8P5Q7W9T4N6".to_string()),
-        provider: ServiceProvider::Darwinbox,
+        provider: "darwinbox".to_string(),
         auth_type: AuthType::ApiKey,
         principal_email: Some("user@example.com".to_string()),
         credentials: json!({"token": "user-token"}),
@@ -1921,7 +1929,7 @@ async fn test_action_org_only_connector_uses_org_credential_with_user_id() {
     register_action_manifest(
         &fixture,
         "darwinbox",
-        SourceType::Darwinbox,
+        "darwinbox",
         None,
         ActionCredentialScope::User,
         false,
@@ -1976,7 +1984,7 @@ async fn test_action_oauth_connector_requires_user_oauth_without_per_user_cred()
     register_action_manifest(
         &fixture,
         "gmail",
-        SourceType::Gmail,
+        "gmail",
         Some(json!({"provider": "google"})),
         ActionCredentialScope::User,
         false,
@@ -2020,7 +2028,7 @@ async fn test_action_org_scope_never_uses_user_credential() {
     register_action_manifest(
         &fixture,
         "darwinbox",
-        SourceType::Darwinbox,
+        "darwinbox",
         None,
         ActionCredentialScope::Org,
         false,
@@ -2062,7 +2070,7 @@ async fn test_action_admin_only_requires_admin_and_uses_org_credential() {
     register_action_manifest(
         &fixture,
         "darwinbox",
-        SourceType::Darwinbox,
+        "darwinbox",
         None,
         ActionCredentialScope::User,
         true,
@@ -2123,7 +2131,7 @@ async fn test_action_default_scope_on_oauth_connector_requires_user_oauth() {
     register_action_manifest(
         &fixture,
         "gmail",
-        SourceType::Gmail,
+        "gmail",
         Some(json!({"provider": "google"})),
         ActionCredentialScope::User,
         false,
@@ -2163,7 +2171,7 @@ async fn test_action_user_facing_without_user_id_is_rejected() {
     register_action_manifest(
         &fixture,
         "gmail",
-        SourceType::Gmail,
+        "gmail",
         Some(json!({"provider": "google"})),
         ActionCredentialScope::User,
         false,
@@ -2198,7 +2206,7 @@ async fn test_action_org_credential_write_requires_admin_role() {
     register_action_manifest(
         &fixture,
         "darwinbox",
-        SourceType::Darwinbox,
+        "darwinbox",
         None,
         ActionCredentialScope::User,
         false,
@@ -2266,7 +2274,7 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
     register_action_manifest(
         &fixture,
         "darwinbox",
-        SourceType::Darwinbox,
+        "darwinbox",
         None,
         ActionCredentialScope::User,
         false,
@@ -2301,4 +2309,559 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
         Some("test@example.com"),
         "actor identity must reach the connector for server-side scoping"
     );
+}
+
+const ACTING_USER_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
+
+/// Register an MCP-backed connector with per-user Google OAuth: one MCP
+/// write tool and one MCP prompt skill.
+async fn register_oauth_mcp_manifest(fixture: &common::TestFixture) {
+    let mut redis_conn = fixture
+        .state
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let manifest = ConnectorManifest {
+        name: "gmail".to_string(),
+        display_name: "gmail".to_string(),
+        version: "1.0.0".to_string(),
+        sync_modes: vec![SyncType::Full],
+        connector_id: "gmail".to_string(),
+        connector_url: fixture.mock_connector.base_url.clone(),
+        integration_type: IntegrationType::Connector,
+        source_types: vec!["gmail".to_string()],
+        source_type_aliases: vec![],
+        description: None,
+        actions: vec![ActionDefinition {
+            name: "mcp_write_tool".to_string(),
+            description: "MCP write tool".to_string(),
+            input_schema: json!({}),
+            mode: ActionMode::Write,
+            credential_scope: ActionCredentialScope::User,
+            required_scopes: None,
+            source_types: vec!["gmail".to_string()],
+            admin_only: false,
+            hidden: false,
+            actor_scoped: false,
+            origin: ActionOrigin::Mcp,
+        }],
+        search_operators: vec![],
+        read_only: false,
+        extra_schema: None,
+        attributes_schema: None,
+        mcp_enabled: true,
+        mcp_catalog_loaded: true,
+        prompts: vec![],
+        skills: vec![shared::models::ConnectorSkillDefinition {
+            id: "mcp:triage".to_string(),
+            title: "triage".to_string(),
+            description: None,
+            source_types: vec![],
+            content: None,
+            mcp_prompt: Some("triage".to_string()),
+        }],
+        source_capabilities: vec![],
+        resources: vec![],
+        oauth: Some(json!({"provider": "google"})),
+        access_modes: vec![],
+    };
+    let _: () = redis_conn
+        .set_ex(
+            "connector:manifest:gmail",
+            serde_json::to_string(&manifest).unwrap(),
+            600,
+        )
+        .await
+        .unwrap();
+}
+
+async fn seed_writable_source(pool: &sqlx::PgPool) -> String {
+    let source_id = seed_source(pool, "gmail", true).await;
+    sqlx::query("UPDATE sources SET config = '{\"read_only\": false}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    source_id
+}
+
+async fn seed_user_oauth_credential(pool: &sqlx::PgPool, source_id: &str) {
+    ServiceCredentialsRepo::new(pool.clone())
+        .unwrap()
+        .create(ServiceCredential {
+            id: shared::utils::generate_ulid(),
+            source_id: source_id.to_string(),
+            user_id: Some(ACTING_USER_ID.to_string()),
+            provider: "google".to_string(),
+            auth_type: AuthType::OAuth,
+            principal_email: Some("user@example.com".to_string()),
+            credentials: json!({"access_token": "user-oauth-token"}),
+            config: json!({}),
+            expires_at: None,
+            last_validated_at: None,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+}
+
+/// A user without their own credential gets the connect prompt for an MCP
+/// write tool; the org credential is never used on their behalf.
+#[tokio::test]
+async fn test_mcp_write_on_oauth_connector_never_uses_org_credential() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+
+    let resp = server
+        .post("/action")
+        .json(&json!({
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+            "action": "mcp_write_tool",
+            "params": {},
+        }))
+        .await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["error"], "needs_user_auth");
+    assert_eq!(body["source_id"], source_id.as_str());
+    assert!(
+        fixture.mock_connector.get_action_requests().is_empty(),
+        "an MCP write must not reach the connector on the org credential"
+    );
+}
+
+/// Once the user has connected, the MCP write runs on their own credential.
+#[tokio::test]
+async fn test_mcp_write_on_oauth_connector_uses_user_credential() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+    seed_user_oauth_credential(pool, &source_id).await;
+
+    server
+        .post("/action")
+        .json(&json!({
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+            "action": "mcp_write_tool",
+            "params": {},
+        }))
+        .await
+        .assert_status(StatusCode::OK);
+
+    let recorded = fixture.mock_connector.get_action_requests();
+    assert_eq!(recorded.len(), 1);
+    let creds = recorded[0].credentials.as_ref().expect("credentials");
+    assert_eq!(creds["credentials"]["access_token"], "user-oauth-token");
+    assert!(
+        creds["credentials"].get("token").is_none(),
+        "org credential fields must not be merged into the user's credential"
+    );
+}
+
+/// MCP prompt skills resolve credentials per user the same way.
+#[tokio::test]
+async fn test_mcp_skill_on_oauth_connector_requires_user_oauth() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_oauth_mcp_manifest(&fixture).await;
+    let source_id = seed_writable_source(pool).await;
+    seed_org_credential(pool, &source_id).await;
+
+    let resp = server
+        .post("/skill")
+        .json(&json!({
+            "skill_id": "mcp:triage",
+            "source_id": source_id,
+            "user_id": ACTING_USER_ID,
+        }))
+        .await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["error"], "needs_user_auth");
+}
+
+#[tokio::test]
+async fn concurrent_manifest_registrations_cannot_claim_the_same_source_type() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let make_manifest = |connector_id: &str, integration_type| ConnectorManifest {
+        name: connector_id.to_string(),
+        display_name: connector_id.to_string(),
+        version: "1.0.0".to_string(),
+        sync_modes: vec![SyncType::Full],
+        connector_id: connector_id.to_string(),
+        connector_url: fixture.mock_connector.base_url.clone(),
+        integration_type,
+        source_types: vec!["shared_registry_test".to_string()],
+        source_type_aliases: vec![],
+        description: None,
+        actions: vec![],
+        search_operators: vec![],
+        read_only: false,
+        extra_schema: None,
+        attributes_schema: None,
+        mcp_enabled: false,
+        mcp_catalog_loaded: false,
+        prompts: vec![],
+        skills: vec![],
+        source_capabilities: vec![],
+        resources: vec![],
+        oauth: None,
+        access_modes: vec![],
+    };
+    let native = make_manifest("registry-test-native", IntegrationType::Connector);
+    let remote = make_manifest(
+        "remote_mcp:shared_registry_test",
+        IntegrationType::RemoteMcp,
+    );
+    let (native_result, remote_result) = tokio::join!(
+        omni_connector_manager::manifest_registry::publish_manifest(
+            &fixture.state.db_pool,
+            &fixture.state.redis_client,
+            &native,
+            60,
+        ),
+        omni_connector_manager::manifest_registry::publish_manifest(
+            &fixture.state.db_pool,
+            &fixture.state.redis_client,
+            &remote,
+            60,
+        ),
+    );
+    let (winner, loser) = match (native_result, remote_result) {
+        (Ok(()), Err(error)) => (&native, error),
+        (Err(error), Ok(())) => (&remote, error),
+        other => panic!("expected one registration conflict, got {other:?}"),
+    };
+    assert!(matches!(
+        loser,
+        omni_connector_manager::manifest_registry::ManifestRegistryError::Invalid(message)
+            if message.contains("is owned by")
+    ));
+    omni_connector_manager::manifest_registry::publish_manifest(
+        &fixture.state.db_pool,
+        &fixture.state.redis_client,
+        winner,
+        60,
+    )
+    .await
+    .expect("refresh of the winning registration should succeed");
+}
+
+#[tokio::test]
+async fn a_lapsed_connector_keeps_its_source_types() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let manifest = |connector_id: &str| ConnectorManifest {
+        name: connector_id.to_string(),
+        display_name: connector_id.to_string(),
+        version: "1.0.0".to_string(),
+        sync_modes: vec![SyncType::Full],
+        connector_id: connector_id.to_string(),
+        connector_url: fixture.mock_connector.base_url.clone(),
+        integration_type: IntegrationType::Connector,
+        source_types: vec!["owned_type_test".to_string()],
+        source_type_aliases: vec![],
+        description: None,
+        actions: vec![],
+        search_operators: vec![],
+        read_only: false,
+        extra_schema: None,
+        attributes_schema: None,
+        mcp_enabled: false,
+        mcp_catalog_loaded: false,
+        prompts: vec![],
+        skills: vec![],
+        source_capabilities: vec![],
+        resources: vec![],
+        oauth: None,
+        access_modes: vec![],
+    };
+    let owner = manifest("owner-connector");
+    omni_connector_manager::manifest_registry::publish_manifest(
+        &fixture.state.db_pool,
+        &fixture.state.redis_client,
+        &owner,
+        60,
+    )
+    .await
+    .unwrap();
+
+    // The owner's Redis entry expires; nobody else can claim the slug.
+    let mut conn = fixture
+        .state
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let _: () = redis::AsyncCommands::del(&mut conn, "connector:manifest:owner-connector")
+        .await
+        .unwrap();
+    let squatter = manifest("squatter-connector");
+    let result = omni_connector_manager::manifest_registry::publish_manifest(
+        &fixture.state.db_pool,
+        &fixture.state.redis_client,
+        &squatter,
+        60,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(omni_connector_manager::manifest_registry::ManifestRegistryError::Invalid(message))
+            if message.contains("owner-connector")
+    ));
+}
+
+// ============================================================================
+// Pushed sources: no registered connector, events pushed through the SDK
+// ============================================================================
+
+// A push connector owns this type, as enterprise registers one for SCIM.
+const PUSHED_SOURCE_TYPE: &str = "test_push";
+
+async fn register_push_connector(pool: &sqlx::PgPool) {
+    ConnectorRegistryRepository::new(pool.clone())
+        .register(&ConnectorRegistration {
+            id: PUSHED_SOURCE_TYPE.to_string(),
+            display_name: "Test push".to_string(),
+            origin: Some(ConnectorOrigin::Enterprise),
+            delivery_mode: DeliveryMode::Push,
+            source_types: vec![SourceTypeRegistration {
+                slug: PUSHED_SOURCE_TYPE.to_string(),
+                aliases: vec![],
+                default_sync_interval_seconds: None,
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+fn directory_person(external_id: &str, email: &str) -> PersonSyncRecord {
+    PersonSyncRecord {
+        external_id: external_id.into(),
+        email: email.into(),
+        display_name: Some("Ada Lovelace".into()),
+        given_name: None,
+        middle_name: None,
+        surname: None,
+        job_title: None,
+        department: Some("Engineering".into()),
+        division: None,
+        company_name: None,
+        office_location: None,
+        work_country: None,
+        employee_id: None,
+        employee_type: None,
+        cost_center: None,
+        grade: None,
+        band: None,
+        confirmation_status: None,
+        employment_start_date: None,
+        employment_end_date: None,
+        phone: None,
+        is_active: None,
+        top_department: None,
+        manager_external_id: None,
+        source_updated_at: None,
+        directory_tier: Some(shared::models::DirectoryTier::IdentityProvider),
+    }
+}
+
+async fn person_has_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people WHERE lower(email) = $1 AND source_data ? $2)",
+    )
+    .bind(email)
+    .bind(source_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn wait_for_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str, present: bool) {
+    let start = std::time::Instant::now();
+    while person_has_source_entry(pool, email, source_id).await != present {
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(20),
+            "timed out waiting for {email} entry of {source_id} to be present={present}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Opens a run, sends one batch and completes the run, the way an extension
+/// pushes changes into its source.
+async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorEvent>) -> String {
+    let resp = server
+        .post("/sdk/sync/create")
+        .json(&json!({"source_id": source_id, "sync_type": "incremental"}))
+        .await;
+    resp.assert_status(StatusCode::OK);
+    let run_id = resp.json::<serde_json::Value>()["sync_run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let events: Vec<ConnectorEvent> = events
+        .into_iter()
+        .map(|event| match event {
+            ConnectorEvent::PersonSync { person, .. } => ConnectorEvent::PersonSync {
+                sync_run_id: run_id.clone(),
+                source_id: source_id.to_string(),
+                person,
+            },
+            ConnectorEvent::PersonDeleted { email, .. } => ConnectorEvent::PersonDeleted {
+                sync_run_id: run_id.clone(),
+                source_id: source_id.to_string(),
+                email,
+            },
+            other => other,
+        })
+        .collect();
+    server
+        .post("/sdk/events/batch")
+        .json(&json!({"sync_run_id": run_id, "source_id": source_id, "events": events}))
+        .await
+        .assert_status(StatusCode::OK);
+    server
+        .post(&format!("/sdk/sync/{run_id}/complete"))
+        .await
+        .assert_status(StatusCode::OK);
+    run_id
+}
+
+fn person_sync(person: PersonSyncRecord) -> ConnectorEvent {
+    ConnectorEvent::PersonSync {
+        sync_run_id: String::new(),
+        source_id: String::new(),
+        person,
+    }
+}
+
+#[tokio::test]
+async fn pushed_source_is_never_synced_and_its_person_events_land_in_people() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_push_connector(pool).await;
+    let source_id = seed_source(pool, PUSHED_SOURCE_TYPE, true).await;
+    // A sync interval would make it due if anything could sync it.
+    sqlx::query("UPDATE sources SET sync_interval_seconds = 60 WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let scheduler = Scheduler::new(
+        pool.clone(),
+        fixture.state.redis_client.clone(),
+        fixture.state.config.clone(),
+        fixture.state.sync_manager.clone(),
+    );
+    let runs_for_source = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_runs WHERE source_id = $1")
+            .bind(&source_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+
+    scheduler.tick().await;
+    assert_eq!(runs_for_source().await, 0, "the scheduler must not sync it");
+    server
+        .post("/sync")
+        .json(&json!({"source_id": source_id}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    server
+        .post(&format!("/sync/{source_id}"))
+        .await
+        .assert_status_failure();
+    assert_eq!(runs_for_source().await, 0, "a manual sync must not start");
+
+    let processor = omni_indexer::QueueProcessor::new(fixture.indexer_state())
+        .with_poll_interval(std::time::Duration::from_millis(100))
+        .with_batch_size(1);
+    let processor_handle = tokio::spawn(async move {
+        let _ = processor.start().await;
+    });
+
+    push_batch(
+        &server,
+        &source_id,
+        vec![
+            person_sync(directory_person("ext-1", "ada@example.com")),
+            person_sync(directory_person("ext-2", "grace@example.com")),
+        ],
+    )
+    .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, true).await;
+    wait_for_source_entry(pool, "grace@example.com", &source_id, true).await;
+
+    push_batch(
+        &server,
+        &source_id,
+        vec![ConnectorEvent::PersonDeleted {
+            sync_run_id: String::new(),
+            source_id: String::new(),
+            email: "ada@example.com".into(),
+        }],
+    )
+    .await;
+    wait_for_source_entry(pool, "ada@example.com", &source_id, false).await;
+
+    // Monitoring and stale cleanup leave completed push runs alone, and the
+    // scheduler still never starts one of its own.
+    fixture
+        .state
+        .sync_manager
+        .monitor_running_syncs()
+        .await
+        .unwrap();
+    scheduler.tick().await;
+    let statuses: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM sync_runs WHERE source_id = $1")
+            .bind(&source_id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(statuses, vec!["completed", "completed"]);
+
+    // Deleting the source removes its people entries, then the source.
+    sqlx::query("UPDATE sources SET is_deleted = true, is_active = false WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        SourceCleanup::cleanup_deleted_sources(pool).await;
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM sources WHERE id = $1")
+            .bind(&source_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if remaining == 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() <= std::time::Duration::from_secs(30),
+            "timed out waiting for pushed source cleanup"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(!person_has_source_entry(pool, "grace@example.com", &source_id).await);
+
+    processor_handle.abort();
 }

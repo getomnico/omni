@@ -355,6 +355,8 @@ embeddings:
 #   enabled   deploy it
 #   port      port the connector listens on (also the Service port)
 #   image     repository under image.registry; defaults to omni-<name>-connector
+#   imageOverride  full image reference, used as given instead of image,
+#             image.registry and image.tag
 #   redis     pass REDIS_URL
 #   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
 #   database  pass the DATABASE_* and DB_* settings

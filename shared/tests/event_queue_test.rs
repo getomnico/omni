@@ -614,6 +614,7 @@ mod tests {
                 top_department: None,
                 manager_external_id: None,
                 source_updated_at: None,
+                directory_tier: None,
             },
         };
         queue.enqueue(TEST_SOURCE_ID, &event).await.unwrap();
@@ -683,6 +684,7 @@ mod tests {
             top_department: None,
             manager_external_id: None,
             source_updated_at: None,
+            directory_tier: None,
         };
         let first = queue
             .enqueue(
@@ -826,6 +828,7 @@ mod tests {
             top_department: None,
             manager_external_id: None,
             source_updated_at: None,
+            directory_tier: None,
         };
         let stale = queue
             .enqueue(

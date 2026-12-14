@@ -103,6 +103,7 @@ describe("Connector Server", () => {
         connector_id: "mock-connector",
         connector_url: "http://localhost:8000",
         integration_type: "connector",
+        source_type_aliases: [],
         description: "",
         actions: [],
         search_operators: [],

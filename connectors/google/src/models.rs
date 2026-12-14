@@ -1,7 +1,7 @@
 use crate::people::DirectoryPeopleState;
 use chrono::{DateTime, Utc};
 use omni_connector_sdk::{
-    AuthType, ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions, SourceType,
+    AuthType, ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -113,7 +113,7 @@ impl GoogleSourceConfig {
     /// - `DomainWideDelegation` keeps the existing permissive behavior.
     pub fn validate(
         &self,
-        source_type: SourceType,
+        source_type: impl AsRef<str>,
         credential_auth_type: AuthType,
     ) -> Result<(), String> {
         match self.index_scope {
@@ -128,10 +128,11 @@ impl GoogleSourceConfig {
             GoogleIndexScope::All | GoogleIndexScope::Selected => {}
         }
 
+        let source_type = source_type.as_ref();
         match self.auth_mode {
             GoogleAuthMode::DomainWideDelegation => {
                 if credential_auth_type != AuthType::OAuth
-                    && source_type == SourceType::GoogleDrive
+                    && source_type == "google_drive"
                     && self
                         .folder_path_filters
                         .iter()
@@ -151,10 +152,10 @@ impl GoogleSourceConfig {
                             .to_string(),
                     );
                 }
-                if source_type != SourceType::GoogleDrive {
+                if source_type != "google_drive" {
                     return Err(format!(
                         "service_account_direct is supported only for Google Drive, not {}",
-                        source_type.as_str()
+                        source_type
                     ));
                 }
                 if self.folder_path_filters.is_empty() {
@@ -2519,30 +2520,19 @@ mod tests {
             "index_scope": "pending"
         }))
         .unwrap();
-        assert!(
-            pending
-                .validate(SourceType::GoogleDrive, AuthType::OAuth)
-                .is_err()
-        );
+        assert!(pending.validate("google_drive", AuthType::OAuth).is_err());
 
         let selected: GoogleSourceConfig = serde_json::from_value(json!({
             "index_scope": "selected"
         }))
         .unwrap();
-        assert!(
-            selected
-                .validate(SourceType::GoogleDrive, AuthType::OAuth)
-                .is_err()
-        );
+        assert!(selected.validate("google_drive", AuthType::OAuth).is_err());
 
         let all: GoogleSourceConfig = serde_json::from_value(json!({
             "index_scope": "all"
         }))
         .unwrap();
-        assert!(
-            all.validate(SourceType::GoogleDrive, AuthType::OAuth)
-                .is_ok()
-        );
+        assert!(all.validate("google_drive", AuthType::OAuth).is_ok());
     }
 
     #[test]
@@ -2574,26 +2564,14 @@ mod tests {
             folder_path_filters: vec![root.clone()],
             ..Default::default()
         };
-        assert!(
-            valid
-                .validate(SourceType::GoogleDrive, AuthType::Jwt)
-                .is_ok()
-        );
+        assert!(valid.validate("google_drive", AuthType::Jwt).is_ok());
 
         // Reject OAuth creds.
-        assert!(
-            valid
-                .validate(SourceType::GoogleDrive, AuthType::OAuth)
-                .is_err()
-        );
+        assert!(valid.validate("google_drive", AuthType::OAuth).is_err());
 
         // Reject non-Drive source types.
-        assert!(valid.validate(SourceType::Gmail, AuthType::Jwt).is_err());
-        assert!(
-            valid
-                .validate(SourceType::GoogleChat, AuthType::Jwt)
-                .is_err()
-        );
+        assert!(valid.validate("gmail", AuthType::Jwt).is_err());
+        assert!(valid.validate("google_chat", AuthType::Jwt).is_err());
 
         // Reject empty filters.
         let empty = GoogleSourceConfig {
@@ -2601,11 +2579,7 @@ mod tests {
             folder_path_filters: vec![],
             ..Default::default()
         };
-        assert!(
-            empty
-                .validate(SourceType::GoogleDrive, AuthType::Jwt)
-                .is_err()
-        );
+        assert!(empty.validate("google_drive", AuthType::Jwt).is_err());
 
         // Reject folder-kind entries in v1 (whole drives only).
         let folder = FolderPathFilterEntry {
@@ -2620,11 +2594,7 @@ mod tests {
             folder_path_filters: vec![root, folder],
             ..Default::default()
         };
-        assert!(
-            mixed
-                .validate(SourceType::GoogleDrive, AuthType::Jwt)
-                .is_err()
-        );
+        assert!(mixed.validate("google_drive", AuthType::Jwt).is_err());
 
         // DWD remains permissive for non-Drive configurations.
         let dwd = GoogleSourceConfig {
@@ -2632,7 +2602,7 @@ mod tests {
             folder_path_filters: vec![],
             ..Default::default()
         };
-        assert!(dwd.validate(SourceType::Gmail, AuthType::Jwt).is_ok());
+        assert!(dwd.validate("gmail", AuthType::Jwt).is_ok());
     }
 
     #[test]

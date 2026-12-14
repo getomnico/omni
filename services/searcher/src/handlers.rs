@@ -155,6 +155,19 @@ pub async fn search(
     info!("Received search request: {:?}", request);
     hydrate_user_configuration(&state, &mut request).await?;
 
+    if let Some(source_types) = &request.source_types {
+        let unknown = state
+            .operator_registry
+            .unknown_source_types(source_types)
+            .await;
+        if !unknown.is_empty() {
+            return Err(SearcherError::BadRequest(format!(
+                "unknown source types: {}",
+                unknown.join(", ")
+            )));
+        }
+    }
+
     let search_engine = SearchEngine::new(
         state.db_pool,
         state.redis_client,

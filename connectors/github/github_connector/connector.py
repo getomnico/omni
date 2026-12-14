@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from omni_connector import (
+    SourceTypeAliases,
     Connector,
     OAuthManifestConfig,
     OAuthScopeSet,
@@ -51,6 +52,12 @@ class GitHubConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["github"]
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="github", aliases=["gh"]),
+        ]
 
     @property
     def description(self) -> str:

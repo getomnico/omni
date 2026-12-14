@@ -5,7 +5,7 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
 
-use crate::models::{AuthType, ServiceCredential, ServiceProvider};
+use crate::models::{AuthType, ServiceCredential};
 
 /// Trait for service authentication
 #[async_trait]
@@ -258,16 +258,10 @@ impl ServiceAuth for BotTokenAuth {
 
 /// Factory function to create appropriate auth implementation
 pub fn create_service_auth(creds: &ServiceCredential) -> Result<Box<dyn ServiceAuth>> {
-    match (creds.provider, creds.auth_type) {
-        (ServiceProvider::Google, AuthType::Jwt) => {
-            Ok(Box::new(GoogleServiceAuth::from_credentials(creds)?))
-        }
-        (ServiceProvider::Atlassian, AuthType::ApiKey) => {
-            Ok(Box::new(ApiKeyAuth::from_credentials(creds)?))
-        }
-        (ServiceProvider::Slack, AuthType::BotToken) => {
-            Ok(Box::new(BotTokenAuth::from_credentials(creds)?))
-        }
+    match (creds.provider.as_str(), creds.auth_type) {
+        ("google", AuthType::Jwt) => Ok(Box::new(GoogleServiceAuth::from_credentials(creds)?)),
+        ("atlassian", AuthType::ApiKey) => Ok(Box::new(ApiKeyAuth::from_credentials(creds)?)),
+        ("slack", AuthType::BotToken) => Ok(Box::new(BotTokenAuth::from_credentials(creds)?)),
         _ => Err(anyhow!(
             "Unsupported auth combination: {:?} with {:?}",
             creds.provider,
@@ -283,7 +277,7 @@ mod tests {
     use sqlx::types::time::OffsetDateTime;
 
     fn make_credentials(
-        provider: ServiceProvider,
+        provider: &str,
         auth_type: AuthType,
         principal_email: Option<&str>,
         credentials: serde_json::Value,
@@ -293,7 +287,7 @@ mod tests {
             id: "test-id".to_string(),
             source_id: "test-source".to_string(),
             user_id: None,
-            provider,
+            provider: provider.to_string(),
             auth_type,
             principal_email: principal_email.map(String::from),
             credentials,
@@ -329,7 +323,7 @@ mod tests {
     #[test]
     fn test_api_key_auth_from_credentials_valid() {
         let creds = make_credentials(
-            ServiceProvider::Atlassian,
+            "atlassian",
             AuthType::ApiKey,
             Some("admin@corp.com"),
             json!({"api_key": "secret123"}),
@@ -342,7 +336,7 @@ mod tests {
     #[test]
     fn test_api_key_auth_from_credentials_missing_email() {
         let creds = make_credentials(
-            ServiceProvider::Atlassian,
+            "atlassian",
             AuthType::ApiKey,
             None,
             json!({"api_key": "secret123"}),
@@ -354,7 +348,7 @@ mod tests {
     #[test]
     fn test_api_key_auth_from_credentials_missing_key() {
         let creds = make_credentials(
-            ServiceProvider::Atlassian,
+            "atlassian",
             AuthType::ApiKey,
             Some("admin@corp.com"),
             json!({}),
@@ -385,7 +379,7 @@ mod tests {
     #[test]
     fn test_bot_token_from_credentials_valid() {
         let creds = make_credentials(
-            ServiceProvider::Slack,
+            "slack",
             AuthType::BotToken,
             None,
             json!({"bot_token": "xoxb-slack-token"}),
@@ -396,20 +390,14 @@ mod tests {
 
     #[test]
     fn test_bot_token_from_credentials_missing_token() {
-        let creds = make_credentials(
-            ServiceProvider::Slack,
-            AuthType::BotToken,
-            None,
-            json!({}),
-            json!({}),
-        );
+        let creds = make_credentials("slack", AuthType::BotToken, None, json!({}), json!({}));
         assert!(BotTokenAuth::from_credentials(&creds).is_err());
     }
 
     #[test]
     fn test_create_service_auth_atlassian_api_key() {
         let creds = make_credentials(
-            ServiceProvider::Atlassian,
+            "atlassian",
             AuthType::ApiKey,
             Some("admin@corp.com"),
             json!({"api_key": "key123"}),
@@ -421,7 +409,7 @@ mod tests {
     #[test]
     fn test_create_service_auth_slack_bot_token() {
         let creds = make_credentials(
-            ServiceProvider::Slack,
+            "slack",
             AuthType::BotToken,
             None,
             json!({"bot_token": "xoxb-token"}),
@@ -432,13 +420,7 @@ mod tests {
 
     #[test]
     fn test_create_service_auth_unsupported_combination() {
-        let creds = make_credentials(
-            ServiceProvider::Slack,
-            AuthType::ApiKey,
-            None,
-            json!({}),
-            json!({}),
-        );
+        let creds = make_credentials("slack", AuthType::ApiKey, None, json!({}), json!({}));
         assert!(create_service_auth(&creds).is_err());
     }
 }

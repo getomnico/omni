@@ -5,14 +5,15 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from omni_connector import (
+    SourceTypeAliases,
     ActionDefinition,
     ActionResponse,
     Connector,
     HttpMcpServer,
-    OAuthCredentialReadyRequest,
     OAuthManifestConfig,
     OAuthScopeSet,
     SearchOperator,
+    Source,
     SyncContext,
     SyncMode,
 )
@@ -94,6 +95,12 @@ class ClickUpConnector(Connector):
     @property
     def source_types(self) -> list[str]:
         return ["clickup"]
+
+    @property
+    def source_type_aliases(self) -> list[SourceTypeAliases]:
+        return [
+            SourceTypeAliases(source_type="clickup", aliases=["click_up"]),
+        ]
 
     @property
     def description(self) -> str:
@@ -209,31 +216,23 @@ class ClickUpConnector(Connector):
         )
         await super().bootstrap_mcp(dict(credentials))
 
-    async def oauth_credential_ready(
-        self,
-        request: OAuthCredentialReadyRequest,
-    ) -> bool:
-        if not self._mcp_access_token(dict(request.credentials)):
-            logger.debug(
-                "ClickUp oauth_credential_ready: no OAuth access_token present"
-            )
-            return False
-        logger.info(
-            "ClickUp OAuth credential ready: refreshing MCP catalog for source %s",
-            request.source_id,
-        )
-        await self.bootstrap_mcp(dict(request.credentials))
-        return True
-
     async def execute_action(
         self,
         action: str,
         params: Mapping[str, object],
         credentials: Mapping[str, object],
+        source: Source | None = None,
+        actor_email: str | None = None,
     ):
         if action == "search_spaces":
             return await self._search_spaces(params, credentials)
-        return await super().execute_action(action, dict(params), dict(credentials))
+        return await super().execute_action(
+            action,
+            dict(params),
+            dict(credentials),
+            source=source,
+            actor_email=actor_email,
+        )
 
     async def _search_spaces(
         self, params: Mapping[str, object], credentials: Mapping[str, object]

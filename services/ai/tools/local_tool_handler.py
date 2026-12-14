@@ -17,6 +17,7 @@ from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from db.chat_local_folders import ChatLocalFolder
+from db.tool_approvals import ToolApprovalStatus
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -302,7 +303,13 @@ class LocalToolHandler:
 
         approval_id: str | None = None
         if tool_name in EDIT_TOOLS:
-            approval_id = context.approval_id or self._folder.edits_approval_id
+            approval = context.approval
+            approval_id = (
+                approval.id
+                if approval is not None
+                and approval.status == ToolApprovalStatus.APPROVED
+                else self._folder.edits_approval_id
+            )
             if approval_id is None:
                 return _error("This change to a local file was not approved.")
 

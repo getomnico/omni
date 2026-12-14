@@ -9,7 +9,22 @@ from pydantic import BaseModel, Field, field_validator
 
 from db.tool_approvals import ToolApproval
 
+# Both sides talk with the same two verbs, `send_message` and `wait`; only
+# the main agent says which sub-agent it means.
 DELEGATE_TOOL_NAME = "delegate"
+WAIT_TOOL_NAME = "wait"
+MESSAGE_SUBAGENT_TOOL_NAME = "send_message"
+# The only tools the main agent may use while any sub-agent is live.
+SUBAGENT_TOOL_NAMES = frozenset(
+    {DELEGATE_TOOL_NAME, WAIT_TOOL_NAME, MESSAGE_SUBAGENT_TOOL_NAME}
+)
+
+# A sub-agent's side of the conversation with the main agent.
+MESSAGE_MAIN_AGENT_TOOL_NAME = "send_message"
+WAIT_FOR_MAIN_AGENT_TOOL_NAME = "wait"
+MAIN_AGENT_TOOL_NAMES = frozenset(
+    {MESSAGE_MAIN_AGENT_TOOL_NAME, WAIT_FOR_MAIN_AGENT_TOOL_NAME}
+)
 
 
 class SubagentStatus(StrEnum):
@@ -40,12 +55,34 @@ class DelegateInput(BaseModel):
     tasks: list[DelegateTask] = Field(min_length=1)
 
 
+class WaitInput(BaseModel):
+    # Leave out to wait on every running sub-agent.
+    subagent_ids: list[str] | None = None
+    timeout_seconds: float | None = Field(default=None, ge=0)
+
+
+class ReplyWaitInput(BaseModel):
+    timeout_seconds: float | None = Field(default=None, ge=0)
+
+
+class MessageSubagentInput(BaseModel):
+    subagent_id: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class MessageMainAgentInput(BaseModel):
+    text: str = Field(min_length=1)
+
+
 @dataclass
 class SubagentRun:
     id: str
     chat_id: str
     message_id: str | None
     tool_call_id: str
+    # The `wait` call that ended the chat run while this run
+    # waited for the user. Resuming the chat runs that call again.
+    waiting_tool_call_id: str | None
     task_index: int
     title: str
     instructions: str

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,8 +8,10 @@ use rmcp::model::{
     CallToolRequestParams, ContentBlock, GetPromptRequestParams, PaginatedRequestParams,
     ReadResourceRequestParams, ResourceContents,
 };
-use rmcp::service::RunningService;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::service::{ClientInitializeError, RunningService};
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
+};
 use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use serde_json::Value as JsonValue;
 use shared::models::{
@@ -84,6 +86,54 @@ pub enum McpServer {
     Http(HttpMcpServer),
 }
 
+/// Which MCP tools a connector exposes, and with which mode.
+///
+/// A tool that is not exposed is left out of the manifest and cannot be
+/// dispatched. Tools the server marks `destructiveHint=true` are left out
+/// unless named in `allowed_tools` or `allowed_destructive_tools`. Tools
+/// without `readOnlyHint=true` are write tools (they need approval) unless
+/// `mode_overrides` says otherwise, for vendors that mark tools wrong.
+#[derive(Debug, Clone, Default)]
+pub struct McpToolPolicy {
+    /// When set, only these tools are exposed.
+    pub allowed_tools: Option<HashSet<String>>,
+    pub hidden_tools: HashSet<String>,
+    pub allowed_destructive_tools: HashSet<String>,
+    pub mode_overrides: HashMap<String, ActionMode>,
+}
+
+impl McpToolPolicy {
+    /// The tool's mode, or `None` when the tool is not exposed.
+    pub fn tool_mode(
+        &self,
+        name: &str,
+        read_only_hint: Option<bool>,
+        destructive_hint: Option<bool>,
+    ) -> Option<ActionMode> {
+        if self.hidden_tools.contains(name) {
+            return None;
+        }
+        let in_allowlist = match &self.allowed_tools {
+            Some(allowed) if !allowed.contains(name) => return None,
+            Some(_) => true,
+            None => false,
+        };
+        let read_only = read_only_hint == Some(true);
+        let explicitly_allowed = in_allowlist || self.allowed_destructive_tools.contains(name);
+        if destructive_hint == Some(true) && !read_only && !explicitly_allowed {
+            return None;
+        }
+        if let Some(mode) = self.mode_overrides.get(name) {
+            return Some(*mode);
+        }
+        Some(if read_only {
+            ActionMode::Read
+        } else {
+            ActionMode::Write
+        })
+    }
+}
+
 /// Bridges an external MCP server into Omni's connector protocol.
 ///
 /// Each operation opens a fresh client/transport pair and tears it down
@@ -91,6 +141,7 @@ pub enum McpServer {
 /// successful discovery so manifest builds don't require live auth.
 pub struct McpAdapter {
     server: McpServer,
+    tool_policy: McpToolPolicy,
     cached_actions: RwLock<Option<Vec<ActionDefinition>>>,
     cached_resources: RwLock<Option<Vec<McpResourceDefinition>>>,
     cached_prompts: RwLock<Option<Vec<McpPromptDefinition>>>,
@@ -130,9 +181,15 @@ impl McpAdapter {
             .is_some_and(|actions| actions.iter().any(|action| action.name == name))
     }
 
+    pub fn with_tool_policy(mut self, tool_policy: McpToolPolicy) -> Self {
+        self.tool_policy = tool_policy;
+        self
+    }
+
     pub fn new(server: McpServer) -> Self {
         Self {
             server,
+            tool_policy: McpToolPolicy::default(),
             cached_actions: RwLock::new(None),
             cached_resources: RwLock::new(None),
             cached_prompts: RwLock::new(None),
@@ -170,7 +227,7 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<()> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client).await?;
+        let actions = fetch_actions(&client, &self.tool_policy).await?;
 
         // Tools are the required part of an MCP catalog. Some servers, such
         // as Atlassian Rovo, implement tools but return Method not found for
@@ -209,7 +266,7 @@ impl McpAdapter {
         headers: Option<HashMap<String, String>>,
     ) -> Result<Vec<ActionDefinition>> {
         let client = self.connect(env, headers).await?;
-        let actions = fetch_actions(&client).await?;
+        let actions = fetch_actions(&client, &self.tool_policy).await?;
         let _ = client.cancel().await;
         *self.cached_actions.write().await = Some(actions.clone());
         Ok(actions)
@@ -225,7 +282,7 @@ impl McpAdapter {
         }
         match self.connect(env, headers).await {
             Ok(client) => {
-                let actions = fetch_actions(&client).await?;
+                let actions = fetch_actions(&client, &self.tool_policy).await?;
                 let _ = client.cancel().await;
                 *self.cached_actions.write().await = Some(actions.clone());
                 Ok(actions)
@@ -509,9 +566,30 @@ async fn connect_http(
         StreamableHttpClientTransportConfig::with_uri(http.url.clone()).custom_headers(header_map);
     debug!("Opening MCP HTTP session: {}", http.url);
     let transport = StreamableHttpClientTransport::from_config(config);
-    ().serve(transport)
-        .await
-        .context("MCP streamable-http handshake failed")
+    let is_auth_rejection = auth_rejection_check(&transport);
+    match ().serve(transport).await {
+        Ok(client) => Ok(client),
+        // A 401 means the user's token was revoked, expired or issued for
+        // another resource. Report it as the standard auth failure so the
+        // user is asked to reconnect instead of seeing a server error.
+        Err(error) if is_auth_rejection(&error) => Err(anyhow::anyhow!(MCP_AUTH_REQUIRED_MESSAGE)),
+        Err(error) => Err(error).context("MCP streamable-http handshake failed"),
+    }
+}
+
+/// Builds the 401 check for a transport's HTTP client type. Taking the
+/// transport lets the compiler infer rmcp's client error type, which comes
+/// from a different reqwest version than the one this crate uses.
+fn auth_rejection_check<C: StreamableHttpClient>(
+    _transport: &StreamableHttpClientTransport<C>,
+) -> impl Fn(&ClientInitializeError) -> bool + use<C> {
+    |error| match error {
+        ClientInitializeError::TransportError { error, .. } => matches!(
+            error.error.downcast_ref::<StreamableHttpError<C::Error>>(),
+            Some(StreamableHttpError::AuthRequired(_))
+        ),
+        _ => false,
+    }
 }
 
 fn type_of(v: &JsonValue) -> &'static str {
@@ -525,39 +603,44 @@ fn type_of(v: &JsonValue) -> &'static str {
     }
 }
 
-async fn fetch_actions(client: &RmcpClient) -> Result<Vec<ActionDefinition>> {
-    let result = client
-        .list_tools(Some(PaginatedRequestParams::default()))
-        .await?;
-    let mut actions = Vec::with_capacity(result.tools.len());
-    for tool in result.tools {
-        let read_only = tool
-            .annotations
-            .as_ref()
-            .and_then(|a| a.read_only_hint)
-            .unwrap_or(false);
-        let input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
-            .unwrap_or_else(|_| serde_json::json!({ "type": "object", "properties": {} }));
-        actions.push(ActionDefinition {
-            name: tool.name.to_string(),
-            description: tool.description.map(|c| c.to_string()).unwrap_or_default(),
-            input_schema,
-            mode: if read_only {
-                ActionMode::Read
-            } else {
-                ActionMode::Write
-            },
-            credential_scope: ActionCredentialScope::User,
-            // Rust MCP adapter does not extract tool-level scope metadata yet.
-            required_scopes: None,
-            source_types: Vec::new(),
-            admin_only: false,
-            actor_scoped: false,
-            hidden: false,
-            origin: ActionOrigin::Mcp,
-        });
-    }
-    Ok(actions)
+async fn fetch_actions(
+    client: &RmcpClient,
+    tool_policy: &McpToolPolicy,
+) -> Result<Vec<ActionDefinition>> {
+    Ok(client
+        .list_all_tools()
+        .await?
+        .into_iter()
+        .filter_map(|tool| tool_to_action(tool, tool_policy))
+        .collect())
+}
+
+fn tool_to_action(
+    tool: rmcp::model::Tool,
+    tool_policy: &McpToolPolicy,
+) -> Option<ActionDefinition> {
+    let annotations = tool.annotations.as_ref();
+    let mode = tool_policy.tool_mode(
+        &tool.name,
+        annotations.and_then(|a| a.read_only_hint),
+        annotations.and_then(|a| a.destructive_hint),
+    )?;
+    let input_schema: JsonValue = serde_json::to_value(tool.input_schema.as_ref())
+        .unwrap_or_else(|_| serde_json::json!({ "type": "object", "properties": {} }));
+    Some(ActionDefinition {
+        name: tool.name.to_string(),
+        description: tool.description.map(|c| c.to_string()).unwrap_or_default(),
+        input_schema,
+        mode,
+        credential_scope: ActionCredentialScope::User,
+        // Rust MCP adapter does not extract tool-level scope metadata yet.
+        required_scopes: None,
+        source_types: Vec::new(),
+        admin_only: false,
+        actor_scoped: false,
+        hidden: false,
+        origin: ActionOrigin::Mcp,
+    })
 }
 
 async fn fetch_resources(client: &RmcpClient) -> Result<Vec<McpResourceDefinition>> {

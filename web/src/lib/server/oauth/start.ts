@@ -2,6 +2,9 @@ import { error } from '@sveltejs/kit'
 import { getSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { SourceType } from '$lib/types'
+import { individualConnectBlock } from '$lib/connector-setup'
+import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import {
     generateAuthUrl,
     generateAuthUrlForOrgSource,
@@ -17,6 +20,7 @@ import {
 export interface OAuthStartUser {
     id: string
     role: string
+    email: string
 }
 
 function oauthClientNotConfiguredMessage(provider: string): string {
@@ -164,13 +168,27 @@ export async function checkConnectorOAuthStart(
         const sourceTypes = sourceTypesParam.split(',').filter(Boolean)
         if (sourceTypes.length === 0) throw error(400, 'source_types must not be empty')
 
-        const config = await getOAuthManifestForSourceType(sourceTypes[0])
-        if (!config) {
+        const configs = await Promise.all(sourceTypes.map(getOAuthManifestForSourceType))
+        const config = configs[0]
+        if (
+            !config ||
+            configs.some((candidate) => !candidate || candidate.provider !== config.provider)
+        ) {
             throw error(501, `OAuth not implemented for source_type=${sourceTypes[0]}`)
         }
         if (!(await isProviderConfigured(config.provider, config))) {
             throw error(412, oauthClientNotConfiguredMessage(config.provider))
         }
+
+        const { info } = await loadConnectorSetupForSourceType(sourceTypes[0])
+        const block = individualConnectBlock({
+            requestedSourceTypes: sourceTypes,
+            info,
+            oauthConfigured: true,
+            orgSources: await sourcesRepository.getOrgWide(),
+            email: user.email,
+        })
+        if (block) throw error(block.kind === 'covered' ? 409 : 403, block.message)
 
         return () =>
             generateAuthUrl({

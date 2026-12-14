@@ -4,13 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use axum::{http::StatusCode, routing, Router};
+use axum::{Router, http::StatusCode, routing};
 use axum_test::{TestServer, TestServerConfig};
 use common::{GetSourceBehavior, MockConnectorManager, SyncBehavior, TestConnector};
-use omni_connector_sdk::{
-    create_router, Connector, ServiceCredential, Source, SourceType, SyncContext,
-};
-use serde_json::{json, Value as JsonValue};
+use omni_connector_sdk::{Connector, ServiceCredential, Source, SyncContext, create_router};
+use serde_json::{Value as JsonValue, json};
 use tokio::sync::Notify;
 
 const CONNECTOR_URL: &str = "http://test-connector";
@@ -553,8 +551,8 @@ async fn t14_action_success_returns_200() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -635,8 +633,8 @@ async fn t15_action_exception_returns_500() -> Result<()> {
         fn version(&self) -> &'static str {
             "0.0.1"
         }
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
         fn requires_credentials(&self) -> bool {
             false
@@ -683,10 +681,12 @@ async fn t15_action_exception_returns_500() -> Result<()> {
     assert_eq!(resp.status_code(), 500);
     let body: serde_json::Value = resp.json();
     assert_eq!(body["status"], "error");
-    assert!(body["error"]
-        .as_str()
-        .unwrap()
-        .contains("intentional action panic"));
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("intentional action panic")
+    );
     Ok(())
 }
 
@@ -701,10 +701,9 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
 
     fn stdio_server() -> omni_connector_sdk::mcp_adapter::StdioMcpServer {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let fixture = std::path::PathBuf::from(manifest_dir)
-            .join("../python/tests/test_mcp_server.py");
-        let venv_python =
-            std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
+        let fixture =
+            std::path::PathBuf::from(manifest_dir).join("../python/tests/test_mcp_server.py");
+        let venv_python = std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
         let python = if venv_python.is_file() {
             venv_python.to_string_lossy().into_owned()
         } else {
@@ -728,8 +727,8 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
             "0.0.0"
         }
 
-        fn source_types(&self) -> Vec<SourceType> {
-            vec![SourceType::Web]
+        fn source_types(&self) -> Vec<String> {
+            vec!["web".to_string()]
         }
 
         fn requires_credentials(&self) -> bool {
@@ -747,10 +746,10 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
             }]
         }
 
-        fn mcp_server(
-            &self,
-        ) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
-            Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(stdio_server()))
+        fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
+            Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(
+                stdio_server(),
+            ))
         }
 
         async fn execute_action(
@@ -796,5 +795,247 @@ async fn t16_native_action_wins_over_mcp_tool_with_same_name() -> Result<()> {
     let body: serde_json::Value = resp.json();
     assert_eq!(body["status"], "success");
     assert_eq!(body["result"]["native"], true);
+    Ok(())
+}
+
+struct ValidatingMcpConnector {
+    seen_tokens: Mutex<Vec<Option<String>>>,
+}
+
+fn python_mcp_server() -> omni_connector_sdk::mcp_adapter::StdioMcpServer {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let fixture = std::path::PathBuf::from(manifest_dir).join("../python/tests/test_mcp_server.py");
+    let venv_python = std::path::PathBuf::from(manifest_dir).join("../python/.venv/bin/python");
+    let python = if venv_python.is_file() {
+        venv_python.to_string_lossy().into_owned()
+    } else {
+        "python3".to_string()
+    };
+    omni_connector_sdk::mcp_adapter::StdioMcpServer::new(python)
+        .with_args([fixture.to_string_lossy().into_owned()])
+}
+
+#[async_trait::async_trait]
+impl Connector for ValidatingMcpConnector {
+    type Config = JsonValue;
+    type Credentials = JsonValue;
+    type State = JsonValue;
+
+    fn name(&self) -> &'static str {
+        "validating-mcp"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.0.0"
+    }
+
+    fn source_types(&self) -> Vec<String> {
+        vec!["web".to_string()]
+    }
+
+    fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
+        Some(omni_connector_sdk::mcp_adapter::McpServer::Stdio(
+            python_mcp_server(),
+        ))
+    }
+
+    fn mcp_tool_policy(&self) -> omni_connector_sdk::McpToolPolicy {
+        omni_connector_sdk::McpToolPolicy {
+            hidden_tools: ["add".to_string()].into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    async fn prepare_mcp_env(
+        &self,
+        credentials: &omni_connector_sdk::McpCredentials,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let token = credentials
+            .credentials
+            .get("access_token")
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
+        self.seen_tokens.lock().unwrap().push(token);
+        Ok(std::collections::HashMap::new())
+    }
+
+    fn validate_mcp_action(
+        &self,
+        _action: &str,
+        params: &JsonValue,
+        _source: Option<&Source>,
+    ) -> Result<()> {
+        if params["name"] == "forbidden" {
+            anyhow::bail!("name is outside this source");
+        }
+        Ok(())
+    }
+
+    async fn sync(
+        &self,
+        _source: Source,
+        _credentials: Option<ServiceCredential>,
+        _state: Option<Self::State>,
+        _ctx: SyncContext,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn user_credential() -> JsonValue {
+    json!({
+        "id": "cred_1",
+        "source_id": "src_1",
+        "user_id": "user_1",
+        "provider": "github",
+        "auth_type": "oauth",
+        "principal_email": null,
+        "credentials": {"access_token": "user-token"},
+        "config": {},
+        "expires_at": null,
+        "last_validated_at": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    })
+}
+
+#[tokio::test]
+async fn t17_mcp_validation_hook_and_tool_policy() -> Result<()> {
+    let mock = MockConnectorManager::spawn().await;
+    let connector = Arc::new(ValidatingMcpConnector {
+        seen_tokens: Mutex::new(Vec::new()),
+    });
+    let server = build_server(Arc::clone(&connector), &mock);
+
+    let allowed = server
+        .post("/action")
+        .json(&json!({
+            "action": "greet",
+            "params": {"name": "World"},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(allowed.status_code(), 200);
+    assert!(
+        connector
+            .seen_tokens
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|token| token.as_deref() == Some("user-token"))
+    );
+
+    let refused = server
+        .post("/action")
+        .json(&json!({
+            "action": "greet",
+            "params": {"name": "forbidden"},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(refused.status_code(), 400);
+    let body: JsonValue = refused.json();
+    assert_eq!(body["error"], "name is outside this source");
+
+    let hidden = server
+        .post("/action")
+        .json(&json!({
+            "action": "add",
+            "params": {"a": 1, "b": 2},
+            "credentials": user_credential(),
+        }))
+        .await;
+    assert_eq!(hidden.status_code(), 404);
+    Ok(())
+}
+
+/// An HTTP MCP server that rejects every token, as Rovo v2 does with a token
+/// issued for v1.
+struct RejectingHttpMcpConnector {
+    url: String,
+}
+
+#[async_trait::async_trait]
+impl Connector for RejectingHttpMcpConnector {
+    type Config = JsonValue;
+    type Credentials = JsonValue;
+    type State = JsonValue;
+
+    fn name(&self) -> &'static str {
+        "rejecting-http-mcp"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.0.0"
+    }
+
+    fn source_types(&self) -> Vec<String> {
+        vec!["web".to_string()]
+    }
+
+    fn mcp_server(&self) -> Option<omni_connector_sdk::mcp_adapter::McpServer> {
+        Some(omni_connector_sdk::mcp_adapter::McpServer::Http(
+            omni_connector_sdk::mcp_adapter::HttpMcpServer::new(self.url.clone()),
+        ))
+    }
+
+    async fn prepare_mcp_headers(
+        &self,
+        _credentials: &omni_connector_sdk::McpCredentials,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        Ok(std::collections::HashMap::from([(
+            "Authorization".to_string(),
+            "Bearer stale-token".to_string(),
+        )]))
+    }
+
+    async fn sync(
+        &self,
+        _source: Source,
+        _credentials: Option<ServiceCredential>,
+        _state: Option<Self::State>,
+        _ctx: SyncContext,
+    ) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn t18_mcp_http_401_asks_the_user_to_reconnect() -> Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/mcp", listener.local_addr()?);
+    let mcp = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/mcp",
+                routing::post(|| async {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        [(axum::http::header::WWW_AUTHENTICATE, "Bearer")],
+                        r#"{"error":"invalid_token"}"#,
+                    )
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let mock = MockConnectorManager::spawn().await;
+    let server = build_server(Arc::new(RejectingHttpMcpConnector { url }), &mock);
+    let response = server
+        .post("/action")
+        .json(&json!({
+            "action": "createJiraIssue",
+            "params": {},
+            "credentials": user_credential(),
+        }))
+        .await;
+    mcp.abort();
+
+    assert_eq!(response.status_code(), 412);
+    let body: JsonValue = response.json();
+    assert_eq!(body["error"], "needs_user_auth");
     Ok(())
 }

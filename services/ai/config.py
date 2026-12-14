@@ -42,6 +42,14 @@ def validate_port(port_str: str) -> int:
 PORT = validate_port(get_required_env("PORT"))
 MODEL_PATH = get_required_env("MODEL_PATH")
 REDIS_URL = get_required_env("REDIS_URL")
+# Must stay above the 15 s blocking read that streaming/run.py uses to
+# heartbeat idle streams.
+REDIS_SOCKET_TIMEOUT_SECONDS = float(
+    get_optional_env("REDIS_SOCKET_TIMEOUT_SECONDS", "30")
+)
+REDIS_CONNECT_TIMEOUT_SECONDS = float(
+    get_optional_env("REDIS_CONNECT_TIMEOUT_SECONDS", "5")
+)
 
 # Database connection settings (exported so consumers like the memory
 # bootstrap don't have to re-read os.environ).
@@ -80,10 +88,20 @@ ENABLE_CONVERSATION_COMPACTION = (
 AGENT_MAX_ITERATIONS = int(get_optional_env("AGENT_MAX_ITERATIONS", "50"))
 SUBAGENT_MAX_TASKS = int(get_optional_env("SUBAGENT_MAX_TASKS", "4"))
 SUBAGENT_MAX_CONCURRENT = int(get_optional_env("SUBAGENT_MAX_CONCURRENT", "4"))
+# Across all chats in this process. Sub-agents share the database pool (20
+# connections), so this keeps a burst of delegating chats from starving it.
+SUBAGENT_MAX_CONCURRENT_GLOBAL = int(
+    get_optional_env("SUBAGENT_MAX_CONCURRENT_GLOBAL", "12")
+)
 SUBAGENT_MAX_DELEGATE_CALLS = int(get_optional_env("SUBAGENT_MAX_DELEGATE_CALLS", "3"))
 SUBAGENT_MAX_ITERATIONS = int(get_optional_env("SUBAGENT_MAX_ITERATIONS", "15"))
 SUBAGENT_TIMEOUT_SECONDS = int(get_optional_env("SUBAGENT_TIMEOUT_SECONDS", "300"))
 SUBAGENT_MAX_REPORT_WORDS = int(get_optional_env("SUBAGENT_MAX_REPORT_WORDS", "2000"))
+SUBAGENT_MAX_MESSAGES = int(get_optional_env("SUBAGENT_MAX_MESSAGES", "10"))
+SUBAGENT_MAX_MESSAGE_CHARS = int(get_optional_env("SUBAGENT_MAX_MESSAGE_CHARS", "4000"))
+SUBAGENT_REPLY_WAIT_SECONDS = int(
+    get_optional_env("SUBAGENT_REPLY_WAIT_SECONDS", "120")
+)
 CONNECTOR_MANAGER_URL = get_required_env("CONNECTOR_MANAGER_URL")
 SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
 MEMORY_ENABLED = get_optional_env("MEMORY_ENABLED", "false").lower() == "true"

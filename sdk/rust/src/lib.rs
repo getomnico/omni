@@ -10,7 +10,7 @@ pub use connector::{Connector, SyncRequestValidationError};
 pub use context::SyncContext;
 pub use mcp_adapter::{
     HttpMcpServer, MCP_AUTH_REQUIRED_MESSAGE, MCP_AUTH_STATUS_FILE_ENV, McpAdapter, McpServer,
-    StdioMcpServer,
+    McpToolPolicy, StdioMcpServer,
 };
 pub use models::{
     ActionRequest, ActionResponse, CancelRequest, CancelResponse, McpCredentials,
@@ -24,10 +24,10 @@ pub use shared::models::DocumentAttributes;
 pub use shared::models::{
     AccessMode, ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType,
     ConnectorEvent, ConnectorManifest, ConnectorSkillDefinition, ConnectorSourceCapabilities,
-    DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
+    DirectoryTier, DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
     McpResourceDefinition, OAuthCredentialFlow, OAuthCredentialValidationRequest,
     OAuthCredentialValidationResponse, OAuthSourceBinding, PersonSyncRecord, SearchOperator,
-    ServiceCredential, ServiceProvider, Source, SourceType, SyncRun, SyncStatus, SyncType,
+    ServiceCredential, ServiceProvider, Source, SourceTypeAliases, SyncRun, SyncStatus, SyncType,
 };
 pub use shared::rate_limiter::{RateLimiter, RetryableError};
 pub use shared::telemetry;

@@ -41,10 +41,13 @@ class ToolApproval:
     provider: str | None
     oauth_start_url: str | None
     # Set when a sub-agent asked for this. The sub-agent's own tool call is
-    # `tool_call_id`; the chat waits on its `delegate` call instead.
+    # `tool_call_id`; the chat waits on its sub-agent `wait` call, or on
+    # the `delegate` call that started the sub-agent.
     agent_run_id: str | None = None
     delegate_tool_call_id: str | None = None
     subagent_title: str | None = None
+    # The user's reply to an `ask_user_question` call.
+    answer: dict[str, Any] | None = None
 
     @property
     def chat_tool_call_id(self) -> str | None:
@@ -74,6 +77,7 @@ class ToolApproval:
             agent_run_id=_strip(row.get("agent_run_id")),
             delegate_tool_call_id=row.get("delegate_tool_call_id"),
             subagent_title=row.get("subagent_title"),
+            answer=_jsonb_object_or_none(row.get("answer")),
         )
 
 
@@ -91,11 +95,18 @@ def _jsonb_value(value: Any) -> dict[str, Any]:
     return decoded
 
 
+def _jsonb_object_or_none(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return _jsonb_value(value)
+
+
 _COLUMNS = """
     a.id, a.chat_id, a.user_id, a.tool_name, a.tool_input, a.status,
     a.created_at, a.resolved_at, a.resolved_by, a.approval_type,
     a.tool_call_id, a.source_id, a.source_type, a.provider, a.oauth_start_url,
-    a.agent_run_id, r.tool_call_id AS delegate_tool_call_id,
+    a.agent_run_id, a.answer,
+    COALESCE(r.waiting_tool_call_id, r.tool_call_id) AS delegate_tool_call_id,
     r.title AS subagent_title
 """
 
@@ -215,7 +226,8 @@ class ToolApprovalsRepository:
                       $4::text[] IS NULL
                       OR CASE
                           WHEN a.agent_run_id IS NULL THEN a.tool_call_id = ANY($4::text[])
-                          ELSE r.tool_call_id = ANY($4::text[])
+                          ELSE COALESCE(r.waiting_tool_call_id, r.tool_call_id)
+                              = ANY($4::text[])
                       END
                   )
                 ORDER BY a.created_at ASC
