@@ -61,7 +61,6 @@ from state import AppState
 from tools import (
     ChatHistoryToolHandler,
     DocumentToolHandler,
-    PeopleSearchHandler,
     SearchToolHandler,
     ToolContext,
     ToolHandler,
@@ -81,6 +80,7 @@ from tools.sandbox_handler import SandboxToolHandler
 from tools.search_handler import fetch_operator_values
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
+from tools.toolsets import build_builtin_toolsets
 
 from .models import (
     Agent,
@@ -268,9 +268,11 @@ async def _build_agent_registry(
         registry.register(web_handler)
         always_on_handlers.append(web_handler)
 
-    people_handler = PeopleSearchHandler(searcher_tool=app_state.searcher_tool)
-    registry.register(people_handler)
-    always_on_handlers.append(people_handler)
+    # Agents load connector tools but not built-in toolsets, so these are always on.
+    for toolset in await build_builtin_toolsets(app_state):
+        for toolset_handler in toolset.handlers:
+            registry.register(toolset_handler)
+            always_on_handlers.append(toolset_handler)
 
     for extension_handler in await extension_tool_handlers(app_state):
         registry.register(extension_handler)

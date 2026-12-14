@@ -59,6 +59,7 @@ from tools import (
 )
 from tools.ask_user_handler import TOOL_NAME as ASK_USER_TOOL_NAME
 from tools.meta_handler import LOADER_TOOL_NAMES
+from tools.toolsets import Toolset
 from tools.turn_builder import build_turn_tools
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,18 @@ class SubagentToolset:
     connector_handler: ConnectorToolHandler | None
     loaded_tools: set[str]
 
+    @property
+    def builtin_toolsets(self) -> list[Toolset]:
+        return [h for h in self.always_on_handlers if isinstance(h, Toolset)]
+
     def turn_tools(self, allowed_tools: set[str] | None) -> list[ToolParam]:
         tools = build_turn_tools(
             self.always_on_handlers, self.connector_handler, self.loaded_tools
         )
         # Giving a sub-agent a loader means letting it use what it loads,
         # since the parent can't know connector tool names in advance.
+        # Built-in toolset tools the parent names are loaded up front, as
+        # connector tools are.
         may_load = allowed_tools is not None and not allowed_tools.isdisjoint(
             LOADER_TOOL_NAMES
         )

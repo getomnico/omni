@@ -62,7 +62,7 @@ class MyExtension(AIExtension):
         ...
 ```
 
-`gate`, `enricher`, `router`, `tool_handlers`, `startup` and `shutdown` are all optional.
+`gate`, `enricher`, `router`, `tool_handlers`, `toolset_handlers`, `startup` and `shutdown` are all optional.
 
 ### `UsageContext`
 
@@ -95,6 +95,8 @@ A gate that raises, takes longer than 200 ms, or returns anything other than `Al
 ### Tool handlers
 
 `tool_handlers(app_state)` runs each time a chat turn or agent run builds its tools. Return `tools.registry.ToolHandler` objects, or an empty list to offer none, for example when the extension's feature is switched off. The tools are always on, so keep their descriptions short, and make them read-only unless `requires_approval` says otherwise. Handlers from every installed extension are added.
+
+`toolset_handlers(app_state)` runs at the same time and returns `ToolsetHandler(toolset, handler)` pairs. Each handler's tools join one of core's built-in toolsets, which the model sees only after it loads the toolset with `load_tool_set(toolset=...)` or loads a tool by name. The only toolset today is `"people"` (`extensions.PEOPLE_TOOLSET`), for people-directory and org chart tools. Prefer it to `tool_handlers` for tools that few chats need. An unknown toolset name is an error.
 
 ### Model router
 

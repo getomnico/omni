@@ -195,7 +195,7 @@ def _build_search_tools(
     return [
         {
             "name": "search",
-            "description": "Search the Omni unified index across all connected apps using hybrid text and semantic search — documents, emails, messages, pages, and any other content your connectors sync. This is the primary tool for finding workplace information to answer user questions. Use inline query operators (in:, by:, type:, status:, etc.) for filtering. For people-directory lookups (a person's title, manager, email or office), use search_people instead.",
+            "description": "Search the Omni unified index across all connected apps using hybrid text and semantic search — documents, emails, messages, pages, and any other content your connectors sync. This is the primary tool for finding workplace information to answer user questions. Use inline query operators (in:, by:, type:, status:, etc.) for filtering. For people-directory lookups (a person's title, manager, email or office), use search_people instead, after loading the people toolset.",
             "input_schema": {
                 "type": "object",
                 "properties": {

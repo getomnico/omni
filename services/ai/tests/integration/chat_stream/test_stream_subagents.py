@@ -235,6 +235,7 @@ def fresh_registries(monkeypatch, action_handler, drive_handler):
             always_on_handlers=[search_handler, action_handler, drive_handler],
             connector_handler=None,
             toolsets=[],
+            builtin_toolsets=[],
             sources=[
                 Source(
                     id="source-1",

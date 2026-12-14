@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .types import AIExtension
+from .types import AIExtension, ToolsetHandler
 
 if TYPE_CHECKING:
     from routing.types import ModelRouter
@@ -32,4 +32,11 @@ async def extension_tool_handlers(app_state: AppState) -> list[ToolHandler]:
     handlers: list[ToolHandler] = []
     for extension in _active:
         handlers.extend(await extension.tool_handlers(app_state))
+    return handlers
+
+
+async def extension_toolset_handlers(app_state: AppState) -> list[ToolsetHandler]:
+    handlers: list[ToolsetHandler] = []
+    for extension in _active:
+        handlers.extend(await extension.toolset_handlers(app_state))
     return handlers
