@@ -84,6 +84,7 @@ ul {
 }
 .folder {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 16px;
     padding: 12px 0;
@@ -98,6 +99,20 @@ ul {
 }
 .folder label {
     white-space: nowrap;
+}
+.folder label:has(input:disabled) {
+    opacity: 0.5;
+}
+.prefixes {
+    flex-basis: 100%;
+    display: flex;
+    gap: 8px;
+    font-size: 13px;
+}
+.prefixes ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
 }
 table {
     width: 100%;

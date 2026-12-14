@@ -1,3 +1,5 @@
+import { DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from './command-runner.ts';
+
 /** The device channel's wire format, shared with the workspace's /api/desktop/channel endpoints. */
 
 export const TOOL_NAMES = [
@@ -7,6 +9,7 @@ export const TOOL_NAMES = [
     'local_read_file',
     'local_edit_file',
     'local_write_file',
+    'local_run_command',
 ] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -40,6 +43,10 @@ export interface WriteFileInput {
     path: string;
     content: string;
 }
+export interface RunCommandInput {
+    command: string;
+    timeoutSeconds: number;
+}
 
 export type ToolCall =
     | { tool: 'local_list_dir'; input: ListDirInput }
@@ -47,7 +54,10 @@ export type ToolCall =
     | { tool: 'local_grep'; input: GrepInput }
     | { tool: 'local_read_file'; input: ReadFileInput }
     | { tool: 'local_edit_file'; input: EditFileInput }
-    | { tool: 'local_write_file'; input: WriteFileInput };
+    | { tool: 'local_write_file'; input: WriteFileInput }
+    | { tool: 'local_run_command'; input: RunCommandInput };
+
+export type FileToolCall = Exclude<ToolCall, { tool: 'local_run_command' }>;
 
 export type ToolRequest = ToolCall & {
     id: string;
@@ -63,13 +73,20 @@ export interface ToolResult {
     error: string | null;
 }
 
+export type FileToolRequest = ToolRequest & FileToolCall;
+export type CommandToolRequest = ToolRequest & { tool: 'local_run_command' };
+
 export interface RootAnnouncement {
     root_id: string;
     label: string;
     read_only: boolean;
+    allow_commands: boolean;
+    /** Commands starting with one of these run without asking. The workspace skips its approval card for them. */
+    command_prefixes: string[];
 }
 
 export const DEFAULT_READ_LIMIT = 2000;
+export const MAX_COMMAND_CHARS = 8000;
 
 /** A request the app can't make sense of. Its id, when there is one, still gets an error result. */
 export class BadRequestError extends Error {
@@ -122,6 +139,14 @@ class Reader {
         return value;
     }
 
+    intInRange(name: string, fallback: number, min: number, max: number): number {
+        const value = this.fields[name];
+        if (value === undefined || value === null) return fallback;
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+            throw new BadRequestError(`${name} must be a whole number from ${min} to ${max}`, this.id);
+        return value;
+    }
+
     positiveInt(name: string, fallback: number): number {
         const value = this.fields[name];
         if (value === undefined || value === null) return fallback;
@@ -168,6 +193,19 @@ function parseCall(tool: string, input: Fields, id: string): ToolCall {
             };
         case 'local_write_file':
             return { tool, input: { path: r.string('path'), content: r.string('content') } };
+        case 'local_run_command': {
+            const command = r.string('command');
+            if (command.trim().length === 0) throw new BadRequestError('command is empty', id);
+            if (command.length > MAX_COMMAND_CHARS)
+                throw new BadRequestError(`command is over ${MAX_COMMAND_CHARS} characters`, id);
+            return {
+                tool,
+                input: {
+                    command,
+                    timeoutSeconds: r.intInRange('timeout_seconds', DEFAULT_TIMEOUT_SECONDS, 1, MAX_TIMEOUT_SECONDS),
+                },
+            };
+        }
         default:
             throw new BadRequestError(`Unknown tool: ${tool}`, id);
     }
@@ -185,6 +223,13 @@ export function parseToolRequest(raw: unknown): ToolRequest {
     const approvalId = r.optionalString('approval_id');
     const call = parseCall(tool, asObject(fields.input, 'input', id), id);
     return { ...call, id, chatId, rootId, approvalId: approvalId === '' ? null : approvalId };
+}
+
+/** Parses the data of a tool_cancel event: the workspace stopped waiting for a request. */
+export function parseToolCancel(raw: unknown): string {
+    const fields = asObject(raw, 'Cancel', null);
+    if (typeof fields.id !== 'string' || fields.id.length === 0) throw new BadRequestError('Cancel has no id', null);
+    return fields.id;
 }
 
 export const RESULT_CAP_BYTES = 256 * 1024;

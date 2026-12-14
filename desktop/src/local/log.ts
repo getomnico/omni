@@ -9,15 +9,18 @@ export interface ToolLogEntry {
     time: string;
     tool: ToolName;
     folder: string;
+    /** The path, or for a command the command line. */
     path: string;
     ok: boolean;
     /** Bytes of content or error sent back. */
     resultBytes: number;
+    /** For a command, how it was allowed and how it ended. */
+    note: string | null;
 }
 
 function parseEntry(raw: unknown): ToolLogEntry | null {
     if (typeof raw !== 'object' || raw === null) return null;
-    const { time, tool, folder, path, ok, resultBytes } = raw as Record<string, unknown>;
+    const { time, tool, folder, path, ok, resultBytes, note } = raw as Record<string, unknown>;
     if (
         typeof time !== 'string' ||
         typeof tool !== 'string' ||
@@ -29,7 +32,7 @@ function parseEntry(raw: unknown): ToolLogEntry | null {
     ) {
         return null;
     }
-    return { time, tool: tool as ToolName, folder, path, ok, resultBytes };
+    return { time, tool: tool as ToolName, folder, path, ok, resultBytes, note: typeof note === 'string' ? note : null };
 }
 
 /** The last 500 local tool calls, kept on the device so the user can see what the workspace asked for. */

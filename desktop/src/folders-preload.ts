@@ -15,6 +15,10 @@ if (window.location.protocol === 'file:' && window.location.pathname.endsWith('/
             ipcRenderer.invoke(SETTINGS_CHANNEL, { action: 'set', rootId, readOnly }),
         setAllowEnvFiles: (rootId: string, allowEnvFiles: boolean) =>
             ipcRenderer.invoke(SETTINGS_CHANNEL, { action: 'set', rootId, allowEnvFiles }),
+        setAllowCommands: (rootId: string, allowCommands: boolean) =>
+            ipcRenderer.invoke(SETTINGS_CHANNEL, { action: 'set', rootId, allowCommands }),
+        removePrefix: (rootId: string, prefix: string) =>
+            ipcRenderer.invoke(SETTINGS_CHANNEL, { action: 'remove-prefix', rootId, prefix }),
         onChange: (listener: () => void) => {
             ipcRenderer.on(SETTINGS_CHANGED_CHANNEL, () => listener());
         },

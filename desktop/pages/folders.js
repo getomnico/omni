@@ -9,6 +9,7 @@ const TOOL_LABELS = {
     local_read_file: 'Read',
     local_edit_file: 'Edit',
     local_write_file: 'Write',
+    local_run_command: 'Run command',
 };
 
 function formatBytes(bytes) {
@@ -43,10 +44,33 @@ function renderFolders(folders) {
         field('allowEnvFiles').addEventListener('change', (e) =>
             api.setAllowEnvFiles(folder.rootId, e.target.checked).then(apply),
         );
+        field('allowCommands').checked = folder.allowCommands;
+        field('allowCommands').disabled = folder.readOnly;
+        field('allowCommands').addEventListener('change', (e) =>
+            api.setAllowCommands(folder.rootId, e.target.checked).then(apply),
+        );
+        field('prefixes').hidden = !folder.allowCommands || folder.commandPrefixes.length === 0;
+        for (const prefix of folder.commandPrefixes) {
+            const item = document.createElement('li');
+            const code = document.createElement('code');
+            code.textContent = prefix;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'link';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', () => api.removePrefix(folder.rootId, prefix).then(apply));
+            item.append(code, ' ', remove);
+            field('prefixList').appendChild(item);
+        }
         field('remove').addEventListener('click', () => api.remove(folder.rootId).then(apply));
         list.appendChild(row);
     }
     document.getElementById('no-folders').hidden = folders.length > 0;
+}
+
+function resultText(entry) {
+    const result = entry.ok ? formatBytes(entry.resultBytes) : 'Refused or failed';
+    return entry.note ? `${entry.note} · ${result}` : result;
 }
 
 function renderLog(entries) {
@@ -59,7 +83,7 @@ function renderLog(entries) {
             cell(TOOL_LABELS[entry.tool] ?? entry.tool),
             cell(entry.folder),
             cell(entry.path, 'path'),
-            cell(entry.ok ? formatBytes(entry.resultBytes) : 'Refused or failed', entry.ok ? '' : 'failed'),
+            cell(resultText(entry), entry.ok ? '' : 'failed'),
         );
         body.appendChild(tr);
     }
