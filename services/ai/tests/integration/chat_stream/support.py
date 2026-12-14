@@ -150,6 +150,7 @@ def _install_scripted_registry(monkeypatch, handler) -> None:
             always_on_handlers=[handler],
             connector_handler=None,
             toolsets=[],
+            builtin_toolsets=[],
             sources=[
                 Source(
                     id="source-1",

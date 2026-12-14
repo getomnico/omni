@@ -133,7 +133,6 @@ from tools import (
     ChatHistoryToolHandler,
     ConnectorToolHandler,
     DocumentToolHandler,
-    PeopleSearchHandler,
     SearchToolHandler,
     ToolContext,
     ToolHandler,
@@ -158,6 +157,7 @@ from tools.search_handler import fetch_operator_values
 from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
+from tools.toolsets import Toolset, build_builtin_toolsets
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -245,6 +245,7 @@ class RegistryResult:
     always_on_handlers: list[ToolHandler]
     connector_handler: ConnectorToolHandler | None
     toolsets: list[ToolsetSummary]
+    builtin_toolsets: list[Toolset]
     sources: list[Source]
     search_operators: list[SearchOperator]
     sources_fetch_succeeded: bool = False
@@ -346,16 +347,18 @@ async def _build_registry(
     if connector_handler.search_operators:
         search_operators = connector_handler.search_operators
 
-    if connector_handler is not None and toolsets:
-        meta_handler = MetaToolHandler(
-            connector_handler=connector_handler,
-            loaded=loaded_toolsets,
-            on_load=on_load or _noop_on_load,
-            searcher_client=request.app.state.searcher_tool.client,
-        )
-        await meta_handler.publish_tool_capabilities()
-        registry.register(meta_handler)
-        always_on_handlers.append(meta_handler)
+    builtin_toolsets = await build_builtin_toolsets(request.app.state)
+
+    meta_handler = MetaToolHandler(
+        connector_handler=connector_handler,
+        loaded=loaded_toolsets,
+        on_load=on_load or _noop_on_load,
+        searcher_client=request.app.state.searcher_tool.client,
+        toolsets=builtin_toolsets,
+    )
+    await meta_handler.publish_tool_capabilities()
+    registry.register(meta_handler)
+    always_on_handlers.append(meta_handler)
 
     mcp_handler = McpCapabilityHandler(
         connector_manager_url=CONNECTOR_MANAGER_URL,
@@ -398,9 +401,9 @@ async def _build_registry(
         registry.register(web_handler)
         always_on_handlers.append(web_handler)
 
-    people_handler = PeopleSearchHandler(searcher_tool=request.app.state.searcher_tool)
-    registry.register(people_handler)
-    always_on_handlers.append(people_handler)
+    for toolset in builtin_toolsets:
+        registry.register(toolset)
+        always_on_handlers.append(toolset)
 
     for extension_handler in await extension_tool_handlers(request.app.state):
         registry.register(extension_handler)
@@ -461,6 +464,7 @@ async def _build_registry(
         always_on_handlers=always_on_handlers,
         connector_handler=connector_handler,
         toolsets=toolsets,
+        builtin_toolsets=builtin_toolsets,
         sources=sources,
         sources_fetch_succeeded=sources_fetch_succeeded,
         search_operators=search_operators,
@@ -504,6 +508,7 @@ async def _build_delegate_handler(
                 loaded=loaded,
                 on_load=_noop_on_load,
                 searcher_client=request.app.state.searcher_tool.client,
+                toolsets=result.builtin_toolsets,
             )
             registry = registry.with_handler_replaced(shared_meta, own_meta)
             always_on_handlers = [
@@ -644,9 +649,11 @@ async def _build_agent_chat_registry(
         registry.register(web_handler)
         always_on_handlers.append(web_handler)
 
-    people_handler = PeopleSearchHandler(searcher_tool=request.app.state.searcher_tool)
-    registry.register(people_handler)
-    always_on_handlers.append(people_handler)
+    # Agent chats have no meta-tools to load toolsets with, so their tools are always on.
+    for toolset in await build_builtin_toolsets(request.app.state):
+        for toolset_handler in toolset.handlers:
+            registry.register(toolset_handler)
+            always_on_handlers.append(toolset_handler)
 
     for extension_handler in await extension_tool_handlers(request.app.state):
         registry.register(extension_handler)
@@ -699,6 +706,7 @@ async def _build_agent_chat_registry(
         always_on_handlers=always_on_handlers,
         connector_handler=None,
         toolsets=[],
+        builtin_toolsets=[],
         sources=sources,
         sources_fetch_succeeded=sources_fetch_succeeded,
         search_operators=search_operators,
@@ -1077,7 +1085,11 @@ class StreamChatHandler:
             )
             if build_result.connector_handler is not None:
                 loaded_toolsets.update(
-                    loaded_tools_from_history(messages, build_result.connector_handler)
+                    loaded_tools_from_history(
+                        messages,
+                        build_result.connector_handler,
+                        build_result.builtin_toolsets,
+                    )
                 )
             registry = build_result.registry
 

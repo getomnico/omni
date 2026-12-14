@@ -1,9 +1,10 @@
-"""MetaToolHandler: discover and load connector tools on demand.
+"""MetaToolHandler: discover and load connector tools and built-in toolsets on
+demand.
 
 Connector tools are no longer dumped into the LLM context up front. Instead, the
-system prompt advertises *toolsets* (one entry per source), tool_search discovers
-candidate tools, and the model explicitly loads tools via load_tool or
-load_tool_set. See issue #203.
+system prompt advertises *toolsets* (one entry per source, plus built-in toolsets
+such as `people`), tool_search discovers candidate tools, and the model
+explicitly loads tools via load_tool or load_tool_set. See issue #203.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import json
 import logging
 import re
 from typing import cast
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from anthropic.types import (
     MessageParam,
@@ -31,11 +32,12 @@ from tools.searcher_client import (
     CapabilityUpsert,
     SearcherClient,
 )
+from tools.toolsets import Toolset, toolset_for_tool
 
 logger = logging.getLogger(__name__)
 
 _TOOL_NAMES = {"tool_search", "load_tool", "load_tool_set"}
-# The meta-tools whose job is to load connector tools into a session.
+# The meta-tools whose job is to load connector and built-in tools into a session.
 LOADER_TOOL_NAMES = frozenset({"load_tool", "load_tool_set"})
 _DEFAULT_LIMIT = 10
 _MAX_LIMIT = 25
@@ -74,8 +76,20 @@ def exact_tool_names_for_query(
     }
 
 
+def exact_toolset_tool_names_for_query(
+    query: str, toolsets: Sequence[Toolset]
+) -> set[str]:
+    """Every tool of the built-in toolset the query names exactly."""
+    query_tokens = set(_TOKEN_RE.findall(query.lower()))
+    for toolset in toolsets:
+        if query_tokens == {toolset.name}:
+            return toolset.tool_names()
+    return set()
+
+
 class MetaToolHandler:
-    """Meta-tools that let the LLM discover and load connector tools on demand."""
+    """Meta-tools that let the LLM discover and load connector tools and
+    built-in toolsets on demand."""
 
     _publish_lock = asyncio.Lock()
     _published_capability_keys: set[tuple[int, str]] = set()
@@ -86,20 +100,23 @@ class MetaToolHandler:
         loaded: set[str],
         on_load: OnLoad,
         searcher_client: SearcherClient | None = None,
+        toolsets: Sequence[Toolset] = (),
     ) -> None:
         self._ch = connector_handler
         self._loaded = loaded
         self._on_load = on_load
         self._searcher_client = searcher_client
+        self.toolsets = list(toolsets)
 
     def get_tools(self) -> list[ToolParam]:
         return [
             ToolParam(
                 name="tool_search",
                 description=(
-                    "Search across available connector tools by keyword. Returns "
-                    "matching tool names and descriptions; use load_tool to make "
-                    "chosen tools callable on your next turn."
+                    "Search across loadable tools (connector tools and built-in "
+                    "toolsets) by keyword. Returns matching tool names and "
+                    "descriptions; use load_tool to make chosen tools callable on "
+                    "your next turn."
                 ),
                 input_schema={
                     "type": "object",
@@ -125,8 +142,8 @@ class MetaToolHandler:
             ToolParam(
                 name="load_tool",
                 description=(
-                    "Load one exact connector tool by tool name. Use tool_search first "
-                    "to find tool names. Loaded tools become callable on your next turn."
+                    "Load one exact tool by tool name. Use tool_search first to find "
+                    "tool names. Loaded tools become callable on your next turn."
                 ),
                 input_schema={
                     "type": "object",
@@ -142,14 +159,20 @@ class MetaToolHandler:
             ToolParam(
                 name="load_tool_set",
                 description=(
-                    "Load every tool for a given connector source into this conversation. "
-                    "Provide either source_id (a specific source) or source_type (all "
-                    "sources of that type, e.g. 'gmail'). Loaded tools become callable "
-                    "on your next turn."
+                    "Load a whole toolset into this conversation. Provide toolset (a "
+                    "built-in toolset, e.g. 'people'), source_id (a specific connector "
+                    "source) or source_type (all connector sources of that type, e.g. "
+                    "'gmail'). Loaded tools become callable on your next turn."
                 ),
                 input_schema={
                     "type": "object",
                     "properties": {
+                        "toolset": {
+                            "type": "string",
+                            "description": "Built-in toolset to load: "
+                            + ", ".join(t.name for t in self.toolsets)
+                            + ".",
+                        },
                         "source_id": {
                             "type": "string",
                             "description": "Specific source id to load.",
@@ -209,9 +232,19 @@ class MetaToolHandler:
                 is_error=True,
             )
 
-        matches = await self._search_tool_capabilities(query, limit)
+        builtin = [
+            (tool["name"], toolset)
+            for toolset in self.toolsets
+            if toolset.matches(query_tokens)
+            for tool in toolset.get_tools()
+        ]
+        matches = (
+            await self._search_tool_capabilities(query, limit)
+            if self._ch.actions
+            else []
+        )
 
-        if not matches:
+        if not matches and not builtin:
             return ToolResult(
                 content=[
                     {
@@ -224,7 +257,9 @@ class MetaToolHandler:
                 ],
             )
 
-        lines = [f"Found {len(matches)} tool(s) matching {query!r}:"]
+        lines = [f"Found {len(matches) + len(builtin)} tool(s) matching {query!r}:"]
+        for tool_name, toolset in builtin:
+            lines.append(f"- {tool_name} — in the {toolset.name} toolset")
         for tool_name, action in matches:
             desc = (
                 (action.description or "").strip().splitlines()[0]
@@ -233,7 +268,9 @@ class MetaToolHandler:
             )
             lines.append(f"- {tool_name} — {desc}")
 
-        exact_tool_names = exact_tool_names_for_query(query, self._ch.actions)
+        exact_tool_names = exact_tool_names_for_query(
+            query, self._ch.actions
+        ) or exact_toolset_tool_names_for_query(query, self.toolsets)
         if exact_tool_names:
             newly_loaded = await self._mark_loaded(exact_tool_names)
             tool_label = (
@@ -360,14 +397,19 @@ class MetaToolHandler:
             )
 
         action = self._ch.actions.get(tool_name)
-        if action is None:
+        toolset = toolset_for_tool(self.toolsets, tool_name)
+        if action is None and toolset is None:
             return ToolResult(
                 content=[{"type": "text", "text": f"Unknown tool: {tool_name}"}],
                 is_error=True,
             )
 
         newly_loaded = await self._mark_loaded({tool_name})
-        desc = (action.description or "").strip().splitlines()[0]
+        desc = (
+            (action.description or "").strip().splitlines()[0]
+            if action is not None and action.description
+            else ""
+        )
         lines = [f"Loaded tool: {tool_name}"]
         if desc:
             lines.append(f"- {desc}")
@@ -377,15 +419,19 @@ class MetaToolHandler:
         return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
 
     async def _load_tool_set(self, tool_input: dict) -> ToolResult:
+        toolset_name = tool_input.get("toolset")
         source_id = tool_input.get("source_id")
         source_type = tool_input.get("source_type")
+
+        if toolset_name:
+            return await self._load_builtin_toolset(toolset_name)
 
         if not source_id and not source_type:
             return ToolResult(
                 content=[
                     {
                         "type": "text",
-                        "text": "Provide either source_id or source_type.",
+                        "text": "Provide toolset, source_id or source_type.",
                     }
                 ],
                 is_error=True,
@@ -434,6 +480,27 @@ class MetaToolHandler:
 
         return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
 
+    async def _load_builtin_toolset(self, name: str) -> ToolResult:
+        toolset = next((t for t in self.toolsets if t.name == name), None)
+        if toolset is None:
+            known = ", ".join(t.name for t in self.toolsets) or "none"
+            return ToolResult(
+                content=[
+                    {
+                        "type": "text",
+                        "text": f"No toolset named {name!r}. Built-in toolsets: {known}.",
+                    }
+                ],
+                is_error=True,
+            )
+        tool_names = toolset.tool_names()
+        newly_loaded = await self._mark_loaded(tool_names)
+        lines = [f"Loaded the {toolset.name} toolset: {', '.join(sorted(tool_names))}."]
+        if not newly_loaded:
+            lines.append("(All of its tools were already loaded.)")
+        lines.append("Call any of these tools on your next turn.")
+        return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
+
     async def _mark_loaded(self, tool_names: set[str]) -> set[str]:
         """Add tool names to the loaded set; persist if the set changed."""
         newly = tool_names - self._loaded
@@ -448,10 +515,12 @@ class MetaToolHandler:
 
 
 def loaded_tools_from_history(
-    messages: list[MessageParam], connector_handler: ConnectorToolHandler
+    messages: list[MessageParam],
+    connector_handler: ConnectorToolHandler,
+    toolsets: Sequence[Toolset] = (),
 ) -> set[str]:
-    """The connector tools that successful loader calls in `messages`
-    loaded, so a resumed conversation can offer them again."""
+    """The tools that successful loader calls in `messages` loaded, so a
+    resumed conversation can offer them again."""
     tool_calls: dict[str, ToolUseBlockParam] = {}
     loaded: set[str] = set()
 
@@ -473,7 +542,7 @@ def loaded_tools_from_history(
                         continue
                     loaded.update(
                         _loaded_tools_from_meta_call(
-                            call["name"], call["input"], connector_handler
+                            call["name"], call["input"], connector_handler, toolsets
                         )
                     )
                 case _:
@@ -486,16 +555,26 @@ def _loaded_tools_from_meta_call(
     tool_name: str,
     tool_input: dict[str, object],
     connector_handler: ConnectorToolHandler,
+    toolsets: Sequence[Toolset],
 ) -> set[str]:
     if tool_name == "tool_search":
         query = tool_input.get("query")
         if isinstance(query, str):
-            return exact_tool_names_for_query(query, connector_handler.actions)
+            return exact_tool_names_for_query(
+                query, connector_handler.actions
+            ) or exact_toolset_tool_names_for_query(query, toolsets)
     if tool_name == "load_tool":
         requested = tool_input.get("tool_name")
-        if isinstance(requested, str) and requested in connector_handler.actions:
+        if isinstance(requested, str) and (
+            requested in connector_handler.actions
+            or toolset_for_tool(toolsets, requested) is not None
+        ):
             return {requested}
     if tool_name == "load_tool_set":
+        toolset_name = tool_input.get("toolset")
+        if isinstance(toolset_name, str) and toolset_name:
+            toolset = next((t for t in toolsets if t.name == toolset_name), None)
+            return set() if toolset is None else toolset.tool_names()
         source_id = tool_input.get("source_id")
         if isinstance(source_id, str) and source_id:
             return {
