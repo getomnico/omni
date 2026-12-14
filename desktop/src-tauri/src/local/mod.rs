@@ -4,6 +4,7 @@ pub mod channel;
 pub mod command_policy;
 pub mod command_runner;
 pub mod commands;
+pub mod dialogs;
 pub mod grants;
 pub mod log;
 pub mod paths;

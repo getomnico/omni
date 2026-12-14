@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+use rfd::MessageLevel;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{oneshot, watch};
@@ -17,6 +17,7 @@ use super::channel::{ChannelHost, DeviceChannel};
 use super::commands::{
     CommandHost, CommandOutcome, ConfirmAnswer, ConfirmRequest, execute_command, now_iso,
 };
+use super::dialogs;
 use super::grants::{GrantChange, GrantStore, announce};
 use super::log::{ToolLog, ToolLogEntry};
 use super::paths::Grant;
@@ -125,28 +126,6 @@ pub struct ApprovalView {
     folder_label: String,
     offered_prefix: Option<String>,
     no_prefix_reason: Option<&'static str>,
-}
-
-async fn ask(
-    parent: Option<&WebviewWindow>,
-    level: MessageLevel,
-    title: &str,
-    detail: &str,
-    buttons: MessageButtons,
-) -> MessageDialogResult {
-    let mut dialog = AsyncMessageDialog::new()
-        .set_level(level)
-        .set_title(title)
-        .set_description(detail)
-        .set_buttons(buttons);
-    if let Some(parent) = parent {
-        dialog = dialog.set_parent(parent);
-    }
-    dialog.show().await
-}
-
-fn custom_choice(result: &MessageDialogResult, label: &str) -> bool {
-    matches!(result, MessageDialogResult::Custom(chosen) if chosen == label)
 }
 
 impl LocalFiles {
@@ -303,57 +282,43 @@ impl LocalFiles {
         parent: Option<&WebviewWindow>,
     ) -> Option<RootAnnouncement> {
         if !self.grants.lock().expect("grants lock").notice_shown() {
-            let choose = "Choose folder";
-            let answer = ask(
+            let shared = dialogs::confirm(
+                &self.app,
                 parent,
                 MessageLevel::Info,
                 "Share a folder with Omni?",
                 NOTICE_MESSAGE,
-                MessageButtons::OkCancelCustom(choose.into(), "Cancel".into()),
+                "Choose folder",
             )
             .await;
-            if !custom_choice(&answer, choose) {
+            if !shared {
                 return None;
             }
             if let Err(err) = self.grants.lock().expect("grants lock").mark_notice_shown() {
                 tracing::warn!("The folder list couldn't be saved: {err}");
             }
         }
-        let mut dialog = AsyncFileDialog::new()
-            .set_title("Share a folder with Omni")
-            .set_can_create_directories(true);
-        if let Some(parent) = parent {
-            dialog = dialog.set_parent(parent);
-        }
-        let picked = dialog.pick_folder().await?;
-        let added = self.grants.lock().expect("grants lock").add(picked.path());
+        let picked = dialogs::pick_folder(&self.app, parent, "Share a folder with Omni").await?;
+        let added = self.grants.lock().expect("grants lock").add(&picked);
         match added {
             Ok(grant) => Some(announce(&grant)),
             Err(err) => {
-                ask(
-                    parent,
-                    MessageLevel::Warning,
-                    "That folder can't be shared",
-                    &err.0,
-                    MessageButtons::Ok,
-                )
-                .await;
+                dialogs::tell(&self.app, parent, "That folder can't be shared", &err.0).await;
                 None
             }
         }
     }
 
     async fn confirm_allow_commands(&self, parent: &WebviewWindow) -> bool {
-        let allow = "Allow commands";
-        let answer = ask(
+        dialogs::confirm(
+            &self.app,
             Some(parent),
             MessageLevel::Warning,
             "Let Omni ask to run commands in this folder?",
             "Omni can then ask to run shell commands here, such as tests or git status. Commands run with your access and can change any file you can. You approve each one, unless you choose to always allow it.",
-            MessageButtons::OkCancelCustom(allow.into(), "Cancel".into()),
+            "Allow commands",
         )
-        .await;
-        custom_choice(&answer, allow)
+        .await
     }
 
     pub fn open_folders_window(&self) -> tauri::Result<()> {
@@ -535,6 +500,24 @@ impl LocalFiles {
     }
 }
 
+/// An approval window that's still up. Dropping it forgets the question and closes the window.
+struct OpenApproval<'a> {
+    local: &'a LocalFiles,
+    label: String,
+    window: WebviewWindow,
+}
+
+impl Drop for OpenApproval<'_> {
+    fn drop(&mut self) {
+        self.local
+            .approvals
+            .lock()
+            .expect("approvals lock")
+            .remove(&self.label);
+        let _ = self.window.destroy();
+    }
+}
+
 impl CommandHost for LocalFiles {
     fn grant(&self, root_id: &str) -> Option<Grant> {
         LocalFiles::grant(self, root_id)
@@ -577,17 +560,18 @@ impl CommandHost for LocalFiles {
                 let _ = pending.answer.send(ConfirmAnswer::Decline);
             }
         });
-        let result = tokio::select! {
+        // The caller drops this future when the workspace stops the request, so the window is
+        // taken away on drop rather than after the select.
+        let _open = OpenApproval {
+            local: self,
+            label,
+            window,
+        };
+        tokio::select! {
             answer = answered => answer.unwrap_or(ConfirmAnswer::Decline),
             () = stop.cancelled() => ConfirmAnswer::Decline,
             () = tokio::time::sleep(CONFIRM_TIMEOUT) => ConfirmAnswer::Decline,
-        };
-        self.approvals
-            .lock()
-            .expect("approvals lock")
-            .remove(&label);
-        let _ = window.close();
-        result
+        }
     }
 
     fn allow_prefix(&self, root_id: &str, prefix: &str) {

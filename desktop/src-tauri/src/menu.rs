@@ -18,6 +18,7 @@ const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_RESET: &str = "zoom-reset";
 const DEVTOOLS: &str = "devtools";
+const QUIT: &str = "quit";
 
 const ZOOM_STEP: f64 = 0.1;
 
@@ -53,7 +54,8 @@ pub fn build(app: &AppHandle, signed_in: bool, update: &UpdateState) -> tauri::R
     if cfg!(target_os = "macos") {
         file.append(&PredefinedMenuItem::close_window(app, None)?)?;
     } else {
-        file.append(&PredefinedMenuItem::quit(app, None)?)?;
+        // muda's built-in Quit item does nothing on Linux.
+        file.append(&item(QUIT, "Quit", Some("CmdOrCtrl+Q"))?)?;
     }
 
     let edit = Submenu::with_items(
@@ -187,6 +189,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
         ZOOM_IN => zoom(app, |z| z + ZOOM_STEP),
         ZOOM_OUT => zoom(app, |z| z - ZOOM_STEP),
         ZOOM_RESET => zoom(app, |_| 1.0),
+        QUIT => app.exit(0),
         DEVTOOLS => {
             #[cfg(debug_assertions)]
             if let Some(window) = app.try_state::<Arc<Shell>>().and_then(|s| s.main_window()) {
