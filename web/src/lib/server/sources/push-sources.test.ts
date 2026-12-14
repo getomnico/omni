@@ -22,6 +22,7 @@ const {
     deletePushSource,
     pushPersonEvents,
     PushSourceNotFoundError,
+    revokePushSource,
 } = await import('./push-sources')
 const { userActor, systemActor } = await import('$lib/server/extensions/events')
 
@@ -283,6 +284,21 @@ describe('push sources', () => {
 
         expect(fetch).not.toHaveBeenCalled()
         expect(await runsFor(source.id)).toHaveLength(0)
+    })
+
+    it('revokes the source but keeps it and what it reported', async () => {
+        const source = await newSource()
+        await revokePushSource(source.id)
+        await revokePushSource(source.id)
+
+        const [row] = await getTestDb()
+            .select()
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.id))
+        expect(row).toMatchObject({ isDeleted: false, isActive: false })
+
+        await deletePushSource(source.id)
+        await expect(revokePushSource(source.id)).rejects.toBeInstanceOf(PushSourceNotFoundError)
     })
 
     it('deletes the source so cleanup removes what it reported', async () => {
