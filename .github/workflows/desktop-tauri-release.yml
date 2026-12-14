@@ -1,0 +1,84 @@
+name: Desktop release (Tauri)
+
+on:
+  push:
+    tags:
+      - 'desktop-tauri-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - name: Windows
+            os: windows-latest
+            rust-targets: ''
+            args: ''
+          - name: Linux
+            os: ubuntu-22.04
+            rust-targets: ''
+            args: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      # The version comes from the tag. Without a signing key the build has no updater files,
+      # and the app doesn't check for updates.
+      - name: Release config
+        env:
+          SIGNING_KEY: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#desktop-tauri-v}"
+          if [ -n "$SIGNING_KEY" ]; then updater=true; else updater=false; fi
+          printf '{"version":"%s","bundle":{"createUpdaterArtifacts":%s}}\n' "$version" "$updater" > desktop/src-tauri/release.conf.json
+          cat desktop/src-tauri/release.conf.json
+
+      - run: npm ci
+        working-directory: desktop
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          OMNI_UPDATER_PUBKEY: ${{ vars.DESKTOP_TAURI_UPDATER_PUBKEY }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: Omni desktop (Tauri) ${{ github.ref_name }}
+          releaseBody: Unsigned build.
+          releaseDraft: true
+          prerelease: false
+          args: --config src-tauri/release.conf.json ${{ matrix.args }}
