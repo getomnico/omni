@@ -16,17 +16,17 @@
     })
 </script>
 
-<div class="flex min-h-screen items-center justify-center bg-gray-50">
-    <div class="w-full max-w-md space-y-8">
+<div>
+    <div class="w-full space-y-8">
         <div class="text-center">
-            <h2 class="mt-6 text-3xl font-bold text-gray-900">
+            <h2 class="text-foreground mt-6 text-3xl font-bold">
                 {#if status === 'processing'}
                     Signing you in...
                 {:else}
                     Authentication Error
                 {/if}
             </h2>
-            <p class="mt-2 text-sm text-gray-600">
+            <p class="text-muted-foreground mt-2 text-sm">
                 {message}
             </p>
         </div>
@@ -37,7 +37,9 @@
             </div>
         {:else}
             <div class="text-center">
-                <a href="/login" class="text-sm text-blue-600 hover:text-blue-500">
+                <a
+                    href="/login"
+                    class="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300">
                     Return to login
                 </a>
             </div>

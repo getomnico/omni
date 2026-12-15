@@ -13,7 +13,7 @@
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
     import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
     import { getSourceIconPath } from '$lib/utils/icons'
-    import { formatDate, getSourceNoun } from '$lib/utils/sources'
+    import { formatDate, getSourceNoun, pluralizeNoun } from '$lib/utils/sources'
     import { SourceType } from '$lib/types'
     import { invalidateAll } from '$app/navigation'
     import { deserialize } from '$app/forms'
@@ -296,7 +296,7 @@
                                         Sync is paused
                                     {:else if isRunning}
                                         Syncing now{indexedCount > 0
-                                            ? ` · ${indexedCount.toLocaleString()} ${noun}`
+                                            ? ` · ${indexedCount.toLocaleString()} ${pluralizeNoun(noun, indexedCount)}`
                                             : ''}
                                     {:else if isFailed}
                                         <span class="text-destructive">
@@ -307,7 +307,7 @@
                                             sync?.completedAt ?? null,
                                             data.user.configuration,
                                         )} · {indexedCount > 0
-                                            ? `${indexedCount.toLocaleString()} ${noun}`
+                                            ? `${indexedCount.toLocaleString()} ${pluralizeNoun(noun, indexedCount)}`
                                             : `No ${noun} yet`}
                                     {/if}
                                 </div>

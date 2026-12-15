@@ -130,7 +130,7 @@
             const body = await response.json().catch(() => null)
             if (!response.ok) throw new Error(body?.message || body?.error || 'Delete failed')
             toast.success('Remote MCP server deleted')
-            await goto('/admin/settings/mcp')
+            await goto('/admin/settings/integrations?tab=mcp')
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Delete failed')
         } finally {

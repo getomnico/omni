@@ -100,6 +100,7 @@
     } from '$lib/utils/icons'
     import { SourceType } from '$lib/types'
     import MarkdownMessage from '$lib/components/markdown-message.svelte'
+    import { formatChatError } from '$lib/utils/chat-error'
     import ImapCitationSource from '$lib/components/search-results/imap-citation-source.svelte'
     import * as Drawer from '$lib/components/ui/drawer'
     import { formatChatTimestamp } from '$lib/utils/datetime'
@@ -3193,7 +3194,7 @@
                             data-testid={`chat-message-${message.origMessageId}`}
                             class="group mt-8 flex w-full min-w-0 flex-col gap-1">
                             <div
-                                class="prose prose-sm md:prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-sm md:prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
@@ -3218,15 +3219,19 @@
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
+                                {@const shown = formatChatError(message.error.message)}
+                                {@const meta = streamErrorDetail(message.error)}
                                 <div class="flex px-2">
                                     <Alert.Root variant="destructive" title={message.error.message}>
                                         <CircleAlert />
-                                        <Alert.Title>{message.error.message}</Alert.Title>
-                                        {#if streamErrorDetail(message.error)}
-                                            <Alert.Description
-                                                >{streamErrorDetail(
-                                                    message.error,
-                                                )}</Alert.Description>
+                                        <Alert.Title>{shown.title}</Alert.Title>
+                                        {#if shown.detail || meta}
+                                            <Alert.Description>
+                                                {#if shown.detail}<p>{shown.detail}</p>{/if}
+                                                {#if meta}<p class="text-xs opacity-80">
+                                                        {meta}
+                                                    </p>{/if}
+                                            </Alert.Description>
                                         {/if}
                                     </Alert.Root>
                                 </div>
@@ -3245,12 +3250,18 @@
                                 {/if}
                             {/if}
                             {#if error && i === processedMessages.length - 1}
+                                {@const shown = formatChatError(error)}
                                 <div class="flex px-2">
                                     <Alert.Root variant="destructive" title={error}>
                                         <CircleAlert />
-                                        <Alert.Title>{error}</Alert.Title>
-                                        {#if errorDetail}
-                                            <Alert.Description>{errorDetail}</Alert.Description>
+                                        <Alert.Title>{shown.title}</Alert.Title>
+                                        {#if shown.detail || errorDetail}
+                                            <Alert.Description>
+                                                {#if shown.detail}<p>{shown.detail}</p>{/if}
+                                                {#if errorDetail}<p class="text-xs opacity-80">
+                                                        {errorDetail}
+                                                    </p>{/if}
+                                            </Alert.Description>
                                         {/if}
                                     </Alert.Root>
                                 </div>
@@ -3299,11 +3310,17 @@
                 {#if (isStreaming && !streamingContentVisible) || (error && processedMessages[processedMessages.length - 1]?.role !== 'assistant')}
                     <div class="flex px-2">
                         {#if error}
+                            {@const shown = formatChatError(error)}
                             <Alert.Root variant="destructive" title={error}>
                                 <CircleAlert />
-                                <Alert.Title>{error}</Alert.Title>
-                                {#if errorDetail}
-                                    <Alert.Description>{errorDetail}</Alert.Description>
+                                <Alert.Title>{shown.title}</Alert.Title>
+                                {#if shown.detail || errorDetail}
+                                    <Alert.Description>
+                                        {#if shown.detail}<p>{shown.detail}</p>{/if}
+                                        {#if errorDetail}<p class="text-xs opacity-80">
+                                                {errorDetail}
+                                            </p>{/if}
+                                    </Alert.Description>
                                 {/if}
                             </Alert.Root>
                         {:else if isStreaming}
@@ -3345,8 +3362,11 @@
             {/snippet}
 
             <!-- Input -->
-            <div class="bg-background sticky bottom-0 flex flex-col items-center pb-4">
+            <div class="bg-background sticky bottom-0 z-30 flex flex-col items-center pb-4">
                 {#if isAwayFromBottom}
+                    <div
+                        class="from-background pointer-events-none absolute inset-x-0 -top-12 h-12 bg-gradient-to-t to-transparent">
+                    </div>
                     <div
                         class="pointer-events-none absolute inset-x-0 -top-12 z-20 mx-auto flex w-full max-w-4xl justify-center px-4">
                         <Button
