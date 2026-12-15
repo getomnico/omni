@@ -21,7 +21,7 @@
 </script>
 
 <Sidebar collapsible="offcanvas" variant="sidebar">
-    <SidebarHeader class="h-14 flex-row items-center justify-between px-3 py-0">
+    <SidebarHeader class="h-14 flex-row items-center justify-between px-6 py-0">
         {@render header()}
         <Tooltip.Root>
             <Tooltip.Trigger>
@@ -34,10 +34,10 @@
             <Tooltip.Content>Collapse sidebar</Tooltip.Content>
         </Tooltip.Root>
     </SidebarHeader>
-    <SidebarContent class="gap-0 px-2">
+    <SidebarContent class="gap-0 px-3">
         {@render children()}
     </SidebarContent>
-    <SidebarFooter class="p-2">
+    <SidebarFooter class="p-3">
         <SidebarUserMenu {email} {isAdmin} />
     </SidebarFooter>
 </Sidebar>

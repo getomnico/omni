@@ -365,7 +365,7 @@ Every other page:
 
 ### 3.2 Sidebar
 
-One component and one treatment for both modes. Structure: head `h-14 px-3`, body `px-2` (scrolls), footer `p-2`.
+One component and one treatment for both modes. Structure: head `h-14 px-6`, body `px-3` (scrolls), footer `p-3`.
 
 App mode, top to bottom:
 
@@ -374,9 +374,9 @@ App mode, top to bottom:
 3. Navigation: Projects, Skills, `mt-3` below the block above.
 4. "Starred" group (hidden when empty).
 5. Chats grouped by date under the labels "Today", "Yesterday", "Previous 7 days", "Older". There is no "Recents" label above them; two stacked group labels read as a mistake.
-6. Footer: the user menu trigger, `flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-sidebar-accent`: Avatar `size-7`, name (`text-sm font-medium truncate`), role as Meta, and a trailing `size-4 text-faint-foreground` chevron. The menu contains Settings, Theme (Light / Dark / System) and Sign out.
+6. Footer: the user menu trigger, `flex w-full items-center gap-2 rounded-md px-3 py-1.5 hover:bg-sidebar-accent`: Avatar `size-7`, name (`text-sm font-medium truncate`), role as Meta, and a trailing `size-4 text-faint-foreground` chevron. The menu contains Settings, Theme (Light / Dark / System) and Sign out.
 
-Group labels are `px-2 mt-4 mb-1 text-xs font-medium text-faint-foreground`. A label that is the first thing in the body has `mt-0`.
+Group labels are `px-3 mt-4 mb-1 text-xs font-medium text-faint-foreground`. A label that is the first thing in the body has `mt-0`.
 
 **Settings navigation: rail plus tabs (decided).** Top-level settings sections are items in the sidebar. Everything below a section is SettingsTabs at the top of the page (3.5). The rail never nests and has no expandable items. Rationale: eleven sections do not fit one tab row at 1440px, and a tabs-only layout needs a "More" menu plus a second control for sub-views.
 
@@ -392,7 +392,7 @@ Settings mode: same shell. The logo row is replaced by a back link: `ArrowLeft s
 - The existing Memory pages (personal and admin) are not in the mockups. Until that is decided they stay as one item in each of their groups, after Connections and after Document conversion.
 - The footer is the same user menu as in app mode.
 
-Item spec: `h-8 px-2 gap-2 rounded-md text-sm transition-colors duration-150`, icon `size-4`. Default `text-sidebar-foreground`; hover `bg-sidebar-accent/60`; active `bg-sidebar-accent font-medium` with `aria-current="page"`. Hover is lighter than active so the two differ by more than font weight (7.3). Chat rows have no icon, truncate with a `title` attribute, and reveal a trailing `MoreHorizontal` button (`size-6 rounded-sm text-muted-foreground`) on hover and focus (Rename, Star, Delete).
+Item spec: `h-8 px-3 gap-3 rounded-md text-sm transition-colors duration-150`, icon `size-4`. Default `text-sidebar-foreground`; hover `bg-sidebar-accent/60`; active `bg-sidebar-accent font-medium` with `aria-current="page"`. Hover is lighter than active so the two differ by more than font weight (7.3). Chat rows have no icon, truncate with a `title` attribute, and reveal a trailing `MoreHorizontal` button (`size-6 rounded-sm text-muted-foreground`) on hover and focus (Rename, Star, Delete).
 
 A chat with no generated title shows the first user message, truncated. "Untitled" is never rendered.
 
