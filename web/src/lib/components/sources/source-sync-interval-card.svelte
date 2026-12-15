@@ -155,7 +155,7 @@
 
 <SettingRows>
     <SettingRow
-        label="Schedule"
+        label="Check every"
         for="sync-interval-preset"
         description="How often Omni checks this source for changes.">
         <Select.Root
