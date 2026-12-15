@@ -1,9 +1,8 @@
 <script lang="ts">
     import { invalidateAll } from '$app/navigation'
+    import { Field, SettingRow, SettingRows } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
-    import * as Card from '$lib/components/ui/card'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import * as Select from '$lib/components/ui/select'
     import {
         deriveCustomSyncInterval,
@@ -15,7 +14,6 @@
         SYNC_INTERVAL_UNIT_SECONDS,
         type SyncIntervalUnit,
     } from '$lib/utils/sync-interval'
-    import { Loader2 } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
 
     interface Props {
@@ -155,97 +153,79 @@
     }
 </script>
 
-<Card.Root>
-    <Card.Header>
-        <Card.Title>Sync Interval</Card.Title>
-        <Card.Description>Choose how often Omni should sync this source</Card.Description>
-    </Card.Header>
-    <form
-        onsubmit={(event) => {
-            event.preventDefault()
-            handleSave()
-        }}>
-        <Card.Content class="space-y-4">
-            <div class="space-y-2">
-                <Label for="sync-interval-preset">Interval</Label>
-                <Select.Root
-                    type="single"
-                    disabled={isSaving}
-                    value={selectedInterval}
-                    onValueChange={(value) => {
-                        if (!value) return
-                        selectedInterval = value
-                        errorMessage = ''
-                    }}>
-                    <Select.Trigger id="sync-interval-preset" class="w-full cursor-pointer sm:w-72">
-                        {selectedIntervalLabel}
-                    </Select.Trigger>
-                    <Select.Content>
-                        {#each SYNC_INTERVAL_PRESETS as preset (preset.value)}
-                            <Select.Item value={preset.value} class="cursor-pointer">
-                                {preset.label}
-                            </Select.Item>
-                        {/each}
-                        <Select.Item value="custom" class="cursor-pointer">Custom</Select.Item>
-                    </Select.Content>
-                </Select.Root>
-            </div>
-
-            {#if selectedInterval === 'custom'}
-                <div class="flex flex-col gap-3 sm:flex-row">
-                    <div class="space-y-2">
-                        <Label for="custom-sync-interval-value">Custom interval</Label>
-                        <Input
-                            id="custom-sync-interval-value"
-                            type="text"
-                            inputmode="numeric"
-                            pattern="[0-9]*"
-                            disabled={isSaving}
-                            bind:value={customValue}
-                            class="sm:w-32"
-                            aria-invalid={Boolean(validationMessage)} />
-                    </div>
-                    <div class="space-y-2">
-                        <Label for="custom-sync-interval-unit">Unit</Label>
-                        <Select.Root
-                            type="single"
-                            disabled={isSaving}
-                            value={customUnit}
-                            onValueChange={(value) => {
-                                if (!value) return
-                                customUnit = value as SyncIntervalUnit
-                                errorMessage = ''
-                            }}>
-                            <Select.Trigger
-                                id="custom-sync-interval-unit"
-                                class="w-full cursor-pointer">
-                                {customUnitLabel}
-                            </Select.Trigger>
-                            <Select.Content>
-                                {#each unitOptions as option (option.value)}
-                                    <Select.Item value={option.value} class="cursor-pointer">
-                                        {option.label}
-                                    </Select.Item>
-                                {/each}
-                            </Select.Content>
-                        </Select.Root>
-                    </div>
-                </div>
-            {/if}
-
-            {#if validationMessage || errorMessage}
-                <p class="text-destructive text-sm">{errorMessage || validationMessage}</p>
-            {/if}
-        </Card.Content>
-        <Card.Footer class="mt-4 flex justify-end border-t">
-            <Button type="submit" disabled={isSaving || Boolean(validationMessage) || !hasChanges}>
-                {#if isSaving}
-                    <Loader2 class="h-4 w-4 animate-spin" />
-                    Saving...
-                {:else}
-                    Save interval
-                {/if}
-            </Button>
-        </Card.Footer>
-    </form>
-</Card.Root>
+<SettingRows>
+    <SettingRow
+        label="Schedule"
+        for="sync-interval-preset"
+        description="How often Omni checks this source for changes.">
+        <Select.Root
+            type="single"
+            disabled={isSaving}
+            value={selectedInterval}
+            onValueChange={(value) => {
+                if (!value) return
+                selectedInterval = value
+                errorMessage = ''
+                if (value !== 'custom') handleSave()
+            }}>
+            <Select.Trigger id="sync-interval-preset" class="w-48">
+                {selectedIntervalLabel}
+            </Select.Trigger>
+            <Select.Content>
+                {#each SYNC_INTERVAL_PRESETS as preset (preset.value)}
+                    <Select.Item value={preset.value}>{preset.label}</Select.Item>
+                {/each}
+                <Select.Item value="custom">Custom</Select.Item>
+            </Select.Content>
+        </Select.Root>
+    </SettingRow>
+    {#if selectedInterval === 'custom'}
+        <form
+            class="flex items-end justify-end gap-2 py-4"
+            onsubmit={(event) => {
+                event.preventDefault()
+                handleSave()
+            }}>
+            <Field label="Every" id="custom-sync-interval-value" error={validationMessage}>
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="custom-sync-interval-value"
+                        type="text"
+                        inputmode="numeric"
+                        pattern="[0-9]*"
+                        disabled={isSaving}
+                        bind:value={customValue}
+                        class="w-24"
+                        aria-invalid={invalid}
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+            <Select.Root
+                type="single"
+                disabled={isSaving}
+                value={customUnit}
+                onValueChange={(value) => {
+                    if (!value) return
+                    customUnit = value as SyncIntervalUnit
+                    errorMessage = ''
+                }}>
+                <Select.Trigger id="custom-sync-interval-unit" aria-label="Unit" class="w-32">
+                    {customUnitLabel}
+                </Select.Trigger>
+                <Select.Content>
+                    {#each unitOptions as option (option.value)}
+                        <Select.Item value={option.value}>{option.label}</Select.Item>
+                    {/each}
+                </Select.Content>
+            </Select.Root>
+            <Button
+                type="submit"
+                variant="outline"
+                loading={isSaving}
+                disabled={Boolean(validationMessage) || !hasChanges}>Save</Button>
+        </form>
+    {/if}
+</SettingRows>
+{#if errorMessage && selectedInterval !== 'custom'}
+    <p class="text-danger-foreground mt-2 text-sm">{errorMessage}</p>
+{/if}
