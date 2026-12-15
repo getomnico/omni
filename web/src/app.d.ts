@@ -9,6 +9,9 @@ declare global {
             requestId: string
             logger: import('$lib/server/logger').Logger
         }
+        interface PageData {
+            sidebarWidth: number
+        }
     }
 }
 

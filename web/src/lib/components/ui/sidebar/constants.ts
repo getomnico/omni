@@ -1,6 +1,8 @@
 export const SIDEBAR_COOKIE_NAME = "sidebar:state";
 export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-export const SIDEBAR_WIDTH = "16rem";
+export const SIDEBAR_WIDTH_COOKIE_NAME = "sidebar:width";
+export const SIDEBAR_WIDTH_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+export const SIDEBAR_ID = "app-sidebar";
 export const SIDEBAR_WIDTH_DEFAULT_REM = 16;
 export const SIDEBAR_WIDTH_MIN_REM = 14;
 export const SIDEBAR_WIDTH_MAX_REM = 24;

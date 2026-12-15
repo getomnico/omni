@@ -5,17 +5,18 @@
 	import {
 		SIDEBAR_COOKIE_MAX_AGE,
 		SIDEBAR_COOKIE_NAME,
-		SIDEBAR_WIDTH_DEFAULT_REM,
+		SIDEBAR_WIDTH_COOKIE_MAX_AGE,
+		SIDEBAR_WIDTH_COOKIE_NAME,
 		SIDEBAR_WIDTH_ICON,
 	} from "./constants.js";
 	import { setSidebar } from "./context.svelte.js";
+	import { page } from "$app/state";
+	import { roundSidebarWidth } from "./width.js";
 
 	let {
 		ref = $bindable(null),
 		open = $bindable(true),
 		onOpenChange = () => {},
-		width = $bindable(SIDEBAR_WIDTH_DEFAULT_REM),
-		onWidthCommit = () => {},
 		class: className,
 		style,
 		children,
@@ -23,9 +24,10 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
 		open?: boolean;
 		onOpenChange?: (open: boolean) => void;
-		width?: number;
-		onWidthCommit?: (rem: number) => void;
 	} = $props();
+
+	// The root layout reads the width cookie, so the first server render already has it.
+	let width = $state(page.data.sidebarWidth);
 
 	const sidebar = setSidebar({
 		open: () => open,
@@ -40,7 +42,10 @@
 		setWidth: (rem: number) => {
 			width = rem;
 		},
-		commitWidth: (rem: number) => onWidthCommit(rem),
+		commitWidth: (rem: number) => {
+			width = roundSidebarWidth(rem);
+			document.cookie = `${SIDEBAR_WIDTH_COOKIE_NAME}=${width}; path=/; max-age=${SIDEBAR_WIDTH_COOKIE_MAX_AGE}`;
+		},
 	});
 </script>
 

@@ -5,6 +5,7 @@
 	import { SIDEBAR_WIDTH_MOBILE } from "./constants.js";
 	import { useSidebar } from "./context.svelte.js";
 	import SidebarResizeHandle from "./sidebar-resize-handle.svelte";
+	import { SIDEBAR_ID } from "./constants.js";
 
 	let {
 		ref = $bindable(null),
@@ -62,6 +63,7 @@
 		class="text-sidebar-foreground group peer hidden md:block"
 		data-state={sidebar.state}
 		data-resizing={sidebar.resizing}
+		data-collapsing={sidebar.collapsing}
 		data-collapsible={sidebar.state === "collapsed" ? collapsible : ""}
 		data-variant={variant}
 		data-side={side}
@@ -80,9 +82,10 @@
 			)}
 		></div>
 		<div
+			id={SIDEBAR_ID}
 			data-slot="sidebar-container"
 			class={cn(
-				"w-(--sidebar-width) fixed inset-y-0 z-10 hidden h-svh transition-[left,right,width] duration-200 ease-linear group-data-[resizing=true]:transition-none md:flex",
+				"w-(--sidebar-width) fixed inset-y-0 z-50 hidden h-svh transition-[left,right,width,opacity] duration-200 ease-linear group-data-[resizing=true]:transition-none group-data-[collapsing=true]:opacity-60 md:flex",
 				side === "left"
 					? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
 					: "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",

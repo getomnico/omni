@@ -1,8 +1,5 @@
 <script lang="ts">
     import '../../app.css'
-    import { userPreferences } from '$lib/preferences'
-    import { clampSidebarWidth } from '$lib/components/ui/sidebar/context.svelte.js'
-    import { SIDEBAR_WIDTH_DEFAULT_REM } from '$lib/components/ui/sidebar/constants.js'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import {
@@ -346,11 +343,7 @@
         }
     }
 
-    let sidebarWidth = $state(SIDEBAR_WIDTH_DEFAULT_REM)
-
     onMount(() => {
-        const storedWidth = userPreferences.get('sidebarWidth')
-        if (Number.isFinite(storedWidth)) sidebarWidth = clampSidebarWidth(storedWidth)
         saveDetectedTimezoneIfMissing().catch(() => {
             // Timezone auto-detection is best-effort; users can still set it manually.
         })
@@ -410,9 +403,7 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<SidebarProvider
-    bind:width={sidebarWidth}
-    onWidthCommit={(rem) => userPreferences.set('sidebarWidth', rem)}>
+<SidebarProvider>
     <SidebarNavigationClose />
     <CommandPalette
         bind:open={paletteOpen}
@@ -527,7 +518,7 @@
             class="artifact-pane-group min-h-0 min-w-0 flex-1">
             <ResizablePane class="relative flex min-w-0 flex-col">
                 {#if isChatPage}
-                    <header class="bg-background sticky top-0 z-50 shrink-0">
+                    <header class="bg-background sticky top-0 z-40 shrink-0">
                         <div
                             class="flex h-14 w-full items-center justify-between gap-4 px-3 sm:px-6">
                             <div class="flex min-w-0 flex-1 items-center gap-2">
