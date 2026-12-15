@@ -38,7 +38,11 @@
             <p class="text-foreground/80 truncate text-xs font-medium">{meta.subject}</p>
         {/if}
         <p class="text-muted-foreground/70 text-xs">
-            {#if meta.account}{meta.account}{/if}{#if meta.account && meta.folder} · {/if}{#if meta.folder}{meta.folder}{/if}{#if (meta.account || meta.folder) && meta.date} · {/if}{#if meta.date}{meta.date}{/if}
+            {#if meta.account}{meta.account}{/if}{#if meta.account && meta.folder}
+                ·
+            {/if}{#if meta.folder}{meta.folder}{/if}{#if (meta.account || meta.folder) && meta.date}
+                ·
+            {/if}{#if meta.date}{meta.date}{/if}
         </p>
     </div>
 {/if}
