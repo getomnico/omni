@@ -31,7 +31,7 @@
         Folder,
         Search,
     } from '@lucide/svelte'
-    import { onMount, type Component, type Snippet } from 'svelte'
+    import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
     import { page } from '$app/state'
     import { copyTextToClipboard } from '$lib/utils'
     import { toast } from 'svelte-sonner'
@@ -92,12 +92,15 @@
         | { type: 'delete'; chat: ChatSummary }
 
     const RECENT_CHATS_PAGE_SIZE = 20
+    const SIDEBAR_RESIZE_DEBOUNCE_MS = 150
 
     let additionalRecentChats = $state<ChatSummary[]>([])
     let additionalRecentHasMore = $state<boolean | null>(null)
     let recentLoadingMore = $state(false)
     let recentLoadError = $state('')
     let lastRecentChatSnapshot = ''
+    let sidebarContentEl = $state<HTMLElement | null>(null)
+    let fillingSidebar = false
 
     let deleteTargetChat = $state<ChatSummary | null>(null)
     let deleteTargetTitle = $state('')
@@ -178,10 +181,45 @@
         additionalRecentChats = []
         additionalRecentHasMore = null
         recentLoadError = ''
+        untrack(fillSidebar)
     })
 
-    async function loadMoreRecentChats() {
-        if (recentLoadingMore || !recentHasMore) return
+    $effect(() => {
+        const el = sidebarContentEl
+        if (!el) return
+
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer)
+            timer = setTimeout(fillSidebar, SIDEBAR_RESIZE_DEBOUNCE_MS)
+        })
+        observer.observe(el)
+        return () => {
+            clearTimeout(timer)
+            observer.disconnect()
+        }
+    })
+
+    // The first page is a fixed size, so on tall screens keep fetching until the
+    // chat list overflows the sidebar; "Load more" takes over from there.
+    async function fillSidebar() {
+        if (fillingSidebar) return
+        fillingSidebar = true
+        try {
+            while (recentHasMore && !recentLoadError) {
+                await tick()
+                const el = sidebarContentEl
+                if (!el || el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return
+                const loaded = await loadMoreRecentChats()
+                if (loaded === 0) return
+            }
+        } finally {
+            fillingSidebar = false
+        }
+    }
+
+    async function loadMoreRecentChats(): Promise<number> {
+        if (recentLoadingMore || !recentHasMore) return 0
 
         recentLoadingMore = true
         recentLoadError = ''
@@ -195,8 +233,10 @@
             const data = (await response.json()) as ChatHistoryResponse
             additionalRecentChats = [...additionalRecentChats, ...data.items.map(deserializeChat)]
             additionalRecentHasMore = data.hasMore
+            return data.items.length
         } catch (error) {
             recentLoadError = error instanceof Error ? error.message : 'Failed to load more chats'
+            return 0
         } finally {
             recentLoadingMore = false
         }
@@ -370,7 +410,10 @@
         {recentChats}
         isAdmin={data.user.role === 'admin'}
         timeZone={data.user.configuration.timezone} />
-    <AppSidebar email={data.user.email} isAdmin={data.user.role === 'admin'}>
+    <AppSidebar
+        email={data.user.email}
+        isAdmin={data.user.role === 'admin'}
+        bind:contentRef={sidebarContentEl}>
         {#snippet header()}
             <a href="/" class="flex items-center gap-2">
                 <img
@@ -459,7 +502,7 @@
                 size="sm"
                 class="mt-2 w-full cursor-pointer text-xs"
                 disabled={recentLoadingMore}
-                onclick={loadMoreRecentChats}>
+                onclick={() => loadMoreRecentChats()}>
                 {recentLoadingMore ? 'Loading...' : 'Load more'}
             </Button>
         {/if}
