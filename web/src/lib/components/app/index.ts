@@ -1,4 +1,5 @@
 export { default as PageContainer } from './page-container.svelte'
+export { default as AuthShell } from './auth-shell.svelte'
 export { default as PageHeader } from './page-header.svelte'
 export { default as SettingsTabs, type SettingsTab } from './settings-tabs.svelte'
 export { default as Section } from './section.svelte'
