@@ -1308,8 +1308,8 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         await expect(hc.getByText('Web search result excerpt')).toBeVisible({ timeout: 2000 })
         await expect(hc.getByText('Web', { exact: true })).toBeVisible()
 
-        // --- Sources button count ---
-        const sourcesButton = message.getByRole('button', { name: /9 sources/i })
+        // --- Sources row: five chips, the rest behind "+4 more" ---
+        const sourcesButton = message.getByRole('button', { name: /\+4 more/i })
         await expect(sourcesButton).toBeVisible()
 
         // --- Open drawer ---

@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types.js'
 import { db } from '$lib/server/db/index.js'
-import { sources, documents } from '$lib/server/db/schema.js'
+import { sources, documents, user as userTable } from '$lib/server/db/schema.js'
 import { eq, sql } from 'drizzle-orm'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
@@ -13,6 +13,7 @@ import { loadOktaOAuthService } from '$lib/server/oauth/okta'
 import { loadEntraOAuthService } from '$lib/server/oauth/entra'
 import type { SetupChecklist } from '$lib/components/first-run-checklist.svelte'
 import { supportsDataSync } from '$lib/types'
+import { buildHomeSuggestions } from '$lib/home-suggestions'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
@@ -120,7 +121,15 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         }
     }
 
+    const [profile] = locals.user?.id
+        ? await db
+              .select({ fullName: userTable.fullName })
+              .from(userTable)
+              .where(eq(userTable.id, locals.user.id))
+        : []
+
     return {
+        fullName: profile?.fullName ?? null,
         setupChecklist,
         user: locals.user!,
         stats: {
@@ -129,6 +138,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         },
         recentSearches,
         suggestedQuestions,
+        suggestions: buildHomeSuggestions(connectedSources.map((source) => source.sourceType)),
         models,
         autoAvailable: isAutoAvailable(aiModels),
     }

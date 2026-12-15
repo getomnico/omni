@@ -29,7 +29,6 @@
         ChevronRight,
         RotateCcw,
         ArrowDown,
-        BookOpen,
         X,
         ChevronsUpDown,
     } from '@lucide/svelte'
@@ -88,7 +87,8 @@
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import * as Alert from '$lib/components/ui/alert'
+    import { CitationChip, InlineAlert } from '$lib/components/app'
+    import { describeChatError } from '$lib/utils/chat-error'
     import type { Attachment } from 'svelte/attachments'
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
@@ -738,6 +738,8 @@
             messageStr.slice(endTagIdx + thinkingTagName.length + 3)
         return res
     }
+
+    const MAX_VISIBLE_SOURCES = 5
 
     type CitedSource = { citation: TextCitationParam; normalized: NormalizedCitation }
 
@@ -2400,6 +2402,13 @@
         }
     }
 
+    function retryLastUserMessage() {
+        const lastUser = processedMessages.findLast((m) => m.role === 'user')
+        const text = lastUser?.content.find((b): b is TextMessageContent => b.type === 'text')
+        if (!lastUser || !text) return
+        void handleEdit(lastUser.origMessageId, text.text)
+    }
+
     async function continueTurn(terminalMessageId: string) {
         if (isSending || isStreaming) return
 
@@ -2788,7 +2797,7 @@
             (b): b is MentionMessageContent => b.type === 'mention',
         )}
         {@const widgetResponse = firstText ? parseWidgetResponse(firstText.text) : null}
-        <div class="flex max-w-[80%] flex-col items-end gap-1">
+        <div class="flex max-w-xl flex-col items-end gap-2">
             {#if mentions.length > 0}
                 <div class="mb-2 flex flex-wrap justify-end gap-1">
                     {#each mentions as m (m.id)}
@@ -2825,8 +2834,8 @@
             {:else if firstText}
                 <div
                     class={cn(
-                        queued ? 'bg-chat-queued-message/40' : 'bg-secondary',
-                        'text-secondary-foreground w-fit rounded-2xl px-6 py-4 text-sm md:text-base',
+                        queued ? 'bg-chat-queued-message/40' : 'bg-muted',
+                        'text-foreground w-fit rounded-xl px-4 py-2.5 text-base leading-7',
                     )}>
                     {@html marked.parse(firstText.text)}
                 </div>
@@ -2879,8 +2888,8 @@
     {/if}
 {/snippet}
 
-{#snippet messageControls(message: ProcessedMessage)}
-    <div class="flex items-center justify-start gap-0.5" data-role="message-controls">
+{#snippet messageControls(message: ProcessedMessage, isLast: boolean)}
+    <div class="flex items-center justify-start gap-1" data-role="message-controls">
         <!-- Copy message, feedback upvote/downvote -->
         <Tooltip.Provider delayDuration={300}>
             <Tooltip.Root>
@@ -2889,13 +2898,13 @@
                         <Button
                             {...props}
                             class="cursor-pointer"
-                            size="icon"
+                            size="icon-sm"
                             variant="ghost"
                             onclick={() => copyMessageToClipboard(message)}>
                             {#if copiedMessageId === message.id}
-                                <Check class="h-4 w-4 text-green-600" />
+                                <Check class="text-success-foreground size-4" />
                             {:else}
-                                <Copy class="h-4 w-4" />
+                                <Copy class="size-4" />
                             {/if}
                         </Button>
                     {/snippet}
@@ -2915,12 +2924,12 @@
                                 class={cn(
                                     'cursor-pointer',
                                     messageFeedback[message.origMessageId] === 'upvote' &&
-                                        'text-green-600',
+                                        'text-success-foreground',
                                 )}
-                                size="icon"
+                                size="icon-sm"
                                 variant="ghost"
                                 onclick={() => handleFeedback(message.origMessageId, 'upvote')}>
-                                <ThumbsUp class="h-4 w-4" />
+                                <ThumbsUp class="size-4" />
                             </Button>
                         {/snippet}
                     </Tooltip.Trigger>
@@ -2940,17 +2949,40 @@
                                 class={cn(
                                     'cursor-pointer',
                                     messageFeedback[message.origMessageId] === 'downvote' &&
-                                        'text-red-600',
+                                        'text-danger-foreground',
                                 )}
-                                size="icon"
+                                size="icon-sm"
                                 variant="ghost"
                                 onclick={() => handleFeedback(message.origMessageId, 'downvote')}>
-                                <ThumbsDown class="h-4 w-4" />
+                                <ThumbsDown class="size-4" />
                             </Button>
                         {/snippet}
                     </Tooltip.Trigger>
                     <Tooltip.Content>
                         <p>Bad response</p>
+                    </Tooltip.Content>
+                </Tooltip.Root>
+            </Tooltip.Provider>
+        {/if}
+        {#if isLast}
+            <Tooltip.Provider delayDuration={300}>
+                <Tooltip.Root>
+                    <Tooltip.Trigger>
+                        {#snippet child({ props })}
+                            <Button
+                                {...props}
+                                class="cursor-pointer"
+                                size="icon-sm"
+                                variant="ghost"
+                                disabled={isSending || isStreaming}
+                                aria-label="Retry"
+                                onclick={retryLastUserMessage}>
+                                <RotateCcw class="size-4" />
+                            </Button>
+                        {/snippet}
+                    </Tooltip.Trigger>
+                    <Tooltip.Content>
+                        <p>Retry</p>
                     </Tooltip.Content>
                 </Tooltip.Root>
             </Tooltip.Provider>
@@ -2962,13 +2994,13 @@
                         <Button
                             {...props}
                             class="cursor-pointer"
-                            size="icon"
+                            size="icon-sm"
                             variant="ghost"
                             onclick={copyCurrentUrlToClipboard}>
                             {#if copiedUrl}
-                                <Check class="h-4 w-4 text-green-600" />
+                                <Check class="text-success-foreground size-4" />
                             {:else}
-                                <Share class="h-4 w-4" />
+                                <Share class="size-4" />
                             {/if}
                         </Button>
                     {/snippet}
@@ -2978,6 +3010,11 @@
                 </Tooltip.Content>
             </Tooltip.Root>
         </Tooltip.Provider>
+        {#if modelLabel}
+            <span data-testid="chat-model" class="text-faint-foreground ml-2 text-xs">
+                {modelLabel}
+            </span>
+        {/if}
     </div>
 {/snippet}
 
@@ -3018,6 +3055,61 @@
     </div>
 {/snippet}
 
+{#snippet errorAlert(
+    failure: ReturnType<typeof describeChatError>,
+    onRetry: (() => void) | null,
+    retryLabel: string,
+    extraDetail: string | null = null,
+)}
+    <InlineAlert
+        tone="danger"
+        title={failure.title}
+        description={failure.description ?? undefined}
+        details={extraDetail ? `${failure.details}\n${extraDetail}` : failure.details}>
+        {#snippet action()}
+            {#if onRetry}
+                <Button
+                    size="sm"
+                    variant="outline"
+                    class="cursor-pointer"
+                    disabled={isSending}
+                    onclick={onRetry}>
+                    {retryLabel}
+                </Button>
+            {/if}
+        {/snippet}
+        {#snippet link()}
+            {#if data.user.role === 'admin'}
+                <a
+                    href="/admin/settings/llm"
+                    class="text-link cursor-pointer underline-offset-2 hover:underline">
+                    Open AI providers
+                </a>
+            {/if}
+        {/snippet}
+    </InlineAlert>
+{/snippet}
+
+{#snippet sourcesRow(sources: CitedSource[], key: string)}
+    <div class="flex flex-wrap items-center gap-1.5" data-testid="sources-row">
+        <span class="text-muted-foreground mr-1 text-xs">Sources</span>
+        {#each sources.length > MAX_VISIBLE_SOURCES + 1 ? sources.slice(0, MAX_VISIBLE_SOURCES) : sources as source (source.normalized.sourceId)}
+            <CitationChip
+                title={source.normalized.title}
+                sourceName={source.normalized.sourceName}
+                iconHint={source.normalized.iconHint}
+                href={source.normalized.href}
+                showSource
+                onActivate={source.normalized.href === null
+                    ? () => openCitationPreview(source.citation)
+                    : null} />
+        {/each}
+        {#if sources.length > MAX_VISIBLE_SOURCES + 1}
+            {@render sourcesDrawer(sources, key)}
+        {/if}
+    </div>
+{/snippet}
+
 {#snippet sourcesDrawer(sources: CitedSource[], drawerKey: string)}
     <Drawer.Root
         open={drawerOpenByKey[drawerKey] ?? false}
@@ -3028,14 +3120,12 @@
         }}>
         <Drawer.Trigger>
             {#snippet child({ props })}
-                <Button
+                <button
                     {...props}
-                    size="sm"
-                    variant="outline"
-                    class="cursor-pointer gap-1.5 text-xs">
-                    <BookOpen class="h-3.5 w-3.5" />
-                    {sources.length} source{sources.length > 1 ? 's' : ''}
-                </Button>
+                    type="button"
+                    class="bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring inline-flex h-5 cursor-pointer items-center rounded-sm px-1.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2">
+                    +{sources.length - MAX_VISIBLE_SOURCES} more
+                </button>
             {/snippet}
         </Drawer.Trigger>
         <Drawer.Content
@@ -3096,11 +3186,11 @@
         </div>
         <div
             bind:this={chatContainerRef}
-            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto px-4 pt-6">
+            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto pt-6">
             <div
                 bind:this={chatContentRef}
                 data-testid="chat-content"
-                class="mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col gap-1 pb-20"
+                class="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col px-6 pb-8"
                 style:padding-bottom={bottomPadding !== null ? `${bottomPadding}px` : undefined}>
                 {#if data.agent}
                     <div
@@ -3160,15 +3250,6 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
-                {#if modelLabel}
-                    <div class="flex justify-center">
-                        <span
-                            data-testid="chat-model"
-                            class="text-muted-foreground rounded-full border px-3 py-0.5 text-xs">
-                            {modelLabel}
-                        </span>
-                    </div>
-                {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
                     {#if message.role === 'user'}
@@ -3191,9 +3272,9 @@
                         <!-- Assistant Message -->
                         <div
                             data-testid={`chat-message-${message.origMessageId}`}
-                            class="group mt-8 flex w-full min-w-0 flex-col gap-1">
+                            class="group mt-8 flex w-full min-w-0 flex-col gap-4">
                             <div
-                                class="prose prose-sm md:prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
@@ -3218,42 +3299,29 @@
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
-                                <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={message.error.message}>
-                                        <CircleAlert />
-                                        <Alert.Title>{message.error.message}</Alert.Title>
-                                        {#if streamErrorDetail(message.error)}
-                                            <Alert.Description
-                                                >{streamErrorDetail(
-                                                    message.error,
-                                                )}</Alert.Description>
-                                        {/if}
-                                    </Alert.Root>
-                                </div>
-                                {#if message.error.kind && i === processedMessages.length - 1 && !isStreaming}
-                                    <div class="mt-2 flex px-2">
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            class="cursor-pointer"
-                                            disabled={isSending}
-                                            onclick={() => continueTurn(message.origMessageId)}>
-                                            Continue
-                                        </Button>
-                                    </div>
-                                {/if}
+                                {@const failure = describeChatError(
+                                    message.error.message,
+                                    message.error,
+                                )}
+                                {@render errorAlert(
+                                    failure,
+                                    message.error.kind &&
+                                        i === processedMessages.length - 1 &&
+                                        !isStreaming
+                                        ? () => continueTurn(message.origMessageId)
+                                        : i === processedMessages.length - 1 && !isStreaming
+                                          ? retryLastUserMessage
+                                          : null,
+                                    message.error.kind ? 'Continue' : 'Retry',
+                                )}
                             {/if}
                             {#if error && i === processedMessages.length - 1}
-                                <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={error}>
-                                        <CircleAlert />
-                                        <Alert.Title>{error}</Alert.Title>
-                                        {#if errorDetail}
-                                            <Alert.Description>{errorDetail}</Alert.Description>
-                                        {/if}
-                                    </Alert.Root>
-                                </div>
+                                {@render errorAlert(
+                                    describeChatError(error, { statusCode: null }),
+                                    isStreaming ? null : retryLastUserMessage,
+                                    'Retry',
+                                    errorDetail,
+                                )}
                             {/if}
                             {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
                                 {@render pendingApprovalCards(pendingApproval)}
@@ -3261,22 +3329,23 @@
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
                                 {#if sources.length > 0}
-                                    <div class="flex items-center gap-2">
-                                        {@render sourcesDrawer(sources, message.renderKey)}
-                                    </div>
+                                    {@render sourcesRow(sources, message.renderKey)}
                                 {/if}
                             {/if}
                             <div
                                 class={cn(
-                                    'flex items-center gap-1',
+                                    '-mt-1 -ml-2 flex items-center gap-1',
                                     i !== processedMessages.length - 1 &&
                                         'opacity-0 transition-opacity group-hover:opacity-100',
                                 )}>
                                 {#if message.siblingIds && message.siblingIds.length > 1}
                                     {@render branchNavigation(message)}
                                 {/if}
-                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1)}
-                                    {@render messageControls(message)}
+                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1) && !message.error}
+                                    {@render messageControls(
+                                        message,
+                                        i === processedMessages.length - 1,
+                                    )}
                                 {/if}
                             </div>
                         </div>
@@ -3297,19 +3366,16 @@
 
                 <!-- Streaming AI Response -->
                 {#if (isStreaming && !streamingContentVisible) || (error && processedMessages[processedMessages.length - 1]?.role !== 'assistant')}
-                    <div class="flex px-2">
+                    <div class="mt-8">
                         {#if error}
-                            <Alert.Root variant="destructive" title={error}>
-                                <CircleAlert />
-                                <Alert.Title>{error}</Alert.Title>
-                                {#if errorDetail}
-                                    <Alert.Description>{errorDetail}</Alert.Description>
-                                {/if}
-                            </Alert.Root>
+                            {@render errorAlert(
+                                describeChatError(error),
+                                isStreaming ? null : retryLastUserMessage,
+                                'Retry',
+                                errorDetail,
+                            )}
                         {:else if isStreaming}
-                            <span class="mt-2">
-                                <ThinkingIndicator text={thinkingText} />
-                            </span>
+                            <ThinkingIndicator text={thinkingText} />
                         {/if}
                     </div>
                 {/if}
@@ -3345,58 +3411,64 @@
             {/snippet}
 
             <!-- Input -->
-            <div class="bg-background sticky bottom-0 flex flex-col items-center pb-4">
-                {#if isAwayFromBottom}
-                    <div
-                        class="pointer-events-none absolute inset-x-0 -top-12 z-20 mx-auto flex w-full max-w-4xl justify-center px-4">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            class="bg-card pointer-events-auto h-9 w-9 cursor-pointer rounded-full shadow-md"
-                            aria-label="Scroll to bottom"
-                            title="Scroll to bottom"
-                            onclick={scrollToBottom}>
-                            <ArrowDown class="h-4 w-4" />
-                        </Button>
+            <div class="sticky bottom-0 isolate z-20 flex flex-col items-center">
+                <div
+                    class="from-background pointer-events-none h-6 w-full bg-gradient-to-t to-transparent">
+                </div>
+                <div class="bg-background flex w-full flex-col items-center pb-4">
+                    {#if isAwayFromBottom}
+                        <div
+                            class="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-3 flex justify-center">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                class="bg-popover pointer-events-auto size-8 cursor-pointer rounded-full shadow-md"
+                                aria-label="Scroll to bottom"
+                                title="Scroll to bottom"
+                                onclick={scrollToBottom}>
+                                <ArrowDown class="h-4 w-4" />
+                            </Button>
+                        </div>
+                    {/if}
+                    <div class="w-full max-w-3xl px-6">
+                        <input
+                            bind:this={uploadInputEl}
+                            type="file"
+                            multiple
+                            class="hidden"
+                            onchange={(e) =>
+                                handleFilesSelected((e.target as HTMLInputElement).files)} />
+                        <UserInput
+                            bind:this={userInputRef}
+                            bind:value={userMessage}
+                            bind:mentionedDocs
+                            inputMode="chat"
+                            onSubmit={async () => {
+                                await handleSubmit()
+                            }}
+                            onInput={(v) => (userMessage = v)}
+                            onAttachClick={() => uploadInputEl?.click()}
+                            onFilesDropped={(files) => handleFilesSelected(files)}
+                            attachments={uploadChips}
+                            modeSelectorEnabled={false}
+                            placeholders={{
+                                chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
+                                search: 'Search for something else...',
+                            }}
+                            {isStreaming}
+                            allowSubmitWhileStreaming
+                            {stopInProgress}
+                            isLoading={isSending}
+                            canSubmit={!isSending &&
+                                !pendingUploads.some((u) => u.uploading) &&
+                                (userMessage.trim().length > 0 ||
+                                    mentionedDocs.length > 0 ||
+                                    pendingUploads.filter((u) => !u.uploading).length > 0)}
+                            onStop={handleStop}
+                            fixedModelLabel={modelLabel}
+                            maxWidth="max-w-none" />
                     </div>
-                {/if}
-                <div class="w-full max-w-4xl">
-                    <input
-                        bind:this={uploadInputEl}
-                        type="file"
-                        multiple
-                        class="hidden"
-                        onchange={(e) =>
-                            handleFilesSelected((e.target as HTMLInputElement).files)} />
-                    <UserInput
-                        bind:this={userInputRef}
-                        bind:value={userMessage}
-                        bind:mentionedDocs
-                        inputMode="chat"
-                        onSubmit={async () => {
-                            await handleSubmit()
-                        }}
-                        onInput={(v) => (userMessage = v)}
-                        onAttachClick={() => uploadInputEl?.click()}
-                        onFilesDropped={(files) => handleFilesSelected(files)}
-                        attachments={uploadChips}
-                        modeSelectorEnabled={false}
-                        placeholders={{
-                            chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
-                            search: 'Search for something else...',
-                        }}
-                        {isStreaming}
-                        allowSubmitWhileStreaming
-                        {stopInProgress}
-                        isLoading={isSending}
-                        canSubmit={!isSending &&
-                            !pendingUploads.some((u) => u.uploading) &&
-                            (userMessage.trim().length > 0 ||
-                                mentionedDocs.length > 0 ||
-                                pendingUploads.filter((u) => !u.uploading).length > 0)}
-                        onStop={handleStop}
-                        maxWidth="max-w-4xl" />
                 </div>
             </div>
         </div>
