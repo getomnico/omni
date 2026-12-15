@@ -22,6 +22,8 @@
         MoreHorizontal,
         Star,
         StarOff,
+        Share,
+        Check,
         Pencil,
         Trash2,
         Bot,
@@ -31,6 +33,8 @@
     } from '@lucide/svelte'
     import { onMount, type Component, type Snippet } from 'svelte'
     import { page } from '$app/state'
+    import { copyTextToClipboard } from '$lib/utils'
+    import { toast } from 'svelte-sonner'
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
@@ -102,6 +106,23 @@
     let paletteOpen = $state(false)
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
+    let copiedLink = $state(false)
+    let currentChat = $derived(
+        page.url.pathname.startsWith('/chat')
+            ? ((page.data as { chat?: Chat }).chat ?? null)
+            : null,
+    )
+
+    async function copyChatLink() {
+        try {
+            await copyTextToClipboard(window.location.href)
+            copiedLink = true
+            setTimeout(() => (copiedLink = false), 2000)
+        } catch {
+            toast.error('Failed to copy link')
+        }
+    }
+
     let currentChatTitle = $derived(
         optimisticTitle ??
             (page.url.pathname.startsWith('/chat')
@@ -162,7 +183,7 @@
 
     async function saveHeaderTitle() {
         const trimmed = headerTitleValue.trim()
-        if (!trimmed || !page.params.chatId) {
+        if (!trimmed || !page.params.chatId || trimmed === currentChatTitle) {
             isEditingHeaderTitle = false
             return
         }
@@ -186,6 +207,7 @@
             body: JSON.stringify({ isStarred: !chat.isStarred }),
         })
         invalidate('app:recent_chats')
+        invalidate(`app:chat:${chat.id}`)
     }
 
     async function confirmDelete() {
@@ -469,6 +491,36 @@
                                     {/if}
                                 </div>
                             </div>
+                            {#if page.url.pathname.startsWith('/chat') && currentChat}
+                                <div class="flex shrink-0 items-center gap-1">
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        class="cursor-pointer"
+                                        aria-label={currentChat.isStarred
+                                            ? 'Unstar chat'
+                                            : 'Star chat'}
+                                        onclick={() => toggleStar(currentChat)}>
+                                        {#if currentChat.isStarred}
+                                            <StarOff class="size-4" />
+                                        {:else}
+                                            <Star class="size-4" />
+                                        {/if}
+                                    </Button>
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        class="cursor-pointer"
+                                        aria-label="Copy link to chat"
+                                        onclick={copyChatLink}>
+                                        {#if copiedLink}
+                                            <Check class="text-success-foreground size-4" />
+                                        {:else}
+                                            <Share class="size-4" />
+                                        {/if}
+                                    </Button>
+                                </div>
+                            {/if}
                         </div>
                     </header>
                 {:else}

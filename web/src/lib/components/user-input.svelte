@@ -2,20 +2,9 @@
     import { Button } from '$lib/components/ui/button'
     import * as Popover from '$lib/components/ui/popover'
     import * as Select from '$lib/components/ui/select'
-    import {
-        Send,
-        Loader2,
-        CircleStop,
-        Search,
-        MessageCircle,
-        SendHorizontal,
-        FileText,
-        Paperclip,
-        Sparkles,
-    } from '@lucide/svelte'
+    import { ArrowUp, Loader2, Square, Search, MessageCircle, FileText, Plus } from '@lucide/svelte'
     import { cn } from '$lib/utils'
     import type { Component, Snippet } from 'svelte'
-    import * as ButtonGroup from '$lib/components/ui/button-group'
     import * as Tooltip from '$lib/components/ui/tooltip'
     import type { TypeaheadResult } from '$lib/types/search'
     import type { MentionedDocument } from '$lib/types/message'
@@ -66,6 +55,8 @@
         attachments?: Snippet
         mentionedDocs?: MentionedDocument[]
         canSubmit?: boolean
+        /** Shows the chat's model as plain text where the picker would be, for chats whose model cannot change. */
+        fixedModelLabel?: string | null
     }
 
     export type InputMode = 'search' | 'chat'
@@ -101,6 +92,7 @@
         attachments,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
+        fixedModelLabel = null,
     }: UserInputProps = $props()
 
     let isDragging = $state(false)
@@ -162,7 +154,9 @@
         }
     }
 
-    let showModelSelector = $derived(models.length >= 2 && inputMode === 'chat')
+    let showModelSelector = $derived(
+        models.length >= 2 && inputMode === 'chat' && fixedModelLabel === null,
+    )
 
     let selectedModelName = $derived(
         selectedModelId === AUTO_MODEL_ID
@@ -552,60 +546,41 @@
 
 {#snippet modeSelector()}
     <Tooltip.Provider delayDuration={300}>
-        <ButtonGroup.Root>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            variant="outline"
-                            size="icon-sm"
-                            class="data-[active=true]:bg-accent data-[active=true]:text-foreground text-muted-foreground cursor-pointer"
-                            data-active={inputMode === 'chat'}
-                            aria-label="Chat mode"
-                            onclick={(e) => {
-                                e.stopPropagation()
-                                changeInputMode('chat')
-                            }}>
-                            <MessageCircle class="size-4" />
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <div class="text-center">
-                        <div class="font-semibold">Chat</div>
-                        <div class="text-xs opacity-90">Have a conversation with AI</div>
-                    </div>
-                </Tooltip.Content>
-            </Tooltip.Root>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            variant="outline"
-                            size="icon-sm"
-                            class="data-[active=true]:bg-accent data-[active=true]:text-foreground text-muted-foreground cursor-pointer"
-                            data-active={inputMode === 'search'}
-                            aria-label="Search mode"
-                            onclick={(e) => {
-                                e.stopPropagation()
-                                changeInputMode('search')
-                            }}>
-                            <Search class="size-4" />
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <div class="text-center">
-                        <div class="font-semibold">Search</div>
-                        <div class="text-xs opacity-90">
-                            Find information with AI-powered answers
+        <div
+            class="border-input ml-1 inline-flex h-8 items-center gap-0.5 rounded-md border p-0.5"
+            role="radiogroup"
+            aria-label="Mode">
+            {#each [{ mode: 'chat' as const, label: 'Chat', hint: 'Have a conversation with AI', Icon: MessageCircle }, { mode: 'search' as const, label: 'Search', hint: 'Find information with AI-powered answers', Icon: Search }] as option (option.mode)}
+                <Tooltip.Root>
+                    <Tooltip.Trigger>
+                        {#snippet child({ props })}
+                            <button
+                                {...props}
+                                type="button"
+                                role="radio"
+                                aria-checked={inputMode === option.mode}
+                                aria-label={`${option.label} mode`}
+                                class={cn(
+                                    'text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 cursor-pointer items-center justify-center rounded-sm transition-colors duration-150 outline-none focus-visible:ring-2',
+                                    inputMode === option.mode && 'bg-accent text-foreground',
+                                )}
+                                onclick={(e) => {
+                                    e.stopPropagation()
+                                    changeInputMode(option.mode)
+                                }}>
+                                <option.Icon class="size-4" />
+                            </button>
+                        {/snippet}
+                    </Tooltip.Trigger>
+                    <Tooltip.Content>
+                        <div class="text-center">
+                            <div class="font-semibold">{option.label}</div>
+                            <div class="text-xs opacity-90">{option.hint}</div>
                         </div>
-                    </div>
-                </Tooltip.Content>
-            </Tooltip.Root>
-        </ButtonGroup.Root>
+                    </Tooltip.Content>
+                </Tooltip.Root>
+            {/each}
+        </div>
     </Tooltip.Provider>
 {/snippet}
 
@@ -618,11 +593,9 @@
     ondrop={handleDrop}>
     <div
         class={cn(
-            'omni-composer-shell bg-card relative isolate flex max-h-96 min-h-[1.5rem] w-full cursor-text flex-col gap-2 overflow-hidden border border-gray-200 p-4 shadow-sm transition-colors',
-            effectiveShowPopover && effectivePopoverItems.length > 0
-                ? 'rounded-t-xl'
-                : 'rounded-xl',
-            isDragging && 'border-primary bg-muted/50 border-2 border-dashed',
+            'omni-composer-shell bg-card border-input focus-within:border-ring relative isolate flex max-h-96 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-3 shadow-sm transition-colors',
+            effectiveShowPopover && effectivePopoverItems.length > 0 && 'rounded-b-none',
+            isDragging && 'border-primary bg-muted/50',
         )}
         onclick={() => inputRef.focus()}
         onkeydown={handleKeyPress}
@@ -630,12 +603,14 @@
         tabindex="0">
         {#if isDragging}
             <div
-                class="bg-card/90 text-muted-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl text-sm font-medium">
+                class="bg-card/90 text-muted-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl text-sm font-medium">
                 Drop files to attach
             </div>
         {/if}
         {#if attachments}
-            {@render attachments()}
+            <div class="mb-2">
+                {@render attachments()}
+            </div>
         {/if}
         <div
             bind:this={inputRef}
@@ -644,7 +619,7 @@
             onblur={handleBlur}
             onpaste={handlePaste}
             class={cn(
-                'before:text-muted-foreground relative min-h-12 cursor-text overflow-y-auto before:pointer-events-none before:absolute before:inset-0 focus:outline-none',
+                'before:text-faint-foreground/70 relative min-h-6 cursor-text overflow-y-auto text-base leading-6 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 focus:outline-none',
                 value.trim() || mentionedDocs.length > 0
                     ? "before:content-['']"
                     : 'before:content-[attr(data-placeholder)]',
@@ -654,37 +629,42 @@
             aria-multiline="true"
             data-placeholder={placeholder}>
         </div>
-        <div class="flex w-full items-end justify-between">
-            <div class="flex items-center gap-2">
-                {#if modeSelectorEnabled}
-                    {@render modeSelector()}
+        <div class="mt-2 flex w-full items-center gap-1">
+            {#if onAttachClick && inputMode === 'chat'}
+                <Tooltip.Provider delayDuration={300}>
+                    <Tooltip.Root>
+                        <Tooltip.Trigger>
+                            {#snippet child({ props })}
+                                <Button
+                                    {...props}
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    class="text-muted-foreground cursor-pointer"
+                                    onclick={(e) => {
+                                        e.stopPropagation()
+                                        onAttachClick()
+                                    }}
+                                    aria-label="Attach files">
+                                    <Plus class="size-4" />
+                                </Button>
+                            {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content>Attach files</Tooltip.Content>
+                    </Tooltip.Root>
+                </Tooltip.Provider>
+            {/if}
+            {#if modeSelectorEnabled}
+                {@render modeSelector()}
+            {/if}
+            <div class="ml-auto flex items-center gap-1">
+                {#if fixedModelLabel && inputMode === 'chat'}
+                    <span
+                        class="text-muted-foreground max-w-60 truncate px-2 text-sm"
+                        title={fixedModelLabel}>
+                        {fixedModelLabel}
+                    </span>
                 {/if}
-                {#if onAttachClick && inputMode === 'chat'}
-                    <Tooltip.Provider delayDuration={300}>
-                        <Tooltip.Root>
-                            <Tooltip.Trigger>
-                                {#snippet child({ props })}
-                                    <Button
-                                        {...props}
-                                        type="button"
-                                        size="icon-sm"
-                                        variant="ghost"
-                                        class="text-muted-foreground cursor-pointer"
-                                        onclick={(e) => {
-                                            e.stopPropagation()
-                                            onAttachClick()
-                                        }}
-                                        aria-label="Attach file">
-                                        <Paperclip class="size-4" />
-                                    </Button>
-                                {/snippet}
-                            </Tooltip.Trigger>
-                            <Tooltip.Content>Attach file</Tooltip.Content>
-                        </Tooltip.Root>
-                    </Tooltip.Provider>
-                {/if}
-            </div>
-            <div class="flex w-full justify-end gap-2">
                 {#if showModelSelector}
                     <Select.Root
                         type="single"
@@ -694,12 +674,9 @@
                         }}>
                         <Select.Trigger
                             size="sm"
-                            class="omni-composer-model hover:bg-muted text-muted-foreground h-8 max-w-[280px] min-w-0 cursor-pointer overflow-hidden border-none text-sm shadow-none"
+                            class="omni-composer-model hover:bg-accent text-muted-foreground h-8 max-w-60 min-w-0 cursor-pointer overflow-hidden border-none bg-transparent text-sm shadow-none"
                             title={selectedModelName ?? 'Select model'}
                             onclick={(e) => e.stopPropagation()}>
-                            {#if selectedModelId === AUTO_MODEL_ID}
-                                <Sparkles class="size-4 shrink-0" />
-                            {/if}
                             <span class="truncate">
                                 {selectedModelName ?? 'Select model'}
                             </span>
@@ -710,7 +687,6 @@
                                     class="cursor-pointer"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
-                                    <Sparkles class="mt-0.5 size-4 self-start" />
                                     <div class="flex flex-col">
                                         <span>Auto</span>
                                         <span class="text-muted-foreground text-xs">
@@ -742,34 +718,35 @@
                     {#if stopInProgress}
                         <Button
                             size="icon"
-                            class="omni-composer-send size-8 cursor-pointer rounded-full"
+                            class="omni-composer-send ml-1 size-8 cursor-pointer rounded-md"
                             disabled>
-                            <Loader2 class="h-4 w-4 animate-spin" />
+                            <Loader2 class="size-4 animate-spin" />
                         </Button>
                     {:else}
                         <Button
                             size="icon"
-                            class="omni-composer-send size-8 cursor-pointer rounded-full"
+                            class="omni-composer-send bg-foreground text-background hover:bg-foreground/90 ml-1 size-8 cursor-pointer rounded-md"
                             onclick={handleStopClick}
                             aria-label="Stop response">
-                            <CircleStop class="h-4 w-4" />
+                            <Square class="size-4 fill-current" />
                         </Button>
                     {/if}
                 {:else if !isStreaming || allowSubmitWhileStreaming}
                     <Button
                         size="icon"
-                        class="omni-composer-send size-8 cursor-pointer"
+                        class="omni-composer-send ml-1 size-8 cursor-pointer rounded-md disabled:opacity-40"
                         onclick={handleSubmitClick}
+                        aria-label={inputMode === 'search' ? 'Search' : 'Send'}
                         disabled={!effectiveEligibility ||
                             disabled ||
                             isLoading ||
                             (canSubmit !== undefined && !canSubmit)}>
                         {#if isLoading}
-                            <Loader2 class="h-3 w-3 animate-spin" />
+                            <Loader2 class="size-4 animate-spin" />
                         {:else if inputMode === 'search'}
-                            <Search class="h-3 w-3" />
+                            <Search class="size-4" />
                         {:else}
-                            <SendHorizontal class="h-3 w-3" />
+                            <ArrowUp class="size-4" />
                         {/if}
                     </Button>
                 {/if}
