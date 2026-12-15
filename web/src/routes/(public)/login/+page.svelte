@@ -1,143 +1,115 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
+    import { AuthShell, Field, InlineAlert } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
-    import { Label } from '$lib/components/ui/label/index.js'
-    import {
-        Card,
-        CardContent,
-        CardDescription,
-        CardHeader,
-        CardTitle,
-    } from '$lib/components/ui/card/index.js'
-    import type { ActionData } from './$types.js'
+    import type { PageProps } from './$types.js'
     import googleIcon from '$lib/images/icons/google.svg'
     import oktaIcon from '$lib/images/icons/okta.svg'
     import microsoftIcon from '$lib/images/icons/microsoft.svg'
 
-    export let form: ActionData
-    export let data: any
+    let { form, data }: PageProps = $props()
 
-    let loading = false
+    let loading = $state(false)
+
+    const ssoEnabled = $derived(
+        data.googleAuthEnabled || data.oktaAuthEnabled || data.entraAuthEnabled,
+    )
 </script>
 
 <svelte:head>
-    <title>Login - Omni</title>
+    <title>Sign in - Omni</title>
 </svelte:head>
 
-<Card class="w-full">
-    <CardHeader class="text-center">
-        <CardTitle class="text-2xl">Welcome back</CardTitle>
-        <CardDescription>Sign in to your Omni account</CardDescription>
-    </CardHeader>
-    <CardContent>
-        {#if data?.success}
-            <div class="mb-4 rounded-md bg-green-50 p-4 dark:bg-green-900/50">
-                <div class="text-sm text-green-800 dark:text-green-200">
-                    {data.success}
-                </div>
-            </div>
+<AuthShell
+    footer={data.passwordAuthEnabled ? footer : undefined}
+    title="Sign in to Omni"
+    description={data.passwordAuthEnabled
+        ? 'Use your work email and password.'
+        : 'Use your work account.'}>
+    {#snippet notice()}
+        {#if form?.error}
+            <InlineAlert tone="danger" title={form.error} />
+        {:else if data.success}
+            <InlineAlert tone="info" title={data.success} />
+        {:else if data.error}
+            <InlineAlert tone="danger" title={data.error} />
         {/if}
+    {/snippet}
 
-        {#if form?.error || data?.error}
-            <div class="bg-destructive/10 mb-4 rounded-md p-4">
-                <div class="text-destructive text-sm">
-                    {form?.error || data?.error}
-                </div>
-            </div>
-        {/if}
-
-        {#if data?.googleAuthEnabled || data?.oktaAuthEnabled || data?.entraAuthEnabled}
-            <div class="flex flex-col gap-2">
-                {#if data?.googleAuthEnabled}
-                    <Button
-                        variant="outline"
-                        class="w-full cursor-pointer gap-2"
-                        href="/auth/google">
-                        <img src={googleIcon} alt="Google" class="h-4 w-4" />
-                        Sign in with Google
-                    </Button>
-                {/if}
-
-                {#if data?.oktaAuthEnabled}
-                    <Button variant="outline" class="w-full cursor-pointer gap-2" href="/auth/okta">
-                        <img src={oktaIcon} alt="Okta" class="h-4 w-4" />
-                        Sign in with Okta
-                    </Button>
-                {/if}
-
-                {#if data?.entraAuthEnabled}
-                    <Button
-                        variant="outline"
-                        class="w-full cursor-pointer gap-2"
-                        href="/auth/entra">
-                        <img src={microsoftIcon} alt="Microsoft" class="h-4 w-4" />
-                        Sign in with Microsoft
-                    </Button>
-                {/if}
-            </div>
-
-            {#if data?.passwordAuthEnabled}
-                <div class="relative my-6">
-                    <div class="absolute inset-0 flex items-center">
-                        <span class="w-full border-t"></span>
-                    </div>
-                    <div class="relative flex justify-center text-xs uppercase">
-                        <span class="bg-card text-muted-foreground px-2">or</span>
-                    </div>
-                </div>
+    {#if ssoEnabled}
+        <div class="space-y-4">
+            {#if data.googleAuthEnabled}
+                <Button variant="outline" size="lg" class="w-full" href="/auth/google">
+                    <img src={googleIcon} alt="" class="size-4" />
+                    Sign in with Google
+                </Button>
             {/if}
-        {/if}
+            {#if data.oktaAuthEnabled}
+                <Button variant="outline" size="lg" class="w-full" href="/auth/okta">
+                    <img src={oktaIcon} alt="" class="size-4" />
+                    Sign in with Okta
+                </Button>
+            {/if}
+            {#if data.entraAuthEnabled}
+                <Button variant="outline" size="lg" class="w-full" href="/auth/entra">
+                    <img src={microsoftIcon} alt="" class="size-4" />
+                    Sign in with Microsoft
+                </Button>
+            {/if}
+        </div>
+    {/if}
 
-        {#if data?.passwordAuthEnabled}
-            <form
-                method="POST"
-                use:enhance={() => {
-                    loading = true
-                    return async ({ result, update }) => {
-                        if (result.type !== 'redirect') {
-                            loading = false
-                        }
-                        await update()
+    {#if data.passwordAuthEnabled}
+        <form
+            method="POST"
+            use:enhance={() => {
+                loading = true
+                return async ({ result, update }) => {
+                    if (result.type !== 'redirect') {
+                        loading = false
                     }
-                }}
-                class="space-y-4">
-                <div class="space-y-2">
-                    <Label for="email">Email</Label>
+                    await update()
+                }
+            }}
+            class="space-y-4">
+            <Field label="Email" id="email">
+                {#snippet children({ describedBy, invalid })}
                     <Input
                         id="email"
                         name="email"
                         type="email"
-                        placeholder="Your work email"
-                        class="bg-transparent"
+                        autocomplete="email"
+                        placeholder="you@company.com"
+                        class="h-10"
                         value={form?.email ?? ''}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
                         required
                         disabled={loading} />
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="password">Password</Label>
+                {/snippet}
+            </Field>
+            <Field label="Password" id="password">
+                {#snippet children({ describedBy, invalid })}
                     <Input
                         id="password"
                         name="password"
                         type="password"
-                        class="bg-transparent"
-                        placeholder="Your password"
+                        autocomplete="current-password"
+                        class="h-10"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
                         required
                         disabled={loading} />
-                </div>
+                {/snippet}
+            </Field>
+            <Button type="submit" size="lg" class="w-full" disabled={loading}>
+                {loading ? 'Signing in...' : 'Sign in'}
+            </Button>
+        </form>
+    {/if}
+</AuthShell>
 
-                <Button type="submit" class="w-full" disabled={loading}>
-                    {loading ? 'Signing in...' : 'Sign in'}
-                </Button>
-            </form>
-
-            <div class="mt-6 text-center text-sm">
-                <span class="text-muted-foreground">Don't have an account?</span>
-                <a href="/signup" class="text-foreground hover:text-foreground/80 font-medium">
-                    Sign up
-                </a>
-            </div>
-        {/if}
-    </CardContent>
-</Card>
+{#snippet footer()}
+    Don't have an account? <a href="/signup" class="text-link hover:underline">Sign up</a>
+{/snippet}
