@@ -3222,7 +3222,7 @@
                                 {@const shown = formatChatError(message.error.message)}
                                 {@const meta = streamErrorDetail(message.error)}
                                 <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={shown.title}>
+                                    <Alert.Root variant="destructive" title={message.error.message}>
                                         <CircleAlert />
                                         <Alert.Title>{shown.title}</Alert.Title>
                                         {#if shown.detail || meta}
@@ -3252,7 +3252,7 @@
                             {#if error && i === processedMessages.length - 1}
                                 {@const shown = formatChatError(error)}
                                 <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={shown.title}>
+                                    <Alert.Root variant="destructive" title={error}>
                                         <CircleAlert />
                                         <Alert.Title>{shown.title}</Alert.Title>
                                         {#if shown.detail || errorDetail}
@@ -3286,7 +3286,7 @@
                                 {#if message.siblingIds && message.siblingIds.length > 1}
                                     {@render branchNavigation(message)}
                                 {/if}
-                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1) && !message.error}
+                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1)}
                                     {@render messageControls(message)}
                                 {/if}
                             </div>
@@ -3311,7 +3311,7 @@
                     <div class="flex px-2">
                         {#if error}
                             {@const shown = formatChatError(error)}
-                            <Alert.Root variant="destructive" title={shown.title}>
+                            <Alert.Root variant="destructive" title={error}>
                                 <CircleAlert />
                                 <Alert.Title>{shown.title}</Alert.Title>
                                 {#if shown.detail || errorDetail}
@@ -3363,10 +3363,10 @@
 
             <!-- Input -->
             <div class="bg-background sticky bottom-0 z-30 flex flex-col items-center pb-4">
-                <div
-                    class="from-background pointer-events-none absolute inset-x-0 -top-12 h-12 bg-gradient-to-t to-transparent">
-                </div>
                 {#if isAwayFromBottom}
+                    <div
+                        class="from-background pointer-events-none absolute inset-x-0 -top-12 h-12 bg-gradient-to-t to-transparent">
+                    </div>
                     <div
                         class="pointer-events-none absolute inset-x-0 -top-12 z-20 mx-auto flex w-full max-w-4xl justify-center px-4">
                         <Button

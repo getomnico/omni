@@ -17,14 +17,18 @@
 
     let { data, form }: { data: PageData; form: ActionData } = $props()
 
-    const roleOptions = [
+    type Role = 'admin' | 'user' | 'viewer'
+
+    const roleOptions: { value: Role; label: string }[] = [
         { value: 'viewer', label: 'Viewer' },
         { value: 'user', label: 'User' },
         { value: 'admin', label: 'Admin' },
-    ] as const
+    ]
 
-    function roleLabel(role: string): string {
-        return roleOptions.find((option) => option.value === role)?.label ?? role
+    const roleLabels: Record<Role, string> = {
+        viewer: 'Viewer',
+        user: 'User',
+        admin: 'Admin',
     }
 
     let showCreateDialog = $state(false)
@@ -367,7 +371,7 @@
                     <Label for="role">Role</Label>
                     <Select.Root type="single" name="role" bind:value={createForm.role}>
                         <Select.Trigger id="role" class="w-full cursor-pointer">
-                            {roleLabel(createForm.role)}
+                            {roleLabels[createForm.role]}
                         </Select.Trigger>
                         <Select.Content>
                             {#each roleOptions as option (option.value)}
@@ -424,7 +428,7 @@
                     <Label for="edit-role">Role</Label>
                     <Select.Root type="single" name="role" bind:value={editForm.role}>
                         <Select.Trigger id="edit-role" class="w-full cursor-pointer">
-                            {roleLabel(editForm.role)}
+                            {roleLabels[editForm.role]}
                         </Select.Trigger>
                         <Select.Content>
                             {#each roleOptions as option (option.value)}

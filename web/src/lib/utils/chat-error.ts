@@ -7,15 +7,15 @@ export type DisplayedChatError = {
 }
 
 // Provider SDK errors arrive as "Error code: 401 - {'type': 'error', 'error': {'message': ...}}".
-// The innermost "message" field is the part a person can act on.
+// The last "message" field is the part a person can act on.
 const NESTED_MESSAGE = /["']message["']\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g
 
 function extractNestedMessage(raw: string): string | null {
     let last: string | null = null
     for (const match of raw.matchAll(NESTED_MESSAGE)) {
-        last = match[1] ?? match[2]
+        last = (match[1] ?? match[2]).replace(/\\(['"\\])/g, '$1').replace(/\\n/g, ' ')
     }
-    return last
+    return last && last.trim() ? last : null
 }
 
 function truncate(text: string): string {
