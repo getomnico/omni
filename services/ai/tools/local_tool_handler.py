@@ -41,6 +41,8 @@ READ_TOOLS = frozenset({LIST_DIR, GLOB, GREP, READ_FILE})
 EDIT_TOOLS = frozenset({EDIT_FILE, WRITE_FILE})
 
 RESULT_TIMEOUT_SECONDS = 60
+# Each blocking pop stays under the Redis client's socket timeout, which would end a longer one.
+RESULT_POLL_SECONDS = 10
 # Outlives the wait, so omni-web can still tell a late result from an unknown one.
 REQUEST_TTL_MARGIN_SECONDS = 15
 MAX_CONTENT_BYTES = 256 * 1024
@@ -67,6 +69,20 @@ def request_device_key(request_id: str) -> str:
 
 def request_result_key(request_id: str) -> str:
     return f"desktop:result:{request_id}"
+
+
+async def _wait_for_result(
+    redis: aioredis.Redis, key: str, timeout_seconds: float
+) -> list[str] | None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_seconds
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
+        popped = await redis.blpop([key], timeout=min(remaining, RESULT_POLL_SECONDS))
+        if popped is not None:
+            return popped
 
 
 class DeviceRoot(BaseModel):
@@ -280,10 +296,7 @@ def _cap_content(content: str) -> str:
     if len(encoded) <= MAX_CONTENT_BYTES:
         return content
     kept = encoded[:MAX_CONTENT_BYTES].decode("utf-8", errors="ignore")
-    return (
-        f"{kept}\n\n[Cut at {MAX_CONTENT_BYTES // 1024} KB. "
-        "Read a smaller part to see the rest.]"
-    )
+    return f"{kept}\n\n[Cut at {MAX_CONTENT_BYTES // 1024} KB. Read a smaller part to see the rest.]"
 
 
 def _command_timeout(tool_input: dict) -> int:
@@ -436,7 +449,7 @@ class LocalToolHandler:
                     "isn't connected. Ask the user to open the Omni desktop app, "
                     "then try again."
                 )
-            popped = await self._redis.blpop([result_key], timeout=timeout_seconds)
+            popped = await _wait_for_result(self._redis, result_key, timeout_seconds)
             answered = popped is not None
         finally:
             # A result that arrives after this is turned away as unknown.

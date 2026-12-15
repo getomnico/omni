@@ -1363,6 +1363,12 @@
             }
         }
 
+        // A live approval_required event arrives before the paused tool call has a persisted
+        // result, so without this its row reads as stopped while it waits.
+        for (const approval of actionApprovals()) {
+            updateApprovalRequired(approval.tool_call_id, approval.approval_id)
+        }
+
         return result
     }
 
