@@ -164,6 +164,8 @@
     let saving = $state(false)
     let formError = $state<string | null>(null)
     let switching = $state<string | null>(null)
+    /** Bumped on a failed toggle so the switches remount at the saved value. */
+    let switchRevision = $state(0)
 
     const editing = $derived(providers.find((provider) => provider.key === editingKey) ?? null)
     const open = $derived(editing !== null)
@@ -193,7 +195,7 @@
         if (!editing) return
         saving = true
         formError = null
-        const error = await submit(editing, values, true)
+        const error = await submit(editing, values, isConfigured(editing) ? editing.enabled : true)
         saving = false
         if (error) formError = error
         else editingKey = null
@@ -203,7 +205,10 @@
         switching = provider.key
         const error = await submit(provider, provider.saved, enabled)
         switching = null
-        if (error) toast.error(error)
+        if (error) {
+            toast.error(error)
+            switchRevision++
+        }
     }
 
     async function togglePassword(enabled: boolean) {
@@ -211,7 +216,10 @@
         const outcome = await postFormAction('updatePassword', { enabled: String(enabled) })
         switching = null
         if (outcome.ok) toast.success('Saved')
-        else toast.error(outcome.error)
+        else {
+            toast.error(outcome.error)
+            switchRevision++
+        }
     }
 </script>
 
@@ -228,11 +236,13 @@
                 {#snippet icon()}
                     <KeyRound class="text-muted-foreground size-4" aria-hidden="true" />
                 {/snippet}
-                <Switch
-                    checked={data.passwordAuthEnabled}
-                    disabled={switching === 'password'}
-                    aria-label="Password sign-in"
-                    onCheckedChange={togglePassword} />
+                {#key switchRevision}
+                    <Switch
+                        checked={data.passwordAuthEnabled}
+                        disabled={switching === 'password'}
+                        aria-label="Password sign-in"
+                        onCheckedChange={togglePassword} />
+                {/key}
             </SettingRow>
             {#each providers as provider (provider.key)}
                 {@const configured = isConfigured(provider)}
@@ -248,11 +258,13 @@
                         <Button variant="outline" size="sm" onclick={() => edit(provider)}>
                             Edit
                         </Button>
-                        <Switch
-                            checked={provider.enabled}
-                            disabled={switching === provider.key}
-                            aria-label={`${provider.name} sign-in`}
-                            onCheckedChange={(checked) => toggle(provider, checked)} />
+                        {#key switchRevision}
+                            <Switch
+                                checked={provider.enabled}
+                                disabled={switching === provider.key}
+                                aria-label={`${provider.name} sign-in`}
+                                onCheckedChange={(checked) => toggle(provider, checked)} />
+                        {/key}
                     {:else}
                         <Button variant="outline" size="sm" onclick={() => edit(provider)}>
                             Set up
@@ -269,7 +281,12 @@
     onOpenChange={(next) => {
         if (!next) editingKey = null
     }}>
-    <Sheet.Content>
+    <Sheet.Content
+        onOpenAutoFocus={(event) => {
+            event.preventDefault()
+            const first = editing?.fields[0]
+            if (first) document.getElementById(`sso-${first.name}`)?.focus()
+        }}>
         {#if editing}
             <form class="flex min-h-0 flex-1 flex-col" onsubmit={save}>
                 <Sheet.Header>

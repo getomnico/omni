@@ -80,7 +80,7 @@
 <PageContainer width="narrow">
     <PageHeader
         title="Memory"
-        description="The organization-wide default for what Omni remembers. People can lower it in their own settings." />
+        description="The default for what Omni remembers. People can lower it for themselves." />
 
     <div class="space-y-10">
         {#if !data.embedderAvailable}
@@ -98,59 +98,61 @@
             </InlineAlert>
         {/if}
 
-        <Section title="Defaults" description="Changes save as you make them.">
-            <SettingRows>
-                <SettingRow
-                    label="Default mode"
-                    description={modeDescription ??
-                        'Applies to everyone who has not set a personal preference.'}>
-                    <ToggleGroup.Root
-                        type="single"
-                        value={mode}
-                        disabled={!data.embedderAvailable || saving}
-                        onValueChange={(value) => {
-                            if (value) void save({ mode: value as Mode, llmId })
-                        }}
-                        aria-label="Default memory mode">
-                        {#each modeOptions as option (option.value)}
-                            <ToggleGroup.Item value={option.value} class="px-3">
-                                {option.label}
-                            </ToggleGroup.Item>
-                        {/each}
-                    </ToggleGroup.Root>
-                </SettingRow>
-                {#if data.models.length > 0 && mode !== 'off'}
+        {#if data.embedderAvailable}
+            <Section title="Defaults" description="Changes save as you make them.">
+                <SettingRows>
                     <SettingRow
-                        label="Memory model"
-                        for="memory-model"
-                        description="The model that extracts and recalls memories. Embeddings come from the current embedding provider.">
-                        <Select.Root
+                        label="Default mode"
+                        description={modeDescription ??
+                            'Applies to everyone who has not set a personal preference.'}>
+                        <ToggleGroup.Root
                             type="single"
+                            value={mode}
                             disabled={!data.embedderAvailable || saving}
-                            value={llmId || DEFAULT_MODEL}
-                            onValueChange={(value) =>
-                                save({ mode, llmId: value === DEFAULT_MODEL ? '' : value })}>
-                            <Select.Trigger id="memory-model">{modelLabel}</Select.Trigger>
-                            <Select.Content align="end">
-                                <Select.Item value={DEFAULT_MODEL}>Default model</Select.Item>
-                                <Select.Separator />
-                                {#each groupedModels as [provider, providerModels] (provider)}
-                                    <Select.Group>
-                                        <Select.GroupHeading>
-                                            {formatProviderName(provider)}
-                                        </Select.GroupHeading>
-                                        {#each providerModels as model (model.id)}
-                                            <Select.Item value={model.id}>
-                                                {model.displayName}
-                                            </Select.Item>
-                                        {/each}
-                                    </Select.Group>
-                                {/each}
-                            </Select.Content>
-                        </Select.Root>
+                            onValueChange={(value) => {
+                                if (value) void save({ mode: value as Mode, llmId })
+                            }}
+                            aria-label="Default memory mode">
+                            {#each modeOptions as option (option.value)}
+                                <ToggleGroup.Item value={option.value} class="px-3">
+                                    {option.label}
+                                </ToggleGroup.Item>
+                            {/each}
+                        </ToggleGroup.Root>
                     </SettingRow>
-                {/if}
-            </SettingRows>
-        </Section>
+                    {#if data.models.length > 0 && mode !== 'off'}
+                        <SettingRow
+                            label="Memory model"
+                            for="memory-model"
+                            description="The model that extracts and recalls memories. Embeddings come from the current embedding provider.">
+                            <Select.Root
+                                type="single"
+                                disabled={!data.embedderAvailable || saving}
+                                value={llmId || DEFAULT_MODEL}
+                                onValueChange={(value) =>
+                                    save({ mode, llmId: value === DEFAULT_MODEL ? '' : value })}>
+                                <Select.Trigger id="memory-model">{modelLabel}</Select.Trigger>
+                                <Select.Content align="end">
+                                    <Select.Item value={DEFAULT_MODEL}>Default model</Select.Item>
+                                    <Select.Separator />
+                                    {#each groupedModels as [provider, providerModels] (provider)}
+                                        <Select.Group>
+                                            <Select.GroupHeading>
+                                                {formatProviderName(provider)}
+                                            </Select.GroupHeading>
+                                            {#each providerModels as model (model.id)}
+                                                <Select.Item value={model.id}>
+                                                    {model.displayName}
+                                                </Select.Item>
+                                            {/each}
+                                        </Select.Group>
+                                    {/each}
+                                </Select.Content>
+                            </Select.Root>
+                        </SettingRow>
+                    {/if}
+                </SettingRows>
+            </Section>
+        {/if}
     </div>
 </PageContainer>

@@ -111,7 +111,7 @@
             icon: awsIcon,
         },
         openai_compatible: {
-            label: 'OpenAI Compatible',
+            label: 'OpenAI compatible',
             description: 'Use Ollama, vLLM, or another OpenAI-compatible API.',
             icon: null,
         },
@@ -334,6 +334,12 @@
                 return providerMeta[provider.providerType as ProviderType].description
         }
     }
+    function cardDescription(provider: Provider): string {
+        const type = provider.providerType as ProviderType
+        return type === 'openai_compatible'
+            ? endpointLabel(provider)
+            : providerMeta[type].description
+    }
     function connectionFailureReason(failure: ConnectionFailure): string {
         if (failure.statusCode === 401 || failure.statusCode === 403)
             return 'The provider rejected the credentials. Update them to keep using its models.'
@@ -417,6 +423,7 @@
 
     function openEditModel(model: Model) {
         editTarget = model
+        modelFormError = null
         editTier = modelTier(model)
         editRole = model.isDefault ? 'default' : model.isSecondary ? 'secondary' : 'unassigned'
         sheetView = 'edit'
@@ -639,7 +646,7 @@
                                         {/if}
                                     </div>
                                     <p class="text-muted-foreground truncate text-sm">
-                                        {endpointLabel(provider)}
+                                        {cardDescription(provider)}
                                     </p>
                                 </div>
                                 <DropdownMenu.Root>
@@ -968,6 +975,15 @@
                 </Sheet.Header>
                 <Sheet.Body>
                     <Section title="Models" description={modelNoun(sheetProvider.models.length)}>
+                        {#snippet action()}
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onclick={() => openAddModel(sheetProvider, false)}>
+                                <Plus />
+                                Add model
+                            </Button>
+                        {/snippet}
                         {#if sheetProvider.models.length === 0}
                             <EmptyState
                                 size="inline"
@@ -979,17 +995,12 @@
                                     {@const tier = modelTier(model)}
                                     <ListRow
                                         title={model.displayName}
-                                        meta={`${model.modelId} · ${tier ? MODEL_TIER_LABELS[tier] : 'Not rated'}`}>
-                                        {#snippet status()}
-                                            <span class="flex gap-1">
-                                                {#if model.isDefault}
-                                                    <StatusBadge tone="neutral" label="Default" />
-                                                {/if}
-                                                {#if model.isSecondary}
-                                                    <StatusBadge tone="neutral" label="Secondary" />
-                                                {/if}
-                                            </span>
-                                        {/snippet}
+                                        meta={[
+                                            model.modelId,
+                                            tier ? MODEL_TIER_LABELS[tier] : 'Not rated',
+                                            ...(model.isDefault ? ['Default'] : []),
+                                            ...(model.isSecondary ? ['Secondary'] : []),
+                                        ].join(' · ')}>
                                         {#snippet trailing()}
                                             <DropdownMenu.Root>
                                                 <DropdownMenu.Trigger>
@@ -1049,13 +1060,6 @@
                         {/if}
                     </Section>
                 </Sheet.Body>
-                <Sheet.Footer>
-                    <Button variant="outline" onclick={closeSheet}>Close</Button>
-                    <Button onclick={() => openAddModel(sheetProvider, false)}>
-                        <Plus />
-                        Add model
-                    </Button>
-                </Sheet.Footer>
             {:else if sheetView === 'add'}
                 <form
                     method="POST"
@@ -1247,13 +1251,7 @@
                         <Button variant="outline" onclick={backFromForm}>
                             {addedFromCard ? 'Cancel' : 'Back'}
                         </Button>
-                        <Button
-                            type="submit"
-                            loading={isModelSubmitting}
-                            disabled={!modelFormState.modelId.trim() ||
-                                (needsTier && !modelFormState.tier)}>
-                            Add model
-                        </Button>
+                        <Button type="submit" loading={isModelSubmitting}>Add model</Button>
                     </Sheet.Footer>
                 </form>
             {:else if editTarget}

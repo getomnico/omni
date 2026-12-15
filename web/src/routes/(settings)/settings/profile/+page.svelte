@@ -168,6 +168,7 @@
                                     toast.success('Saved')
                                     await invalidateAll()
                                 } else if (result.type === 'failure') {
+                                    timezone = data.timezone
                                     const error = result.data?.error
                                     toast.error(
                                         typeof error === 'string'
@@ -194,7 +195,7 @@
                                 {/snippet}
                             </Popover.Trigger>
                             <Popover.Content class="w-72 p-0" align="end">
-                                <Command.Root bind:value={timezone}>
+                                <Command.Root value={timezone}>
                                     <Command.Input placeholder="Search timezones" />
                                     <Command.List>
                                         <Command.Empty>No timezone found.</Command.Empty>

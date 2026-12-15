@@ -7,7 +7,6 @@
         EmptyState,
         InlineAlert,
         List,
-        ListRow,
         PageContainer,
         PageHeader,
         Section,
@@ -127,60 +126,65 @@
                 description="Ask an admin to change the default if you want to use memory." />
         {/if}
 
-        <Section title="Memory mode" description="Changes save as you make them.">
-            <SettingRows>
-                <SettingRow
-                    label="Mode"
-                    for="memory-mode"
-                    description={memoryLockedByOrg || !data.embedderAvailable
-                        ? undefined
-                        : `${selectedOption?.description ?? ''} Your admin allows up to ${orgDefaultLabel}.`}>
-                    <Select.Root
-                        type="single"
-                        disabled={!data.embedderAvailable || memoryLockedByOrg || saving}
-                        value={selectedMode || USE_ORG_DEFAULT}
-                        onValueChange={saveMode}>
-                        <Select.Trigger id="memory-mode">
-                            {selectedOption?.label ?? 'Off'}
-                        </Select.Trigger>
-                        <Select.Content align="end">
-                            {#each options as option (option.value)}
-                                <Select.Item value={option.value || USE_ORG_DEFAULT}>
-                                    {option.label}
-                                </Select.Item>
-                            {/each}
-                        </Select.Content>
-                    </Select.Root>
-                </SettingRow>
-            </SettingRows>
-        </Section>
+        {#if data.embedderAvailable && !memoryLockedByOrg}
+            <Section title="Memory mode" description="Changes save as you make them.">
+                <SettingRows>
+                    <SettingRow
+                        label="Mode"
+                        for="memory-mode"
+                        description={memoryLockedByOrg || !data.embedderAvailable
+                            ? undefined
+                            : `${selectedOption?.description ?? ''} Your admin allows up to ${orgDefaultLabel}.`}>
+                        <Select.Root
+                            type="single"
+                            disabled={!data.embedderAvailable || memoryLockedByOrg || saving}
+                            value={selectedMode || USE_ORG_DEFAULT}
+                            onValueChange={saveMode}>
+                            <Select.Trigger id="memory-mode">
+                                {selectedOption?.label ?? 'Off'}
+                            </Select.Trigger>
+                            <Select.Content align="end">
+                                {#each options as option (option.value)}
+                                    <Select.Item value={option.value || USE_ORG_DEFAULT}>
+                                        {option.label}
+                                    </Select.Item>
+                                {/each}
+                            </Select.Content>
+                        </Select.Root>
+                    </SettingRow>
+                </SettingRows>
+            </Section>
+        {/if}
 
-        <Section
-            title="Stored memories"
-            description="Everything Omni currently remembers about you. Delete anything you don't want kept.">
-            {#snippet action()}
-                {#if count > 0}
-                    <Button
-                        variant="destructive-outline"
-                        size="sm"
-                        onclick={() => {
-                            deleteTarget = 'all'
-                            deleteOpen = true
-                        }}>
-                        Delete all
-                    </Button>
-                {/if}
-            {/snippet}
-            {#if count === 0}
-                <EmptyState
-                    size="inline"
-                    title="No memories yet"
-                    description="Omni adds to this list as it learns from your chats." />
-            {:else}
-                <List label="Stored memories">
-                    {#each data.memories as memory (memory.id)}
-                        <ListRow title={memory.memory} class="items-start">
-                            {#snippet trailing()}
+        {#if data.embedderAvailable}
+            <Section
+                title="Stored memories"
+                description="Everything Omni currently remembers about you. Delete anything you don't want kept.">
+                {#snippet action()}
+                    {#if count > 0}
+                        <Button
+                            variant="destructive-outline"
+                            size="sm"
+                            onclick={() => {
+                                deleteTarget = 'all'
+                                deleteOpen = true
+                            }}>
+                            Delete all
+                        </Button>
+                    {/if}
+                {/snippet}
+                {#if count === 0}
+                    <EmptyState
+                        size="inline"
+                        title="No memories yet"
+                        description="Omni adds to this list as it learns from your chats." />
+                {:else}
+                    <List label="Stored memories">
+                        {#each data.memories as memory (memory.id)}
+                            <li class="flex items-start justify-between gap-4 px-2 py-3 text-sm">
+                                <span class="min-w-0 flex-1 break-words whitespace-pre-wrap">
+                                    {memory.memory}
+                                </span>
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -190,12 +194,12 @@
                                     }}>
                                     Delete
                                 </Button>
-                            {/snippet}
-                        </ListRow>
-                    {/each}
-                </List>
-            {/if}
-        </Section>
+                            </li>
+                        {/each}
+                    </List>
+                {/if}
+            </Section>
+        {/if}
     </div>
 </PageContainer>
 
