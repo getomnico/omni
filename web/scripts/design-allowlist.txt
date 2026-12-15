@@ -127,11 +127,6 @@ src/routes/(admin)/admin/settings/memory/+page.svelte:native-dialog
 src/routes/(admin)/admin/settings/memory/+page.svelte:page-h1
 src/routes/(admin)/admin/settings/memory/+page.svelte:page-max-width
 src/routes/(admin)/admin/settings/memory/+page.svelte:palette-class
-src/routes/(admin)/admin/settings/user-management/+page.svelte:bold
-src/routes/(admin)/admin/settings/user-management/+page.svelte:dark-variant
-src/routes/(admin)/admin/settings/user-management/+page.svelte:page-h1
-src/routes/(admin)/admin/settings/user-management/+page.svelte:page-max-width
-src/routes/(admin)/admin/settings/user-management/+page.svelte:palette-class
 src/routes/(app)/+page.svelte:bold
 src/routes/(app)/+page.svelte:native-dialog
 src/routes/(app)/+page.svelte:page-h1
@@ -203,9 +198,6 @@ src/routes/(settings)/settings/profile/+page.svelte:bold
 src/routes/(settings)/settings/profile/+page.svelte:page-h1
 src/routes/(settings)/settings/profile/+page.svelte:page-max-width
 src/routes/(settings)/settings/profile/+page.svelte:palette-class
-src/routes/(settings)/settings/usage/+page.svelte:bold
-src/routes/(settings)/settings/usage/+page.svelte:page-h1
-src/routes/(settings)/settings/usage/+page.svelte:page-max-width
 src/routes/pending/+page.svelte:bold
 src/routes/pending/+page.svelte:dark-variant
 src/routes/pending/+page.svelte:page-h1

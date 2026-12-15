@@ -1,9 +1,7 @@
 <script lang="ts">
-    import { Cloud, Globe, HardDrive, KeyRound, Mail, Plug, Plus, RefreshCw } from '@lucide/svelte'
+    import { Cloud, Globe, HardDrive, Mail, Plug, Plus, RefreshCw } from '@lucide/svelte'
     import type { Component } from 'svelte'
     import {
-        CopyField,
-        DataTable,
         EmptyState,
         List,
         ListRow,
@@ -13,7 +11,6 @@
         SettingsTabs,
         SourceLogo,
         StatusBadge,
-        type DataTableColumn,
         type SettingsTab,
     } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
@@ -64,9 +61,10 @@
     import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
+    import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
-    import { formatDate, getSourceNoun } from '$lib/utils/sources'
+    import { getSourceNoun } from '$lib/utils/sources'
     import { sourceRowState } from '$lib/utils/source-status'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
@@ -116,11 +114,6 @@
         },
     ])
 
-    const oauthColumns: DataTableColumn[] = [
-        { key: 'app', label: 'App' },
-        { key: 'clientId', label: 'Client ID' },
-        { key: 'updated', label: 'Updated' },
-    ]
     const halfway = $derived(Math.ceil(data.connectorCards.length / 2))
     const availableColumns = $derived([
         data.connectorCards.slice(0, halfway),
@@ -468,63 +461,12 @@
             </Section>
         </div>
     {:else if activeTab === 'oauth'}
-        <div class="space-y-10">
-            <Section
-                title="OAuth apps"
-                description="Client credentials that let people connect their own accounts.">
-                <DataTable
-                    columns={oauthColumns}
-                    rows={data.oauthProviders}
-                    rowKey={(provider) => provider.provider}
-                    label="OAuth apps"
-                    rowLabel={(provider) => `Edit ${provider.displayName}`}
-                    onRowClick={(provider) => (activeOAuthProvider = provider)}>
-                    {#snippet cell(provider, column)}
-                        {#if column.key === 'app'}
-                            <span class="flex items-center gap-3">
-                                {@render connectorLogo(
-                                    oauthProviderIcons[provider.provider.split(':')[0]] ?? null,
-                                    KeyRound,
-                                )}
-                                <span class="font-medium">{provider.displayName}</span>
-                                {#if !provider.configured}
-                                    <StatusBadge tone="neutral" label="Not set up" />
-                                {/if}
-                            </span>
-                        {:else if column.key === 'clientId'}
-                            <span class="text-muted-foreground font-mono text-xs">
-                                {typeof provider.config.oauth_client_id === 'string'
-                                    ? provider.config.oauth_client_id
-                                    : '-'}
-                            </span>
-                        {:else}
-                            <span class="text-muted-foreground">
-                                {provider.updatedAt
-                                    ? formatDate(
-                                          new Date(provider.updatedAt),
-                                          page.data.user?.configuration,
-                                      )
-                                    : '-'}
-                            </span>
-                        {/if}
-                    {/snippet}
-                    {#snippet empty()}
-                        <EmptyState
-                            size="inline"
-                            title="No OAuth apps"
-                            description="None of the installed connectors use OAuth yet." />
-                    {/snippet}
-                </DataTable>
-            </Section>
-            {#if data.oauthProviders.length > 0}
-                <Section
-                    id="redirect-uri"
-                    title="Redirect URI"
-                    description="Use this callback URL when you register an OAuth app with a provider.">
-                    <CopyField value={data.oauthRedirectUri} label="redirect URI" />
-                </Section>
-            {/if}
-        </div>
+        <OAuthAppsTable
+            apps={data.oauthProviders}
+            redirectUri={data.oauthRedirectUri}
+            userConfiguration={page.data.user?.configuration}
+            iconFor={(provider) => oauthProviderIcons[provider.split(':')[0]]}
+            onEdit={(app) => (activeOAuthProvider = app)} />
     {:else}
         <McpTabContent
             bind:addOpen={mcpAddOpen}
