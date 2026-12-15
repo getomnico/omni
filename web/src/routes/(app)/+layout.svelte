@@ -143,6 +143,13 @@
                 : null),
     )
     let recentChats = $derived<ChatSummary[]>([...data.recentChats, ...additionalRecentChats])
+    // Until a title is generated, label the chat the way the sidebar does.
+    let headerLabel = $derived.by(() => {
+        if (!currentChat) return null
+        if (currentChatTitle) return currentChatTitle
+        const summary = recentChats.find((chat) => chat.id === currentChat?.id)
+        return chatDisplayTitle(null, summary?.firstUserText ?? null)
+    })
     let recentHasMore = $derived(additionalRecentHasMore ?? data.recentChatsHasMore)
     const recentGroups = $derived(
         groupChatsByDate(recentChats, new Date(), data.user.configuration.timezone),
@@ -478,7 +485,7 @@
                                 <SidebarCollapsedToggle inline />
                                 <div
                                     class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm font-medium">
-                                    {#if page.url.pathname.startsWith('/chat') && currentChatTitle}
+                                    {#if headerLabel}
                                         {#if currentProject}
                                             <a
                                                 href={resolve(`/projects/${currentProject.id}`)}
@@ -511,7 +518,7 @@
                                                         headerTitleInputRef?.focus(),
                                                     )
                                                 }}>
-                                                {currentChatTitle}
+                                                {headerLabel}
                                             </button>
                                         {/if}
                                     {/if}

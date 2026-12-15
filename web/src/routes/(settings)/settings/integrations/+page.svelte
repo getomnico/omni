@@ -281,7 +281,7 @@
                             syncDisabled: false,
                             health: undefined,
                             sync,
-                            documentCount: documentCounts[source.id],
+                            documentCount: documentCounts[source.id] ?? null,
                             noun,
                         })}
                         <ListRow

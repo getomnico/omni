@@ -72,8 +72,9 @@
             type="text"
             value={maskedPlaceholder}
             readonly
-            aria-describedby={describedBy}
+            aria-describedby={[`${id}-stored`, describedBy].filter(Boolean).join(' ')}
             class={cn('font-mono', inputClass)} />
+        <span id="{id}-stored" class="sr-only">A value is saved and hidden.</span>
         <Button
             type="button"
             variant="link"

@@ -58,7 +58,7 @@
                   syncDisabled: isSyncDisabled,
                   health: data.health,
                   sync: latestRun ?? null,
-                  documentCount: data.documentCount ?? undefined,
+                  documentCount: data.documentCount,
                   noun: getSourceNoun(data.source.sourceType as SourceType),
               })
             : undefined,

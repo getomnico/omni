@@ -258,7 +258,7 @@
                                 syncDisabled: isSyncDisabled,
                                 health: sourceHealth.get(source.id),
                                 sync,
-                                documentCount: documentCounts[source.id],
+                                documentCount: documentCounts[source.id] ?? null,
                                 noun,
                             })}
                             {@const canConfigure =
