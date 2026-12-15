@@ -86,6 +86,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         providerType: m.providerType,
         isDefault: m.isDefault,
         routing: modelRouting(aiModels, m.id),
+        supportsVision: aiModels.get(m.id)?.supportsVision ?? null,
     }))
 
     const setupSteps = locals.user

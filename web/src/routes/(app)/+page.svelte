@@ -5,7 +5,14 @@
     import { goto, replaceState } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { page } from '$app/state'
-    import { newChatModelFields } from '$lib/model-selection'
+    import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
+    import {
+        isModelImage,
+        pickerImageHint,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
@@ -58,14 +65,21 @@
         return () => window.removeEventListener('beforeunload', handler)
     })
 
-    async function handleFilesSelected(files: FileList | null) {
+    async function handleFilesSelected(files: FileList | File[] | null) {
         if (!files) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            imageSupport,
+            pickerImageHint(models, selectedModelId),
+        )
+        for (const file of accepted) {
             const placeholder: PendingUpload = {
                 id: crypto.randomUUID(),
                 filename: file.name,
+                contentType: file.type,
                 sizeBytes: file.size,
                 uploading: true,
+                previewUrl: previewUrlFor(file),
             }
             homeUploads.items.push(placeholder)
             try {
@@ -79,12 +93,15 @@
                     homeUploads.items[idx] = {
                         id: data.id,
                         filename: data.filename,
+                        contentType: data.content_type,
                         sizeBytes: data.size_bytes,
                         uploading: false,
+                        previewUrl: placeholder.previewUrl,
                     }
                 }
             } catch (err) {
                 console.error(err)
+                revokePreview(placeholder)
                 homeUploads.items = homeUploads.items.filter((u) => u.id !== placeholder.id)
                 toast.error(`Failed to upload ${file.name}`, {
                     classes: { title: 'break-all' },
@@ -95,6 +112,8 @@
     }
 
     function removePendingUpload(id: string) {
+        const removed = homeUploads.items.find((u) => u.id === id)
+        if (removed) revokePreview(removed)
         homeUploads.items = homeUploads.items.filter((u) => u.id !== id)
     }
 
@@ -105,6 +124,7 @@
     $effect(() => {
         selectedModelId = initialModelId
     })
+    const imageSupport = $derived(imageSupportFor(models, selectedModelId))
 
     $effect(() => {
         userPreferences.set('inputMode', inputMode)
@@ -124,6 +144,16 @@
         if (inputMode === 'search' && !trimmed && readyAttachments.length === 0) return
 
         if (isSearching) return
+        if (
+            inputMode === 'chat' &&
+            imageSupport === false &&
+            readyAttachments.some((u) => isModelImage(u.contentType))
+        ) {
+            toast.error("Can't send images to this model", {
+                description: pickerImageHint(models, selectedModelId),
+            })
+            return
+        }
         isSearching = true
 
         if (inputMode === 'search') {
@@ -170,6 +200,7 @@
             const { messageId } = await msgResponse.json()
 
             popoverOpen = false
+            homeUploads.items.forEach(revokePreview)
             homeUploads.items = []
 
             await goto(`/chat/${chatId}`, {
@@ -208,11 +239,12 @@
 <div class="flex min-h-full flex-col items-center justify-center pb-14">
     {#snippet uploadChips()}
         {#if homeUploads.items.length > 0}
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 {#each homeUploads.items as up (up.id)}
                     <UploadChip
                         filename={up.filename}
                         uploading={up.uploading}
+                        previewUrl={up.previewUrl}
                         onRemove={() => removePendingUpload(up.id)} />
                 {/each}
             </div>
