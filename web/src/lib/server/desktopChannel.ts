@@ -344,6 +344,11 @@ export async function setDeviceRoots(deviceId: string, roots: DeviceRoot[]): Pro
     await redis.setEx(deviceRootsKey(deviceId), PRESENCE_TTL_SECONDS, JSON.stringify(stored))
 }
 
+export async function isDeviceConnected(deviceId: string): Promise<boolean> {
+    const redis = await getRedisClient()
+    return (await redis.get(deviceConnectionKey(deviceId))) !== null
+}
+
 /** The roots a connected device shares, or null when it isn't connected. */
 export async function getDeviceRoots(deviceId: string): Promise<DeviceRoot[] | null> {
     const redis = await getRedisClient()
