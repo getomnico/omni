@@ -121,6 +121,10 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         }
     }
 
+    const visibleSources = locals.user?.id
+        ? await sourcesRepository.getVisibleActiveForUser(locals.user.id)
+        : []
+
     const [profile] = locals.user?.id
         ? await db
               .select({ fullName: userTable.fullName })
@@ -138,7 +142,11 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         },
         recentSearches,
         suggestedQuestions,
-        suggestions: buildHomeSuggestions(connectedSources.map((source) => source.sourceType)),
+        suggestions: buildHomeSuggestions(
+            visibleSources
+                .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+                .map((source) => source.sourceType),
+        ),
         models,
         autoAvailable: isAutoAvailable(aiModels),
     }

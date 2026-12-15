@@ -179,7 +179,7 @@
 
     async function saveHeaderTitle() {
         const trimmed = headerTitleValue.trim()
-        if (!trimmed || !page.params.chatId) {
+        if (!trimmed || !page.params.chatId || trimmed === currentChatTitle) {
             isEditingHeaderTitle = false
             return
         }

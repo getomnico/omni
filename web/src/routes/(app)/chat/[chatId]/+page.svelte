@@ -911,6 +911,7 @@
                 toast.info('The previous response is still in progress. Reconnecting to it now.')
             } else {
                 console.error('Failed to edit message')
+                toast.error('Could not retry the message')
             }
             return
         }
@@ -2402,11 +2403,18 @@
         }
     }
 
-    function retryLastUserMessage() {
+    let retrying = $state(false)
+
+    async function retryLastUserMessage() {
         const lastUser = processedMessages.findLast((m) => m.role === 'user')
         const text = lastUser?.content.find((b): b is TextMessageContent => b.type === 'text')
-        if (!lastUser || !text) return
-        void handleEdit(lastUser.origMessageId, text.text)
+        if (!lastUser || !text || retrying) return
+        retrying = true
+        try {
+            await handleEdit(lastUser.origMessageId, text.text)
+        } finally {
+            retrying = false
+        }
     }
 
     async function continueTurn(terminalMessageId: string) {
@@ -2840,7 +2848,11 @@
                     {@html marked.parse(firstText.text)}
                 </div>
             {/if}
-            <div class="mx-0.5 mt-1 flex items-center justify-end gap-1">
+            <div
+                class={cn(
+                    'mx-0.5 mt-1 flex items-center justify-end gap-1',
+                    !queued && 'absolute top-full right-0',
+                )}>
                 {@render messageTimestamp(message, queued)}
                 {#if queued}
                     <span class="text-muted-foreground text-xs" aria-hidden="true">·</span>
@@ -2974,7 +2986,7 @@
                                 class="cursor-pointer"
                                 size="icon-sm"
                                 variant="ghost"
-                                disabled={isSending || isStreaming}
+                                disabled={isSending || isStreaming || retrying}
                                 aria-label="Retry"
                                 onclick={retryLastUserMessage}>
                                 <RotateCcw class="size-4" />
@@ -3060,6 +3072,7 @@
     onRetry: (() => void) | null,
     retryLabel: string,
     extraDetail: string | null = null,
+    showProvidersLink = true,
 )}
     <InlineAlert
         tone="danger"
@@ -3072,14 +3085,14 @@
                     size="sm"
                     variant="outline"
                     class="cursor-pointer"
-                    disabled={isSending}
+                    disabled={isSending || retrying}
                     onclick={onRetry}>
                     {retryLabel}
                 </Button>
             {/if}
         {/snippet}
         {#snippet link()}
-            {#if data.user.role === 'admin'}
+            {#if data.user.role === 'admin' && showProvidersLink}
                 <a
                     href="/admin/settings/llm"
                     class="text-link cursor-pointer underline-offset-2 hover:underline">
@@ -3257,14 +3270,14 @@
                         {#if i === lastUserMessageIndex}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
-                                class="group mt-8 flex w-full min-w-0 flex-col items-end"
+                                class="group relative mt-8 flex w-full min-w-0 flex-col items-end"
                                 bind:this={lastUserMessageRef}>
                                 {@render userMessageContent(message)}
                             </div>
                         {:else}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
-                                class="group mt-8 flex w-full min-w-0 flex-col items-end">
+                                class="group relative mt-8 flex w-full min-w-0 flex-col items-end">
                                 {@render userMessageContent(message)}
                             </div>
                         {/if}
@@ -3274,7 +3287,7 @@
                             data-testid={`chat-message-${message.origMessageId}`}
                             class="group mt-8 flex w-full min-w-0 flex-col gap-4">
                             <div
-                                class="prose prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
@@ -3305,14 +3318,16 @@
                                 )}
                                 {@render errorAlert(
                                     failure,
-                                    message.error.kind &&
-                                        i === processedMessages.length - 1 &&
-                                        !isStreaming
-                                        ? () => continueTurn(message.origMessageId)
-                                        : i === processedMessages.length - 1 && !isStreaming
-                                          ? retryLastUserMessage
-                                          : null,
+                                    i !== processedMessages.length - 1 ||
+                                        isStreaming ||
+                                        message.error.usageDenied
+                                        ? null
+                                        : message.error.kind
+                                          ? () => continueTurn(message.origMessageId)
+                                          : retryLastUserMessage,
                                     message.error.kind ? 'Continue' : 'Retry',
+                                    streamErrorDetail(message.error),
+                                    !message.error.kind && !message.error.usageDenied,
                                 )}
                             {/if}
                             {#if error && i === processedMessages.length - 1}
@@ -3341,7 +3356,7 @@
                                 {#if message.siblingIds && message.siblingIds.length > 1}
                                     {@render branchNavigation(message)}
                                 {/if}
-                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1) && !message.error}
+                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1) && !(message.error && !message.error.kind)}
                                     {@render messageControls(
                                         message,
                                         i === processedMessages.length - 1,
@@ -3453,7 +3468,7 @@
                             attachments={uploadChips}
                             modeSelectorEnabled={false}
                             placeholders={{
-                                chat: questionPending ? 'Or reply directly…' : 'Ask a follow-up...',
+                                chat: questionPending ? 'Or reply directly…' : 'Reply...',
                                 search: 'Search for something else...',
                             }}
                             {isStreaming}

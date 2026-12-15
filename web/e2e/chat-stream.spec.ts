@@ -847,7 +847,7 @@ test('output-limit stream errors retain partial text and reconcile persisted too
         await expect(page.getByText('Searching: missing query')).toHaveCount(0)
         expect(persistedMessageRefreshes).toBe(0)
         await expect(page.getByText(expectedError)).toBeVisible()
-        await expect(page.locator('.omni-composer-send.rounded-full')).toHaveCount(0)
+        await expect(page.locator('button[aria-label="Stop response"]')).toHaveCount(0)
 
         const input = page.getByRole('main').getByRole('textbox')
         await expect(input).toBeEnabled()
@@ -1446,7 +1446,7 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         expect(focusedAfterEscape).toContain(triggerButtonText?.trim())
 
         // Re-open and close via close button
-        await page.getByRole('button', { name: /9 sources/i }).click()
+        await page.getByRole('button', { name: /\+4 more/i }).click()
         await expect(drawer).toBeVisible()
         await drawer.locator('button').filter({ hasText: /close/i }).click()
         await expect(drawer).not.toBeVisible()
@@ -1454,7 +1454,7 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         expect(focusedAfterCloseBtn).toContain(triggerButtonText?.trim())
 
         // Re-open and close via overlay click
-        await page.getByRole('button', { name: /9 sources/i }).click()
+        await page.getByRole('button', { name: /\+4 more/i }).click()
         await expect(drawer).toBeVisible()
         const overlay = page.locator('[data-slot="drawer-overlay"]')
         await expect(overlay).toBeVisible()
@@ -1810,7 +1810,7 @@ test('chat keeps prior messages visible when reloaded during an active stream', 
         await expect(page.getByText('What tools can you use?')).toBeVisible()
         await expect(page.getByText('Historical assistant answer before reload.')).toBeVisible()
         await expect(page.getByText('Reload this stream mid-flight')).toBeVisible()
-        await expect(page.locator('.omni-composer-send.rounded-full')).toBeVisible()
+        await expect(page.locator('button[aria-label="Stop response"]')).toBeVisible()
 
         streamActive = false
     } finally {
@@ -1889,7 +1889,7 @@ test('chat keeps compaction indicator visible after reload during compaction', a
         await expect(page.getByText('What tools can you use?')).toBeVisible()
         await expect(page.getByText('Reload during compaction')).toBeVisible()
         await expect(page.getByText('Summarizing conversation...')).toBeVisible()
-        await expect(page.locator('.omni-composer-send.rounded-full')).toBeVisible()
+        await expect(page.locator('button[aria-label="Stop response"]')).toBeVisible()
         streamActive = false
     } finally {
         await unlink(fixturePath).catch(() => undefined)
@@ -2146,7 +2146,7 @@ test('Escape stops a streaming response', async ({ page }) => {
         await page.keyboard.press('Enter')
         await expect(page.getByText('Partial answer before stop.')).toBeVisible()
 
-        const stopButton = page.locator('.omni-composer-send.rounded-full')
+        const stopButton = page.locator('button[aria-label="Stop response"]')
         await expect(stopButton).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(stopButton).not.toBeVisible()
@@ -2171,7 +2171,7 @@ test('stopping a partial assistant stream allows a follow-up message to be submi
         await expect(page.getByText('Start the partial stream')).toBeVisible()
         await expect(page.getByText('Partial answer before stop.')).toBeVisible()
 
-        const stopButton = page.locator('.omni-composer-send.rounded-full')
+        const stopButton = page.locator('button[aria-label="Stop response"]')
         await expect(stopButton).toBeVisible()
         await stopButton.click()
         await expect(stopButton).not.toBeVisible()
@@ -2205,7 +2205,7 @@ test('stopping a partial assistant stream persists the partial content across re
 
         await expect(page.getByText('Partial answer before stop.')).toBeVisible()
 
-        const stopButton = page.locator('.omni-composer-send.rounded-full')
+        const stopButton = page.locator('button[aria-label="Stop response"]')
         await expect(stopButton).toBeVisible()
         await stopButton.click()
         await expect(stopButton).not.toBeVisible()
@@ -2279,7 +2279,7 @@ data: Stream ended
         await page.keyboard.press('Enter')
 
         // Stop button (rounded-full) appears while the stream is pending
-        const stopButton = page.locator('.omni-composer-send.rounded-full')
+        const stopButton = page.locator('button[aria-label="Stop response"]')
         await expect(stopButton).toBeVisible()
         await stopButton.click()
         resolveFirstStream()
@@ -2343,14 +2343,14 @@ test('navigating to a different chat while streaming cleans up the stream state'
         await page.keyboard.press('Enter')
 
         // Streaming is active on chat 1
-        await expect(page.locator('.omni-composer-send.rounded-full')).toBeVisible()
+        await expect(page.locator('button[aria-label="Stop response"]')).toBeVisible()
 
         // Navigate to chat 2 while streaming is in progress
         await page.goto(`/chat/${chat2Id}`)
         resolveStream()
 
         // Chat 2 must not inherit the streaming state from chat 1
-        await expect(page.locator('.omni-composer-send.rounded-full')).not.toBeVisible()
+        await expect(page.locator('button[aria-label="Stop response"]')).not.toBeVisible()
         await expect(page.getByRole('main').getByRole('textbox')).toBeEditable()
     } finally {
         await sql`DELETE FROM chats WHERE id = ${chat2Id}`.catch(() => {})

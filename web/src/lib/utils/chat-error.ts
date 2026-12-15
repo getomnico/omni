@@ -1,4 +1,6 @@
 export interface ChatErrorInfo {
+    kind?: string | null
+    usageDenied?: { reason: string } | null
     provider?: string | null
     model?: string | null
     statusCode?: number | null
@@ -37,6 +39,16 @@ export function describeChatError(message: string, info: ChatErrorInfo = {}): Ch
     const details = message.startsWith(FAILED_PREFIX)
         ? message.slice(FAILED_PREFIX.length).trim()
         : message
+    if (info.usageDenied) {
+        return { title: info.usageDenied.reason, description: null, details }
+    }
+    if (info.kind) {
+        return {
+            title: message,
+            description: 'Continue to pick up where it stopped.',
+            details: message,
+        }
+    }
     const provider = providerName(info.provider)
     const account = provider ? `The ${provider} account` : 'The model provider account'
     const status = info.statusCode ?? null

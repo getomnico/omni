@@ -34,7 +34,7 @@
     const iconSrc = $derived(iconHint ? getIconFromSearchResult(iconHint) : null)
     const chipClasses = $derived(
         cn(
-            'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring inline-flex h-5 max-w-60 cursor-pointer items-center gap-1 rounded-sm px-1.5 align-middle text-xs whitespace-nowrap no-underline outline-none transition-colors duration-150 focus-visible:ring-2',
+            'not-prose bg-muted text-muted-foreground font-normal hover:bg-accent hover:text-foreground focus-visible:ring-ring inline-flex h-5 max-w-60 cursor-pointer items-center gap-1 rounded-sm px-1.5 align-middle text-xs whitespace-nowrap no-underline outline-none transition-colors duration-150 focus-visible:ring-2',
             className,
         ),
     )
@@ -72,7 +72,8 @@
         data-slot="citation-chip"
         class={cn(chipClasses, 'cursor-pointer')}
         onclick={(event: MouseEvent) => {
-            if (typeof onclick === 'function') onclick(event as never)
+            if (typeof onclick === 'function')
+                onclick(event as MouseEvent & { currentTarget: EventTarget & HTMLElement })
             onActivate?.()
         }}>
         {@render content()}
