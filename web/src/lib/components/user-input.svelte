@@ -676,7 +676,6 @@
         ontransitionend={handleShellTransitionEnd}
         class={cn(
             'omni-composer-shell bg-card border-input focus-within:border-ring ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0',
-            effectiveShowPopover && effectivePopoverItems.length > 0 && 'rounded-b-none',
             isDragging && 'border-primary bg-muted/50',
         )}
         onmousedown={focusEditorFromShell}
@@ -689,7 +688,7 @@
             </div>
         {/if}
         {#if attachments}
-            <div class={cn('px-1.5 pt-1 empty:hidden', inputMode === 'search' && 'hidden')}>
+            <div class={cn('px-2.5 pt-1 empty:hidden', inputMode === 'search' && 'hidden')}>
                 {@render attachments()}
             </div>
         {/if}
@@ -702,7 +701,7 @@
         <div
             class={cn(
                 'ease-standard grid transition-[padding] duration-200',
-                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-1.5 pt-1',
+                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-2.5 pt-1',
             )}>
             {#if !value.trim() && mentionedDocs.length === 0}
                 <span
@@ -745,7 +744,7 @@
                                     type="button"
                                     size="icon-sm"
                                     variant="ghost"
-                                    class="bg-muted text-muted-foreground hover:bg-accent size-8 cursor-pointer rounded-full"
+                                    class="text-muted-foreground cursor-pointer"
                                     onclick={(e) => {
                                         e.stopPropagation()
                                         onAttachClick()
@@ -872,10 +871,9 @@
     {#if effectivePopoverItems.length > 0}
         <Popover.Root open={effectiveShowPopover}>
             <Popover.Content
-                class="omni-composer-popover w-2xl rounded-b-xl p-0"
+                class="omni-composer-popover w-(--bits-popover-anchor-width) rounded-xl p-0"
                 align="start"
-                sideOffset={-1}
-                alignOffset={-1}
+                sideOffset={8}
                 trapFocus={false}
                 customAnchor={popoverContainer}
                 onOpenAutoFocus={(e) => {
@@ -885,38 +883,36 @@
                     e.preventDefault()
                 }}
                 onFocusOutside={(e) => e.preventDefault()}>
-                <div class="bg-card max-w-2xl rounded-b-xl border">
-                    <div class="py-2">
-                        {#each effectivePopoverItems as item, i}
-                            <button
-                                class={cn(
-                                    'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
-                                    mentionActive &&
-                                        i === mentionHighlightIndex &&
-                                        'bg-accent text-accent-foreground',
-                                )}
-                                onmousedown={(event) => {
-                                    if (mentionActive) event.preventDefault()
-                                }}
-                                onclick={() => handlePopoverItemClick(item)}>
-                                <div class="flex items-center gap-3">
-                                    {#if item.iconPath}
-                                        <img
-                                            src={item.iconPath}
-                                            alt=""
-                                            class="h-4 w-4 shrink-0 object-contain" />
-                                    {:else if item.icon}
-                                        <svelte:component
-                                            this={item.icon}
-                                            class="text-muted-foreground h-4 w-4 shrink-0" />
-                                    {/if}
-                                    <span
-                                        class="text-muted-foreground flex-1 truncate overflow-hidden text-sm"
-                                        >{item.label}</span>
-                                </div>
-                            </button>
-                        {/each}
-                    </div>
+                <div class="py-2">
+                    {#each effectivePopoverItems as item, i}
+                        <button
+                            class={cn(
+                                'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
+                                mentionActive &&
+                                    i === mentionHighlightIndex &&
+                                    'bg-accent text-accent-foreground',
+                            )}
+                            onmousedown={(event) => {
+                                if (mentionActive) event.preventDefault()
+                            }}
+                            onclick={() => handlePopoverItemClick(item)}>
+                            <div class="flex items-center gap-3">
+                                {#if item.iconPath}
+                                    <img
+                                        src={item.iconPath}
+                                        alt=""
+                                        class="h-4 w-4 shrink-0 object-contain" />
+                                {:else if item.icon}
+                                    <svelte:component
+                                        this={item.icon}
+                                        class="text-muted-foreground h-4 w-4 shrink-0" />
+                                {/if}
+                                <span
+                                    class="text-muted-foreground flex-1 truncate overflow-hidden text-sm"
+                                    >{item.label}</span>
+                            </div>
+                        </button>
+                    {/each}
                 </div>
             </Popover.Content>
         </Popover.Root>

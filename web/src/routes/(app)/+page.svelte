@@ -288,8 +288,12 @@
 
     <div
         class={cn(
-            'ease-standard flex w-full flex-col items-center transition-transform duration-200',
+            'ease-standard flex w-full flex-col items-center transition-[transform,opacity,visibility] duration-200',
             inputMode === 'search' && '-translate-y-16',
+            inputMode === 'search' &&
+                popoverOpen &&
+                popoverItems.length > 0 &&
+                'invisible opacity-0',
         )}>
         {#if data.setupSteps}
             <SetupReminder steps={data.setupSteps} />

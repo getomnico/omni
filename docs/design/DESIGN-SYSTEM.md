@@ -801,7 +801,7 @@ Don't: no raw JSON arguments in the collapsed row. No coloured status per step. 
 
 One component for Home, chat follow-up and project chat (today `user-input.svelte` and `project-chat-input.svelte` differ).
 
-Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-ring`, `p-2`, `min-h-28`. The text sits inset a further `px-1.5 pt-1` so the placeholder and the round Attach button look evenly spaced from the edge.
+Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-ring`, `p-2`, `min-h-28`. The text sits inset a further `px-2.5 pt-1` so the placeholder and the Attach icon look evenly spaced from the edge.
 
 ```
 [attachment chips, if any]
@@ -810,7 +810,7 @@ Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-
 ```
 
 - Attachment chips, when present: `flex flex-wrap gap-2`, above the text.
-- Bottom row `h-8 mt-auto flex items-center gap-1 pr-10`. Left: the Attach button, a `size-8 rounded-full bg-muted` circle 8px from the left and bottom edges. Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name).
+- Bottom row `h-8 mt-auto flex items-center gap-1 pr-10`. Left: the Attach button, an `icon-sm` ghost button in `text-muted-foreground`. Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name).
 - Send is absolutely positioned `absolute right-2 bottom-2`, so it rides the bottom edge while the shell changes height: `size-8 rounded-md bg-primary text-primary-foreground`, `ArrowUp` icon. Disabled (`opacity-40`) when empty. While streaming it becomes Stop (`Square` icon, same size, `bg-foreground text-background`).
 - Mode switch: on Home and the Search page only, never in a chat or a project composer. A `radiogroup` ("Input mode") above the composer: two `h-8 rounded-md px-3 text-sm font-medium` buttons, "Chat" (`MessageCircle`) and "Search" (`Search`), `mb-3` and centred on Home, `mb-2` and left-aligned on the Search page. Selected is `bg-accent text-foreground`; arrow keys move between them. The choice persists as `inputMode`. Ctrl/Cmd+K stays with the command palette.
 - Search bar state: the same shell morphs to a single line, `h-12`, still `rounded-2xl`. A `size-4 text-muted-foreground` `Search` icon leads, the placeholder is "Search for anything", the text never wraps, and Send shows `ArrowRight` with `aria-label="Search"`. Attach, the model picker, upload chips and the @-mention popover are hidden with `opacity-0 invisible inert` (never unmounted, so nothing pops). Enter submits. Multi-line text is joined into one line, and the line breaks come back if the user returns to chat without editing. Pending uploads stay and reappear in chat; file drops and pastes are ignored in search. The recent-searches popover opens only after the morph ends. With reduced motion the swap is instant.
