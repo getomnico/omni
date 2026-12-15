@@ -76,7 +76,7 @@
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
-    import { formatDate, getSourceNoun, getStatusColor } from '$lib/utils/sources'
+    import { formatDate, getSourceNoun, getStatusColor, pluralizeNoun } from '$lib/utils/sources'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
@@ -336,14 +336,14 @@
                                 {@const isSyncRunning = normalizeStatus(sync?.status) === 'running'}
                                 <div
                                     class="bg-card flex items-center justify-between gap-4 rounded-lg border px-4 py-3">
-                                    <div class="flex flex-1 items-start gap-3">
+                                    <div class="flex min-w-0 flex-1 items-start gap-3">
                                         {#if getSourceIconPath(source.sourceType as SourceType)}
                                             <img
                                                 src={getSourceIconPath(
                                                     source.sourceType as SourceType,
                                                 )}
                                                 alt={source.name}
-                                                class="h-6 w-6" />
+                                                class="h-6 w-6 shrink-0" />
                                         {:else if source.sourceType === 'web'}
                                             <Globe class="h-6 w-6" />
                                         {:else if source.sourceType === 'local_files'}
@@ -355,12 +355,13 @@
                                         {:else if source.sourceType === 'nextcloud'}
                                             <Cloud class="h-6 w-6" />
                                         {/if}
-                                        <div class="flex flex-col gap-0.5">
+                                        <div class="flex min-w-0 flex-col gap-0.5">
                                             <div class="flex items-center gap-2">
-                                                <span class="truncate overflow-hidden font-medium"
-                                                    >{source.name}</span>
                                                 <span
-                                                    class={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${getStatusColor(source.isActive)}`}>
+                                                    class="min-w-0 truncate font-medium"
+                                                    title={source.name}>{source.name}</span>
+                                                <span
+                                                    class={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ${getStatusColor(source.isActive)}`}>
                                                     {source.isActive
                                                         ? 'Enabled'
                                                         : isPushed
@@ -419,7 +420,10 @@
                                                         {#if sync.documentsScanned && sync.documentsScanned > 0}
                                                             <span
                                                                 >Syncing... {sync.documentsScanned.toLocaleString()}
-                                                                {noun} scanned{#if sync.documentsUpdated && sync.documentsUpdated > 0},
+                                                                {pluralizeNoun(
+                                                                    noun,
+                                                                    sync.documentsScanned,
+                                                                )} scanned{#if sync.documentsUpdated && sync.documentsUpdated > 0},
                                                                     {sync.documentsUpdated.toLocaleString()}
                                                                     updated{/if}
                                                                 {#if documentCounts[source.id]}
@@ -454,7 +458,10 @@
                                                                 >{documentCounts[
                                                                     source.id
                                                                 ].toLocaleString()}
-                                                                {noun} indexed</span>
+                                                                {pluralizeNoun(
+                                                                    noun,
+                                                                    documentCounts[source.id],
+                                                                )} indexed</span>
                                                         {/if}
                                                     {/if}
                                                 </div>

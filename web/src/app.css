@@ -99,7 +99,7 @@
     --popover: #333a45;
     --popover-foreground: #e6edf3;
     --primary: oklch(0.688 0.118 242);
-    --primary-foreground: oklch(0.985 0.004 255);
+    --primary-foreground: oklch(0.17 0.03 255);
     --secondary: #394150;
     --secondary-foreground: #e6edf3;
     --chat-queued-message: var(--secondary);
@@ -124,13 +124,13 @@
     --sidebar: #1c2128;
     --sidebar-foreground: #e6edf3;
     --sidebar-primary: oklch(0.688 0.118 242);
-    --sidebar-primary-foreground: oklch(0.985 0.004 255);
+    --sidebar-primary-foreground: oklch(0.17 0.03 255);
     --sidebar-accent: #313947;
     --sidebar-accent-foreground: #e6edf3;
     --sidebar-border: #3a424d;
     --sidebar-ring: oklch(0.688 0.104 242 / 52%);
     --omni-brand: oklch(0.688 0.118 242);
-    --omni-brand-foreground: oklch(0.985 0.004 255);
+    --omni-brand-foreground: oklch(0.17 0.03 255);
     --radius: 0.625rem;
 }
 

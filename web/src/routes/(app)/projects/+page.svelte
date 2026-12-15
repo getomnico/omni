@@ -226,7 +226,7 @@
                     bind:value={query}
                     aria-label="Search projects"
                     placeholder="Search projects..."
-                    class="h-9 min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0" />
+                    class="h-9 min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />
             </div>
         </div>
 
