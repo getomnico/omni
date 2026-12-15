@@ -74,7 +74,7 @@
     let isSubmitting = $state(false)
     const searchQuery = $derived(data.searchQuery)
     let roleFilter = $state<RoleFilter>('all')
-    let sort = $state<DataTableSort>({ key: 'createdAt', direction: 'asc' })
+    let sort = $state<DataTableSort>({ key: 'lastActiveAt', direction: 'desc' })
     let pageIndex = $state(0)
 
     let generatedPassword = $state('')
@@ -345,7 +345,7 @@
             {#if data.searchQuery}
                 <EmptyState
                     size="inline"
-                    title={`No users match "${data.searchQuery}"`}
+                    title={`No results for "${data.searchQuery}"`}
                     description="Check the spelling or try a shorter search.">
                     {#snippet action()}
                         <Button variant="outline" size="sm" href="?">Clear search</Button>

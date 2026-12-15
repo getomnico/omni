@@ -26,6 +26,7 @@
     })
     const percent = new Intl.NumberFormat(undefined, {
         style: 'percent',
+        minimumFractionDigits: 1,
         maximumFractionDigits: 1,
     })
     const longDate = new Intl.DateTimeFormat(undefined, {
@@ -62,6 +63,12 @@
     function barHeight(tokens: number): number {
         return tokens === 0 ? 0 : Math.max((tokens / peak) * 100, 1)
     }
+
+    const peakDay = $derived(
+        summary.daily.reduce((best, d) =>
+            totalTokens(d.usage) > totalTokens(best.usage) ? d : best,
+        ).day,
+    )
 
     const axisTicks = $derived([1, 0.75, 0.5, 0.25, 0].map((fraction) => peak * fraction))
 
@@ -129,7 +136,7 @@
                 {#each USAGE_RANGES as range (range)}
                     <ToggleGroup.Item
                         value={String(range)}
-                        class="text-muted-foreground hover:text-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground cursor-pointer rounded-sm px-3 text-sm font-medium">
+                        class="text-muted-foreground hover:text-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground min-h-0 cursor-pointer rounded-sm px-3 text-sm font-medium">
                         {range} days
                     </ToggleGroup.Item>
                 {/each}
@@ -195,7 +202,7 @@
                     <div
                         class="text-faint-foreground mt-2 flex justify-between text-xs tabular-nums">
                         <span>{shortDate.format(day(summary.start))}</span>
-                        <span>Peak {compact.format(peak)} tokens</span>
+                        <span>Peak {compact.format(peak)} on {shortDate.format(day(peakDay))}</span>
                         <span>{shortDate.format(day(summary.end))}</span>
                     </div>
                 </div>
@@ -213,7 +220,7 @@
                 {#if column.key === 'model'}
                     <span class="flex items-baseline gap-2">
                         <span class="font-mono text-sm">{row.label}</span>
-                        <span class="text-muted-foreground text-xs">{row.detail}</span>
+                        <span class="text-muted-foreground text-sm">{row.detail}</span>
                     </span>
                 {:else}
                     {modelCell(row, column.key)}
