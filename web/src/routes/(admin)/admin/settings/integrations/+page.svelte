@@ -29,7 +29,6 @@
     import githubLogo from '$lib/images/icons/github.svg'
     import windshiftLogo from '$lib/images/icons/windshift.png'
     import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
-    import { copyTextToClipboard } from '$lib/utils'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { connectorFallbackIcon, connectorIcon } from '$lib/connectors/icons'
     import { isSyncDisabledSource } from '$lib/utils/sources'
@@ -38,10 +37,8 @@
         Check,
         ChevronDown,
         Cloud,
-        Copy,
         Globe,
         HardDrive,
-        KeyRound,
         Mail,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
@@ -49,6 +46,7 @@
     import OrgConnectorSetup from '$lib/components/connectors/org-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
+    import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
@@ -87,13 +85,11 @@
         return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
     })
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
-    let redirectUriCopied = $state(false)
     const googleAdsOAuthConfigured = $derived(
         data.oauthProviders.some(
             (provider) => provider.provider === 'google_ads' && provider.configured,
         ),
     )
-    let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
     $effect(() => {
         latestSyncRuns = data.latestSyncRuns
@@ -189,21 +185,6 @@
 
     function closeOAuthDialog() {
         activeOAuthProvider = null
-    }
-
-    async function copyRedirectUri() {
-        try {
-            await copyTextToClipboard(data.oauthRedirectUri)
-            redirectUriCopied = true
-            toast.success('Redirect URI copied')
-            if (copyResetTimer) clearTimeout(copyResetTimer)
-            copyResetTimer = setTimeout(() => {
-                redirectUriCopied = false
-                copyResetTimer = null
-            }, 2000)
-        } catch {
-            toast.error('Failed to copy redirect URI')
-        }
     }
 
     const oauthProviderIcons: Record<string, string> = {
@@ -591,100 +572,12 @@
             </Tabs.Content>
 
             <Tabs.Content value="oauth" class="space-y-6">
-                <div>
-                    <h2 class="text-xl font-semibold">OAuth app clients</h2>
-                    <p class="text-muted-foreground text-sm">
-                        Configure OAuth clients for your connected apps. These clients are used when
-                        users set up their own connections, or when users invoke API calls to
-                        connected apps.
-                    </p>
-                </div>
-
-                <div class="space-y-6">
-                    {#if data.oauthProviders.length > 0}
-                        <div class="overflow-hidden rounded-lg border">
-                            <div
-                                class="bg-muted/50 text-muted-foreground grid grid-cols-[1.4fr_0.8fr_1fr_0.8fr] gap-4 px-4 py-3 text-sm font-medium">
-                                <div>Provider</div>
-                                <div>Status</div>
-                                <div>Last updated</div>
-                                <div class="text-right"></div>
-                            </div>
-                            {#each data.oauthProviders as provider (provider.provider)}
-                                <div
-                                    class="grid grid-cols-[1.4fr_0.8fr_1fr_0.8fr] items-center gap-4 border-t px-4 py-3 text-sm">
-                                    <div class="flex items-center gap-2 font-medium">
-                                        {#if oauthProviderIcons[provider.provider.split(':')[0]]}
-                                            <img
-                                                src={oauthProviderIcons[
-                                                    provider.provider.split(':')[0]
-                                                ]}
-                                                alt={provider.displayName}
-                                                class="h-5 w-5 shrink-0 object-contain" />
-                                        {:else}
-                                            <KeyRound
-                                                class="text-muted-foreground h-5 w-5 shrink-0" />
-                                        {/if}
-                                        {provider.displayName}
-                                    </div>
-                                    <div>
-                                        {#if provider.configured}
-                                            <Badge>Configured</Badge>
-                                        {:else}
-                                            <Badge>Not configured</Badge>
-                                        {/if}
-                                    </div>
-                                    <div class="text-muted-foreground">
-                                        {formatDate(
-                                            provider.updatedAt,
-                                            page.data.user?.configuration,
-                                        )}
-                                    </div>
-                                    <div class="text-right">
-                                        <Button
-                                            size="sm"
-                                            variant={provider.configured ? 'outline' : 'default'}
-                                            class="cursor-pointer"
-                                            onclick={() => (activeOAuthProvider = provider)}>
-                                            {provider.configured ? 'Edit' : 'Add client'}
-                                        </Button>
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                        <div class="space-y-2">
-                            <div class="text-sm font-medium">Shared redirect URI</div>
-                            <p class="text-muted-foreground text-sm">
-                                Use this callback URL when creating OAuth clients for your
-                                providers.
-                            </p>
-                            <div class="flex gap-2">
-                                <code
-                                    class="bg-muted text-muted-foreground flex-1 rounded-md px-3 py-2 text-sm break-all">
-                                    {data.oauthRedirectUri}
-                                </code>
-                                <Button
-                                    variant="outline"
-                                    class="cursor-pointer"
-                                    onclick={copyRedirectUri}>
-                                    {#if redirectUriCopied}
-                                        <Check class="h-4 w-4 text-green-600" />
-                                        Copied
-                                    {:else}
-                                        <Copy class="h-4 w-4" />
-                                        Copy
-                                    {/if}
-                                </Button>
-                            </div>
-                        </div>
-                    {:else}
-                        <div class="py-12 text-center">
-                            <p class="text-muted-foreground text-sm">
-                                No OAuth-capable connector manifests are currently registered.
-                            </p>
-                        </div>
-                    {/if}
-                </div>
+                <OAuthAppsTable
+                    apps={data.oauthProviders}
+                    redirectUri={data.oauthRedirectUri}
+                    userConfiguration={page.data.user?.configuration}
+                    iconFor={(provider) => oauthProviderIcons[provider]}
+                    onEdit={(app) => (activeOAuthProvider = app)} />
             </Tabs.Content>
             <Tabs.Content value="mcp" class="space-y-4">
                 <McpTabContent
