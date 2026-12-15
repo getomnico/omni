@@ -15,13 +15,12 @@
     interface Props {
         initial: SkillFormValues
         submitLabel: string
-        canShare: boolean
         cancelHref: string
         /** Resolves on success. Throw to show the message above the form. */
         onSubmit: (values: SkillFormValues) => Promise<void>
     }
 
-    let { initial, submitLabel, canShare, cancelHref, onSubmit }: Props = $props()
+    let { initial, submitLabel, cancelHref, onSubmit }: Props = $props()
 
     let name = $state(initial.name)
     let description = $state(initial.description)
@@ -111,14 +110,12 @@
         {/snippet}
     </Field>
 
-    {#if canShare}
-        <SettingRow
-            label="Share with everyone"
-            description="Adds the skill to the public library."
-            for="skill-public">
-            <Switch id="skill-public" bind:checked={isPublic} />
-        </SettingRow>
-    {/if}
+    <SettingRow
+        label="Share with everyone"
+        description="Adds the skill to the public library."
+        for="skill-public">
+        <Switch id="skill-public" bind:checked={isPublic} />
+    </SettingRow>
 
     <div class="mt-2 flex justify-end gap-2">
         <Button variant="outline" href={cancelHref}>Cancel</Button>

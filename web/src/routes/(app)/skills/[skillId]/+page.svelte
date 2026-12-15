@@ -33,15 +33,16 @@
 
 <PageContainer width="narrow">
     <PageHeader title={data.skill.name} backHref={resolve('/skills')} backLabel="Skills" />
-    <SkillForm
-        initial={{
-            name: data.skill.name,
-            description: data.skill.description,
-            instructions: data.skill.instructions,
-            isPublic: data.skill.visibility === 'public',
-        }}
-        submitLabel="Save changes"
-        canShare={data.user.role === 'admin'}
-        cancelHref={resolve('/skills')}
-        onSubmit={save} />
+    {#key data.skill.id}
+        <SkillForm
+            initial={{
+                name: data.skill.name,
+                description: data.skill.description,
+                instructions: data.skill.instructions,
+                isPublic: data.skill.visibility === 'public',
+            }}
+            submitLabel="Save changes"
+            cancelHref={resolve('/skills')}
+            onSubmit={save} />
+    {/key}
 </PageContainer>

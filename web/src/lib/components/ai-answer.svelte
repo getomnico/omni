@@ -30,13 +30,19 @@
     let error = $state<string | null>(null)
     let continuing = $state(false)
 
+    let controller: AbortController | undefined
+
     $effect(() => {
         if (searchRequest.query.trim()) {
             void streamAnswer()
         }
+        return () => controller?.abort()
     })
 
     async function streamAnswer() {
+        controller?.abort()
+        controller = new AbortController()
+        const { signal } = controller
         isLoading = true
         answer = ''
         error = null
@@ -46,6 +52,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(searchRequest),
+                signal,
             })
             if (!response.ok) {
                 throw new Error(`The search service answered with status ${response.status}.`)
@@ -63,9 +70,10 @@
                 isLoading = false
             }
         } catch (err) {
+            if (signal.aborted) return
             error = err instanceof Error ? err.message : String(err)
         } finally {
-            isLoading = false
+            if (!signal.aborted) isLoading = false
         }
     }
 

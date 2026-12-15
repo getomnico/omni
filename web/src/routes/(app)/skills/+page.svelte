@@ -153,7 +153,7 @@
                     {#each publicSkills as skill (skill.id)}
                         <ListRow
                             title={skill.name}
-                            meta={`${skill.description} · Updated ${formatRelativeDate(skill.updatedAt, data.user.configuration)}`}>
+                            meta={`${skill.description} · library:${skill.id} · Updated ${formatRelativeDate(skill.updatedAt, data.user.configuration)}`}>
                             {#snippet icon()}
                                 <BookOpen class="text-muted-foreground size-5" />
                             {/snippet}

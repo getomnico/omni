@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onMount } from 'svelte'
     import { goto } from '$app/navigation'
     import { navigating, page } from '$app/state'
     import { resolve } from '$app/paths'
@@ -20,7 +19,8 @@
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import * as Pagination from '$lib/components/ui/pagination/index.js'
-    import { getSourceIconPath } from '$lib/utils/icons'
+    import type { SourceType } from '$lib/types'
+    import { getSourceDisplayName, getSourceIconPath } from '$lib/utils/icons'
     import { Clock, FileText, Search, SearchX } from '@lucide/svelte'
     import type { PageData } from './$types.js'
 
@@ -37,49 +37,41 @@
             : new Map(),
     )
 
-    let inputQuery = $state(page.url.searchParams.get('q') ?? '')
     let searchQuery = $derived(page.url.searchParams.get('q') ?? '')
+    let inputQuery = $derived(searchQuery)
     let recentSearches = $state<string[]>([])
 
-    let selectedSourceTypes = $derived(new Set(data.selectedSourceTypes ?? []))
+    let selectedSourceTypes = $derived(
+        new Set([
+            ...(data.selectedSourceTypes ?? []),
+            ...(data.searchResults?.active_filters
+                ?.find((f) => f.name === 'source_type')
+                ?.values.map((v) => v.value) ?? []),
+        ]),
+    )
 
-    onMount(async () => {
+    $effect(() => {
         if (searchQuery.trim()) return
-        const response = await fetch('/api/search/recent')
-        if (response.ok) {
-            const body: { searches: string[] } = await response.json()
-            recentSearches = body.searches
-        }
+        void loadRecentSearches()
     })
 
-    const sourceDisplayNames: Record<string, string> = {
-        google_drive: 'Google Drive',
-        gmail: 'Gmail',
-        google_chat: 'Google Chat',
-        confluence: 'Confluence',
-        jira: 'JIRA',
-        slack: 'Slack',
-        github: 'GitHub',
-        local_files: 'Files',
-        web: 'Web',
-        notion: 'Notion',
-        hubspot: 'HubSpot',
-        one_drive: 'OneDrive',
-        share_point: 'SharePoint',
-        outlook: 'Outlook',
-        outlook_calendar: 'Outlook Calendar',
-        ms_teams: 'Microsoft Teams',
-        fireflies: 'Fireflies',
-        imap: 'Email',
-        clickup: 'ClickUp',
-        linear: 'Linear',
+    async function loadRecentSearches() {
+        try {
+            const response = await fetch('/api/search/recent')
+            if (response.ok) {
+                const body: { searches: string[] } = await response.json()
+                recentSearches = body.searches
+            }
+        } catch {
+            recentSearches = []
+        }
     }
 
     let sourceFacet = $derived(data.searchResults?.facets?.find((f) => f.name === 'source_type'))
     let facetTotal = $derived(sourceFacet?.values.reduce((sum, v) => sum + (v.count ?? 0), 0) ?? 0)
 
     function sourceName(value: string): string {
-        return sourceDisplayNames[value] ?? value
+        return getSourceDisplayName(value as SourceType) ?? value
     }
 
     function selectSource(value: string | null) {
@@ -144,7 +136,7 @@
             class="h-10 w-full pl-9" />
     </form>
 
-    {#if searchQuery.trim() && navigating.to}
+    {#if navigating.to?.url.pathname === resolve('/search') && navigating.to.url.searchParams.get('q')}
         <ListSkeleton class="mt-6" />
     {:else if data.error}
         <InlineAlert
@@ -205,7 +197,11 @@
                     }} />
             {/if}
 
-            <ul class="divide-border mt-1 divide-y" aria-label="Search results">
+            <ul
+                class="divide-border divide-y {data.aiAnswerEnabled && data.currentPage === 1
+                    ? 'mt-8'
+                    : 'mt-1'}"
+                aria-label="Search results">
                 {#each data.searchResults.results as result (result.document.id)}
                     <SearchResultItem {result} {sourcesLookup} />
                 {/each}

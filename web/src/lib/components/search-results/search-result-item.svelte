@@ -115,7 +115,9 @@
             parts.push(metadata.author)
         }
         if (sourceType === SourceType.GMAIL) {
-            const people = (extra?.participants ?? []).filter((p) => !/no-?reply/i.test(p))
+            const people = (extra?.participants ?? []).filter(
+                (p) => !/no-?reply/i.test(p.split('@')[0]),
+            )
             if (people.length > 0) parts.push(people.slice(0, 3).join(', '))
         } else if (sourceType === SourceType.SLACK) {
             const slack = extra?.slack
@@ -131,6 +133,9 @@
                 jira.assignee,
             ]
             parts.push(...facts.filter((fact): fact is string => Boolean(fact)))
+        }
+        if (sourceType === SourceType.NEXTCLOUD && typeof attributes.path === 'string') {
+            parts.push(attributes.path)
         }
         parts.push(`Updated ${getDisplayDate()}`)
         return parts.join(' · ')

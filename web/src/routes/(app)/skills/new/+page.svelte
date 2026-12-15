@@ -4,10 +4,6 @@
     import { toast } from 'svelte-sonner'
     import { PageContainer, PageHeader } from '$lib/components/app'
     import SkillForm, { type SkillFormValues } from '$lib/components/skills/skill-form.svelte'
-    import type { PageData } from './$types.js'
-
-    let { data }: { data: PageData } = $props()
-
     async function create(values: SkillFormValues) {
         const response = await fetch('/api/skills', {
             method: 'POST',
@@ -35,7 +31,6 @@
     <SkillForm
         initial={{ name: '', description: '', instructions: '', isPublic: false }}
         submitLabel="Create skill"
-        canShare={data.user.role === 'admin'}
         cancelHref={resolve('/skills')}
         onSubmit={create} />
 </PageContainer>
