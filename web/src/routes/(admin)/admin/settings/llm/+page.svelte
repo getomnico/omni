@@ -429,7 +429,9 @@
 {/snippet}
 
 <PageContainer>
-    <PageHeader title="AI providers" description="The providers and models Omni can use.">
+    <PageHeader
+        title="AI providers"
+        description="Models, embeddings and web search that power Omni.">
         {#snippet actions()}
             <Button onclick={openProviderPicker}>
                 <Plus />

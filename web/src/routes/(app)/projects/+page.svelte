@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { responseErrorMessage } from '$lib/utils/response-error'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import { Textarea } from '$lib/components/ui/textarea/index.js'
@@ -39,12 +40,17 @@
     let newDescription = $state('')
     let newInstructions = $state('')
     let saving = $state(false)
+    let newSubmitted = $state(false)
+    const NAME_REQUIRED = 'Enter a name for the project.'
+    const newNameError = $derived(newSubmitted && !newName.trim() ? NAME_REQUIRED : undefined)
 
     let showEditForm = $state(false)
     let editingProject = $state<Project | null>(null)
     let editName = $state('')
     let editDescription = $state('')
     let editInstructions = $state('')
+    let editSubmitted = $state(false)
+    const editNameError = $derived(editSubmitted && !editName.trim() ? NAME_REQUIRED : undefined)
 
     let showDeleteConfirm = $state(false)
     let deletingProject = $state<Project | null>(null)
@@ -64,7 +70,13 @@
     let archivedCount = $derived(data.projects.filter((p) => p.isArchived).length)
     let activeCount = $derived(data.projects.filter((p) => !p.isArchived).length)
 
+    function openNewForm() {
+        newSubmitted = false
+        showNewForm = true
+    }
+
     function resetNewForm() {
+        newSubmitted = false
         newName = ''
         newDescription = ''
         newInstructions = ''
@@ -72,6 +84,7 @@
 
     function openEdit(project: Project) {
         editingProject = project
+        editSubmitted = false
         editName = project.name
         editDescription = project.description ?? ''
         editInstructions = project.instructions ?? ''
@@ -79,10 +92,8 @@
     }
 
     async function handleCreate() {
-        if (!newName.trim()) {
-            toast.error('Enter a name for the project')
-            return
-        }
+        newSubmitted = true
+        if (newNameError) return
         saving = true
         try {
             const res = await fetch('/api/projects', {
@@ -100,8 +111,7 @@
                 toast.success('Project created')
                 invalidateAll()
             } else {
-                const body = await res.json()
-                toast.error(body.error || "Couldn't create the project")
+                toast.error(await responseErrorMessage(res, "Couldn't create the project"))
             }
         } catch {
             toast.error("Couldn't create the project")
@@ -112,10 +122,8 @@
 
     async function handleUpdate() {
         if (!editingProject) return
-        if (!editName.trim()) {
-            toast.error('Enter a name for the project')
-            return
-        }
+        editSubmitted = true
+        if (editNameError) return
         saving = true
         try {
             const res = await fetch(`/api/projects/${editingProject.id}`, {
@@ -133,8 +141,7 @@
                 toast.success('Project updated')
                 invalidateAll()
             } else {
-                const body = await res.json()
-                toast.error(body.error || "Couldn't update the project")
+                toast.error(await responseErrorMessage(res, "Couldn't update the project"))
             }
         } catch {
             toast.error("Couldn't update the project")
@@ -153,8 +160,7 @@
             toast.success(project.isArchived ? 'Project unarchived' : 'Project archived')
             invalidateAll()
         } else {
-            const body = await res.json()
-            toast.error(body.error || "Couldn't update the project")
+            toast.error(await responseErrorMessage(res, "Couldn't update the project"))
         }
     }
 
@@ -162,8 +168,7 @@
         if (!deletingProject) return
         const res = await fetch(`/api/projects/${deletingProject.id}`, { method: 'DELETE' })
         if (!res.ok) {
-            const body = await res.json()
-            throw new Error(body.error || 'The server refused the request.')
+            throw new Error(await responseErrorMessage(res, "Couldn't delete the project."))
         }
         toast.success('Project deleted')
         await invalidateAll()
@@ -175,14 +180,14 @@
     }
 </script>
 
-<svelte:head><title>Projects · Omni</title></svelte:head>
+<svelte:head><title>Projects - Omni</title></svelte:head>
 
 <PageContainer>
     <PageHeader
         title="Projects"
         description="Pick up where you left off, with everything in one place.">
         {#snippet actions()}
-            <Button onclick={() => (showNewForm = true)}>
+            <Button onclick={openNewForm}>
                 <Plus /> New project
             </Button>
         {/snippet}
@@ -212,8 +217,7 @@
             title="Give your work a home"
             description="Bring related chats, instructions and key documents together in your first project.">
             {#snippet action()}
-                <Button variant="outline" onclick={() => (showNewForm = true)}
-                    ><Plus /> New project</Button>
+                <Button variant="outline" onclick={openNewForm}><Plus /> New project</Button>
             {/snippet}
         </EmptyState>
     {:else}
@@ -307,7 +311,7 @@
             </Dialog.Description>
         </Dialog.Header>
         <div class="flex flex-col gap-4">
-            <Field label="Name" id="project-name">
+            <Field label="Name" id="project-name" error={newNameError}>
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="project-name"
@@ -344,8 +348,14 @@
             <Dialog.Title>Edit project</Dialog.Title>
         </Dialog.Header>
         <div class="flex flex-col gap-4">
-            <Field label="Name" id="edit-project-name">
-                <Input id="edit-project-name" bind:value={editName} />
+            <Field label="Name" id="edit-project-name" error={editNameError}>
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="edit-project-name"
+                        bind:value={editName}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                {/snippet}
             </Field>
             <Field label="Description" id="edit-project-description" optional>
                 <Input id="edit-project-description" bind:value={editDescription} />

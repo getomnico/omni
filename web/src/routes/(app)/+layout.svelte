@@ -36,12 +36,16 @@
     import { copyTextToClipboard } from '$lib/utils'
     import { toast } from 'svelte-sonner'
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
+    import { resolve } from '$app/paths'
+    import { rememberAppPage } from '$lib/utils/last-app-page'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import CommandPalette from '$lib/components/command-palette.svelte'
     import { groupChatsByDate } from '$lib/utils/chat-groups'
-    import type { Chat } from '$lib/server/db/schema'
+    import type { Chat, Project } from '$lib/server/db/schema'
+    import type { ChatSummary } from '$lib/server/db/chats'
+    import { chatDisplayTitle } from '$lib/utils/chat-title'
     import type { ArtifactData } from '$lib/utils/artifacts'
 
     import { themeStore } from '$lib/themes/store.svelte'
@@ -74,7 +78,7 @@
 
     let { data, children }: Props = $props()
 
-    type SerializedChat = Omit<Chat, 'createdAt' | 'updatedAt'> & {
+    type SerializedChat = Omit<ChatSummary, 'createdAt' | 'updatedAt'> & {
         createdAt: string
         updatedAt: string
     }
@@ -83,19 +87,21 @@
         nextOffset: number | null
         hasMore: boolean
     }
-    type PendingChatAction = { type: 'rename'; chat: Chat } | { type: 'delete'; chat: Chat }
+    type PendingChatAction =
+        | { type: 'rename'; chat: ChatSummary }
+        | { type: 'delete'; chat: ChatSummary }
 
     const RECENT_CHATS_PAGE_SIZE = 20
 
-    let additionalRecentChats = $state<Chat[]>([])
+    let additionalRecentChats = $state<ChatSummary[]>([])
     let additionalRecentHasMore = $state<boolean | null>(null)
     let recentLoadingMore = $state(false)
     let recentLoadError = $state('')
     let lastRecentChatSnapshot = ''
 
-    let deleteTargetChat = $state<Chat | null>(null)
+    let deleteTargetChat = $state<ChatSummary | null>(null)
     let deleteTargetTitle = $state('')
-    let renameTargetChat = $state<Chat | null>(null)
+    let renameTargetChat = $state<ChatSummary | null>(null)
     let renameValue = $state('')
     let pendingChatAction = $state<PendingChatAction | null>(null)
 
@@ -119,9 +125,16 @@
             copiedLink = true
             setTimeout(() => (copiedLink = false), 2000)
         } catch {
-            toast.error('Failed to copy link')
+            toast.error("Couldn't copy the link")
         }
     }
+
+    let currentProject = $derived.by(() => {
+        const chatData = page.data as { chat?: Chat; projects?: Project[] }
+        const projectId = currentChat?.projectId
+        if (!projectId) return null
+        return chatData.projects?.find((project) => project.id === projectId) ?? null
+    })
 
     let currentChatTitle = $derived(
         optimisticTitle ??
@@ -129,13 +142,20 @@
                 ? (page.data as { chat?: { title?: string | null } }).chat?.title
                 : null),
     )
-    let recentChats = $derived<Chat[]>([...data.recentChats, ...additionalRecentChats])
+    let recentChats = $derived<ChatSummary[]>([...data.recentChats, ...additionalRecentChats])
+    // Until a title is generated, label the chat the way the sidebar does.
+    let headerLabel = $derived.by(() => {
+        if (!currentChat) return null
+        if (currentChatTitle) return currentChatTitle
+        const summary = recentChats.find((chat) => chat.id === currentChat?.id)
+        return chatDisplayTitle(null, summary?.firstUserText ?? null)
+    })
     let recentHasMore = $derived(additionalRecentHasMore ?? data.recentChatsHasMore)
     const recentGroups = $derived(
         groupChatsByDate(recentChats, new Date(), data.user.configuration.timezone),
     )
 
-    function deserializeChat(chat: SerializedChat): Chat {
+    function deserializeChat(chat: SerializedChat): ChatSummary {
         return {
             ...chat,
             createdAt: new Date(chat.createdAt),
@@ -143,7 +163,8 @@
         }
     }
 
-    afterNavigate(() => {
+    afterNavigate(({ to }) => {
+        if (to) rememberAppPage(to.url)
         isEditingHeaderTitle = false
         optimisticTitle = null
     })
@@ -239,9 +260,9 @@
     }
 
     // Chats whose title was never generated still need a readable row.
-    const chatLabel = (chat: Chat) => chat.title ?? 'New chat'
+    const chatLabel = (chat: ChatSummary) => chatDisplayTitle(chat.title, chat.firstUserText)
 
-    function openRenameDialog(chat: Chat) {
+    function openRenameDialog(chat: ChatSummary) {
         renameTargetChat = chat
         renameValue = chat.title || ''
     }
@@ -360,7 +381,8 @@
                     src={themeStore.current.omniLogoDark}
                     alt="Omni logo"
                     class="omni-logo-dark size-5 rounded-sm" />
-                <span class="text-base font-semibold">{themeStore.current.omniName}</span>
+                <span class="text-lg font-semibold tracking-tight"
+                    >{themeStore.current.omniName}</span>
             </a>
         {/snippet}
 
@@ -461,13 +483,24 @@
                                 <SidebarTrigger
                                     class="mr-1 size-11 shrink-0 cursor-pointer md:hidden" />
                                 <SidebarCollapsedToggle inline />
-                                <div class="min-w-0 flex-1 overflow-hidden text-sm font-medium">
-                                    {#if page.url.pathname.startsWith('/chat') && currentChatTitle}
+                                <div
+                                    class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm font-medium">
+                                    {#if headerLabel}
+                                        {#if currentProject}
+                                            <a
+                                                href={resolve(`/projects/${currentProject.id}`)}
+                                                class="text-muted-foreground hover:text-foreground max-w-48 shrink-0 truncate transition-colors duration-150">
+                                                {currentProject.name}
+                                            </a>
+                                            <span
+                                                class="text-muted-foreground shrink-0"
+                                                aria-hidden="true">/</span>
+                                        {/if}
                                         {#if isEditingHeaderTitle}
                                             <input
                                                 bind:this={headerTitleInputRef}
                                                 bind:value={headerTitleValue}
-                                                class="text-foreground border-border w-full border-b bg-transparent outline-none"
+                                                class="text-foreground border-border min-w-0 flex-1 border-b bg-transparent outline-none"
                                                 onkeydown={(e) => {
                                                     if (e.key === 'Enter') saveHeaderTitle()
                                                     if (e.key === 'Escape') {
@@ -477,7 +510,7 @@
                                                 onblur={() => saveHeaderTitle()} />
                                         {:else}
                                             <button
-                                                class="text-foreground block w-full cursor-pointer truncate text-left transition-opacity hover:opacity-70"
+                                                class="text-foreground min-w-0 flex-1 cursor-pointer truncate text-left transition-opacity hover:opacity-70"
                                                 onclick={() => {
                                                     isEditingHeaderTitle = true
                                                     headerTitleValue = currentChatTitle || ''
@@ -485,7 +518,7 @@
                                                         headerTitleInputRef?.focus(),
                                                     )
                                                 }}>
-                                                {currentChatTitle}
+                                                {headerLabel}
                                             </button>
                                         {/if}
                                     {/if}
@@ -524,8 +557,10 @@
                         </div>
                     </header>
                 {:else}
-                    <SidebarTrigger
-                        class="fixed top-2 left-2 z-50 size-11 cursor-pointer md:hidden" />
+                    <!-- An in-flow bar, so the trigger never sits on top of the page title -->
+                    <div class="flex h-14 shrink-0 items-center px-2 md:hidden">
+                        <SidebarTrigger class="size-11 cursor-pointer" />
+                    </div>
                     <SidebarCollapsedToggle />
                 {/if}
 
@@ -565,7 +600,7 @@
     </SidebarMenuItem>
 {/snippet}
 
-{#snippet chatItem(chat: Chat)}
+{#snippet chatItem(chat: ChatSummary)}
     <SidebarMenuItem>
         <SidebarMenuButton isActive={page.params.chatId === chat.id}>
             {#snippet child({ props })}

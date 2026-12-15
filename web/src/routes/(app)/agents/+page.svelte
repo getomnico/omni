@@ -37,7 +37,7 @@
     }
 </script>
 
-<svelte:head><title>Agents · Omni</title></svelte:head>
+<svelte:head><title>Agents - Omni</title></svelte:head>
 
 <PageContainer>
     <PageHeader title="Agents" description="Background tasks that run on a schedule.">

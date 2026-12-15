@@ -1,26 +1,13 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
     import type { SubmitFunction } from '@sveltejs/kit'
-    import {
-        Field,
-        PageContainer,
-        PageHeader,
-        SaveBar,
-        Section,
-        SettingsTabs,
-    } from '$lib/components/app'
+    import { Field, PageContainer, PageHeader, SaveBar, Section } from '$lib/components/app'
     import { Textarea } from '$lib/components/ui/textarea'
     import { toast } from 'svelte-sonner'
     import ProviderCatalog from '$lib/components/providers/provider-catalog.svelte'
     import type { PageData } from './$types'
 
     let { data }: { data: PageData } = $props()
-
-    const providerTabs = [
-        { label: 'Models', href: '/admin/settings/llm' },
-        { label: 'Embeddings', href: '/admin/settings/embeddings' },
-        { label: 'Web search', href: '/admin/settings/web-search' },
-    ]
 
     const savedBlocklist = $derived(data.blocklist.join('\n'))
     let blocklistDraft = $state<string | null>(null)
@@ -45,17 +32,13 @@
 </script>
 
 <svelte:head>
-    <title>AI providers - Settings</title>
+    <title>AI providers - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer width="wide">
     <PageHeader
         title="AI providers"
-        description="Models, embeddings and web search that power Omni.">
-        {#snippet tabs()}
-            <SettingsTabs tabs={providerTabs} label="AI provider sections" />
-        {/snippet}
-    </PageHeader>
+        description="Models, embeddings and web search that power Omni." />
 
     <div class="space-y-10">
         <ProviderCatalog

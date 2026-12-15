@@ -107,7 +107,7 @@
 </script>
 
 <svelte:head>
-    <title>Memory - Settings</title>
+    <title>Memory - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer width="narrow">

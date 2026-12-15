@@ -1,4 +1,5 @@
 <script lang="ts">
+    import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
     import { goto, invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import {
@@ -146,7 +147,7 @@
     }
 </script>
 
-<svelte:head><title>{source.name} - MCP servers</title></svelte:head>
+<svelte:head><title>{source.name} - MCP servers - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader
@@ -215,15 +216,12 @@
                     </Select.Root>
                 </Field>
                 {#if authType === AuthType.BEARER_TOKEN}
-                    <Field
-                        label="Bearer token"
-                        id="token"
-                        help="Leave blank to keep the saved token.">
+                    <Field label="Bearer token" id="token">
                         {#snippet children({ describedBy })}
-                            <Input
+                            <MaskedCredentialInput
                                 id="token"
-                                type="password"
                                 bind:value={bearerToken}
+                                hasStoredValue={initialAuthType === AuthType.BEARER_TOKEN}
                                 autocomplete="off"
                                 aria-describedby={describedBy} />
                         {/snippet}

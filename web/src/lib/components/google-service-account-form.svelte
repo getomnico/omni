@@ -44,7 +44,7 @@
 
 <div class="space-y-4">
     <div class="space-y-2">
-        <Label for="service-account-json">Service Account JSON Key</Label>
+        <Label for="service-account-json">Service account JSON key</Label>
         <MaskedCredentialInput
             id="service-account-json"
             bind:value={serviceAccountJson}
@@ -71,7 +71,7 @@
         {/if}
         {#if showDomain}
             <div class="space-y-2">
-                <Label for="sa-direct-domain">Organization Domain</Label>
+                <Label for="sa-direct-domain">Organization domain</Label>
                 <Input
                     id="sa-direct-domain"
                     name="domain"
@@ -89,7 +89,7 @@
         {/if}
     {:else}
         <div class="space-y-2">
-            <Label for="principal-email">Admin Email</Label>
+            <Label for="principal-email">Admin email</Label>
             <Input
                 id="principal-email"
                 name="principalEmail"
@@ -105,7 +105,7 @@
         </div>
 
         <div class="space-y-2">
-            <Label for="domain">Organization Domain</Label>
+            <Label for="domain">Organization domain</Label>
             <Input
                 id="domain"
                 name="domain"

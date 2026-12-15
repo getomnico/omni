@@ -2,11 +2,17 @@
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
-    import { Chip, Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Chip,
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Loader2 } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { JiraSourceConfig } from '$lib/types'
 
@@ -31,8 +37,6 @@
     let suggestions = $state<{ key: string; name: string }[]>([])
     let showSuggestions = $state(false)
     let isLoadingProjects = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalProjectFilters: string[] = [...projectFilters]
@@ -102,34 +106,6 @@
         return true
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const projectsChanged =
             JSON.stringify(projectFilters.sort()) !== JSON.stringify(originalProjectFilters.sort())
@@ -138,8 +114,10 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Jira - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form
@@ -154,11 +132,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()

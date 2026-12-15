@@ -19,7 +19,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
         throw error(400, 'Invalid source type for this page')
     }
 
-    return { source }
+    const storedKeys = await serviceCredentialsRepository.getStoredOrgCredentialKeys(source.id)
+
+    return { source, storedCredentials: { apiKey: storedKeys.has('api_key') } }
 }
 
 export const actions: Actions = {

@@ -2,7 +2,7 @@
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
     import { onMount } from 'svelte'
-    import { goto, beforeNavigate } from '$app/navigation'
+    import { goto } from '$app/navigation'
     import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
@@ -39,16 +39,6 @@
     let uploadInputEl: HTMLInputElement | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
-
-    beforeNavigate(({ cancel }) => {
-        if (
-            false &&
-            hasUnsubmittedUploads &&
-            !confirm('You have attached files that haven\u2019t been sent. Leave anyway?')
-        ) {
-            cancel()
-        }
-    })
 
     onMount(() => {
         greeting = greetingFor(new Date().getHours())
@@ -202,7 +192,7 @@
 </script>
 
 <svelte:head>
-    <title>Omni - Enterprise Search</title>
+    <title>Omni</title>
 </svelte:head>
 
 <div class="flex min-h-full flex-col items-center justify-center pb-14">

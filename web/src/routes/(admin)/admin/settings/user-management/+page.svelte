@@ -220,7 +220,7 @@
 </script>
 
 <svelte:head>
-    <title>Users - Settings</title>
+    <title>Users - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer>
@@ -383,7 +383,7 @@
             <Dialog.Title>Add user</Dialog.Title>
             <Dialog.Description>
                 Create a new user account. A temporary password will be generated and must be
-                changed on first login.
+                changed on first sign-in.
             </Dialog.Description>
         </Dialog.Header>
         <form
@@ -500,7 +500,7 @@
             <Dialog.Title>Temporary password</Dialog.Title>
             <Dialog.Description>
                 Share this temporary password with <strong>{passwordUserEmail}</strong>. They will
-                be required to change it on first login.
+                be required to change it on first sign-in.
             </Dialog.Description>
         </Dialog.Header>
         <div class="space-y-4 py-4">

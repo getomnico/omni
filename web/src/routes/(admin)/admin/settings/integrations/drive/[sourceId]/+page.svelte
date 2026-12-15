@@ -4,14 +4,20 @@
     import { Label } from '$lib/components/ui/label'
     import * as RadioGroup from '$lib/components/ui/radio-group'
     import { Badge } from '$lib/components/ui/badge'
-    import { Chip, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Chip,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Search, Loader2 } from '@lucide/svelte'
     import GoogleServiceAccountForm from '$lib/components/google-service-account-form.svelte'
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
     import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
     import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { GoogleDirectoryUser, SearchUsersResponse } from '$lib/types/search'
     import { AuthType } from '$lib/types'
@@ -72,8 +78,6 @@
     let formErrors = $state<string[]>([])
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalUserFilterMode = data.source.userFilterMode || 'all'
@@ -222,32 +226,6 @@
                 originalSelectedUsers = [...selectedUsers]
             }
         }
-
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
     })
 
     $effect(() => {
@@ -281,8 +259,10 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Google Drive - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form
@@ -297,11 +277,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()

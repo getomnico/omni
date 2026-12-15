@@ -26,9 +26,12 @@ export const load: PageServerLoad = async ({ params, locals }) => {
         where: eq(serviceCredentials.sourceId, params.sourceId),
     })
 
+    const storedKeys = await serviceCredentialsRepository.getStoredOrgCredentialKeys(source.id)
+
     return {
         source,
         principalEmail: creds?.principalEmail ?? null,
+        storedCredentials: { password: storedKeys.has('password') },
     }
 }
 

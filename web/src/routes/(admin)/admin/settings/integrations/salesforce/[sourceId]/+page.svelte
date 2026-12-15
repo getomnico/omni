@@ -7,13 +7,13 @@
         SettingRow,
         SettingRows,
         StatusBadge,
+        UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
     import { Loader2 } from '@lucide/svelte'
     import { onMount, untrack } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import { toast } from 'svelte-sonner'
     import type { PageProps } from './$types'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
@@ -35,35 +35,8 @@
     let hasUnsavedChanges = $derived(enabled !== originalEnabled)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
         void checkUserOAuthStatus()
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
     })
 
     type ScopedOAuthProvider = {
@@ -138,8 +111,10 @@
     }
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Salesforce - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <div class="space-y-10">
@@ -152,11 +127,6 @@
                 if (result.type === 'redirect') {
                     skipUnsavedCheck = true
                     hasUnsavedChanges = false
-
-                    if (beforeUnloadHandler) {
-                        window.removeEventListener('beforeunload', beforeUnloadHandler)
-                        beforeUnloadHandler = null
-                    }
                 }
 
                 await update()

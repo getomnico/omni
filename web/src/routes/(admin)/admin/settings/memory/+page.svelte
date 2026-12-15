@@ -74,7 +74,7 @@
 </script>
 
 <svelte:head>
-    <title>Memory - Settings - Admin</title>
+    <title>Memory - Settings - Admin - Omni</title>
 </svelte:head>
 
 <PageContainer width="narrow">

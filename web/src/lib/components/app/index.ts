@@ -24,6 +24,7 @@ export {
 export { default as ConfirmDialog } from './confirm-dialog.svelte'
 export { default as ConnectorSheet } from './connector-sheet.svelte'
 export { default as SaveBar } from './save-bar.svelte'
+export { default as UnsavedChangesGuard } from './unsaved-changes-guard.svelte'
 export { default as Chip } from './chip.svelte'
 export { default as StatTile } from './stat-tile.svelte'
 export { default as UnitTile } from './unit-tile.svelte'

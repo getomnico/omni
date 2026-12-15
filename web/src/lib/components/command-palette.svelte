@@ -3,7 +3,8 @@
     import * as Command from '$lib/components/ui/command'
     import { Skeleton } from '$lib/components/ui/skeleton'
     import { Delayed } from '$lib/components/app'
-    import type { Chat } from '$lib/server/db/schema'
+    import type { ChatSummary } from '$lib/server/db/chats'
+    import { chatDisplayTitle } from '$lib/utils/chat-title'
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import { BookOpen, Cable, Folder, MessageCircle, Plus, Search, Settings } from '@lucide/svelte'
     import type { Component } from 'svelte'
@@ -11,13 +12,18 @@
     interface Props {
         open: boolean
         /** Layouts that already have the user's recent chats pass them; others leave it to the palette. */
-        recentChats?: Chat[]
+        recentChats?: ChatSummary[]
         isAdmin: boolean
         timeZone?: string | null
     }
 
     interface ChatHit {
-        chat: { id: string; title: string | null; updatedAt: string | Date }
+        chat: {
+            id: string
+            title: string | null
+            firstUserText: string | null
+            updatedAt: string | Date
+        }
     }
 
     interface ProjectItem {
@@ -241,7 +247,8 @@
                             value={`chat-${hit.chat.id}`}
                             onSelect={() => go(`/chat/${hit.chat.id}`)}>
                             <MessageCircle />
-                            <span class="truncate">{hit.chat.title ?? 'New chat'}</span>
+                            <span class="truncate"
+                                >{chatDisplayTitle(hit.chat.title, hit.chat.firstUserText)}</span>
                             <Command.Shortcut class="text-muted-foreground shrink-0">
                                 {formatChatTimestamp(hit.chat.updatedAt, timeZone)}
                             </Command.Shortcut>

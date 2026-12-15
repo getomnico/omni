@@ -7,7 +7,7 @@
 </script>
 
 <svelte:head>
-    <title>Usage - Settings</title>
+    <title>Usage - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer>

@@ -8,7 +8,7 @@ const base = {
     syncDisabled: false,
     health: 'healthy' as const,
     sync: null,
-    documentCount: undefined,
+    documentCount: null,
     noun: 'threads',
     now,
 }

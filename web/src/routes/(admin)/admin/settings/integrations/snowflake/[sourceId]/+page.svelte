@@ -1,6 +1,5 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { beforeNavigate } from '$app/navigation'
     import { onMount, untrack } from 'svelte'
     import { toast } from 'svelte-sonner'
     import {
@@ -11,6 +10,7 @@
         SettingRow,
         SettingRows,
         StatusBadge,
+        UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Button } from '$lib/components/ui/button'
@@ -111,31 +111,14 @@
         }
     }
 
-    let beforeUnloadHandler: ((event: BeforeUnloadEvent) => void) | null = null
     onMount(() => {
-        beforeUnloadHandler = (event) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                event.preventDefault()
-                event.returnValue = ''
-            }
-        }
-        window.addEventListener('beforeunload', beforeUnloadHandler)
         void checkOAuth()
-        return () => {
-            if (beforeUnloadHandler) window.removeEventListener('beforeunload', beforeUnloadHandler)
-        }
-    })
-    beforeNavigate(({ cancel }) => {
-        if (
-            hasUnsavedChanges &&
-            !skipUnsavedCheck &&
-            !confirm('You have unsaved changes. Are you sure you want to leave this page?')
-        )
-            cancel()
     })
 </script>
 
-<svelte:head><title>Configure Snowflake - {data.source.name}</title></svelte:head>
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
+<svelte:head><title>{data.source.name} - Sources - Omni</title></svelte:head>
 
 <div class="space-y-10">
     <form
@@ -152,8 +135,6 @@
                 }
                 if (result.type === 'redirect') {
                     skipUnsavedCheck = true
-                    if (beforeUnloadHandler)
-                        window.removeEventListener('beforeunload', beforeUnloadHandler)
                 }
                 await update()
                 submitting = false

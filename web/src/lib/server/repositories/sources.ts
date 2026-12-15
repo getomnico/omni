@@ -1,6 +1,6 @@
 import { db } from '$lib/server/db'
-import { sources } from '$lib/server/db/schema'
-import { eq, desc, sql, and, or, inArray } from 'drizzle-orm'
+import { documents, sources } from '$lib/server/db/schema'
+import { count, eq, desc, sql, and, or, inArray } from 'drizzle-orm'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 
 export class SourcesRepository {
@@ -118,6 +118,14 @@ export class SourcesRepository {
         `)
 
         return new Map(rows.map((sync) => [sync.sourceId, sync]))
+    }
+
+    async getDocumentCount(sourceId: string): Promise<number> {
+        const [row] = await db
+            .select({ count: count() })
+            .from(documents)
+            .where(eq(documents.sourceId, sourceId))
+        return row.count
     }
 }
 

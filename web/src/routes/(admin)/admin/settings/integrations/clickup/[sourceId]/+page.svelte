@@ -3,11 +3,17 @@
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
     import { Input } from '$lib/components/ui/input'
-    import { Chip, Field, SaveBar, Section, SettingRow, SettingRows } from '$lib/components/app'
+    import {
+        Chip,
+        Field,
+        SaveBar,
+        Section,
+        SettingRow,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Loader2 } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import { page } from '$app/state'
     import type { PageProps } from './$types'
     import type { ClickUpSourceConfig } from '$lib/types'
@@ -31,8 +37,6 @@
     let suggestions = $state<{ id: string; name: string; workspace_name?: string }[]>([])
     let showSuggestions = $state(false)
     let isLoadingSpaces = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalSpaceFilters: string[] = [...spaceFilters]
@@ -114,34 +118,6 @@
         showSuggestions = suggestions.length > 0
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const spacesChanged =
             JSON.stringify([...spaceFilters].sort()) !==
@@ -151,8 +127,10 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure ClickUp - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form
@@ -164,11 +142,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()

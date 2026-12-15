@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { responseErrorMessage } from '$lib/utils/response-error'
     import { goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { toast } from 'svelte-sonner'
@@ -16,15 +17,14 @@
             }),
         })
         if (!response.ok) {
-            const body = await response.json()
-            throw new Error(body.error ?? 'The server refused the request.')
+            throw new Error(await responseErrorMessage(response, "Couldn't create the skill."))
         }
         toast.success('Skill created')
         await goto(resolve('/skills'), { invalidateAll: true })
     }
 </script>
 
-<svelte:head><title>New skill · Omni</title></svelte:head>
+<svelte:head><title>New skill - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader title="New skill" backHref={resolve('/skills')} backLabel="Skills" />

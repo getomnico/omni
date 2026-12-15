@@ -23,7 +23,7 @@ export interface SourceRowInput {
         SyncRun,
         'status' | 'completedAt' | 'documentsScanned' | 'documentsUpdated' | 'errorMessage'
     > | null
-    documentCount: number | undefined
+    documentCount: number | null
     noun: string
     now?: Date
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { eq, desc, and, sql } from 'drizzle-orm'
+import { eq, desc, and, sql, getTableColumns } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
@@ -7,6 +7,7 @@ import { chats, chatMessages } from './schema'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
+import { chatDisplayTitle } from '$lib/utils/chat-title'
 
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -32,8 +33,11 @@ const SNIPPET_HEADLINE_OPTIONS = `StartSel=${HEADLINE_START_MARKER}, StopSel=${H
 
 type HighlightPart = { text: string; match: boolean }
 
+/** A chat as lists show it: the first user message stands in for a missing title. */
+export type ChatSummary = Chat & { firstUserText: string | null }
+
 export type ChatSearchHit = {
-    chat: Chat
+    chat: ChatSummary
     titleParts: HighlightPart[]
     snippet: {
         source: 'title' | 'message'
@@ -88,12 +92,23 @@ function extractContentText(message: MessageParam): string | null {
     return textParts.length > 0 ? textParts.join('\n') : null
 }
 
-type ChatSearchSqlRow = Chat & {
+type ChatSearchSqlRow = ChatSummary & {
     titleHeadline: string | null
     snippetMessageId: string | null
     snippetSource: 'title' | 'message'
     snippetHeadline: string | null
 }
+
+// Truncated in SQL so a long first message doesn't bloat every chat list. Written with plain
+// names because drizzle drops the table qualifier from columns inside a selected expression.
+const firstUserTextColumn = sql<string | null>`(
+    SELECT left(cm.content_text, 200)
+    FROM chat_messages cm
+    WHERE cm.chat_id = "chats"."id"
+      AND cm.message->>'role' = 'user'
+    ORDER BY cm.message_seq_num ASC
+    LIMIT 1
+)`
 
 export class ChatRepository {
     private db: PostgresJsDatabase<typeof schema>
@@ -138,7 +153,7 @@ export class ChatRepository {
     async getByUserId(
         userId: string,
         options?: { limit?: number; offset?: number; isStarred?: boolean; projectId?: string },
-    ): Promise<Chat[]> {
+    ): Promise<ChatSummary[]> {
         const conditions = [eq(chats.userId, userId), eq(chats.isDeleted, false)]
         if (options?.isStarred !== undefined) {
             conditions.push(eq(chats.isStarred, options.isStarred))
@@ -148,7 +163,7 @@ export class ChatRepository {
         }
 
         let query = this.db
-            .select()
+            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
             .from(chats)
             .where(and(...conditions))
             .orderBy(desc(chats.updatedAt))
@@ -272,6 +287,14 @@ export class ChatRepository {
                    is_deleted AS "isDeleted",
                    created_at AS "createdAt",
                    updated_at AS "updatedAt",
+                   (
+                       SELECT left(cm.content_text, 200)
+                       FROM chat_messages cm
+                       WHERE cm.chat_id = final_candidates.id
+                         AND cm.message->>'role' = 'user'
+                       ORDER BY cm.message_seq_num ASC
+                       LIMIT 1
+                   ) AS "firstUserText",
                    ts_headline(
                        ${TEXT_SEARCH_CONFIG}::regconfig,
                        COALESCE(title, ''),
@@ -318,7 +341,7 @@ export class ChatRepository {
                 titleParts:
                     titleParts.length > 0
                         ? titleParts
-                        : [{ text: row.title ?? 'Untitled', match: false }],
+                        : [{ text: chatDisplayTitle(row.title, row.firstUserText), match: false }],
                 snippet:
                     (snippetSource === 'message' && hasHighlightedSnippetMatch) ||
                     (snippetSource === 'title' && hasSnippetText)

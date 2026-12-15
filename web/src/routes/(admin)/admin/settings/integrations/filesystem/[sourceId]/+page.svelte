@@ -1,9 +1,14 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { InlineAlert, SaveBar, Section, SettingRow, SettingRows } from '$lib/components/app'
+    import {
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRow,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import { Switch } from '$lib/components/ui/switch'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { FilesystemSourceConfig } from '$lib/types'
     import FilesystemConnectorForm from '$lib/components/filesystem-connector-form.svelte'
@@ -40,8 +45,6 @@
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     let originalFilesystemEnabled = data.source ? data.source.isActive : false
     let originalBasePath = basePath
     let originalFileExtensions: string[] = [...fileExtensions]
@@ -72,34 +75,6 @@
         return true
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const extensionsChanged =
             JSON.stringify(fileExtensions.sort()) !== JSON.stringify(originalFileExtensions.sort())
@@ -117,8 +92,10 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Filesystem - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form
@@ -133,11 +110,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()

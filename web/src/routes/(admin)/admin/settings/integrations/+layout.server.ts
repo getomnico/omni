@@ -1,4 +1,5 @@
 import { getConfig } from '$lib/server/config'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import type { LayoutServerLoad } from './$types.js'
 
@@ -51,6 +52,7 @@ export const load: LayoutServerLoad = async ({ params }) => {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            documentCount: null,
         }
     }
 
@@ -68,14 +70,19 @@ export const load: LayoutServerLoad = async ({ params }) => {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            documentCount: null,
         }
     }
 
-    const overview = (await overviewResponse.json()) as ConnectorManagerSourceOverview
+    const [overview, documentCount] = await Promise.all([
+        overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
+        sourcesRepository.getDocumentCount(params.sourceId),
+    ])
 
     return {
         source: mapSource(overview.source),
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
+        documentCount,
     }
 }

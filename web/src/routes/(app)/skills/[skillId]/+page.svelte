@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { responseErrorMessage } from '$lib/utils/response-error'
     import { goto, invalidateAll } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { toast } from 'svelte-sonner'
@@ -20,8 +21,7 @@
             }),
         })
         if (!response.ok) {
-            const body = await response.json()
-            throw new Error(body.error ?? 'The server refused the request.')
+            throw new Error(await responseErrorMessage(response, "Couldn't save the skill."))
         }
         toast.success('Skill updated')
         await invalidateAll()
@@ -29,7 +29,7 @@
     }
 </script>
 
-<svelte:head><title>{data.skill.name} · Omni</title></svelte:head>
+<svelte:head><title>{data.skill.name} - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader title={data.skill.name} backHref={resolve('/skills')} backLabel="Skills" />

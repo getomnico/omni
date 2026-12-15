@@ -122,7 +122,7 @@
 </script>
 
 <svelte:head>
-    <title>Profile - Settings</title>
+    <title>Profile - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer width="narrow">

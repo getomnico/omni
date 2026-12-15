@@ -178,10 +178,10 @@
     }
 
     function setCurrent(entry: ConnectedEntry) {
-        const confirm = entry.group.setCurrentConfirm
-        if (confirm) {
+        const confirmCopy = entry.group.setCurrentConfirm
+        if (confirmCopy) {
             askConfirm(
-                confirm(entry.provider),
+                confirmCopy(entry.provider),
                 false,
                 entry.group.actions.setCurrent,
                 entry.provider.id,

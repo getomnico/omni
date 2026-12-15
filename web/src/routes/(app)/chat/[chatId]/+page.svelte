@@ -648,7 +648,7 @@
             }, 2000)
         } catch (error) {
             console.error('Failed to copy message:', error)
-            toast.error('Failed to copy message')
+            toast.error("Couldn't copy the message")
         }
     }
 
@@ -2693,7 +2693,7 @@
 </script>
 
 <svelte:head>
-    <title>{data.chat.title} - Omni</title>
+    <title>{data.chat.title ? `${data.chat.title} - Omni` : 'Omni'}</title>
 </svelte:head>
 
 {#snippet branchNavigation(message: ProcessedMessage)}
@@ -3249,7 +3249,7 @@
                             data-testid={`chat-message-${message.origMessageId}`}
                             class="group mt-8 flex w-full min-w-0 flex-col gap-4">
                             <div
-                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-a:text-link dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
