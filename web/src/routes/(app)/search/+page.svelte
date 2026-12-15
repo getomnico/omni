@@ -17,11 +17,13 @@
     import AIAnswer from '$lib/components/ai-answer.svelte'
     import SearchResultItem from '$lib/components/search-results/search-result-item.svelte'
     import { Button } from '$lib/components/ui/button/index.js'
-    import { Input } from '$lib/components/ui/input/index.js'
+    import UserInput from '$lib/components/user-input.svelte'
+    import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
+    import { userPreferences } from '$lib/preferences'
     import * as Pagination from '$lib/components/ui/pagination/index.js'
     import type { SourceType } from '$lib/types'
     import { getSourceDisplayName, getSourceIconPath } from '$lib/utils/icons'
-    import { Clock, FileText, Search, SearchX } from '@lucide/svelte'
+    import { Clock, FileText, SearchX } from '@lucide/svelte'
     import type { PageData } from './$types.js'
 
     let { data }: { data: PageData } = $props()
@@ -103,11 +105,18 @@
         void goto(resolve('/search'))
     }
 
-    function runSearch(event: SubmitEvent) {
-        event.preventDefault()
+    function runSearch() {
         const query = inputQuery.trim()
         // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() cannot take a query string
         if (query) void goto(`${resolve('/search')}?q=${encodeURIComponent(query)}`)
+    }
+
+    // Chat needs the home composer's attachments and model picker, so carry the query over.
+    function switchToChat() {
+        userPreferences.set('inputMode', 'chat')
+        const query = inputQuery.trim()
+        // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() cannot take a query string
+        void goto(query ? `${resolve('/')}?q=${encodeURIComponent(query)}` : resolve('/'))
     }
 
     let resultCount = $derived(
@@ -126,15 +135,21 @@
 <PageContainer>
     <PageHeader title="Search" titleHidden />
 
-    <form onsubmit={runSearch} role="search" class="relative">
-        <Search
-            class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-        <Input
-            bind:value={inputQuery}
-            aria-label="Search everything"
-            placeholder="Search everything"
-            class="h-10 w-full pl-9" />
-    </form>
+    <InputModeSwitch
+        value="search"
+        class="mb-2"
+        onChange={(mode) => {
+            if (mode === 'chat') switchToChat()
+        }} />
+    <UserInput
+        bind:value={inputQuery}
+        inputMode="search"
+        ariaLabel="Search everything"
+        placeholders={{ search: 'Search for anything', chat: 'Ask anything' }}
+        onSubmit={runSearch}
+        onInput={(v) => (inputQuery = v)}
+        canSubmit={inputQuery.trim().length > 0}
+        maxWidth="max-w-none" />
 
     {#if navigating.to?.url.pathname === resolve('/search') && navigating.to.url.searchParams.get('q')}
         <ListSkeleton class="mt-6" />

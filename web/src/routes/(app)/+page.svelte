@@ -3,8 +3,12 @@
     import { Search } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { goto } from '$app/navigation'
+    import { page } from '$app/state'
     import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
+    import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
+    import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
+    import { themeStore } from '$lib/themes/store.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { Chip, SourceLogo } from '$lib/components/app'
     import { greetingFor } from '$lib/home-suggestions'
@@ -16,18 +20,18 @@
     import SetupReminder from '$lib/components/setup/setup-reminder.svelte'
 
     let { data }: PageProps = $props()
+    let userInputRef: ReturnType<typeof UserInput>
 
     // The visitor's local hour is only known in the browser.
     let greeting = $state<string | null>(null)
     const firstName = $derived(data.fullName?.trim().split(/\s+/)[0] ?? null)
 
-    let searchQuery = $state('')
+    let searchQuery = $state(page.url.searchParams.get('q') ?? '')
     let mentionedDocs = $state<MentionedDocument[]>([])
     let popoverOpen = $state(false)
     let isSearching = $state(false)
     let inputMode = $state<InputMode>(userPreferences.get('inputMode'))
 
-    type PendingUpload = { id: string; filename: string; sizeBytes: number; uploading: boolean }
     type UploadResponse = {
         id: string
         filename: string
@@ -35,10 +39,9 @@
         size_bytes: number
         created_at: string
     }
-    let pendingUploads = $state<PendingUpload[]>([])
     let uploadInputEl: HTMLInputElement | undefined = $state()
 
-    const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
+    const hasUnsubmittedUploads = $derived(homeUploads.items.length > 0 && !isSearching)
 
     onMount(() => {
         greeting = greetingFor(new Date().getHours())
@@ -58,16 +61,16 @@
                 sizeBytes: file.size,
                 uploading: true,
             }
-            pendingUploads.push(placeholder)
+            homeUploads.items.push(placeholder)
             try {
                 const fd = new FormData()
                 fd.append('file', file)
                 const resp = await fetch('/api/uploads', { method: 'POST', body: fd })
                 if (!resp.ok) throw new Error('upload failed')
                 const data = (await resp.json()) as UploadResponse
-                const idx = pendingUploads.findIndex((u) => u.id === placeholder.id)
+                const idx = homeUploads.items.findIndex((u) => u.id === placeholder.id)
                 if (idx >= 0) {
-                    pendingUploads[idx] = {
+                    homeUploads.items[idx] = {
                         id: data.id,
                         filename: data.filename,
                         sizeBytes: data.size_bytes,
@@ -76,7 +79,7 @@
                 }
             } catch (err) {
                 console.error(err)
-                pendingUploads = pendingUploads.filter((u) => u.id !== placeholder.id)
+                homeUploads.items = homeUploads.items.filter((u) => u.id !== placeholder.id)
                 toast.error(`Failed to upload ${file.name}`, {
                     classes: { title: 'break-all' },
                 })
@@ -86,7 +89,7 @@
     }
 
     function removePendingUpload(id: string) {
-        pendingUploads = pendingUploads.filter((u) => u.id !== id)
+        homeUploads.items = homeUploads.items.filter((u) => u.id !== id)
     }
 
     const models = $derived(data.models)
@@ -103,8 +106,8 @@
 
     async function submitQuery() {
         const trimmed = searchQuery.trim()
-        const readyAttachments = pendingUploads.filter((u) => !u.uploading)
-        if (pendingUploads.some((u) => u.uploading)) return
+        const readyAttachments = homeUploads.items.filter((u) => !u.uploading)
+        if (homeUploads.items.some((u) => u.uploading)) return
         if (
             inputMode === 'chat' &&
             !trimmed &&
@@ -161,6 +164,7 @@
             const { messageId } = await msgResponse.json()
 
             popoverOpen = false
+            homeUploads.items = []
 
             await goto(`/chat/${chatId}`, {
                 invalidateAll: true,
@@ -197,9 +201,9 @@
 
 <div class="flex min-h-full flex-col items-center justify-center pb-14">
     {#snippet uploadChips()}
-        {#if pendingUploads.length > 0 && inputMode === 'chat'}
+        {#if homeUploads.items.length > 0}
             <div class="flex flex-wrap gap-2">
-                {#each pendingUploads as up (up.id)}
+                {#each homeUploads.items as up (up.id)}
                     <UploadChip
                         filename={up.filename}
                         uploading={up.uploading}
@@ -211,52 +215,69 @@
 
     <h1
         class={cn(
-            'text-foreground mb-8 text-center text-3xl font-semibold tracking-tight',
+            'text-foreground mb-8 flex items-center justify-center gap-3 text-center text-3xl font-semibold tracking-tight',
             greeting === null && 'invisible',
         )}>
+        <img
+            src={themeStore.current.omniLogoLight}
+            alt=""
+            aria-hidden="true"
+            class="omni-logo-light size-8 rounded-md" />
+        <img
+            src={themeStore.current.omniLogoDark}
+            alt=""
+            aria-hidden="true"
+            class="omni-logo-dark size-8 rounded-md" />
         {greeting ?? 'Welcome'}{firstName ? `, ${firstName}` : ''}
     </h1>
 
     <div class="w-full max-w-3xl px-6">
-        <input
-            bind:this={uploadInputEl}
-            type="file"
-            multiple
-            class="hidden"
-            onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
-        <UserInput
-            bind:value={searchQuery}
-            bind:inputMode
-            bind:mentionedDocs
-            onSubmit={submitQuery}
-            onInput={(v) => (searchQuery = v)}
-            onAttachClick={() => uploadInputEl?.click()}
-            onFilesDropped={(files) => handleFilesSelected(files)}
-            attachments={uploadChips}
-            modeSelectorEnabled={true}
-            placeholders={{
-                search: 'Search for anything',
-                chat: 'Ask anything',
-            }}
-            isLoading={isSearching}
-            canSubmit={inputMode === 'search'
-                ? searchQuery.trim().length > 0
-                : !isSearching &&
-                  !pendingUploads.some((u) => u.uploading) &&
-                  (searchQuery.trim().length > 0 ||
-                      mentionedDocs.length > 0 ||
-                      pendingUploads.filter((u) => !u.uploading).length > 0)}
-            {popoverItems}
-            showPopover={popoverOpen}
-            onPopoverChange={(open) => (popoverOpen = open)}
-            maxWidth="max-w-none"
-            {models}
-            autoAvailable={data.autoAvailable}
-            {selectedModelId}
-            onModelChange={(id) => {
-                selectedModelId = id
-                setPreferredModelId(id)
-            }} />
+        <InputModeSwitch
+            value={inputMode}
+            class="mb-3 justify-center"
+            onChange={(mode, { viaKeyboard }) =>
+                userInputRef.changeMode(mode, { focus: !viaKeyboard })} />
+        <div class="min-h-28">
+            <input
+                bind:this={uploadInputEl}
+                type="file"
+                multiple
+                class="hidden"
+                onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
+            <UserInput
+                bind:this={userInputRef}
+                bind:value={searchQuery}
+                bind:inputMode
+                bind:mentionedDocs
+                onSubmit={submitQuery}
+                onInput={(v) => (searchQuery = v)}
+                onAttachClick={() => uploadInputEl?.click()}
+                onFilesDropped={(files) => handleFilesSelected(files)}
+                attachments={uploadChips}
+                placeholders={{
+                    search: 'Search for anything',
+                    chat: 'Ask anything',
+                }}
+                isLoading={isSearching}
+                canSubmit={inputMode === 'search'
+                    ? searchQuery.trim().length > 0
+                    : !isSearching &&
+                      !homeUploads.items.some((u) => u.uploading) &&
+                      (searchQuery.trim().length > 0 ||
+                          mentionedDocs.length > 0 ||
+                          homeUploads.items.filter((u) => !u.uploading).length > 0)}
+                {popoverItems}
+                showPopover={popoverOpen}
+                onPopoverChange={(open) => (popoverOpen = open)}
+                maxWidth="max-w-none"
+                {models}
+                autoAvailable={data.autoAvailable}
+                {selectedModelId}
+                onModelChange={(id) => {
+                    selectedModelId = id
+                    setPreferredModelId(id)
+                }} />
+        </div>
     </div>
 
     {#if data.setupSteps}
@@ -264,7 +285,11 @@
     {/if}
 
     {#if data.suggestions.length > 0}
-        <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+        <div
+            class={cn(
+                'ease-standard mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6 transition-transform duration-200',
+                inputMode === 'search' && '-translate-y-16',
+            )}>
             {#each data.suggestions as suggestion (suggestion.sourceType)}
                 {@const logo = getSourceIconPath(suggestion.sourceType)}
                 <Chip onclick={() => selectSuggestion(suggestion.prompt)}>
@@ -276,7 +301,11 @@
             {/each}
         </div>
     {:else if data.suggestedQuestions.length > 0}
-        <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+        <div
+            class={cn(
+                'ease-standard mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6 transition-transform duration-200',
+                inputMode === 'search' && '-translate-y-16',
+            )}>
             {#each data.suggestedQuestions as suggestion (suggestion.document_id)}
                 <Chip onclick={() => selectSuggestion(suggestion.question)}>
                     {suggestion.question}
