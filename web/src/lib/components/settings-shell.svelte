@@ -1,8 +1,9 @@
 <script lang="ts">
     import * as Sidebar from '$lib/components/ui/sidebar'
+    import AppSidebar from '$lib/components/app-sidebar.svelte'
+    import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
-    import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
-    import Button from '$lib/components/ui/button/button.svelte'
+    import { SettingsTabs, provideSettingsTabs, type SettingsTab } from '$lib/components/app'
     import { extensions } from '$lib/extensions/registry'
     import {
         buildAdminNav,
@@ -11,7 +12,6 @@
         type AdminNavEntry,
     } from '$lib/extensions/admin-nav'
     import type { AdminNavItem } from '$lib/extensions/types'
-    import { cn } from '$lib/utils'
     import { page } from '$app/state'
     import {
         ArrowLeft,
@@ -47,13 +47,13 @@
         {
             id: 'my-integrations',
             href: '/settings/integrations',
-            label: 'Integrations',
+            label: 'Connections',
             icon: Plug,
         },
         ...(memoryEnabled
             ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memories', icon: Brain }]
             : []),
-        { id: 'my-usage', href: '/settings/usage', label: 'My Usage', icon: ChartColumn },
+        { id: 'my-usage', href: '/settings/usage', label: 'Usage', icon: ChartColumn },
     ])
 
     const coreAdminNavItems = $derived<AdminNavItem[]>([
@@ -61,7 +61,7 @@
             id: 'user-management',
             href: '/admin/settings/user-management',
             label: 'Users',
-            tabLabel: 'Members',
+            tabLabel: 'Users',
             icon: Users,
         },
         {
@@ -74,22 +74,22 @@
         {
             id: 'oauth-apps',
             href: '/admin/settings/integrations?tab=oauth',
-            label: 'OAuth Apps',
+            label: 'OAuth apps',
             icon: Cable,
             parent: 'integrations',
         },
         {
             id: 'mcp-sources',
             href: '/admin/settings/integrations?tab=mcp',
-            label: 'MCP',
+            label: 'MCP servers',
             icon: Cable,
             parent: 'integrations',
         },
         {
             id: 'llm',
             href: '/admin/settings/llm',
-            label: 'AI Providers',
-            tabLabel: 'Models',
+            label: 'AI providers',
+            tabLabel: 'Providers',
             icon: Cpu,
         },
         {
@@ -118,7 +118,7 @@
                   {
                       id: 'document-conversion',
                       href: '/admin/settings/document-conversion',
-                      label: 'Document Conversion',
+                      label: 'Document conversion',
                       icon: FileText,
                   },
               ]
@@ -127,15 +127,24 @@
             ? [{ id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain }]
             : []),
         ...(agentsEnabled
-            ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org Agents', icon: Bot }]
+            ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org agents', icon: Bot }]
             : []),
     ])
 
-    const adminMenu = $derived(toAdminMenu(buildAdminNav(coreAdminNavItems, extensions)))
+    const coreAdminIds = $derived(new Set(coreAdminNavItems.map((item) => item.id)))
+    const fullAdminMenu = $derived(toAdminMenu(buildAdminNav(coreAdminNavItems, extensions)))
+    const adminMenu = $derived(fullAdminMenu.filter((entry) => coreAdminIds.has(entry.item.id)))
+    // Extensions only add to the Enterprise group, never to Personal or Admin.
+    const enterpriseMenu = $derived(
+        fullAdminMenu.filter((entry) => !coreAdminIds.has(entry.item.id)),
+    )
 
     const sections = $derived([
         { label: 'Personal', entries: toAdminMenu(personalNavItems) },
-        ...(isAdmin ? [{ label: 'Admin', entries: adminMenu }] : []),
+        ...(isAdmin && adminMenu.length ? [{ label: 'Admin', entries: adminMenu }] : []),
+        ...(isAdmin && enterpriseMenu.length
+            ? [{ label: 'Enterprise', entries: enterpriseMenu }]
+            : []),
     ])
 
     const isActive = (entry: AdminNavEntry) =>
@@ -156,79 +165,73 @@
         const ownsQueryTabs = activeTabs.some((t) => tabParam(t))
         return ownsQueryTabs ? !page.url.searchParams.get('tab') : isWithin(page.url.pathname, tab)
     }
+
+    const sectionTabs = provideSettingsTabs()
+    const tabs = $derived<SettingsTab[]>(
+        activeTabs.map((tab) => ({
+            label: tab.tabLabel ?? tab.label,
+            href: tab.href,
+            active: isCurrentTab(tab),
+        })),
+    )
+
+    $effect(() => {
+        sectionTabs.tabs = tabs
+    })
 </script>
 
 <Sidebar.Provider>
     <SidebarNavigationClose />
-    <Sidebar.Root variant="floating" collapsible="offcanvas" class="h-svh shrink-0 border-r">
-        <Sidebar.Header class="flex justify-start">
-            <Button
-                variant="ghost"
+    <AppSidebar {email} {isAdmin}>
+        {#snippet header()}
+            <a
                 href="/"
-                class="text-muted-foreground flex w-fit cursor-pointer justify-start text-sm">
-                <ArrowLeft class="h-4 w-4" />
-                Back
-            </Button>
-        </Sidebar.Header>
-        <Sidebar.Content>
-            {#each sections as section (section.label)}
-                <Sidebar.Group>
-                    {#if sections.length > 1}
-                        <Sidebar.GroupLabel>{section.label}</Sidebar.GroupLabel>
-                    {/if}
-                    <Sidebar.GroupContent>
-                        <Sidebar.Menu>
-                            {#each section.entries as entry (entry.item.id)}
-                                <Sidebar.MenuItem>
-                                    <Sidebar.MenuButton
-                                        class={cn(
-                                            isActive(entry) &&
-                                                'bg-sidebar-accent text-sidebar-accent-foreground',
-                                        )}>
-                                        {#snippet child({ props })}
-                                            <a href={entry.item.href} {...props}>
-                                                <entry.item.icon class="h-4 w-4" />
-                                                <span>{entry.item.label}</span>
-                                            </a>
-                                        {/snippet}
-                                    </Sidebar.MenuButton>
-                                </Sidebar.MenuItem>
-                            {/each}
-                        </Sidebar.Menu>
-                    </Sidebar.GroupContent>
-                </Sidebar.Group>
-            {/each}
-        </Sidebar.Content>
-        <Sidebar.Footer>
-            <SidebarUserMenu {email} {isAdmin} />
-        </Sidebar.Footer>
-    </Sidebar.Root>
+                aria-label="Back to Omni"
+                class="focus-visible:ring-sidebar-ring flex items-center gap-2 rounded-md outline-hidden focus-visible:ring-2">
+                <ArrowLeft class="size-4" />
+                <span class="text-sm font-semibold">Settings</span>
+            </a>
+        {/snippet}
+        {#each sections as section (section.label)}
+            <Sidebar.Group class="p-0">
+                <Sidebar.GroupLabel class="mt-4 mb-1 first:mt-0"
+                    >{section.label}</Sidebar.GroupLabel>
+                <Sidebar.GroupContent>
+                    <Sidebar.Menu>
+                        {#each section.entries as entry (entry.item.id)}
+                            <Sidebar.MenuItem>
+                                <Sidebar.MenuButton isActive={isActive(entry)}>
+                                    {#snippet child({ props })}
+                                        <a
+                                            href={entry.item.href}
+                                            {...props}
+                                            aria-current={isActive(entry) ? 'page' : undefined}>
+                                            <entry.item.icon />
+                                            <span>{entry.item.label}</span>
+                                        </a>
+                                    {/snippet}
+                                </Sidebar.MenuButton>
+                            </Sidebar.MenuItem>
+                        {/each}
+                    </Sidebar.Menu>
+                </Sidebar.GroupContent>
+            </Sidebar.Group>
+        {/each}
+    </AppSidebar>
 
     <!-- Main content area -->
-    <div class="flex max-h-[100svh] min-h-screen w-full min-w-0 flex-col">
+    <div class="relative flex max-h-[100svh] min-h-screen w-full min-w-0 flex-col">
         <header
-            class="bg-background sticky top-0 z-50 flex h-14 items-center border-b px-4 md:hidden">
+            class="bg-background sticky top-0 z-50 flex h-14 shrink-0 items-center px-4 md:hidden">
             <Sidebar.Trigger class="size-11 cursor-pointer" />
             <span class="ml-2 text-sm font-medium">{title}</span>
         </header>
+        <SidebarCollapsedToggle />
         <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-            {#if activeTabs.length}
-                <nav class="flex shrink-0 gap-6 overflow-x-auto border-b px-6 pt-3">
-                    {#each activeTabs as tab (tab.id)}
-                        {@const current = isCurrentTab(tab)}
-                        <a
-                            href={tab.href}
-                            aria-current={current ? 'page' : undefined}
-                            class={cn(
-                                '-mb-px border-b-2 pb-2 text-sm font-medium whitespace-nowrap',
-                                current
-                                    ? 'border-foreground text-foreground'
-                                    : 'text-muted-foreground hover:text-foreground border-transparent',
-                            )}>
-                            {tab.tabLabel ?? tab.label}
-                        </a>
-                    {/each}
-                </nav>
+            {#if tabs.length && !sectionTabs.claimed}
+                <div class="mx-auto w-full max-w-5xl shrink-0 px-4 pt-8 md:px-6">
+                    <SettingsTabs {tabs} label="{title} sections" />
+                </div>
             {/if}
             <div class="min-h-0 flex-1 overflow-y-auto">
                 {@render children()}

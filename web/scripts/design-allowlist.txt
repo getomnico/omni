@@ -62,7 +62,6 @@ src/lib/components/salesforce-connector-setup.svelte:arbitrary-value
 src/lib/components/search-results/gmail-metadata.svelte:palette-class
 src/lib/components/search-results/search-result-item.svelte:palette-class
 src/lib/components/search-results/slack-metadata.svelte:palette-class
-src/lib/components/sidebar-user-menu.svelte:arbitrary-value
 src/lib/components/slack-connector-setup.svelte:palette-class
 src/lib/components/snowflake-connector-setup.svelte:palette-class
 src/lib/components/sources/source-sync-health.svelte:dark-variant
@@ -167,13 +166,6 @@ src/routes/(admin)/admin/settings/llm/+page.svelte:dashed-border
 src/routes/(admin)/admin/settings/llm/+page.svelte:page-h1
 src/routes/(admin)/admin/settings/llm/+page.svelte:page-max-width
 src/routes/(admin)/admin/settings/llm/+page.svelte:palette-class
-src/routes/(admin)/admin/settings/mcp/+page.svelte:bold
-src/routes/(admin)/admin/settings/mcp/+page.svelte:button-cursor
-src/routes/(admin)/admin/settings/mcp/+page.svelte:dashed-border
-src/routes/(admin)/admin/settings/mcp/+page.svelte:native-select
-src/routes/(admin)/admin/settings/mcp/+page.svelte:page-h1
-src/routes/(admin)/admin/settings/mcp/+page.svelte:page-max-width
-src/routes/(admin)/admin/settings/mcp/+page.svelte:palette-class
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:bold
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:native-dialog
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:page-h1
@@ -194,8 +186,6 @@ src/routes/(admin)/admin/settings/user-management/+page.svelte:palette-class
 src/routes/(admin)/admin/settings/web-search/+page.svelte:bold
 src/routes/(admin)/admin/settings/web-search/+page.svelte:page-h1
 src/routes/(admin)/admin/settings/web-search/+page.svelte:page-max-width
-src/routes/(app)/+layout.svelte:bold
-src/routes/(app)/+layout.svelte:shadow-xs
 src/routes/(app)/+page.svelte:bold
 src/routes/(app)/+page.svelte:native-dialog
 src/routes/(app)/+page.svelte:page-h1

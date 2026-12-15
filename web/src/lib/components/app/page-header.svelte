@@ -2,6 +2,8 @@
     import type { Snippet } from 'svelte'
     import { ArrowLeft } from '@lucide/svelte'
     import { cn } from '$lib/utils'
+    import SettingsTabs from './settings-tabs.svelte'
+    import { useSettingsTabs } from './settings-tabs-context.svelte'
 
     interface Props {
         title: string
@@ -28,6 +30,17 @@
         tabs,
         class: className,
     }: Props = $props()
+
+    const sectionTabs = useSettingsTabs()
+    const ownsSectionTabs = $derived(sectionTabs !== undefined && !titleHidden && !tabs)
+    $effect(() => {
+        if (sectionTabs && ownsSectionTabs) {
+            sectionTabs.claimed = true
+            return () => {
+                sectionTabs.claimed = false
+            }
+        }
+    })
 </script>
 
 {#if titleHidden}
@@ -75,6 +88,8 @@
             <div class="mt-6">
                 {@render tabs()}
             </div>
+        {:else if sectionTabs && sectionTabs.tabs.length}
+            <SettingsTabs tabs={sectionTabs.tabs} label="Section" class="mt-6" />
         {/if}
     </header>
 {/if}
