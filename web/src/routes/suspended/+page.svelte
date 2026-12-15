@@ -1,54 +1,17 @@
 <script lang="ts">
-    import {
-        Card,
-        CardContent,
-        CardDescription,
-        CardHeader,
-        CardTitle,
-    } from '$lib/components/ui/card/index.js'
+    import { AuthShell } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button/index.js'
 
     async function logout() {
-        await fetch('/logout', {
-            method: 'POST',
-        })
+        await fetch('/logout', { method: 'POST' })
         window.location.href = '/login'
     }
 </script>
 
 <svelte:head>
-    <title>Account Suspended - Omni</title>
+    <title>Account suspended - Omni</title>
 </svelte:head>
 
-<div class="from-background to-muted min-h-screen bg-gradient-to-br">
-    <div class="flex min-h-screen items-center justify-center p-4">
-        <div class="w-full max-w-md">
-            <div class="mb-8 text-center">
-                <h1 class="text-foreground text-3xl font-bold">Omni</h1>
-                <p class="text-muted-foreground mt-2">Enterprise Search Platform</p>
-            </div>
-
-            <Card class="w-full">
-                <CardHeader class="text-center">
-                    <CardTitle class="text-2xl">Account Suspended</CardTitle>
-                    <CardDescription>Your account has been suspended</CardDescription>
-                </CardHeader>
-                <CardContent class="space-y-4 text-center">
-                    <div class="bg-destructive/10 rounded-md p-4">
-                        <div class="text-destructive text-sm">
-                            Your account has been suspended by an administrator. You cannot access
-                            Omni at this time.
-                        </div>
-                    </div>
-
-                    <p class="text-muted-foreground text-sm">
-                        Please contact your administrator for more information about your account
-                        status.
-                    </p>
-
-                    <Button onclick={logout} class="w-full">Sign out</Button>
-                </CardContent>
-            </Card>
-        </div>
-    </div>
-</div>
+<AuthShell title="Your account is suspended" description="Ask an admin to restore your access.">
+    <Button variant="outline" size="lg" class="w-full" onclick={logout}>Sign out</Button>
+</AuthShell>

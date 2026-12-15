@@ -57,7 +57,7 @@ export const actions: Actions = {
 
             if (!canAccessSystem) {
                 return fail(403, {
-                    error: 'Your email domain is not approved for this Omni instance, or magic link authentication is not enabled for your account.',
+                    error: 'Your email domain is not approved for this Omni instance, or sign-in links are not enabled for your account.',
                     email: validEmail,
                 })
             }
@@ -70,7 +70,7 @@ export const actions: Actions = {
 
             if (!magicLinkResult.success) {
                 return fail(500, {
-                    error: 'Failed to create magic link. Please try again.',
+                    error: 'Failed to create the sign-in link. Please try again.',
                     email: validEmail,
                 })
             }
@@ -89,7 +89,7 @@ export const actions: Actions = {
 
             if (!emailResult.success) {
                 return fail(500, {
-                    error: 'Failed to send magic link email. Please try again.',
+                    error: 'Failed to send the sign-in email. Please try again.',
                     email: validEmail,
                 })
             }

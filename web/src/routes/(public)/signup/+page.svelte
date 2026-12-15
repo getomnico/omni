@@ -1,16 +1,9 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
+    import { AuthShell, Field, InlineAlert } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
-    import { Label } from '$lib/components/ui/label/index.js'
-    import { type PageProps } from './$types'
-    import {
-        Card,
-        CardContent,
-        CardDescription,
-        CardHeader,
-        CardTitle,
-    } from '$lib/components/ui/card/index.js'
+    import type { PageProps } from './$types'
 
     const { data, form }: PageProps = $props()
 
@@ -18,92 +11,84 @@
 </script>
 
 <svelte:head>
-    <title>{data.isFirstUser ? 'Welcome to Omni' : 'Sign Up'}</title>
+    <title>{data.isFirstUser ? 'Welcome to Omni' : 'Sign up - Omni'}</title>
 </svelte:head>
 
-<Card class="w-full">
-    <CardHeader class="text-center">
-        {#if data.isFirstUser}
-            <CardTitle class="text-xl">Create admin account to get started</CardTitle>
-            <CardDescription>Create an admin account to get started</CardDescription>
-        {:else}
-            <CardTitle class="text-2xl">Create your account</CardTitle>
-            <CardDescription>Get started using Omni</CardDescription>
+<AuthShell
+    title={data.isFirstUser ? 'Create the admin account' : 'Create your account'}
+    description={data.isFirstUser
+        ? 'This account sets up Omni for your organization.'
+        : 'Use your work email.'}>
+    {#snippet notice()}
+        {#if form?.error}
+            <InlineAlert tone="danger" title={form.error} />
         {/if}
-    </CardHeader>
-    <CardContent>
-        <form
-            method="POST"
-            use:enhance={() => {
-                loading = true
-                return async ({ result, update }) => {
-                    if (result.type !== 'redirect') {
-                        loading = false
-                    }
-                    await update()
-                }
-            }}
-            class="space-y-4">
-            {#if form?.error}
-                <div class="bg-destructive/10 rounded-md p-4">
-                    <div class="text-destructive text-sm">
-                        {form.error}
-                    </div>
-                </div>
-            {/if}
+    {/snippet}
 
-            <div class="space-y-2">
-                <Label for="email">Email</Label>
+    <form
+        method="POST"
+        use:enhance={() => {
+            loading = true
+            return async ({ result, update }) => {
+                if (result.type !== 'redirect') {
+                    loading = false
+                }
+                await update()
+            }
+        }}
+        class="space-y-4">
+        <Field label="Email" id="email">
+            {#snippet children({ describedBy, invalid })}
                 <Input
                     id="email"
                     name="email"
                     type="email"
-                    placeholder="Enter your work email"
-                    class="bg-transparent"
+                    autocomplete="email"
+                    placeholder="you@company.com"
+                    class="h-10"
                     value={form?.email ?? ''}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid}
                     required
                     disabled={loading} />
-            </div>
-
-            <div class="space-y-2">
-                <Label for="password">Password</Label>
+            {/snippet}
+        </Field>
+        <Field label="Password" id="password" help="At least 8 characters.">
+            {#snippet children({ describedBy, invalid })}
                 <Input
                     id="password"
                     name="password"
                     type="password"
-                    placeholder="Create a password"
-                    class="bg-transparent"
+                    autocomplete="new-password"
+                    class="h-10"
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid}
                     required
                     disabled={loading} />
-                <p class="text-muted-foreground text-xs">At least 8 characters</p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="confirmPassword">Confirm Password</Label>
+            {/snippet}
+        </Field>
+        <Field label="Confirm password" id="confirmPassword">
+            {#snippet children({ describedBy, invalid })}
                 <Input
                     id="confirmPassword"
                     name="confirmPassword"
                     type="password"
-                    placeholder="Confirm your password"
-                    class="bg-transparent"
+                    autocomplete="new-password"
+                    class="h-10"
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid}
                     required
                     disabled={loading} />
-            </div>
+            {/snippet}
+        </Field>
+        <Button type="submit" size="lg" class="w-full" disabled={loading}>
+            {loading ? 'Creating account...' : 'Create account'}
+        </Button>
+    </form>
 
-            <Button type="submit" class="w-full cursor-pointer" disabled={loading}>
-                {#if loading}
-                    {data.isFirstUser ? 'Creating admin account...' : 'Creating account...'}
-                {:else}
-                    {data.isFirstUser ? 'Create admin account' : 'Create account'}
-                {/if}
-            </Button>
-        </form>
-
-        <div class="mt-6 text-center text-sm">
-            <span class="text-muted-foreground">Already have an account?</span>
-            <a href="/login" class="text-foreground hover:text-foreground/80 font-medium">
-                Sign in
-            </a>
-        </div>
-    </CardContent>
-</Card>
+    {#snippet footer()}
+        {#if !data.isFirstUser}
+            Already have an account? <a href="/login" class="text-link hover:underline">Sign in</a>
+        {/if}
+    {/snippet}
+</AuthShell>
