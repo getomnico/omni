@@ -1,19 +1,18 @@
 <script lang="ts">
     import { deserialize } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
+    import { CopyField, Field, List, ListRow, Section } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import StepHeading from './step-heading.svelte'
     import type { InviteStepData } from '$lib/setup/core-steps'
     import type { SetupStepProps } from '$lib/setup/types'
     import { copyTextToClipboard } from '$lib/utils'
-    import { Check, Copy, Loader2 } from '@lucide/svelte'
+    import { LoaderCircle } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
 
-    let { data }: SetupStepProps = $props()
+    let { data, done }: SetupStepProps = $props()
 
-    interface AddedPerson {
+    interface AddedUser {
         email: string
         password: string
     }
@@ -23,10 +22,9 @@
     let email = $state('')
     let adding = $state(false)
     let error = $state<string | null>(null)
-    let added = $state<AddedPerson[]>([])
-    let copied = $state<string | null>(null)
+    let added = $state<AddedUser[]>([])
 
-    function parseAdded(value: unknown): AddedPerson | null {
+    function parseAdded(value: unknown): AddedUser | null {
         if (typeof value !== 'object' || value === null) return null
         if (!('email' in value) || !('password' in value)) return null
         const { email, password } = value
@@ -39,10 +37,10 @@
         if (typeof value === 'object' && value !== null && 'error' in value) {
             if (typeof value.error === 'string') return value.error
         }
-        return "Couldn't add this person."
+        return "Couldn't add this user. Try again."
     }
 
-    async function addPerson(event: SubmitEvent) {
+    async function addUser(event: SubmitEvent) {
         event.preventDefault()
         adding = true
         error = null
@@ -56,102 +54,89 @@
                 headers: { 'x-sveltekit-action': 'true' },
             })
             const result = deserialize(await response.text())
-            const person = result.type === 'success' ? parseAdded(result.data) : null
-            if (person) {
-                added = [person, ...added]
+            const user = result.type === 'success' ? parseAdded(result.data) : null
+            if (user) {
+                added = [user, ...added]
                 email = ''
                 await invalidateAll()
             } else {
-                error = result.type === 'failure' ? parseError(result.data) : parseError(null)
+                error = parseError(result.type === 'failure' ? result.data : null)
             }
         } finally {
             adding = false
         }
     }
 
-    async function copy(key: string, text: string) {
+    async function copyDetails(user: AddedUser) {
         try {
-            await copyTextToClipboard(text)
-            copied = key
-            setTimeout(() => {
-                if (copied === key) copied = null
-            }, 2000)
+            await copyTextToClipboard(
+                `Sign in to Omni at ${step.appUrl}\nEmail: ${user.email}\nTemporary password: ${user.password}`,
+            )
+            toast.success('Copied')
         } catch {
             toast.error("Couldn't copy to the clipboard")
         }
     }
 </script>
 
-{#snippet copyButton(key: string, text: string, label: string)}
-    <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="cursor-pointer"
-        aria-label={label}
-        onclick={() => copy(key, text)}>
-        {#if copied === key}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
-        {copied === key ? 'Copied' : 'Copy'}
-    </Button>
-{/snippet}
-
-<StepHeading
-    title="Invite your team"
-    description="Add the people who will use Omni. Each one gets a temporary password, which they change the first time they sign in." />
-
-<form class="mt-8 space-y-2" onsubmit={addPerson}>
-    <Label for="invite-email">Email address</Label>
-    <div class="flex gap-2">
-        <Input
+<div class="space-y-10">
+    <form onsubmit={addUser} novalidate>
+        <Field
+            label="Email"
             id="invite-email"
-            type="email"
-            bind:value={email}
-            placeholder="name@company.com"
-            required
-            class="max-w-sm" />
-        <Button type="submit" disabled={adding || !email.trim()} class="cursor-pointer">
-            {#if adding}<Loader2 class="size-4 animate-spin" />{/if}
-            Add
-        </Button>
-    </div>
-    {#if error}
-        <p class="text-destructive text-sm">{error}</p>
+            help="Each person gets a temporary password, which they change when they first sign in."
+            error={error ?? undefined}>
+            {#snippet children({ describedBy, invalid })}
+                <div class="flex max-w-md gap-2">
+                    <Input
+                        id="invite-email"
+                        type="email"
+                        bind:value={email}
+                        placeholder="dana@company.com"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                    <!-- Once the step is done, the footer's button is the primary one. -->
+                    <Button
+                        type="submit"
+                        variant={done ? 'outline' : 'default'}
+                        disabled={adding || !email.trim()}
+                        aria-busy={adding}>
+                        {#if adding}<LoaderCircle class="size-4 animate-spin" />{/if}
+                        Add user
+                    </Button>
+                </div>
+            {/snippet}
+        </Field>
+    </form>
+
+    {#if added.length > 0}
+        <Section
+            title="Added users"
+            description="Send each person their sign-in details. Passwords aren't shown again after you leave this page.">
+            <List>
+                {#each added as user (user.email)}
+                    <ListRow title={user.email}>
+                        {#snippet meta()}
+                            Temporary password <span class="font-mono">{user.password}</span>
+                        {/snippet}
+                        {#snippet trailing()}
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label="Copy sign-in details for {user.email}"
+                                onclick={() => copyDetails(user)}>
+                                Copy details
+                            </Button>
+                        {/snippet}
+                    </ListRow>
+                {/each}
+            </List>
+        </Section>
     {/if}
-</form>
 
-{#if added.length > 0}
-    <ul class="mt-6 divide-y border-y">
-        {#each added as person (person.email)}
-            <li class="flex items-center gap-4 py-3">
-                <span class="min-w-0 flex-1">
-                    <span class="block truncate font-medium">{person.email}</span>
-                    <span class="text-muted-foreground block text-sm">
-                        Temporary password: <code class="font-mono">{person.password}</code>
-                    </span>
-                </span>
-                {@render copyButton(
-                    person.email,
-                    `Sign in to Omni at ${step.appUrl}\nEmail: ${person.email}\nTemporary password: ${person.password}`,
-                    `Copy sign-in details for ${person.email}`,
-                )}
-            </li>
-        {/each}
-    </ul>
-    <p class="text-muted-foreground mt-2 text-sm">
-        Send each person their details. The password isn't shown again after you leave this page.
-    </p>
-{/if}
-
-<div class="mt-8 space-y-2">
-    <Label for="invite-link">Sign-in link</Label>
-    <div class="flex gap-2">
-        <Input id="invite-link" readonly value={step.appUrl} class="max-w-sm" />
-        {@render copyButton('link', step.appUrl, 'Copy the sign-in link')}
-    </div>
-    <p class="text-muted-foreground text-sm">
-        {step.userCount === 1
-            ? 'You are the only person with an account so far.'
-            : `${step.userCount} people have an account, including you.`}
-        You can manage everyone in Settings under Users.
-    </p>
+    <Section
+        title="Omni address"
+        description="Send this address to the people you add. You can manage users later in Settings, under Users.">
+        <CopyField value={step.appUrl} label="Omni address" class="max-w-md" />
+    </Section>
 </div>

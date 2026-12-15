@@ -58,10 +58,3 @@ export function connectorIcon(connectorId: string): string | null {
 export function connectorFallbackIcon(connectorId: string | null): Component<{ class?: string }> {
     return (connectorId && CONNECTOR_FALLBACK_ICONS[connectorId]) || Plug
 }
-
-/** Connectors whose logo is black, so it needs inverting on a dark background. */
-const MONOCHROME_CONNECTORS: ReadonlySet<string> = new Set(['github', 'linear'])
-
-export function connectorIconInvertsOnDark(connectorId: string): boolean {
-    return MONOCHROME_CONNECTORS.has(connectorId)
-}

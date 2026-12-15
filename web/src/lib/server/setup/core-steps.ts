@@ -49,8 +49,9 @@ const modelsStep: SetupStepDefinition = {
     id: CORE_SETUP_STEP_IDS.MODELS,
     audience: 'admin',
     label: 'Models',
-    title: 'Add a model provider',
-    description: 'Omni needs at least one model to answer questions.',
+    title: 'Connect a model provider',
+    description:
+        'Omni needs a model to answer questions. Connect the provider your team already uses.',
     order: 10,
     optional: false,
     status: async () => ({ applies: true, done: (await listActiveProviders()).length > 0 }),
@@ -88,9 +89,9 @@ const modelsStep: SetupStepDefinition = {
 const appsStep: SetupStepDefinition = {
     id: CORE_SETUP_STEP_IDS.APPS,
     audience: 'admin',
-    label: 'Apps',
-    title: 'Connect your apps',
-    description: 'Bring in Google Drive, Slack, Confluence and others.',
+    label: 'Sources',
+    title: 'Add sources',
+    description: 'Add the apps your team works in, such as Google Drive, Slack and Confluence.',
     order: 20,
     optional: false,
     status: async () => ({ applies: true, done: (await orgSyncSources()).length > 0 }),
@@ -125,16 +126,13 @@ const appsStep: SetupStepDefinition = {
 const inviteStep: SetupStepDefinition = {
     id: CORE_SETUP_STEP_IDS.INVITE,
     audience: 'admin',
-    label: 'Invite people',
-    title: 'Invite your team',
-    description: 'Add the people who will use Omni and send them the sign-in link.',
+    label: 'Users',
+    title: 'Add users',
+    description: 'Add the people who will use Omni and send them their sign-in details.',
     order: 80,
     optional: true,
     status: async () => ({ applies: true, done: (await userRepository.getUserCount()) > 1 }),
-    load: async (): Promise<InviteStepData> => ({
-        appUrl: getConfig().app.publicUrl,
-        userCount: await userRepository.getUserCount(),
-    }),
+    load: async (): Promise<InviteStepData> => ({ appUrl: getConfig().app.publicUrl }),
 }
 
 async function personalSyncSources(userId: string): Promise<Source[]> {
@@ -164,9 +162,10 @@ async function personalOffers(ctx: SetupStepContext, userSources: Source[]) {
 const accountsStep: SetupStepDefinition = {
     id: CORE_SETUP_STEP_IDS.ACCOUNTS,
     audience: 'member',
-    label: 'Your accounts',
-    title: 'Connect your own accounts',
-    description: 'Let Omni search your own email and files. Only you see what it finds.',
+    label: 'Connections',
+    title: 'Connect your accounts',
+    description:
+        'Omni can also search your own email and files. Only you see what it finds in them.',
     order: 10,
     optional: true,
     status: async (ctx) => {

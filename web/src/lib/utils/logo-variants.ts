@@ -1,5 +1,7 @@
 import anthropicIcon from '$lib/images/icons/anthropic.svg'
 import anthropicDarkIcon from '$lib/images/icons/anthropic-dark.svg'
+import awsIcon from '$lib/images/icons/aws.svg'
+import awsDarkIcon from '$lib/images/icons/aws-dark.svg'
 import githubIcon from '$lib/images/icons/github.svg'
 import githubDarkIcon from '$lib/images/icons/github-dark.svg'
 import linearIcon from '$lib/images/icons/linear.svg'
@@ -15,6 +17,7 @@ import openaiDarkIcon from '$lib/images/icons/openai-dark.svg'
 // recoloured file for dark mode. Keyed by the light file's URL.
 const DARK_LOGO_VARIANTS: Record<string, string> = {
     [anthropicIcon]: anthropicDarkIcon,
+    [awsIcon]: awsDarkIcon,
     [githubIcon]: githubDarkIcon,
     [linearIcon]: linearDarkIcon,
     [notionIcon]: notionDarkIcon,

@@ -49,8 +49,8 @@ Call it once for each change as it happens. There's no need to batch changes you
 
 The full-screen setup at `/setup` walks admins through setting up the workspace and members through connecting their own accounts. An extension can add a step in two parts:
 
-- In `server.ts`, list it in `setupSteps` as a `SetupStepDefinition` from `$lib/server/setup/types`. It names the step, says whether it's for admins or members, and gives its `order`. Core's steps use 10 (Models) and 20 (Apps). `status` says whether the step applies to this user and whether it's done, judged from real settings. `load`, if given, returns the data for the step's page.
-- In `index.ts`, put the step's component in `setupSteps` under the same id. It gets the data from `load` and whether the step is done.
+- In `server.ts`, list it in `setupSteps` as a `SetupStepDefinition` from `$lib/server/setup/types`. It names the step, says whether it's for admins or members, and gives its `order`. Core's admin steps use 10 (Models), 20 (Sources) and 80 (Users). `status` says whether the step applies to this user and whether it's done, judged from real settings. `load`, if given, returns the data for the step's page.
+- In `index.ts`, put the step's component in `setupSteps` under the same id. The setup page shows the step's `title` and `description` in its header, so the component renders only the body, built from `$lib/components/app`. It gets the data from `load` and whether the step is done.
 
 Admin setup counts as unfinished until every step that isn't `optional` is done. If `status` throws, the step is left out and the error is logged. A step with the same id as a core step replaces it.
 

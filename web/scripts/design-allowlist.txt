@@ -27,8 +27,6 @@ src/lib/components/delegate-row.svelte:dark-variant
 src/lib/components/delegate-row.svelte:palette-class
 src/lib/components/filesystem-connector-form.svelte:button-cursor
 src/lib/components/fireflies-connector-setup.svelte:palette-class
-src/lib/components/first-run-checklist.svelte:arbitrary-value
-src/lib/components/first-run-checklist.svelte:shadow-xs
 src/lib/components/github-connector-setup.svelte:palette-class
 src/lib/components/google-ads-connector-setup.svelte:palette-class
 src/lib/components/google-drive-folder-selector.svelte:arbitrary-value
@@ -164,7 +162,6 @@ src/routes/(admin)/admin/settings/llm/+page.svelte:dark-variant
 src/routes/(admin)/admin/settings/llm/+page.svelte:dashed-border
 src/routes/(admin)/admin/settings/llm/+page.svelte:page-h1
 src/routes/(admin)/admin/settings/llm/+page.svelte:page-max-width
-src/routes/(admin)/admin/settings/llm/+page.svelte:palette-class
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:bold
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:native-dialog
 src/routes/(admin)/admin/settings/mcp/[sourceId]/+page.svelte:page-h1

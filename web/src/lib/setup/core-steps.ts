@@ -45,8 +45,6 @@ export interface AppsStepData {
 export interface InviteStepData {
     /** The address people open to sign in. */
     appUrl: string
-    /** Everyone who has an account, including the admin. */
-    userCount: number
 }
 
 export interface PersonalApp {
