@@ -204,7 +204,7 @@
             class="mb-6 flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <Tabs.List
                 variant="line"
-                class="order-2 gap-6 p-0 sm:order-1"
+                class="order-2 gap-6 border-b-0 p-0 sm:order-1"
                 aria-label="Project status">
                 <Tabs.Trigger
                     value="active"
