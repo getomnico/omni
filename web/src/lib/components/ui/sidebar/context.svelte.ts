@@ -1,6 +1,14 @@
 import { IsMobile } from "$lib/hooks/is-mobile.svelte.js";
 import { getContext, setContext } from "svelte";
-import { SIDEBAR_KEYBOARD_SHORTCUT } from "./constants.js";
+import {
+	SIDEBAR_KEYBOARD_SHORTCUT,
+	SIDEBAR_WIDTH_MAX_REM,
+	SIDEBAR_WIDTH_MIN_REM,
+} from "./constants.js";
+
+export function clampSidebarWidth(rem: number): number {
+	return Math.min(SIDEBAR_WIDTH_MAX_REM, Math.max(SIDEBAR_WIDTH_MIN_REM, rem));
+}
 
 type Getter<T> = () => T;
 
@@ -18,6 +26,12 @@ export type SidebarStateProps = {
 	 * the sub-components and any `bind:` references.
 	 */
 	setOpen: (open: boolean) => void;
+
+	/** Current sidebar width in rem. A getter so `bind:width` on the provider stays in sync. */
+	width: Getter<number>;
+	setWidth: (rem: number) => void;
+	/** Called once a resize gesture or keyboard step settles, so the width can be remembered. */
+	commitWidth: (rem: number) => void;
 };
 
 class SidebarState {
@@ -25,11 +39,17 @@ class SidebarState {
 	open = $derived.by(() => this.props.open());
 	openMobile = $state(false);
 	setOpen: SidebarStateProps["setOpen"];
+	width = $derived.by(() => this.props.width());
+	resizing = $state(false);
+	setWidth: SidebarStateProps["setWidth"];
+	commitWidth: SidebarStateProps["commitWidth"];
 	#isMobile: IsMobile;
 	state = $derived.by(() => (this.open ? "expanded" : "collapsed"));
 
 	constructor(props: SidebarStateProps) {
 		this.setOpen = props.setOpen;
+		this.setWidth = props.setWidth;
+		this.commitWidth = props.commitWidth;
 		this.#isMobile = new IsMobile();
 		this.props = props;
 	}

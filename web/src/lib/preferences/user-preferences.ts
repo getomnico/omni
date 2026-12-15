@@ -7,6 +7,8 @@ export interface UserPreferences {
     preferredModelId: string | null
     theme: ThemePreference
     themeColorScheme: 'light' | 'dark'
+    /** Sidebar width in rem. */
+    sidebarWidth: number
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -14,6 +16,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
     preferredModelId: null,
     theme: 'light',
     themeColorScheme: 'light',
+    sidebarWidth: 16,
 }
 
 export const STORAGE_KEY = 'omni-user-preferences'

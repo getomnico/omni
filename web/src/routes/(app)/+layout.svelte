@@ -1,5 +1,8 @@
 <script lang="ts">
     import '../../app.css'
+    import { userPreferences } from '$lib/preferences'
+    import { clampSidebarWidth } from '$lib/components/ui/sidebar/context.svelte.js'
+    import { SIDEBAR_WIDTH_DEFAULT_REM } from '$lib/components/ui/sidebar/constants.js'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import {
@@ -343,7 +346,11 @@
         }
     }
 
+    let sidebarWidth = $state(SIDEBAR_WIDTH_DEFAULT_REM)
+
     onMount(() => {
+        const storedWidth = userPreferences.get('sidebarWidth')
+        if (Number.isFinite(storedWidth)) sidebarWidth = clampSidebarWidth(storedWidth)
         saveDetectedTimezoneIfMissing().catch(() => {
             // Timezone auto-detection is best-effort; users can still set it manually.
         })
@@ -403,7 +410,9 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<SidebarProvider>
+<SidebarProvider
+    bind:width={sidebarWidth}
+    onWidthCommit={(rem) => userPreferences.set('sidebarWidth', rem)}>
     <SidebarNavigationClose />
     <CommandPalette
         bind:open={paletteOpen}
