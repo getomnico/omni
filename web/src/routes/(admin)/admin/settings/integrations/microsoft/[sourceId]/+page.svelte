@@ -1,19 +1,15 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
     import * as RadioGroup from '$lib/components/ui/radio-group'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
     import * as Popover from '$lib/components/ui/popover'
-    import { Search, X, AlertCircle, Loader2 } from '@lucide/svelte'
+    import { Chip, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
+    import { Search, Loader2 } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
-    import microsoftLogo from '$lib/images/icons/microsoft.svg'
-    import { SourceType } from '$lib/types'
 
     let { data }: PageProps = $props()
 
@@ -49,21 +45,6 @@
     let originalEnabled = data.source.isActive
     let originalUserFilterMode = data.source.userFilterMode || 'all'
     let originalSelectedUsers: string[] = []
-
-    function getSourceDescription(sourceType: string): string {
-        switch (sourceType) {
-            case SourceType.ONE_DRIVE:
-                return 'Index files and documents from OneDrive'
-            case SourceType.OUTLOOK:
-                return 'Index emails from Outlook'
-            case SourceType.OUTLOOK_CALENDAR:
-                return 'Index calendar events from Outlook'
-            case SourceType.SHARE_POINT:
-                return 'Index documents from SharePoint'
-            default:
-                return 'Index data from Microsoft 365'
-        }
-    }
 
     function getUserEmail(user: { mail: string | null; userPrincipalName: string }): string {
         return user.mail || user.userPrincipalName
@@ -219,22 +200,10 @@
 <svelte:head>
     <title>Configure {data.source.name} - Microsoft 365</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive" class="mb-6">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as error}
-                    <li>{error}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) {
             return async () => {}
@@ -255,149 +224,126 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={microsoftLogo} alt="Microsoft 365" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        {getSourceDescription(data.source.sourceType)}
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content class="space-y-4">
-            <div class="space-y-4">
-                <div>
-                    <Label class="text-sm font-medium">User Access Control</Label>
-                </div>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+    </Section>
 
-                <RadioGroup.Root
-                    bind:value={userFilterMode}
-                    name="userFilterMode"
-                    disabled={!enabled}>
-                    <div class="flex items-start space-x-3">
-                        <RadioGroup.Item value="all" id="all" />
-                        <Label for="all" class="cursor-pointer">
-                            <div>
-                                <div class="text-sm font-medium">All Users</div>
-                                <div class="text-muted-foreground text-xs">
-                                    Index data for all Microsoft 365 users
-                                </div>
+    <Section
+        title="User access"
+        description="Control which Microsoft 365 users get their data indexed.">
+        <div class="space-y-4">
+            <RadioGroup.Root bind:value={userFilterMode} name="userFilterMode" disabled={!enabled}>
+                <div class="flex items-start space-x-3">
+                    <RadioGroup.Item value="all" id="all" />
+                    <Label for="all">
+                        <div>
+                            <div class="text-sm font-medium">All users</div>
+                            <div class="text-muted-foreground text-sm">
+                                Index data for all Microsoft 365 users
                             </div>
-                        </Label>
-                    </div>
-
-                    <div class="flex items-start space-x-3">
-                        <RadioGroup.Item value="whitelist" id="whitelist" />
-                        <Label for="whitelist" class="cursor-pointer">
-                            <div>
-                                <div class="text-sm font-medium">Specific Users</div>
-                                <div class="text-muted-foreground text-xs">
-                                    Only index data from selected users
-                                </div>
-                            </div>
-                        </Label>
-                    </div>
-
-                    <div class="flex items-start space-x-3">
-                        <RadioGroup.Item value="blacklist" id="blacklist" />
-                        <Label for="blacklist" class="cursor-pointer">
-                            <div>
-                                <div class="text-sm font-medium">Exclude Users</div>
-                                <div class="text-muted-foreground text-xs">
-                                    Index all users except selected ones
-                                </div>
-                            </div>
-                        </Label>
-                    </div>
-                </RadioGroup.Root>
-
-                {#if enabled && userFilterMode !== 'all'}
-                    <div class="space-y-3 border-t pt-4">
-                        <div class="space-y-2">
-                            <Popover.Root bind:open={popoverOpen} onOpenChange={() => {}}>
-                                <Popover.Trigger
-                                    class="w-full"
-                                    onclick={(e: MouseEvent) => e.preventDefault()}>
-                                    <div class="relative">
-                                        <Search
-                                            class="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-                                        <Input
-                                            bind:value={searchQuery}
-                                            oninput={handleSearchInput}
-                                            onkeydown={handleSearchKeydown}
-                                            placeholder="Search users by name or email..."
-                                            class="px-10 py-1" />
-                                        {#if isSearching}
-                                            <Loader2
-                                                class="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin" />
-                                        {/if}
-                                    </div>
-                                </Popover.Trigger>
-                                <Popover.Content
-                                    align="start"
-                                    sideOffset={4}
-                                    class="max-h-48 w-[var(--bits-popover-anchor-width)] overflow-y-auto p-1"
-                                    onOpenAutoFocus={(e) => e.preventDefault()}>
-                                    {#each filteredResults as user}
-                                        <button
-                                            type="button"
-                                            onclick={() => addUser(getUserEmail(user))}
-                                            class="hover:bg-muted flex w-full cursor-pointer items-center rounded px-2 py-1.5 text-left text-xs">
-                                            <div>
-                                                <div class="font-medium">
-                                                    {user.displayName}
-                                                </div>
-                                                <div class="text-muted-foreground">
-                                                    {getUserEmail(user)}
-                                                </div>
-                                            </div>
-                                        </button>
-                                    {/each}
-                                </Popover.Content>
-                            </Popover.Root>
-
-                            {#if selectedUsers.length > 0}
-                                <div class="space-y-2">
-                                    <Label class="text-xs font-medium">
-                                        {userFilterMode === 'whitelist'
-                                            ? 'Included Users'
-                                            : 'Excluded Users'}
-                                    </Label>
-                                    <div class="flex flex-wrap gap-2">
-                                        {#each selectedUsers as email}
-                                            <div
-                                                class="bg-secondary text-secondary-foreground hover:bg-secondary/80 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors">
-                                                <span>{email}</span>
-                                                <button
-                                                    type="button"
-                                                    onclick={() => removeUser(email)}
-                                                    class="hover:bg-secondary-foreground/20 ml-1 cursor-pointer rounded-full p-0.5 transition-colors"
-                                                    aria-label="Remove {email}">
-                                                    <X class="h-3 w-3" />
-                                                </button>
-                                            </div>
-                                        {/each}
-                                    </div>
-                                </div>
-                            {/if}
                         </div>
-                    </div>
-                {/if}
-            </div>
+                    </Label>
+                </div>
+
+                <div class="flex items-start space-x-3">
+                    <RadioGroup.Item value="whitelist" id="whitelist" />
+                    <Label for="whitelist">
+                        <div>
+                            <div class="text-sm font-medium">Specific users</div>
+                            <div class="text-muted-foreground text-sm">
+                                Only index data from selected users
+                            </div>
+                        </div>
+                    </Label>
+                </div>
+
+                <div class="flex items-start space-x-3">
+                    <RadioGroup.Item value="blacklist" id="blacklist" />
+                    <Label for="blacklist">
+                        <div>
+                            <div class="text-sm font-medium">Exclude users</div>
+                            <div class="text-muted-foreground text-sm">
+                                Index all users except selected ones
+                            </div>
+                        </div>
+                    </Label>
+                </div>
+            </RadioGroup.Root>
+
+            {#if enabled && userFilterMode !== 'all'}
+                <div class="space-y-2">
+                    <Popover.Root bind:open={popoverOpen} onOpenChange={() => {}}>
+                        <Popover.Trigger
+                            class="w-full"
+                            onclick={(e: MouseEvent) => e.preventDefault()}>
+                            <div class="relative">
+                                <Search
+                                    class="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+                                <Input
+                                    bind:value={searchQuery}
+                                    oninput={handleSearchInput}
+                                    onkeydown={handleSearchKeydown}
+                                    placeholder="Search users by name or email..."
+                                    aria-label="Search users"
+                                    class="px-10 py-1" />
+                                {#if isSearching}
+                                    <Loader2
+                                        class="absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin" />
+                                {/if}
+                            </div>
+                        </Popover.Trigger>
+                        <Popover.Content
+                            align="start"
+                            sideOffset={4}
+                            class="max-h-48 w-[var(--bits-popover-anchor-width)] overflow-y-auto p-1"
+                            onOpenAutoFocus={(e) => e.preventDefault()}>
+                            {#each filteredResults as user}
+                                <button
+                                    type="button"
+                                    onclick={() => addUser(getUserEmail(user))}
+                                    class="hover:bg-muted flex w-full items-center rounded px-2 py-1.5 text-left text-sm">
+                                    <div>
+                                        <div class="font-medium">
+                                            {user.displayName}
+                                        </div>
+                                        <div class="text-muted-foreground">
+                                            {getUserEmail(user)}
+                                        </div>
+                                    </div>
+                                </button>
+                            {/each}
+                        </Popover.Content>
+                    </Popover.Root>
+
+                    {#if selectedUsers.length > 0}
+                        <div class="space-y-2">
+                            <div class="text-sm font-medium">
+                                {userFilterMode === 'whitelist'
+                                    ? 'Included users'
+                                    : 'Excluded users'}
+                            </div>
+                            <div class="flex flex-wrap gap-2">
+                                {#each selectedUsers as email}
+                                    <Chip
+                                        onRemove={() => removeUser(email)}
+                                        removeLabel="Remove {email}">
+                                        {email}
+                                    </Chip>
+                                {/each}
+                            </div>
+                        </div>
+                    {/if}
+                </div>
+            {/if}
 
             {#each selectedUsers as email}
                 <input
@@ -405,17 +351,17 @@
                     name={userFilterMode === 'whitelist' ? 'userWhitelist' : 'userBlacklist'}
                     value={email} />
             {/each}
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+        </div>
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+            userFilterMode = originalUserFilterMode
+            selectedUsers = [...originalSelectedUsers]
+            searchQuery = ''
+            formErrors = []
+        }} />
 </form>

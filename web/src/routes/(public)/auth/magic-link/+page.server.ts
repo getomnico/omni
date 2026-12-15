@@ -21,7 +21,7 @@ export const load: PageServerLoad = async (event) => {
     const token = url.searchParams.get('token')
 
     if (!token) {
-        throw error(400, 'Missing magic link token')
+        return { expired: true }
     }
 
     const verificationResult = await MagicLinkService.verifyMagicLink(token)
@@ -34,7 +34,7 @@ export const load: PageServerLoad = async (event) => {
             reason: 'invalid_token',
             attemptedEmail: null,
         })
-        throw error(400, verificationResult.error || 'Invalid magic link')
+        return { expired: true }
     }
 
     // If user exists, create session and redirect

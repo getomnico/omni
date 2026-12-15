@@ -1,11 +1,11 @@
-import { fail, redirect } from '@sveltejs/kit'
-import { requireAuth } from '$lib/server/authHelpers'
+import { fail } from '@sveltejs/kit'
+import { requireActiveUser } from '$lib/server/authHelpers'
 import { hashPassword, verifyPassword } from '$lib/server/password-utils'
 import { userRepository } from '$lib/server/db/users'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals }) => {
-    const { user } = requireAuth(locals)
+    const { user } = requireActiveUser(locals)
 
     return {
         mustChangePassword: user.mustChangePassword,
@@ -14,7 +14,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
     default: async ({ request, locals }) => {
-        const { user } = requireAuth(locals)
+        const { user } = requireActiveUser(locals)
 
         const formData = await request.formData()
         const currentPassword = formData.get('currentPassword') as string

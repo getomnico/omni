@@ -1,16 +1,11 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
+    import { Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Alert from '$lib/components/ui/alert'
-    import * as Card from '$lib/components/ui/card'
-    import { AlertCircle, Loader2 } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
-    import slackLogo from '$lib/images/icons/slack.svg'
 
     let { data }: PageProps = $props()
 
@@ -79,25 +74,12 @@
 </script>
 
 <svelte:head>
-    <title>Configure Slack - {data.source.name}</title>
+    <title>{data.source.name} - Sources</title>
 </svelte:head>
-
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as err}
-                    <li>{err}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={({ cancel }) => {
         if (!validateForm()) {
             cancel()
@@ -120,88 +102,67 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={slackLogo} alt="Slack" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index messages and files from Slack channels
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content class="space-y-6">
-            <p class="text-muted-foreground text-sm">
-                All public channels the bot has been added to will be indexed.
-            </p>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+        <p class="text-muted-foreground mt-3 text-sm">
+            Omni indexes every public channel the bot has been added to.
+        </p>
+    </Section>
 
-            <div class="space-y-4 border-t pt-4">
-                <div>
-                    <h3 class="text-sm font-semibold">Credentials</h3>
-                    <p class="text-muted-foreground mt-1 text-sm">
-                        Leave token fields blank to keep the current saved values. Fill either field
-                        to update only that Slack token.
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="bot-token">Bot Token</Label>
+    <Section
+        title="Credentials"
+        description="Leave a field blank to keep its saved value. Fill one in to replace it.">
+        <div class="space-y-4">
+            <Field
+                label="Bot token"
+                id="bot-token"
+                help="Create a Slack app and copy its bot token from api.slack.com/apps.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="bot-token"
                         name="botToken"
                         bind:value={botToken}
                         placeholder="xoxb-..."
                         type="password"
-                        autocomplete="new-password" />
-                    <p class="text-muted-foreground text-sm">
-                        Create a Slack app and get a bot token at <a
-                            href="https://api.slack.com/apps"
-                            target="_blank"
-                            rel="noreferrer"
-                            class="text-blue-600 hover:underline">api.slack.com/apps</a>
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="app-token">App-Level Token (optional)</Label>
+                        autocomplete="new-password"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+            <Field
+                label="App-level token"
+                id="app-token"
+                optional
+                help="Turns on realtime updates through Socket Mode. Create it under Basic Information, with the connections:write scope.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="app-token"
                         name="appToken"
                         bind:value={appToken}
                         placeholder="xapp-..."
                         type="password"
-                        autocomplete="new-password" />
-                    <p class="text-muted-foreground text-sm">
-                        Enables realtime updates via Socket Mode. Generate one under your Slack App
-                        &rarr; Settings &rarr; Basic Information &rarr; App-Level Tokens with the
-                        <code class="bg-muted rounded px-1">connections:write</code> scope.
-                    </p>
-                </div>
-            </div>
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+                        autocomplete="new-password"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+            botToken = ''
+            appToken = ''
+            formErrors = []
+        }} />
 </form>

@@ -37,7 +37,7 @@ export const LLM_PROVIDER_META: Record<LlmProviderType, LlmProviderMeta> = {
         icon: awsIcon,
     },
     openai_compatible: {
-        label: 'OpenAI Compatible',
+        label: 'OpenAI compatible',
         description: 'Use Ollama, vLLM, or another OpenAI-compatible API.',
         icon: null,
     },
@@ -70,9 +70,6 @@ export const LLM_PROVIDER_TYPES: LlmProviderType[] = [
 
 /** Types a workspace can connect more than once, each with its own endpoint. */
 export const MULTI_INSTANCE_LLM_PROVIDER_TYPES: LlmProviderType[] = ['openai_compatible']
-
-/** Black logos that need inverting on a dark background. */
-export const MONOCHROME_LLM_PROVIDER_TYPES: LlmProviderType[] = ['openai', 'anthropic']
 
 export function isLlmProviderType(value: string): value is LlmProviderType {
     return (LLM_PROVIDER_TYPES as string[]).includes(value)
