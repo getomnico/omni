@@ -237,7 +237,7 @@
                                 }} />
                             <Button
                                 type="button"
-                                variant="secondary"
+                                variant="outline"
                                 onclick={addProject}
                                 disabled={!enabled || !projectInput.trim()}>
                                 Add

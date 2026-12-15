@@ -292,7 +292,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addAllowlistFolder}
                             disabled={!allowlistInput.trim()}>
                             Add
@@ -337,7 +337,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addDenylistFolder}
                             disabled={!denylistInput.trim()}>
                             Add

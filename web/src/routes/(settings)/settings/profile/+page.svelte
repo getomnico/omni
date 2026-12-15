@@ -125,7 +125,7 @@
                     </div>
                     <div class="space-y-1">
                         <p class="text-muted-foreground text-sm">Role</p>
-                        <Badge variant="secondary" class="capitalize">{data.user.role}</Badge>
+                        <Badge class="capitalize">{data.user.role}</Badge>
                     </div>
                 </div>
 

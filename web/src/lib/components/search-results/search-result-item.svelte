@@ -2,7 +2,7 @@
     import { page } from '$app/state'
     import { SourceType } from '$lib/types'
     import type { SearchResult } from '$lib/types/search'
-    import { getDocumentIconPath } from '$lib/utils/icons'
+    import { getDocumentIconPath, shouldInvertIconOnDark } from '$lib/utils/icons'
     import { FileText } from '@lucide/svelte'
     import { marked } from 'marked'
     import GmailMetadata from './gmail-metadata.svelte'
@@ -117,9 +117,14 @@
     <!-- Icon -->
     <div class="flex-shrink-0">
         {#if icon.useFileText}
-            <FileText class="h-5 w-5 text-gray-400" />
+            <FileText class="text-muted-foreground h-5 w-5" />
         {:else}
-            <img src={icon.iconPath} alt="Source icon" class="h-7 w-7" />
+            <img
+                src={icon.iconPath}
+                alt="Source icon"
+                class="h-7 w-7 {sourceType && shouldInvertIconOnDark(sourceType)
+                    ? 'dark:invert'
+                    : ''}" />
         {/if}
     </div>
 
@@ -131,7 +136,8 @@
             target="_blank"
             rel="noopener noreferrer"
             class="group block">
-            <h3 class="text-xl leading-tight text-blue-700 group-hover:underline">
+            <h3
+                class="text-xl leading-tight text-blue-700 group-hover:underline dark:text-blue-300">
                 {result.document.title}
             </h3>
             {#if result.document.url}
@@ -156,9 +162,10 @@
 
         <!-- Date + Excerpt/Content -->
         {#if result.highlights.length > 0}
-            <div class="highlight-content line-clamp-3 text-sm leading-relaxed text-gray-600">
-                <span class="text-gray-500">{getDisplayDate()}</span>
-                <span class="text-gray-400"> · </span>
+            <div
+                class="highlight-content text-muted-foreground line-clamp-3 text-sm leading-relaxed">
+                <span>{getDisplayDate()}</span>
+                <span class="opacity-60"> · </span>
                 {#each result.highlights.slice(0, 2) as highlight}
                     <span>{@html renderHighlight(highlight)}</span>
                     {#if highlight !== result.highlights[result.highlights.length - 1]}
@@ -167,13 +174,13 @@
                 {/each}
             </div>
         {:else if result.content}
-            <div class="text-sm leading-relaxed text-gray-600">
-                <span class="text-gray-500">{getDisplayDate()}</span>
-                <span class="text-gray-400"> · </span>
+            <div class="text-muted-foreground text-sm leading-relaxed">
+                <span>{getDisplayDate()}</span>
+                <span class="opacity-60"> · </span>
                 {truncateContent(result.content)}
             </div>
         {:else}
-            <div class="text-sm text-gray-500">
+            <div class="text-muted-foreground text-sm">
                 {getDisplayDate()}
             </div>
         {/if}

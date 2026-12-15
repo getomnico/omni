@@ -123,7 +123,8 @@
     })
 </script>
 
-<Card class="mb-12 border-0 bg-gradient-to-br from-fuchsia-100 via-cyan-100 to-teal-100 shadow-lg">
+<Card
+    class="mb-12 border-0 bg-gradient-to-br from-fuchsia-100 via-cyan-100 to-teal-100 shadow-lg dark:from-fuchsia-950 dark:via-cyan-950 dark:to-teal-950">
     <CardHeader>
         <CardTitle class="flex items-center gap-2 text-lg">
             <Sparkles class="h-6 w-6 text-cyan-600" />
@@ -132,12 +133,12 @@
     </CardHeader>
     <CardContent>
         {#if isLoading}
-            <div class="flex items-center gap-2 text-gray-600">
+            <div class="text-muted-foreground flex items-center gap-2">
                 <Loader2 class="h-4 w-4 animate-spin" />
                 Generating answer...
             </div>
         {:else if error}
-            <div class="text-red-600">
+            <div class="text-destructive">
                 {error}
             </div>
         {:else if answer}
@@ -145,7 +146,7 @@
                 <div class="relative">
                     <div
                         bind:this={contentRef}
-                        class="prose prose-sm max-w-none overflow-hidden transition-all duration-300"
+                        class="prose prose-sm dark:prose-invert max-w-none overflow-hidden transition-all duration-300"
                         class:max-h-[300px]={!isExpanded && shouldShowExpandButton}>
                         <!-- Use innerHTML to render markdown with links -->
                         {@html formattedAnswer}
@@ -153,7 +154,7 @@
 
                     {#if !isExpanded && shouldShowExpandButton}
                         <div
-                            class="pointer-events-none absolute -right-6 bottom-0 -left-6 h-20 bg-gradient-to-t from-teal-100 to-transparent">
+                            class="pointer-events-none absolute -right-6 bottom-0 -left-6 h-20 bg-gradient-to-t from-teal-100 to-transparent dark:from-teal-950">
                         </div>
                     {/if}
                 </div>
@@ -174,8 +175,8 @@
             </div>
 
             {#if parsedAnswer.sources.length > 0}
-                <div class="mt-4 border-t border-gray-200/50 pt-3">
-                    <h4 class="mb-2 text-sm font-medium text-gray-700">Sources:</h4>
+                <div class="border-border mt-4 border-t pt-3">
+                    <h4 class="text-foreground mb-2 text-sm font-medium">Sources:</h4>
                     <div class="flex flex-wrap gap-2">
                         {#each parsedAnswer.sources as source}
                             <a
@@ -191,7 +192,7 @@
                 </div>
             {/if}
         {:else}
-            <div class="text-gray-500">No answer generated.</div>
+            <div class="text-muted-foreground">No answer generated.</div>
         {/if}
     </CardContent>
 </Card>
