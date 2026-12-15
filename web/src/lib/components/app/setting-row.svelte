@@ -17,7 +17,7 @@
 <div data-slot="setting-row" class={cn('flex items-center justify-between gap-6 py-4', className)}>
     <div class="min-w-0">
         {#if forId}
-            <label for={forId} class="text-sm font-medium">{label}</label>
+            <label for={forId} class="block text-sm font-medium">{label}</label>
         {:else}
             <div class="text-sm font-medium">{label}</div>
         {/if}

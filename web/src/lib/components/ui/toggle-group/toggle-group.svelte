@@ -37,6 +37,7 @@ get along, so we shut typescript up by casting `value` to `never`.
 	bind:value={value as never}
 	bind:ref
 	data-slot="toggle-group"
+	role={restProps.type === "single" ? "radiogroup" : undefined}
 	data-variant={variant}
 	data-size={size}
 	class={cn(

@@ -49,7 +49,7 @@
 	>
 		{@render children?.()}
 		<SheetPrimitive.Close
-			class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring focus-visible:ring-offset-background absolute top-3 right-4 inline-flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none"
+			class="text-foreground hover:bg-accent focus-visible:ring-ring focus-visible:ring-offset-background absolute top-3 right-6 inline-flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none"
 		>
 			<XIcon class="size-4" />
 			<span class="sr-only">Close</span>

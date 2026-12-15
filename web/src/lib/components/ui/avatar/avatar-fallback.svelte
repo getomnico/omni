@@ -12,6 +12,6 @@
 <AvatarPrimitive.Fallback
 	bind:ref
 	data-slot="avatar-fallback"
-	class={cn("bg-accent text-muted-foreground flex size-full items-center justify-center rounded-full text-xs font-medium", className)}
+	class={cn("bg-accent text-muted-foreground flex size-full items-center justify-center rounded-full text-xs font-medium in-[.size-16]:text-lg", className)}
 	{...restProps}
 />

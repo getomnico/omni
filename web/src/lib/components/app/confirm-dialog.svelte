@@ -17,6 +17,8 @@
         typeToConfirm?: string
         /** Runs when confirmed. Throw to keep the dialog open and show the error. */
         onConfirm: () => Promise<void> | void
+        /** Says what failed, such as "Couldn't delete Slack". */
+        errorTitle?: string
         onCancel?: () => void
     }
 
@@ -29,6 +31,7 @@
         typeToConfirm,
         onConfirm,
         onCancel,
+        errorTitle = "That didn't work",
     }: Props = $props()
 
     let typed = $state('')
@@ -79,7 +82,7 @@
             <AlertDialog.Description>{description}</AlertDialog.Description>
         </AlertDialog.Header>
         {#if error}
-            <InlineAlert tone="danger" title="That didn't work" description={error} />
+            <InlineAlert tone="danger" title={errorTitle} description={error} />
         {/if}
         {#if typeToConfirm}
             <div class="flex flex-col gap-1.5">

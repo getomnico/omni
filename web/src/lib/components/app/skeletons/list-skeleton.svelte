@@ -11,8 +11,8 @@
     class={cn('divide-border border-border divide-y border-y', className)}>
     {#each [...Array(rows).keys()] as i (i)}
         <div class="flex min-h-14 items-center gap-3 px-2 py-3">
-            <Skeleton class="size-5 rounded-sm" />
-            <div class="flex flex-col gap-1.5">
+            <Skeleton class="size-5" />
+            <div class="flex flex-col gap-2">
                 <Skeleton class="h-4 w-40" />
                 <Skeleton class="h-3 w-64" />
             </div>

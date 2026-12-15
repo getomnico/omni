@@ -6,6 +6,8 @@
 
     interface Props extends HTMLButtonAttributes {
         selected?: boolean
+        /** Set inside a filter row with role="radiogroup". */
+        radio?: boolean
         count?: number
         icon?: Snippet
         /** Shows a remove button; the chip itself is then not a button. */
@@ -16,6 +18,7 @@
 
     let {
         selected = false,
+        radio = false,
         count,
         icon,
         onRemove,
@@ -63,7 +66,9 @@
     <button
         type="button"
         data-slot="chip"
-        aria-pressed={selected}
+        role={radio ? 'radio' : undefined}
+        aria-checked={radio ? selected : undefined}
+        aria-pressed={radio ? undefined : selected}
         class={cn(
             chipClasses,
             'hover:bg-accent focus-visible:ring-ring focus-visible:ring-offset-background cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-offset-2',

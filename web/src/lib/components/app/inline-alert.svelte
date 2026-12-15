@@ -85,7 +85,7 @@
                     class="text-muted-foreground font-mono text-xs break-words whitespace-pre-wrap">{details}</pre>
                 <button
                     type="button"
-                    class="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring absolute top-1 right-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-2"
+                    class="text-foreground hover:bg-accent focus-visible:ring-ring absolute top-1 right-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 outline-none focus-visible:ring-2"
                     aria-label={copied ? 'Copied' : 'Copy details'}
                     onclick={copyDetails}>
                     {#if copied}

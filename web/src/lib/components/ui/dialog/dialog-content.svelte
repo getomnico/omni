@@ -18,7 +18,7 @@
         class: className,
         portalProps,
         children,
-        showCloseButton = true,
+        showCloseButton = false,
         size = 'md',
         ...restProps
     }: WithoutChildrenOrChild<DialogPrimitive.ContentProps> & {

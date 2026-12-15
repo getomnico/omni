@@ -1,7 +1,7 @@
 import { createRawSnippet } from 'svelte'
 import { render } from 'svelte/server'
 import { describe, expect, it } from 'vitest'
-import DataTable from './data-table.svelte'
+import DataTable, { type DataTableColumn } from './data-table.svelte'
 import EmptyState from './empty-state.svelte'
 import InlineAlert from './inline-alert.svelte'
 import List from './list.svelte'
@@ -109,13 +109,13 @@ describe('app components SSR', () => {
     })
 
     it('renders table rows, and the empty snippet when there are none', () => {
-        const columns = [
+        const columns: DataTableColumn[] = [
             { key: 'name', label: 'Name' },
-            { key: 'count', label: 'Documents', align: 'right' as const },
+            { key: 'count', label: 'Documents', align: 'right' },
         ]
         const rows = [{ id: '1', name: 'Slack', count: 1271 }]
         const cell = createRawSnippet(
-            (row: () => (typeof rows)[number], column: () => (typeof columns)[number]) => ({
+            (row: () => (typeof rows)[number], column: () => DataTableColumn) => ({
                 render: () =>
                     `<span>${column().key === 'name' ? row().name : String(row().count)}</span>`,
             }),
