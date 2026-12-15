@@ -20,6 +20,7 @@ export {
     type DataTableSort,
     type DataTablePagination,
 } from './data-table.svelte'
+export { default as SaveBar } from './save-bar.svelte'
 export { default as ConfirmDialog } from './confirm-dialog.svelte'
 export { default as Chip } from './chip.svelte'
 export { default as StatTile } from './stat-tile.svelte'

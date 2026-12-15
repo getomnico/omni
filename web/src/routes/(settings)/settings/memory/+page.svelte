@@ -1,12 +1,23 @@
 <script lang="ts">
-    import { enhance } from '$app/forms'
+    import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
-    import * as Card from '$lib/components/ui/card'
-    import * as RadioGroup from '$lib/components/ui/radio-group'
-    import { Label } from '$lib/components/ui/label'
+    import * as Select from '$lib/components/ui/select'
+    import {
+        ConfirmDialog,
+        EmptyState,
+        InlineAlert,
+        List,
+        ListRow,
+        PageContainer,
+        PageHeader,
+        Section,
+        SettingRow,
+        SettingRows,
+    } from '$lib/components/app'
+    import { postFormAction } from '$lib/utils/form-action'
     import type { PageProps } from './$types'
 
-    let { data, form }: PageProps = $props()
+    let { data }: PageProps = $props()
 
     const modeLabels: Record<string, string> = {
         off: 'Off',
@@ -15,14 +26,14 @@
     }
 
     const MODE_RANK: Record<string, number> = { off: 0, chat: 1, full: 2 }
+    const USE_ORG_DEFAULT = '__org_default__'
 
     const orgCeiling = $derived(data.orgDefault)
     const ceilingRank = $derived(MODE_RANK[orgCeiling] ?? 0)
     const memoryLockedByOrg = $derived(orgCeiling === 'off')
+    const orgDefaultLabel = $derived(modeLabels[orgCeiling] ?? orgCeiling)
 
-    // If the user previously picked a mode above the current ceiling,
-    // the saved value is still there but effectively capped. Show the
-    // capped value as the initial selection.
+    // A saved mode above the current ceiling is still stored but capped, so show the cap.
     const initialMode = $derived(
         data.currentMode && (MODE_RANK[data.currentMode] ?? 99) > ceilingRank
             ? orgCeiling
@@ -32,231 +43,169 @@
     let selectedMode = $state<string>(
         data.embedderAvailable && !memoryLockedByOrg ? initialMode : 'off',
     )
-    let isSubmitting = $state(false)
-    let isDeletingAll = $state(false)
-
-    const orgDefaultLabel = $derived(modeLabels[orgCeiling] ?? orgCeiling)
-
-    const allOptions = [
-        {
-            value: '',
-            label: 'Use org default',
-            description: 'Follow the organization-wide setting.',
-            rank: -1,
-        },
-        {
-            value: 'off',
-            label: 'Off',
-            description: 'Omni will not remember anything between sessions.',
-            rank: 0,
-        },
-        {
-            value: 'chat',
-            label: 'Chat memory',
-            description: 'Remember facts from your conversations.',
-            rank: 1,
-        },
-        {
-            value: 'full',
-            label: 'Full memory',
-            description: 'Chat memory plus agent run context.',
-            rank: 2,
-        },
-    ]
+    let saving = $state(false)
 
     const options = $derived(
-        allOptions
-            .filter((o) => o.rank <= ceilingRank)
-            .map((o) =>
-                o.value === '' ? { ...o, label: `Use org default (${orgDefaultLabel})` } : o,
-            ),
+        [
+            {
+                value: '',
+                label: `Use org default (${orgDefaultLabel})`,
+                description: 'Follow the organization-wide setting.',
+                rank: -1,
+            },
+            {
+                value: 'off',
+                label: 'Off',
+                description: 'Omni will not remember anything between sessions.',
+                rank: 0,
+            },
+            {
+                value: 'chat',
+                label: 'Chat memory',
+                description: 'Remember facts from your conversations.',
+                rank: 1,
+            },
+            {
+                value: 'full',
+                label: 'Full memory',
+                description: 'Chat memory plus agent run context.',
+                rank: 2,
+            },
+        ].filter((option) => option.rank <= ceilingRank),
     )
+    const selectedOption = $derived(options.find((option) => option.value === selectedMode))
+
+    let deleteTarget = $state<{ id: string } | 'all' | null>(null)
+    let deleteOpen = $state(false)
+
+    async function saveMode(value: string) {
+        const next = value === USE_ORG_DEFAULT ? '' : value
+        const previous = selectedMode
+        selectedMode = next
+        saving = true
+        const outcome = await postFormAction('save', { mode: next })
+        saving = false
+        if (outcome.ok) {
+            toast.success('Saved')
+        } else {
+            selectedMode = previous
+            toast.error(outcome.error)
+        }
+    }
+
+    async function confirmDelete() {
+        const target = deleteTarget
+        if (!target) return
+        const outcome =
+            target === 'all'
+                ? await postFormAction('deleteAll')
+                : await postFormAction('deleteOne', { memoryId: target.id })
+        if (!outcome.ok) throw new Error(outcome.error)
+        toast.success(target === 'all' ? 'Memories deleted' : 'Memory deleted')
+    }
+
+    const count = $derived(data.memories.length)
 </script>
 
 <svelte:head>
     <title>Memory - Settings</title>
 </svelte:head>
 
-<div class="h-full overflow-y-auto p-6 py-8 pb-24">
-    <div class="mx-auto max-w-screen-lg space-y-8">
-        <div>
-            <h1 class="text-3xl font-bold tracking-tight">Memory</h1>
-            <p class="text-muted-foreground mt-2">
-                Control what Omni remembers about you across sessions.
-            </p>
-        </div>
+<PageContainer width="narrow">
+    <PageHeader title="Memory" description="What Omni remembers about you between sessions." />
 
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>Memory mode</Card.Title>
-                <Card.Description>
-                    Choose how much context Omni retains between sessions.
-                </Card.Description>
-            </Card.Header>
-            <Card.Content>
-                <form
-                    method="POST"
-                    action="?/save"
-                    use:enhance={() => {
-                        isSubmitting = true
-                        return async ({ update }) => {
-                            isSubmitting = false
-                            await update()
-                        }
-                    }}>
-                    <input type="hidden" name="mode" value={selectedMode} />
+    <div class="space-y-10">
+        {#if !data.embedderAvailable}
+            <InlineAlert
+                tone="warning"
+                title="Memory is unavailable"
+                description="Your organization has no embedding provider. Ask an admin to set one up." />
+        {:else if memoryLockedByOrg}
+            <InlineAlert
+                tone="warning"
+                title="Memory is off for your organization"
+                description="Ask an admin to change the default if you want to use memory." />
+        {/if}
 
-                    {#if !data.embedderAvailable}
-                        <div
-                            class="mb-4 rounded-md border border-amber-400/50 bg-amber-50/50 p-4 text-sm dark:border-amber-500/30 dark:bg-amber-950/20">
-                            <p class="font-medium">Memory is unavailable</p>
-                            <p class="text-muted-foreground mt-1">
-                                Memory is turned off because your organization has no embedding
-                                provider configured. Ask an admin to set one up to enable memory.
-                            </p>
-                        </div>
-                    {:else if memoryLockedByOrg}
-                        <div
-                            class="mb-4 rounded-md border border-amber-400/50 bg-amber-50/50 p-4 text-sm dark:border-amber-500/30 dark:bg-amber-950/20">
-                            <p class="font-medium">Memory is disabled by your admin</p>
-                            <p class="text-muted-foreground mt-1">
-                                The organization default is set to "Off", so memory is not available
-                                for any user. Ask an admin to change the default if you want to use
-                                memory.
-                            </p>
-                        </div>
-                    {:else}
-                        <p class="text-muted-foreground mb-4 text-sm">
-                            Your admin allows up to <span class="font-medium"
-                                >{orgDefaultLabel}</span
-                            >. You cannot pick a higher level.
-                        </p>
-                    {/if}
+        <Section title="Memory mode" description="Changes save as you make them.">
+            <SettingRows>
+                <SettingRow
+                    label="Mode"
+                    for="memory-mode"
+                    description={memoryLockedByOrg || !data.embedderAvailable
+                        ? undefined
+                        : `${selectedOption?.description ?? ''} Your admin allows up to ${orgDefaultLabel}.`}>
+                    <Select.Root
+                        type="single"
+                        disabled={!data.embedderAvailable || memoryLockedByOrg || saving}
+                        value={selectedMode || USE_ORG_DEFAULT}
+                        onValueChange={saveMode}>
+                        <Select.Trigger id="memory-mode">
+                            {selectedOption?.label ?? 'Off'}
+                        </Select.Trigger>
+                        <Select.Content align="end">
+                            {#each options as option (option.value)}
+                                <Select.Item value={option.value || USE_ORG_DEFAULT}>
+                                    {option.label}
+                                </Select.Item>
+                            {/each}
+                        </Select.Content>
+                    </Select.Root>
+                </SettingRow>
+            </SettingRows>
+        </Section>
 
-                    <RadioGroup.Root
-                        value={selectedMode}
-                        disabled={!data.embedderAvailable || memoryLockedByOrg}
-                        onValueChange={(v) => {
-                            selectedMode = v
+        <Section
+            title="Stored memories"
+            description="Everything Omni currently remembers about you. Delete anything you don't want kept.">
+            {#snippet action()}
+                {#if count > 0}
+                    <Button
+                        variant="destructive-outline"
+                        size="sm"
+                        onclick={() => {
+                            deleteTarget = 'all'
+                            deleteOpen = true
                         }}>
-                        {#each options as option}
-                            {@const selected = selectedMode === option.value}
-                            <Label
-                                for={`mode-${option.value || 'default'}`}
-                                class="flex cursor-pointer items-start gap-3 rounded-md border p-4 transition-colors
-                                    {selected
-                                    ? 'border-blue-400/50 bg-blue-50/50 dark:border-blue-500/30 dark:bg-blue-950/20'
-                                    : 'border-input hover:bg-accent/50'}">
-                                <RadioGroup.Item
-                                    value={option.value}
-                                    id={`mode-${option.value || 'default'}`}
-                                    class="mt-0.5 shrink-0" />
-                                <div>
-                                    <p class="text-sm font-medium">{option.label}</p>
-                                    <p class="text-muted-foreground text-sm">
-                                        {option.description}
-                                    </p>
-                                </div>
-                            </Label>
-                        {/each}
-                    </RadioGroup.Root>
-
-                    {#if form?.error}
-                        <p class="mt-4 text-sm text-red-500">{form.error}</p>
-                    {/if}
-
-                    {#if form?.success}
-                        <p class="text-muted-foreground mt-4 text-sm">Preference saved.</p>
-                    {/if}
-
-                    <div class="mt-6">
-                        <Button
-                            type="submit"
-                            disabled={isSubmitting || !data.embedderAvailable || memoryLockedByOrg}
-                            class="cursor-pointer">
-                            {isSubmitting ? 'Saving...' : 'Save preference'}
-                        </Button>
-                    </div>
-                </form>
-            </Card.Content>
-        </Card.Root>
-
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>Stored memories</Card.Title>
-                <Card.Description>
-                    Everything Omni currently remembers about you. Delete anything you do not want
-                    retained.
-                </Card.Description>
-            </Card.Header>
-            <Card.Content>
-                {#if form?.deleteError}
-                    <p class="mb-4 text-sm text-red-500">{form.deleteError}</p>
+                        Delete all
+                    </Button>
                 {/if}
-
-                {#if data.memories.length === 0}
-                    <p class="text-muted-foreground text-sm">No memories stored yet.</p>
-                {:else}
-                    <div class="mb-4 flex items-center justify-between">
-                        <p class="text-muted-foreground text-sm">
-                            {data.memories.length} memor{data.memories.length === 1 ? 'y' : 'ies'} stored.
-                        </p>
-                        <form
-                            method="POST"
-                            action="?/deleteAll"
-                            use:enhance={({ cancel }) => {
-                                if (
-                                    !confirm(
-                                        'Delete every memory Omni has about you? This cannot be undone.',
-                                    )
-                                ) {
-                                    cancel()
-                                    return
-                                }
-                                isDeletingAll = true
-                                return async ({ update }) => {
-                                    isDeletingAll = false
-                                    await update()
-                                }
-                            }}>
-                            <Button
-                                type="submit"
-                                variant="outline"
-                                disabled={isDeletingAll}
-                                class="cursor-pointer">
-                                {isDeletingAll ? 'Deleting...' : 'Delete all'}
-                            </Button>
-                        </form>
-                    </div>
-
-                    <ul class="divide-y border-t border-b">
-                        {#each data.memories as memory (memory.id)}
-                            <li class="flex items-start justify-between gap-4 py-3 text-sm">
-                                <span class="flex-1 break-words whitespace-pre-wrap">
-                                    {memory.memory}
-                                </span>
-                                <form
-                                    method="POST"
-                                    action="?/deleteOne"
-                                    use:enhance={() => {
-                                        return async ({ update }) => {
-                                            await update()
-                                        }
+            {/snippet}
+            {#if count === 0}
+                <EmptyState
+                    size="inline"
+                    title="No memories yet"
+                    description="Omni adds to this list as it learns from your chats." />
+            {:else}
+                <List label="Stored memories">
+                    {#each data.memories as memory (memory.id)}
+                        <ListRow title={memory.memory} class="items-start">
+                            {#snippet trailing()}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onclick={() => {
+                                        deleteTarget = { id: memory.id }
+                                        deleteOpen = true
                                     }}>
-                                    <input type="hidden" name="memoryId" value={memory.id} />
-                                    <Button
-                                        type="submit"
-                                        variant="ghost"
-                                        size="sm"
-                                        class="cursor-pointer">
-                                        Delete
-                                    </Button>
-                                </form>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
-            </Card.Content>
-        </Card.Root>
+                                    Delete
+                                </Button>
+                            {/snippet}
+                        </ListRow>
+                    {/each}
+                </List>
+            {/if}
+        </Section>
     </div>
-</div>
+</PageContainer>
+
+<ConfirmDialog
+    bind:open={deleteOpen}
+    title={deleteTarget === 'all' ? 'Delete all memories?' : 'Delete this memory?'}
+    description={deleteTarget === 'all'
+        ? `Omni forgets all ${count} things it remembers about you. This can't be undone.`
+        : "Omni forgets this. This can't be undone."}
+    confirmLabel={deleteTarget === 'all' ? 'Delete all memories' : 'Delete memory'}
+    destructive
+    errorTitle="Couldn't delete"
+    onConfirm={confirmDelete} />
