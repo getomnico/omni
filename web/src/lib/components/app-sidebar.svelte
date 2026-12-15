@@ -15,9 +15,10 @@
         isAdmin: boolean
         header: Snippet
         children: Snippet
+        contentRef?: HTMLElement | null
     }
 
-    let { email, isAdmin, header, children }: Props = $props()
+    let { email, isAdmin, header, children, contentRef = $bindable(null) }: Props = $props()
 </script>
 
 <Sidebar collapsible="offcanvas" variant="sidebar">
@@ -34,7 +35,7 @@
             <Tooltip.Content>Collapse sidebar</Tooltip.Content>
         </Tooltip.Root>
     </SidebarHeader>
-    <SidebarContent class="gap-0 px-3">
+    <SidebarContent bind:ref={contentRef} class="gap-0 px-3">
         {@render children()}
     </SidebarContent>
     <SidebarFooter class="p-3">
