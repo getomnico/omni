@@ -27,20 +27,34 @@ class OmniSearchResultBlockParam(SearchResultBlockParam, total=False):
     # Lets the chat UI resolve a citation back to the indexed document, even after
     # the stream redacts the result content that carries the [_ref:ULID] marker.
     document_id: str
+    # ISO-8601 time the document's content last changed, shown next to the source.
+    date: str
 
 
-type OmniContentBlockParam = ContentBlockParam | OmniSearchResultBlockParam
+class OmniDocumentBlockParam(DocumentBlockParam, total=False):
+    """A document read from the index, with the fields the chat UI needs to link
+    citations of it back to the original."""
+
+    document_id: str
+    url: str
+    source_type: str
+    date: str
+
+
+_OMNI_DOCUMENT_FIELDS = ("document_id", "url", "source_type", "date")
+
+type OmniContentBlockParam = (
+    ContentBlockParam | OmniSearchResultBlockParam | OmniDocumentBlockParam
+)
 type OmniToolResultContentBlockParam = (
-    ToolResultContentBlockParam | OmniSearchResultBlockParam
+    ToolResultContentBlockParam | OmniSearchResultBlockParam | OmniDocumentBlockParam
 )
 type AnthropicMessageContent = str | Iterable[OmniContentBlockParam]
 
 
 def _is_empty_text_block(block: ContentBlockParam) -> bool:
     """Return True if *block* is a text content block with empty/whitespace-only text."""
-    return bool(
-        block.get("type") == "text" and not (block.get("text") or "").strip()
-    )
+    return bool(block.get("type") == "text" and not (block.get("text") or "").strip())
 
 
 def _drain_empty_text_blocks(blocks: list[ContentBlockParam]) -> bool:
@@ -101,6 +115,8 @@ def _build_block_for_api(block: OmniContentBlockParam) -> ContentBlockParam:
         return _build_search_result_block_for_api(
             cast(OmniSearchResultBlockParam, block)
         )
+    if block["type"] == "document":
+        return _build_document_block_for_api(cast(OmniDocumentBlockParam, block))
     return block
 
 
@@ -134,8 +150,23 @@ def _build_tool_result_content_block_for_api(
     block: OmniToolResultContentBlockParam,
 ) -> ToolResultContentBlockParam:
     if block["type"] == "search_result":
-        return _build_search_result_block_for_api(cast(OmniSearchResultBlockParam, block))
+        return _build_search_result_block_for_api(
+            cast(OmniSearchResultBlockParam, block)
+        )
+    if block["type"] == "document":
+        return _build_document_block_for_api(cast(OmniDocumentBlockParam, block))
     return block
+
+
+def _build_document_block_for_api(block: OmniDocumentBlockParam) -> DocumentBlockParam:
+    return cast(
+        DocumentBlockParam,
+        {
+            key: value
+            for key, value in block.items()
+            if key not in _OMNI_DOCUMENT_FIELDS
+        },
+    )
 
 
 def _build_search_result_block_for_api(

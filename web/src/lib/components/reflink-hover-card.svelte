@@ -1,32 +1,21 @@
 <script lang="ts">
     import * as HoverCard from '$lib/components/ui/hover-card'
-    import { getIconFromSearchResult } from '$lib/utils/icons'
     import { FileText, Globe } from '@lucide/svelte'
     import CitationChip from './app/citation-chip.svelte'
+    import SourceLogo from './app/source-logo.svelte'
 
     type Props = {
         href: string | null
         title: string
         snippet?: string
-        /** Raw URL string for icon inference (may be null for documents). */
-        iconHint?: string | null
+        iconSrc?: string | null
         /** Connector display name (e.g. "Files", "Web", "Gmail"). */
         sourceName: string
         /** Location label (e.g. "Pages 3–5", "Document excerpt"). */
         locationLabel?: string | null
-        /** Click handler for non-navigable sources, e.g. to preview the stored document. */
-        onActivate?: (() => void) | null
     }
 
-    let {
-        href,
-        title,
-        snippet,
-        iconHint = null,
-        sourceName,
-        locationLabel = null,
-        onActivate = null,
-    }: Props = $props()
+    let { href, title, snippet, iconSrc = null, sourceName, locationLabel = null }: Props = $props()
 
     // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
     function sanitizeCitedText(text: string) {
@@ -63,11 +52,8 @@
     <HoverCard.Content>
         <div class="flex flex-col gap-1">
             <div class="flex items-center gap-1">
-                {#if iconHint && getIconFromSearchResult(iconHint)}
-                    <img
-                        src={getIconFromSearchResult(iconHint)}
-                        alt=""
-                        class="!m-0 h-4 w-4 flex-shrink-0" />
+                {#if iconSrc}
+                    <SourceLogo src={iconSrc} size={4} class="!m-0" />
                 {:else if sourceName === 'Web'}
                     <Globe class="text-muted-foreground h-4 w-4 flex-shrink-0" />
                 {:else}
@@ -92,14 +78,7 @@
     </HoverCard.Content>
     <HoverCard.Trigger {title}>
         {#snippet child({ props })}
-            <CitationChip
-                {...props}
-                {href}
-                {title}
-                {sourceName}
-                {iconHint}
-                {onActivate}
-                class="ml-0.5" />
+            <CitationChip {...props} {href} {title} {sourceName} {iconSrc} class="ml-0.5" />
         {/snippet}
     </HoverCard.Trigger>
 </HoverCard.Root>

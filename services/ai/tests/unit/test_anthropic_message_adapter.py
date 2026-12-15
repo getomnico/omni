@@ -5,9 +5,7 @@ from providers.anthropic_message_adapter import (
 
 
 def test_build_messages_for_anthropic_api_returns_message_dicts():
-    messages = build_messages_for_anthropic_api(
-        [{"role": "user", "content": "hello"}]
-    )
+    messages = build_messages_for_anthropic_api([{"role": "user", "content": "hello"}])
 
     assert messages == [{"role": "user", "content": "hello"}]
     assert isinstance(messages[0], dict)
@@ -70,10 +68,51 @@ def test_extract_text_document_without_title_keeps_content_boundary():
 
 
 def test_extract_text_document_rejects_unsupported_or_malformed_sources():
-    assert extract_text_document({"type": "document", "source": {"type": "base64"}}) is None
+    assert (
+        extract_text_document({"type": "document", "source": {"type": "base64"}})
+        is None
+    )
     assert (
         extract_text_document(
             {"type": "document", "source": {"type": "text", "data": 123}}
         )
         is None
     )
+
+
+def test_build_messages_for_anthropic_api_strips_internal_document_fields():
+    document = {
+        "type": "document",
+        "source": {"type": "text", "media_type": "text/plain", "data": "Notes"},
+        "title": "Renewal Review",
+        "citations": {"enabled": True},
+        "document_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N7",
+        "url": "https://app.fireflies.ai/view/abc",
+        "source_type": "fireflies",
+        "date": "2026-06-26T10:00:00+00:00",
+    }
+    expected = {
+        "type": "document",
+        "source": {"type": "text", "media_type": "text/plain", "data": "Notes"},
+        "title": "Renewal Review",
+        "citations": {"enabled": True},
+    }
+
+    messages = build_messages_for_anthropic_api(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_1",
+                        "content": [document],
+                    },
+                    document,
+                ],
+            }
+        ]
+    )
+
+    assert messages[0]["content"][0]["content"] == [expected]
+    assert messages[0]["content"][1] == expected

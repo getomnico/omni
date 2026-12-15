@@ -3,6 +3,7 @@
     import type { MessageContent, OAuthRequired, ToolMessageContent } from '$lib/types/message'
     import type { ArtifactData } from '$lib/utils/artifacts'
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
+    import type { NormalizedCitation } from '$lib/utils/citations'
     import ToolMessage from './tool-message.svelte'
     import DelegateRow from './delegate-row.svelte'
     import {
@@ -49,7 +50,7 @@
         activeArtifactKey?: string | null
         emphasizeArtifactKey?: string | null
         onOpenArtifact?: (artifact: ArtifactData) => void
-        onCitationActivate?: (citation: TextCitationParam) => void
+        resolveCitation?: (citation: TextCitationParam) => NormalizedCitation
         // Sub-agents of this chat's `delegate` calls.
         subagentRuns?: SubagentRunView[]
     }
@@ -74,7 +75,7 @@
         activeArtifactKey = null,
         emphasizeArtifactKey = null,
         onOpenArtifact,
-        onCitationActivate,
+        resolveCitation,
         subagentRuns = [],
     }: Props = $props()
 
@@ -180,7 +181,7 @@
                         content={stripThinkingContent(item.block.text, 'thinking')}
                         citations={item.block.citations}
                         {isStreaming}
-                        {onCitationActivate} />
+                        {resolveCitation} />
                 </div>
             {:else if item.group.toolName === DELEGATE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
@@ -327,7 +328,7 @@
                 content={stripThinkingContent(block.text, 'thinking')}
                 citations={block.citations}
                 {isStreaming}
-                {onCitationActivate} />
+                {resolveCitation} />
         </div>
     {/if}
 {/each}

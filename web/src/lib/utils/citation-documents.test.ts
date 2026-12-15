@@ -4,7 +4,18 @@ import type {
     MessageParam,
     TextCitationParam,
 } from '@anthropic-ai/sdk/resources/messages'
-import { buildCitationDocumentIndex, resolveCitationDocumentId } from './citation-documents'
+import {
+    buildCitationDocumentIndex,
+    resolveCitationDocument,
+    type CitationDocumentIndex,
+} from './citation-documents'
+
+function resolveCitationDocumentId(
+    index: CitationDocumentIndex,
+    citation: TextCitationParam,
+): string | null {
+    return resolveCitationDocument(index, citation)?.documentId ?? null
+}
 
 const IMAP_SOURCE = 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers'
 
@@ -33,7 +44,14 @@ function documentCitation(title: string): TextCitationParam {
 
 function searchToolResult(
     toolUseId: string,
-    results: Array<{ source: string; title: string; documentId?: string; ref?: string }>,
+    results: Array<{
+        source: string
+        title: string
+        documentId?: string
+        ref?: string
+        sourceType?: string
+        date?: string
+    }>,
 ): MessageParam {
     return {
         role: 'user',
@@ -46,6 +64,8 @@ function searchToolResult(
                     source: result.source,
                     title: result.title,
                     ...(result.documentId ? { document_id: result.documentId } : {}),
+                    ...(result.sourceType ? { source_type: result.sourceType } : {}),
+                    ...(result.date ? { date: result.date } : {}),
                     content: result.ref
                         ? [{ type: 'text' as const, text: `[_ref:${result.ref}]` }]
                         : [],
@@ -62,7 +82,11 @@ function readDocumentCall(toolUseId: string, id: string): MessageParam {
     }
 }
 
-function readDocumentResult(toolUseId: string, title: string): MessageParam {
+function readDocumentResult(
+    toolUseId: string,
+    title: string,
+    metadata: { document_id?: string; url?: string; source_type?: string; date?: string } = {},
+): MessageParam {
     return {
         role: 'user',
         content: [
@@ -74,6 +98,7 @@ function readDocumentResult(toolUseId: string, title: string): MessageParam {
                         type: 'document',
                         title,
                         source: { type: 'text', media_type: 'text/plain', data: 'body' },
+                        ...metadata,
                     },
                 ],
             },
@@ -241,5 +266,63 @@ describe('resolveCitationDocumentId', () => {
                 cited_text: 'Example',
             }),
         ).toBeNull()
+    })
+
+    it('links read_document citations to the URL the AI service attached', () => {
+        const index = buildCitationDocumentIndex([
+            readDocumentCall('toolu_read', 'DOC_READ'),
+            readDocumentResult('toolu_read', 'Renewal Review', {
+                document_id: 'DOC_READ',
+                url: 'https://app.fireflies.ai/view/abc',
+                source_type: 'fireflies',
+                date: '2026-06-26T10:00:00+00:00',
+            }),
+        ])
+
+        expect(resolveCitationDocument(index, documentCitation('Renewal Review'))).toEqual({
+            documentId: 'DOC_READ',
+            url: 'https://app.fireflies.ai/view/abc',
+            source: 'https://app.fireflies.ai/view/abc',
+            sourceType: 'fireflies',
+            date: '2026-06-26T10:00:00+00:00',
+        })
+    })
+
+    it('links read_document results stored without metadata through the search result', () => {
+        const index = buildCitationDocumentIndex([
+            searchToolResult('toolu_search', [
+                {
+                    source: 'https://app.fireflies.ai/view/abc',
+                    title: 'Renewal Review',
+                    documentId: 'DOC_READ',
+                    sourceType: 'fireflies',
+                    date: '2026-06-26T10:00:00+00:00',
+                },
+            ]),
+            readDocumentCall('toolu_read', '_ref:DOC_READ'),
+            readDocumentResult('toolu_read', 'Renewal Review'),
+        ])
+
+        expect(resolveCitationDocument(index, documentCitation('Renewal Review'))).toEqual({
+            documentId: 'DOC_READ',
+            url: 'https://app.fireflies.ai/view/abc',
+            source: 'https://app.fireflies.ai/view/abc',
+            sourceType: 'fireflies',
+            date: '2026-06-26T10:00:00+00:00',
+        })
+    })
+
+    it('leaves documents without a link unlinked', () => {
+        const index = buildCitationDocumentIndex([
+            searchToolResult('toolu_search', [
+                { source: IMAP_SOURCE, title: 'Quarterly numbers', documentId: 'DOC_MAIL' },
+            ]),
+            readDocumentCall('toolu_read', 'DOC_MAIL'),
+            readDocumentResult('toolu_read', 'Quarterly numbers', { document_id: 'DOC_MAIL' }),
+        ])
+
+        const document = resolveCitationDocument(index, documentCitation('Quarterly numbers'))
+        expect(document?.url).toBeNull()
+        expect(document?.source).toBe(IMAP_SOURCE)
     })
 })

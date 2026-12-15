@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -29,5 +30,33 @@ def format_datetime(
     return local_dt.strftime(fmt.format(zone=zone_label))
 
 
-def format_search_date(dt: datetime, user_configuration: UserConfiguration | None = None) -> str:
+def format_search_date(
+    dt: datetime, user_configuration: UserConfiguration | None = None
+) -> str:
     return format_datetime(dt, user_configuration, fmt="%Y-%m-%d %H:%M {zone}")
+
+
+def document_content_date(
+    metadata: Mapping[str, object] | None,
+    attributes: Mapping[str, object] | None,
+) -> datetime | None:
+    """When a document's content last changed, as recorded by its connector.
+
+    Prefers metadata updated_at/created_at (ISO strings) over the unix timestamps
+    some connectors store in attributes.
+    """
+    raw_date = (metadata or {}).get("updated_at") or (metadata or {}).get("created_at")
+    if isinstance(raw_date, str):
+        try:
+            return datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    raw_ts = (attributes or {}).get("updated_at") or (attributes or {}).get(
+        "created_at"
+    )
+    if isinstance(raw_ts, (int, float)):
+        try:
+            return datetime.fromtimestamp(raw_ts, tz=UTC)
+        except (OSError, OverflowError, ValueError):
+            return None
+    return None

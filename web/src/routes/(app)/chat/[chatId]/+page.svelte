@@ -19,16 +19,12 @@
         Check,
         CircleAlert,
         CircleAlertIcon,
-        Globe,
-        ExternalLink,
         FileText,
-        Mail,
         Pencil,
         ChevronLeft,
         ChevronRight,
         RotateCcw,
         ArrowDown,
-        X,
         ChevronsUpDown,
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
@@ -73,34 +69,26 @@
     import {
         normalizeCitation,
         citationIdFromCitation,
-        sourceIdentityFromCitation,
         type NormalizedCitation,
     } from '$lib/utils/citations'
     import {
         buildCitationDocumentIndex,
-        resolveCitationDocumentId,
+        resolveCitationDocument,
     } from '$lib/utils/citation-documents'
-    import CitationDocumentDialog from '$lib/components/citation-document-dialog.svelte'
+    import SourcesSheet from '$lib/components/sources-sheet.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import { CitationChip, InlineAlert } from '$lib/components/app'
+    import { InlineAlert } from '$lib/components/app'
     import { describeChatError } from '$lib/utils/chat-provider-error'
     import type { Attachment } from 'svelte/attachments'
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
-    import {
-        getDocumentIconPath,
-        getIconFromSearchResult,
-        getSourceDisplayName,
-        inferSourceFromUrl,
-    } from '$lib/utils/icons'
+    import { getDocumentIconPath, getSourceDisplayName, inferSourceFromUrl } from '$lib/utils/icons'
     import { SourceType } from '$lib/types'
     import MarkdownMessage from '$lib/components/markdown-message.svelte'
-    import ImapCitationSource from '$lib/components/search-results/imap-citation-source.svelte'
-    import * as Drawer from '$lib/components/ui/drawer'
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
     import { z } from 'zod'
@@ -609,12 +597,6 @@
             return false
         })
     })
-    let drawerOpenByKey = $state<Record<string, boolean>>({})
-    let citationPreview = $state<{
-        citation: NormalizedCitation
-        documentId: string | null
-    } | null>(null)
-    let citationPreviewOpen = $state(false)
 
     async function copyMessageToClipboard(message: ProcessedMessage) {
         const content = message.content
@@ -724,38 +706,26 @@
         return res
     }
 
-    const MAX_VISIBLE_SOURCES = 5
+    // chatMessages changes per message, not per streamed delta, so this stays cheap.
+    let citationDocumentIndex = $derived(
+        buildCitationDocumentIndex(getDisplayPath(chatMessages).map((message) => message.message)),
+    )
 
-    type CitedSource = { citation: TextCitationParam; normalized: NormalizedCitation }
+    function resolveCitation(citation: TextCitationParam): NormalizedCitation {
+        return normalizeCitation(citation, resolveCitationDocument(citationDocumentIndex, citation))
+    }
 
-    function collectSources(message: ProcessedMessage): CitedSource[] {
-        const sources: CitedSource[] = []
-        const sourceSet = new Set<string>()
+    function collectSources(message: ProcessedMessage): NormalizedCitation[] {
+        const sources = new Map<string, NormalizedCitation>()
         for (const block of message.content) {
             if (block.type === 'text' && block.citations) {
                 for (const citation of block.citations) {
-                    const sourceId = sourceIdentityFromCitation(citation)
-                    if (!sourceSet.has(sourceId)) {
-                        sourceSet.add(sourceId)
-                        sources.push({ citation, normalized: normalizeCitation(citation) })
-                    }
+                    const source = resolveCitation(citation)
+                    if (!sources.has(source.sourceId)) sources.set(source.sourceId, source)
                 }
             }
         }
-        return sources
-    }
-
-    // Resolved on click rather than reactively so streaming updates don't rebuild
-    // the index on every delta.
-    function openCitationPreview(citation: TextCitationParam) {
-        const index = buildCitationDocumentIndex(
-            getDisplayPath(chatMessages).map((message) => message.message),
-        )
-        citationPreview = {
-            citation: normalizeCitation(citation),
-            documentId: resolveCitationDocumentId(index, citation),
-        }
-        citationPreviewOpen = true
+        return [...sources.values()]
     }
 
     // Groups messages by parentId, sorted by seq num within each group
@@ -2992,43 +2962,6 @@
     </div>
 {/snippet}
 
-{#snippet citedSourceSummary(citation: NormalizedCitation)}
-    <div class="flex items-center gap-2">
-        {#if citation.isImap}
-            <Mail class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-        {:else if citation.iconHint && getIconFromSearchResult(citation.iconHint)}
-            <img
-                src={getIconFromSearchResult(citation.iconHint)}
-                alt=""
-                class="!m-0 h-4 w-4 flex-shrink-0" />
-        {:else if citation.sourceName === 'Web'}
-            <Globe class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-        {:else}
-            <FileText class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-        {/if}
-        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <p
-                data-testid="drawer-source-title"
-                class="text-muted-foreground text-sm font-semibold">
-                {citation.title}
-            </p>
-            <p class="text-muted-foreground/60 text-xs">
-                {citation.sourceName}
-            </p>
-            {#if citation.isImap}
-                <ImapCitationSource source={citation.iconHint ?? undefined} />
-            {:else if citation.locationLabel}
-                <p class="text-muted-foreground/70 text-xs">
-                    {citation.locationLabel}
-                </p>
-            {/if}
-        </div>
-        {#if citation.href}
-            <ExternalLink class="text-muted-foreground h-3 w-3 flex-shrink-0" />
-        {/if}
-    </div>
-{/snippet}
-
 {#snippet errorAlert(
     failure: ReturnType<typeof describeChatError>,
     onRetry: (() => void) | null,
@@ -3063,91 +2996,6 @@
             {/if}
         {/snippet}
     </InlineAlert>
-{/snippet}
-
-{#snippet sourcesRow(sources: CitedSource[], key: string)}
-    <div class="flex flex-wrap items-center gap-1.5" data-testid="sources-row">
-        <span class="text-muted-foreground mr-1 text-xs">Sources</span>
-        {#each sources.length > MAX_VISIBLE_SOURCES + 1 ? sources.slice(0, MAX_VISIBLE_SOURCES) : sources as source (source.normalized.sourceId)}
-            <CitationChip
-                title={source.normalized.title}
-                sourceName={source.normalized.sourceName}
-                iconHint={source.normalized.iconHint}
-                href={source.normalized.href}
-                showSource
-                onActivate={source.normalized.href === null
-                    ? () => openCitationPreview(source.citation)
-                    : null} />
-        {/each}
-        {#if sources.length > MAX_VISIBLE_SOURCES + 1}
-            {@render sourcesDrawer(sources, key)}
-        {/if}
-    </div>
-{/snippet}
-
-{#snippet sourcesDrawer(sources: CitedSource[], drawerKey: string)}
-    <Drawer.Root
-        open={drawerOpenByKey[drawerKey] ?? false}
-        direction="right"
-        autoFocus={true}
-        onOpenChange={(o) => {
-            drawerOpenByKey = { ...drawerOpenByKey, [drawerKey]: o }
-        }}>
-        <Drawer.Trigger>
-            {#snippet child({ props })}
-                <button
-                    {...props}
-                    type="button"
-                    class="bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring inline-flex h-5 cursor-pointer items-center rounded-sm px-1.5 text-xs transition-colors duration-150 outline-none focus-visible:ring-2">
-                    +{sources.length - MAX_VISIBLE_SOURCES} more
-                </button>
-            {/snippet}
-        </Drawer.Trigger>
-        <Drawer.Content
-            class="m-2 flex max-h-full flex-col overflow-hidden rounded-xl border shadow-lg">
-            <Drawer.Header class="relative px-5 py-3 text-left">
-                <Drawer.Title class="text-base font-semibold">Sources</Drawer.Title>
-                <Drawer.Description class="sr-only">
-                    Cited sources for this response
-                </Drawer.Description>
-                <Drawer.Close
-                    class="ring-offset-background focus-visible:ring-ring absolute top-3 right-4 cursor-pointer rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
-                    <X class="size-4" />
-                    <span class="sr-only">Close</span>
-                </Drawer.Close>
-            </Drawer.Header>
-            <div class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-5">
-                <div class="flex flex-col gap-2">
-                    {#each sources as source (source.normalized.sourceId)}
-                        {#if source.normalized.href}
-                            <!-- eslint-disable svelte/no-navigation-without-resolve -- external URL -->
-                            <a
-                                href={source.normalized.href}
-                                data-testid="drawer-source"
-                                class="hover:bg-muted/40 rounded-lg p-2 px-2.5 text-xs font-normal no-underline transition-colors"
-                                target="_blank"
-                                rel="noopener noreferrer">
-                                {@render citedSourceSummary(source.normalized)}
-                            </a>
-                            <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                        {:else}
-                            <button
-                                type="button"
-                                data-testid="drawer-source"
-                                class="hover:bg-muted/40 w-full cursor-pointer rounded-lg p-2 px-2.5 text-left text-xs font-normal transition-colors"
-                                onclick={() => {
-                                    // A modal drawer and dialog would compete for focus.
-                                    drawerOpenByKey = { ...drawerOpenByKey, [drawerKey]: false }
-                                    openCitationPreview(source.citation)
-                                }}>
-                                {@render citedSourceSummary(source.normalized)}
-                            </button>
-                        {/if}
-                    {/each}
-                </div>
-            </div>
-        </Drawer.Content>
-    </Drawer.Root>
 {/snippet}
 
 <div class="flex h-full flex-col">
@@ -3270,7 +3118,7 @@
                                         ? panelArtifacts[panelArtifacts.length - 1].key
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
-                                    onCitationActivate={openCitationPreview}
+                                    {resolveCitation}
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
@@ -3306,7 +3154,11 @@
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
                                 {#if sources.length > 0}
-                                    {@render sourcesRow(sources, message.renderKey)}
+                                    <div>
+                                        <SourcesSheet
+                                            {sources}
+                                            userConfiguration={data.user.configuration} />
+                                    </div>
                                 {/if}
                             {/if}
                             <div
@@ -3450,9 +3302,3 @@
         </div>
     </div>
 </div>
-
-<CitationDocumentDialog
-    bind:open={citationPreviewOpen}
-    citation={citationPreview?.citation ?? null}
-    documentId={citationPreview?.documentId ?? null}
-    userConfiguration={data.user.configuration} />
