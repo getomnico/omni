@@ -9,12 +9,27 @@
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
     import { Badge } from '$lib/components/ui/badge'
+    import * as Select from '$lib/components/ui/select'
     import { toast } from 'svelte-sonner'
     import { formatDate as formatDateOnly } from '$lib/utils/datetime'
     import type { PageData, ActionData } from './$types'
     import { Plus, Pencil, Key, Power, Trash2, Search } from '@lucide/svelte'
 
     let { data, form }: { data: PageData; form: ActionData } = $props()
+
+    type Role = 'admin' | 'user' | 'viewer'
+
+    const roleOptions: { value: Role; label: string }[] = [
+        { value: 'viewer', label: 'Viewer' },
+        { value: 'user', label: 'User' },
+        { value: 'admin', label: 'Admin' },
+    ]
+
+    const roleLabels: Record<Role, string> = {
+        viewer: 'Viewer',
+        user: 'User',
+        admin: 'Admin',
+    }
 
     let showCreateDialog = $state(false)
     let showEditDialog = $state(false)
@@ -145,11 +160,14 @@
                                 >Role</th>
                             <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
                                 >Status</th>
-                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
+                            <th
+                                class="text-foreground px-6 py-3 text-left text-sm font-semibold whitespace-nowrap"
                                 >Created</th>
-                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
+                            <th
+                                class="text-foreground px-6 py-3 text-left text-sm font-semibold whitespace-nowrap"
                                 >Last active</th>
-                            <th class="text-foreground px-6 py-3 text-right text-sm font-semibold"
+                            <th
+                                class="text-foreground w-px px-6 py-3 text-right text-sm font-semibold"
                             ></th>
                         </tr>
                     </thead>
@@ -175,13 +193,15 @@
                                         {user.isActive ? 'Active' : 'Inactive'}
                                     </Badge>
                                 </td>
-                                <td class="text-muted-foreground px-6 py-4 text-sm">
+                                <td
+                                    class="text-muted-foreground px-6 py-4 text-sm whitespace-nowrap">
                                     {formatDate(user.createdAt)}
                                 </td>
-                                <td class="text-muted-foreground px-6 py-4 text-sm">
+                                <td
+                                    class="text-muted-foreground px-6 py-4 text-sm whitespace-nowrap">
                                     {user.lastActiveAt ? formatDate(user.lastActiveAt) : 'Never'}
                                 </td>
-                                <td class="px-6 py-4 text-right text-sm">
+                                <td class="w-px px-6 py-4 text-right text-sm">
                                     <div
                                         class="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                                         <Tooltip.Provider delayDuration={300}>
@@ -347,15 +367,21 @@
                 </div>
                 <div class="space-y-2">
                     <Label for="role">Role</Label>
-                    <select
-                        id="role"
-                        name="role"
-                        bind:value={createForm.role}
-                        class="border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50">
-                        <option value="viewer">Viewer</option>
-                        <option value="user">User</option>
-                        <option value="admin">Admin</option>
-                    </select>
+                    <Select.Root type="single" name="role" bind:value={createForm.role}>
+                        <Select.Trigger id="role" class="w-full cursor-pointer">
+                            {roleLabels[createForm.role]}
+                        </Select.Trigger>
+                        <Select.Content>
+                            {#each roleOptions as option (option.value)}
+                                <Select.Item
+                                    value={option.value}
+                                    label={option.label}
+                                    class="cursor-pointer">
+                                    {option.label}
+                                </Select.Item>
+                            {/each}
+                        </Select.Content>
+                    </Select.Root>
                 </div>
             </div>
             <Dialog.Footer>
@@ -398,15 +424,21 @@
                 </div>
                 <div class="space-y-2">
                     <Label for="edit-role">Role</Label>
-                    <select
-                        id="edit-role"
-                        name="role"
-                        bind:value={editForm.role}
-                        class="border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50">
-                        <option value="viewer">Viewer</option>
-                        <option value="user">User</option>
-                        <option value="admin">Admin</option>
-                    </select>
+                    <Select.Root type="single" name="role" bind:value={editForm.role}>
+                        <Select.Trigger id="edit-role" class="w-full cursor-pointer">
+                            {roleLabels[editForm.role]}
+                        </Select.Trigger>
+                        <Select.Content>
+                            {#each roleOptions as option (option.value)}
+                                <Select.Item
+                                    value={option.value}
+                                    label={option.label}
+                                    class="cursor-pointer">
+                                    {option.label}
+                                </Select.Item>
+                            {/each}
+                        </Select.Content>
+                    </Select.Root>
                 </div>
             </div>
             <Dialog.Footer>

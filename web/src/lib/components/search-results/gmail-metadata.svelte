@@ -14,13 +14,14 @@
     <div class="mt-1 flex flex-wrap items-center gap-1.5">
         {#each displayParticipants as participant}
             <span
-                class="bg-muted inline-flex rounded-full px-2 py-0.5 text-xs text-gray-700"
+                class="bg-muted text-foreground inline-flex rounded-full px-2 py-0.5 text-xs"
                 title={participant}>
                 {participant}
             </span>
         {/each}
         {#if remaining > 0}
-            <span class="bg-muted inline-flex rounded-full px-2 py-0.5 text-xs text-gray-500">
+            <span
+                class="bg-muted text-muted-foreground inline-flex rounded-full px-2 py-0.5 text-xs">
                 +{remaining}
             </span>
         {/if}

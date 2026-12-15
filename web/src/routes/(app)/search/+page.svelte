@@ -5,7 +5,7 @@
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import * as Pagination from '$lib/components/ui/pagination/index.js'
-    import { getSourceIconPath } from '$lib/utils/icons'
+    import { getSourceIconPath, shouldInvertIconOnDark } from '$lib/utils/icons'
     import { AlertCircle, FileText, Funnel, Search } from '@lucide/svelte'
     import type { PageData } from './$types.js'
 
@@ -159,7 +159,7 @@
                     type="text"
                     bind:value={inputQuery}
                     placeholder="Search across your organization..."
-                    class="bg-card flex-1 border-none shadow-none focus:ring-0 focus-visible:ring-0"
+                    class="flex-1 border-none bg-transparent shadow-none focus:ring-0 focus-visible:ring-0 dark:bg-transparent"
                     onkeypress={handleKeyPress} />
                 <Button size="icon" variant="link" onclick={handleSearch} disabled={isLoading}>
                     <Search class="h-6 w-6" />
@@ -168,7 +168,7 @@
         </div>
 
         {#if data.searchResults}
-            <div class="px-2 text-sm text-gray-600 sm:px-6">
+            <div class="text-muted-foreground px-2 text-sm sm:px-6">
                 Found {data.searchResults.total_count >= MAX_COUNTED_RESULTS
                     ? `${MAX_COUNTED_RESULTS.toLocaleString()}+`
                     : data.searchResults.total_count.toLocaleString()} results in
@@ -214,8 +214,8 @@
                                                 selectedSourceTypes.has(facetValue.value)}
                                             onchange={() =>
                                                 toggleFilter(facet.name, facetValue.value)}
-                                            class="h-3 w-3 rounded border-gray-300 text-blue-600" />
-                                        <span class="truncate text-gray-700">
+                                            class="border-border h-3 w-3 rounded text-blue-600" />
+                                        <span class="text-foreground truncate">
                                             {getDisplayValue(facet.name, facetValue.value)}
                                         </span>
                                     </div>
@@ -226,7 +226,7 @@
                                 </label>
                             {/each}
                             {#if facet.values.length > 5}
-                                <div class="pt-1 text-center text-xs text-gray-500">
+                                <div class="text-muted-foreground pt-1 text-center text-xs">
                                     +{facet.values.length - 5} more
                                 </div>
                             {/if}
@@ -297,9 +297,9 @@
                     {/if}
                 {:else}
                     <div class="py-12 text-center">
-                        <Search class="mx-auto mb-4 h-12 w-12 text-gray-400" />
+                        <Search class="text-muted-foreground/70 mx-auto mb-4 h-12 w-12" />
                         <h3 class="text-foreground mb-2 text-lg font-medium">No results found</h3>
-                        <p class="mb-4 text-gray-600">
+                        <p class="text-muted-foreground mb-4">
                             {#if selectedSourceTypes.size > 0}
                                 No results found with the current filters. Try clearing filters or
                                 adjusting your search.
@@ -327,7 +327,7 @@
                     <h3 class="text-foreground mb-2 text-lg font-medium">
                         Search is temporarily unavailable
                     </h3>
-                    <p class="mb-2 text-gray-600">
+                    <p class="text-muted-foreground mb-2">
                         We couldn't complete your search. Please try again in a moment.
                     </p>
                     <p class="text-muted-foreground mb-4 text-sm">{data.error}</p>
@@ -341,15 +341,15 @@
             {:else if $page.url.searchParams.get('q')}
                 <div class="py-12 text-center">
                     <div
-                        class="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-gray-300 border-t-blue-600">
+                        class="border-border mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-4 border-t-blue-600">
                     </div>
-                    <p class="text-gray-600">Searching...</p>
+                    <p class="text-muted-foreground">Searching...</p>
                 </div>
             {:else}
                 <div class="py-12 text-center">
-                    <Search class="mx-auto mb-4 h-12 w-12 text-gray-400" />
+                    <Search class="text-muted-foreground/70 mx-auto mb-4 h-12 w-12" />
                     <h3 class="text-foreground mb-2 text-lg font-medium">Enter a search query</h3>
-                    <p class="text-gray-600">
+                    <p class="text-muted-foreground">
                         Search across your organization's documents, emails, and more.
                     </p>
                 </div>
@@ -384,7 +384,7 @@
                                 variant="ghost"
                                 disabled={isDisabled}
                                 class="flex justify-between rounded-full {isActive
-                                    ? 'cursor-pointer bg-blue-50 hover:bg-blue-100'
+                                    ? 'cursor-pointer bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:hover:bg-blue-900'
                                     : isDisabled
                                       ? 'cursor-default opacity-50'
                                       : 'hover:bg-muted cursor-pointer'}"
@@ -395,25 +395,29 @@
                                         <img
                                             src={sourceIcon}
                                             alt="{facetValue.value} icon"
-                                            class="h-4 w-4 {isDisabled ? 'grayscale' : ''}" />
+                                            class="h-4 w-4 {isDisabled
+                                                ? 'grayscale'
+                                                : ''} {shouldInvertIconOnDark(facetValue.value)
+                                                ? 'dark:invert'
+                                                : ''}" />
                                     {:else}
                                         <FileText
                                             class="h-4 w-4 {isDisabled
-                                                ? 'text-gray-300'
-                                                : 'text-gray-400'}" />
+                                                ? 'text-muted-foreground/40'
+                                                : 'text-muted-foreground/70'}" />
                                     {/if}
                                     <span
                                         class="text-sm font-medium {isActive
-                                            ? 'text-blue-700'
+                                            ? 'text-blue-700 dark:text-blue-300'
                                             : isDisabled
-                                              ? 'text-gray-400'
-                                              : 'text-gray-700'}">
+                                              ? 'text-muted-foreground/70'
+                                              : 'text-foreground'}">
                                         {getDisplayValue('source_type', facetValue.value)}
                                     </span>
                                 </div>
                                 <span
                                     class="rounded-full px-2 py-0.5 text-xs {isActive
-                                        ? 'bg-blue-100 text-blue-700'
+                                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200'
                                         : 'bg-muted text-muted-foreground'}">
                                     {facetValue.count}
                                 </span>
@@ -441,6 +445,6 @@
 <style>
     :global(.highlight-content strong) {
         font-weight: 600;
-        color: rgb(17 24 39);
+        color: var(--foreground);
     }
 </style>
