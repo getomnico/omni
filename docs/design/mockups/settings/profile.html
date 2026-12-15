@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Profile · Omni mockup</title>
+<link rel="stylesheet" href="../assets/tokens.css">
+<link rel="stylesheet" href="../assets/components.css">
+<script src="../assets/theme.js" data-root="../"></script>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+    <div class="sidebar-head">
+        <a class="back" href="../chat/home.html" aria-label="Back to Omni"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Settings</a>
+    </div>
+    <div class="sidebar-body">
+        <div class="sidebar-group-label">Personal</div>
+        <a class="sidebar-item is-active" href="../settings/profile.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span class="label">Profile</span></a>
+        <a class="sidebar-item" href="#"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></svg><span class="label">Connections</span></a>
+        <a class="sidebar-item" href="../settings/usage.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span class="label">Usage</span></a>
+        <div class="sidebar-group-label">Admin</div>
+        <a class="sidebar-item" href="../admin/users.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span class="label">Users</span></a>
+        <a class="sidebar-item" href="../admin/sources.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z"/><path d="M17 21v-2"/><path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10"/><path d="M21 21v-2"/><path d="M3 5V3"/><path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z"/><path d="M7 5V3"/></svg><span class="label">Sources</span></a>
+        <a class="sidebar-item" href="../admin/ai-providers.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span class="label">AI providers</span></a>
+        <a class="sidebar-item" href="../admin/authentication.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg><span class="label">Authentication</span></a>
+        <a class="sidebar-item" href="#"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg><span class="label">Email</span></a>
+        <a class="sidebar-item" href="#"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span class="label">Document conversion</span></a>
+        <div class="sidebar-group-label">Enterprise</div>
+        <a class="sidebar-item" href="../enterprise/organization-people.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></svg><span class="label">Organization</span></a>
+        <a class="sidebar-item" href="../enterprise/directory-sync.html"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span class="label">Directory sync</span></a>
+    </div>
+    <div class="sidebar-footer">
+        <button class="sidebar-user" aria-haspopup="menu"><span class="avatar size-7">PR</span><span class="flex-1"><span class="name">Alex</span><span class="role">Admin</span></span><svg class="icon size-4" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg></button>
+    </div>
+</aside>
+<main class="main">
+<div class="scroll">
+<div class="page-container narrow">
+<header class="page-header">
+    
+    <div class="title-row">
+        <div class="title"><h1>Profile</h1></div>
+        
+    </div>
+    <p class="description">Your account and how Omni looks and behaves for you.</p>
+    
+</header>
+<div class="page-body sections">
+<section>
+    <div class="section-head"><div><h2 class="section-title">Account</h2></div></div>
+    <div class="section-body">
+<div class="setting-rows">
+        <div class="setting-row"><div class="text"><div class="label">Email</div></div><div class="control"><span class="value">alex@example.com</span></div></div>
+        <div class="setting-row"><div class="text"><div class="label">Role</div></div><div class="control"><span class="value">Admin</span></div></div>
+        <div class="setting-row"><div class="text"><div class="label">Password</div></div><div class="control"><button class="btn btn-outline sm">Change password</button></div></div>
+    </div>
+    </div>
+</section>
+<section>
+    <div class="section-head"><div><h2 class="section-title">Preferences</h2><p class="section-description">Changes save as you make them.</p></div></div>
+    <div class="section-body">
+<div class="setting-rows">
+        <div class="setting-row"><div class="text"><div class="label">Timezone</div><div class="description">Used for dates in chats and scheduled work.</div></div><div class="control"><button class="input select "><span class="value">Asia/Kolkata</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div></div>
+        <div class="setting-row"><div class="text"><div class="label">Default input mode</div><div class="description">Whether the home input starts in chat or search.</div></div><div class="control"><div class="segmented" role="radiogroup"><span class="is-selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg>Chat</span><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>Search</span></div></div></div>
+        <div class="setting-row"><div class="text"><div class="label">Preferred chat model</div><div class="description">Auto picks a model for each message.</div></div><div class="control"><button class="input select "><span class="value">Auto</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div></div>
+        <div class="setting-row"><div class="text"><div class="label">Appearance</div><div class="description">System follows your device setting.</div></div><div class="control"><div class="segmented" role="radiogroup"><span class="is-selected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>Light</span><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>Dark</span><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>System</span></div></div></div>
+    </div>
+    </div>
+</section>
+</div>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings navigation: option A and option B · Omni mockup</title>
+<link rel="stylesheet" href="../assets/tokens.css">
+<link rel="stylesheet" href="../assets/components.css">
+<script src="../assets/theme.js" data-root="../"></script>
+<style>
+.compare { max-width: none; }
+.cols { gap: var(--space-8); align-items: start; }
+.shot { display: block; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.shot img { width: 100%; height: auto; }
+.shot .on-dark, [data-theme='dark'] .shot .on-light { display: none; }
+[data-theme='dark'] .shot .on-dark { display: block; }
+.points { list-style: disc; padding-left: var(--space-6); margin-top: var(--space-2); color: var(--muted-foreground); max-width: var(--max-w-prose); }
+.points li + li { margin-top: var(--space-1); }
+</style>
+</head>
+<body>
+<div class="page-container compare">
+<header class="page-header">
+    <div class="title-row"><div class="title"><h1>Settings navigation: two options</h1></div></div>
+    <p class="description">The same page, admin Sources, with all 11 settings sections including Organization and Directory sync. Click a picture to open the mockup.</p>
+</header>
+<div class="page-body grid-2 cols">
+<div>
+    <h2 class="section-title">A. Rail plus tabs (recommended)</h2>
+    <a class="shot mt-4" href="option-a-rail-plus-tabs.html"><img class="on-light" src="../png/settings-nav-option-a-rail-plus-tabs-light.png" alt="A. Rail plus tabs (recommended), light"><img class="on-dark" src="../png/settings-nav-option-a-rail-plus-tabs-dark.png" alt="A. Rail plus tabs (recommended), dark"></a>
+    <h3 class="font-medium mt-6">For</h3>
+    <ul class="points"><li>All 11 sections are visible at once, grouped as Personal, Admin and Enterprise.</li><li>Room to grow: a twelfth section is one more row.</li><li>One tab row per page, and it always means "views of this section".</li><li>The page title is the section name, at the same position as every other page.</li><li>It is the app sidebar with its contents swapped, so there is still one sidebar.</li></ul>
+    <h3 class="font-medium mt-4">Against</h3>
+    <ul class="points"><li>Entering settings replaces the chat list; getting back takes one click on the back arrow.</li><li>It is a left rail, which the stated rule reads against unless "sub-navigation" means the level below a section.</li></ul>
+</div>
+<div>
+    <h2 class="section-title">B. Tabs only</h2>
+    <a class="shot mt-4" href="option-b-tabs-only.html"><img class="on-light" src="../png/settings-nav-option-b-tabs-only-light.png" alt="B. Tabs only, light"><img class="on-dark" src="../png/settings-nav-option-b-tabs-only-dark.png" alt="B. Tabs only, dark"></a>
+    <h3 class="font-medium mt-6">For</h3>
+    <ul class="points"><li>No rail. The app sidebar and chat list stay where they are.</li><li>Matches the rule "settings navigation is tabs at the top" literally.</li></ul>
+    <h3 class="font-medium mt-4">Against</h3>
+    <ul class="points"><li>Eleven sections do not fit one row at 1440. Two already sit behind "More", and those two are the enterprise pages.</li><li>At 1280 two or three more move into "More". Every new section makes it worse.</li><li>A flat row loses the Personal, Admin and Enterprise grouping.</li><li>Sections with sub-views need a second control. Here it is a segmented switch; as tabs it would be two stacked tab rows.</li><li>The page title becomes "Settings" everywhere, and the section name drops to a subheading.</li><li>About 100px more chrome above the content on every settings page.</li></ul>
+</div>
+</div>
+</div>
+</body>
+</html>

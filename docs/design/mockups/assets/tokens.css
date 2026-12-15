@@ -1,0 +1,228 @@
+/*
+ * Omni design tokens. Source of truth: ui-review/DESIGN-SYSTEM.md section 2.
+ * This is the only file in the mockups that may contain a colour literal.
+ * Colour blocks are copied from section 2.1 verbatim. The theme selectors also
+ * match a nested [data-theme] so components.html can show both themes at once.
+ */
+
+@font-face {
+    font-family: 'Inter Variable';
+    font-style: normal;
+    font-display: block;
+    font-weight: 100 900;
+    src: url('fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+:root,
+[data-theme='light'] {
+    color-scheme: light;
+
+    --radius: 0.625rem;
+
+    --background: #faf9f7;
+    --foreground: #1f1e1c;
+    --sidebar: #f4f3f0;
+    --card: #ffffff;
+    --card-foreground: #1f1e1c;
+    --popover: #ffffff;
+    --popover-foreground: #1f1e1c;
+
+    --muted: #f1efeb;
+    --muted-foreground: #57544e;
+    --faint-foreground: #6e6a62;
+    --accent: #ebe9e4;
+    --accent-foreground: #1f1e1c;
+    --secondary: #f1efeb;
+    --secondary-foreground: #1f1e1c;
+
+    --border: #e5e2dc;
+    --input: #d6d2ca;
+    --ring: #2f7de0;
+
+    --primary: #1f1e1c;
+    --primary-foreground: #faf9f7;
+    --link: #0b63ce;
+
+    --destructive: #c93c37;
+    --destructive-foreground: #ffffff;
+
+    --info: #e8f1fd;
+    --info-foreground: #0b56b3;
+    --warning: #fbf1dc;
+    --warning-foreground: #7a5000;
+    --danger: #fdecea;
+    --danger-foreground: #b3261e;
+    --success: #e6f4e8;
+    --success-foreground: #1f6f37;
+
+    --chart-1: #2f7de0;
+    --chart-2: #1a9c8f;
+    --chart-3: #c98a1b;
+    --chart-4: #8b62d9;
+    --chart-5: #d9534a;
+
+    --sidebar-foreground: #1f1e1c;
+    --sidebar-accent: #e8e6e0;
+    --sidebar-accent-foreground: #1f1e1c;
+    --sidebar-border: #e5e2dc;
+    --sidebar-primary: #1f1e1c;
+    --sidebar-primary-foreground: #faf9f7;
+    --sidebar-ring: #2f7de0;
+
+    --chat-queued-message: var(--muted);
+    --omni-brand: #1f1e1c;
+    --omni-brand-foreground: #faf9f7;
+
+    /* Not in 2.1: the values behind Tailwind's bg-black/50 and shadow-* utilities. */
+    --overlay: rgb(0 0 0 / 0.5);
+    --shadow-color: rgb(0 0 0 / 0.1);
+}
+
+:root[data-theme='dark'],
+[data-theme='dark'] {
+    color-scheme: dark;
+
+    --background: #22272e;
+    --foreground: #cdd9e5;
+    --sidebar: #1c2128;
+    --card: #2d333b;
+    --card-foreground: #cdd9e5;
+    --popover: #2d333b;
+    --popover-foreground: #cdd9e5;
+
+    --muted: #2d333b;
+    --muted-foreground: #adbac7;
+    --faint-foreground: #909dab;
+    --accent: #373e47;
+    --accent-foreground: #cdd9e5;
+    --secondary: #373e47;
+    --secondary-foreground: #cdd9e5;
+
+    --border: #373e47;
+    --input: #444c56;
+    --ring: #539bf5;
+
+    --primary: #316dca;
+    --primary-foreground: #ffffff;
+    --link: #6cb6ff;
+
+    --destructive: #c93c37;
+    --destructive-foreground: #ffffff;
+
+    --info: #253549;
+    --info-foreground: #6cb6ff;
+    --warning: #3a3122;
+    --warning-foreground: #daaa3f;
+    --danger: #422b2d;
+    --danger-foreground: #f47067;
+    --success: #253a2c;
+    --success-foreground: #6bc46d;
+
+    --chart-1: #539bf5;
+    --chart-2: #39c5bb;
+    --chart-3: #daaa3f;
+    --chart-4: #b083f0;
+    --chart-5: #f47067;
+
+    --sidebar-foreground: #cdd9e5;
+    --sidebar-accent: #2d333b;
+    --sidebar-accent-foreground: #cdd9e5;
+    --sidebar-border: #373e47;
+    --sidebar-primary: #316dca;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-ring: #539bf5;
+
+    --chat-queued-message: var(--muted);
+    --omni-brand: #cdd9e5;
+    --omni-brand-foreground: #1c2128;
+
+    --overlay: rgb(0 0 0 / 0.5);
+    --shadow-color: rgb(0 0 0 / 0.1);
+}
+
+:root {
+    /* Type: 2.2. Names follow Tailwind (text-xs ... text-3xl). */
+    --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+    --text-xs: 0.75rem;
+    --leading-xs: 1rem;
+    --text-sm: 0.875rem;
+    --leading-sm: 1.25rem;
+    --text-base: 1rem;
+    --leading-base: 1.5rem;
+    --text-lg: 1.125rem;
+    --leading-lg: 1.75rem;
+    --text-2xl: 1.5rem;
+    --leading-2xl: 2rem;
+    --text-3xl: 1.875rem;
+    --leading-3xl: 2.25rem;
+    --leading-7: 1.75rem; /* chat prose */
+    --leading-6: 1.5rem; /* composer textarea */
+    --tracking-tight: -0.025em;
+
+    --font-normal: 400;
+    --font-medium: 500;
+    --font-semibold: 600;
+
+    /* Spacing: 2.3. The only allowed steps of the Tailwind scale. */
+    --space-0_5: 0.125rem;
+    --space-1: 0.25rem;
+    --space-1_5: 0.375rem;
+    --space-2: 0.5rem;
+    --space-2_5: 0.625rem; /* user bubble py-2.5 only (4.15) */
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-10: 2.5rem;
+    --space-12: 3rem;
+    --space-16: 4rem;
+
+    /* Sizes: 2.3 density and 2.8 icon sizes. Named after the Tailwind step. */
+    --size-3: 0.75rem;
+    --size-4: 1rem;
+    --size-5: 1.25rem;
+    --size-6: 1.5rem;
+    --size-7: 1.75rem;
+    --size-8: 2rem;
+    --size-9: 2.25rem;
+    --size-10: 2.5rem;
+    --size-12: 3rem;
+    --size-14: 3.5rem;
+    --size-16: 4rem;
+    --size-20: 5rem;
+    --size-40: 10rem;
+    --size-52: 13rem; /* org chart node w-52 */
+    --size-64: 16rem; /* sidebar w-64 */
+    --size-80: 20rem; /* min-w-80 */
+
+    --max-w-xs: 20rem;
+    --max-w-sm: 24rem;
+    --max-w-md: 28rem;
+    --max-w-lg: 32rem;
+    --max-w-xl: 36rem;
+    --max-w-2xl: 42rem;
+    --max-w-3xl: 48rem; /* PageContainer narrow, chat column */
+    --max-w-5xl: 64rem; /* PageContainer wide */
+    --max-w-prose: 65ch;
+
+    /* Radius: 2.4 */
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --radius-2xl: 1rem;
+    --radius-full: 9999px;
+
+    /* Elevation: 2.5. Tailwind's shadow-sm / md / lg. */
+    --shadow-sm: 0 1px 3px 0 var(--shadow-color), 0 1px 2px -1px var(--shadow-color);
+    --shadow-md: 0 4px 6px -1px var(--shadow-color), 0 2px 4px -2px var(--shadow-color);
+    --shadow-lg: 0 10px 15px -3px var(--shadow-color), 0 4px 6px -4px var(--shadow-color);
+
+    /* Motion: 2.7 */
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --duration-100: 100ms;
+    --duration-150: 150ms;
+    --duration-200: 200ms;
+}
