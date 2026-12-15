@@ -593,7 +593,7 @@
     ondrop={handleDrop}>
     <div
         class={cn(
-            'omni-composer-shell bg-card border-input focus-within:border-ring relative isolate flex max-h-96 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-3 shadow-sm transition-colors',
+            'omni-composer-shell bg-card border-input focus-within:border-ring relative isolate flex max-h-96 w-full cursor-text flex-col overflow-hidden rounded-2xl border px-3 pt-2 pb-3 shadow-sm transition-colors',
             effectiveShowPopover && effectivePopoverItems.length > 0 && 'rounded-b-none',
             isDragging && 'border-primary bg-muted/50',
         )}
@@ -608,7 +608,7 @@
             </div>
         {/if}
         {#if attachments}
-            <div class="mb-2">
+            <div class="mt-1 mb-2 empty:hidden">
                 {@render attachments()}
             </div>
         {/if}
@@ -619,7 +619,7 @@
             onblur={handleBlur}
             onpaste={handlePaste}
             class={cn(
-                'before:text-faint-foreground relative max-h-60 min-h-12 cursor-text overflow-y-auto px-1 pt-1 text-base leading-6 before:pointer-events-none before:absolute before:inset-x-1 before:top-1 focus:outline-none',
+                'before:text-faint-foreground relative max-h-60 min-h-12 cursor-text overflow-y-auto text-base leading-6 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 focus:outline-none',
                 value.trim() || mentionedDocs.length > 0
                     ? "before:content-['']"
                     : 'before:content-[attr(data-placeholder)]',
@@ -640,7 +640,7 @@
                                     type="button"
                                     size="icon-sm"
                                     variant="ghost"
-                                    class="text-muted-foreground cursor-pointer"
+                                    class="text-muted-foreground -ml-2 cursor-pointer"
                                     onclick={(e) => {
                                         e.stopPropagation()
                                         onAttachClick()
