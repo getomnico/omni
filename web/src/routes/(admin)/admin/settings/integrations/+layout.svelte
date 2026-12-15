@@ -55,7 +55,7 @@
         if (!latestRun?.completedAt) return 'Never synced'
         const noun = getSourceNoun(data.source.sourceType as SourceType)
         const parts = [`Synced ${formatRelativeTime(latestRun.completedAt)}`]
-        if (latestRun.documentsUpdated) parts.push(pluralize(latestRun.documentsUpdated, noun))
+        if (data.documentCount) parts.push(pluralize(data.documentCount, noun))
         return parts.join(' · ')
     })
 

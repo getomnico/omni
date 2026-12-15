@@ -1,9 +1,13 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { WebSourceConfig } from '$lib/types'
     import WebConnectorForm from '$lib/components/web-connector-form.svelte'
@@ -35,8 +39,6 @@
     let formErrors = $state<string[]>([])
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalRootUrl = rootUrl
@@ -77,34 +79,6 @@
         return true
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const blacklistChanged =
             JSON.stringify(blacklistPatterns.sort()) !==
@@ -122,6 +96,8 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
     <title>Configure Web Crawler - {data.source.name}</title>
 </svelte:head>
@@ -138,11 +114,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()

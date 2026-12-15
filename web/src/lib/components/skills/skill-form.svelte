@@ -3,7 +3,7 @@
     import { Input } from '$lib/components/ui/input/index.js'
     import { Switch } from '$lib/components/ui/switch/index.js'
     import { Textarea } from '$lib/components/ui/textarea/index.js'
-    import { Field, InlineAlert, SettingRow } from '$lib/components/app'
+    import { Field, InlineAlert, SettingRow, UnsavedChangesGuard } from '$lib/components/app'
 
     export interface SkillFormValues {
         name: string
@@ -30,6 +30,13 @@
     let submitted = $state(false)
     let saving = $state(false)
     let failure = $state<string | null>(null)
+
+    const dirty = $derived(
+        name !== initial.name ||
+            description !== initial.description ||
+            instructions !== initial.instructions ||
+            isPublic !== initial.isPublic,
+    )
 
     const errors = $derived({
         name: name.trim() ? undefined : 'Enter a name for the skill.',
@@ -63,6 +70,9 @@
         }
     }
 </script>
+
+<!-- A successful save navigates away while still saving, so the guard stands down then. -->
+<UnsavedChangesGuard {dirty} bypass={saving} />
 
 <form onsubmit={submit} class="flex flex-col gap-4" novalidate>
     {#if failure}

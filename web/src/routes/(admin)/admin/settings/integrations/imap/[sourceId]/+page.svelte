@@ -2,10 +2,16 @@
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
-    import { Chip, Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Chip,
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { ImapSourceConfig } from '$lib/types'
 
@@ -47,8 +53,6 @@
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     // Originals for dirty-tracking
     const origEnabled = data.source.isActive
     const origHost = cfg.host ?? ''
@@ -73,30 +77,6 @@
             JSON.stringify([...folderDenylist].sort()) !==
                 JSON.stringify([...origDenylist].sort()) ||
             maxMessageSizeMb !== origMaxSizeMb
-    })
-
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) cancel()
-        }
     })
 
     function validateForm(): boolean {
@@ -139,6 +119,8 @@
     }
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
     <title>Configure IMAP - {data.source.name}</title>
 </svelte:head>
@@ -153,10 +135,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
             await update()
             isSubmitting = false

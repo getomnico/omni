@@ -28,7 +28,8 @@
         User,
         Users,
     } from '@lucide/svelte'
-    import type { Snippet } from 'svelte'
+    import { onMount, type Snippet } from 'svelte'
+    import { lastAppPage } from '$lib/utils/last-app-page'
 
     interface Props {
         title: string
@@ -52,7 +53,7 @@
             icon: Plug,
         },
         ...(memoryEnabled
-            ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memories', icon: Brain }]
+            ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain }]
             : []),
         { id: 'my-usage', href: '/settings/usage', label: 'Usage', icon: ChartColumn },
     ])
@@ -90,7 +91,7 @@
             id: 'llm',
             href: '/admin/settings/llm',
             label: 'AI providers',
-            tabLabel: 'Providers',
+            tabLabel: 'Models',
             icon: Cpu,
         },
         {
@@ -177,6 +178,12 @@
 
     let paletteOpen = $state(false)
 
+    // Read after mount: the last app page lives in sessionStorage, which the server can't see.
+    let backHref = $state('/')
+    onMount(() => {
+        backHref = lastAppPage()
+    })
+
     const sectionTabs = provideSettingsTabs(() => tabs)
 </script>
 
@@ -185,13 +192,15 @@
     <CommandPalette bind:open={paletteOpen} {isAdmin} />
     <AppSidebar {email} {isAdmin}>
         {#snippet header()}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- a path the app layout recorded -->
             <a
-                href="/"
+                href={backHref}
                 aria-label="Back to Omni"
                 class="focus-visible:ring-sidebar-ring flex items-center gap-2 rounded-md outline-hidden focus-visible:ring-2">
                 <ArrowLeft class="size-4" />
                 <span class="text-sm font-semibold">Settings</span>
             </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
         {/snippet}
         {#each sections as section (section.label)}
             <Sidebar.Group class="p-0">

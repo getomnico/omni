@@ -1,10 +1,16 @@
 <script lang="ts">
+    import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
     import { enhance } from '$app/forms'
-    import { Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Input } from '$lib/components/ui/input'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { NextcloudSourceConfig } from '$lib/types'
 
@@ -42,8 +48,6 @@
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     // Originals for dirty-tracking
     const origEnabled = data.source.isActive
     const origServerUrl = cfg.server_url ?? ''
@@ -72,30 +76,6 @@
             maxFileSizeMb !== origMaxSizeMb
     })
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) cancel()
-        }
-    })
-
     function validateForm(): boolean {
         formErrors = []
         if (!serverUrl.trim()) {
@@ -107,6 +87,8 @@
         return formErrors.length === 0
     }
 </script>
+
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
 
 <svelte:head>
     <title>Configure Nextcloud - {data.source.name}</title>
@@ -122,10 +104,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
             await update()
             isSubmitting = false
@@ -178,9 +156,7 @@
         </div>
     </Section>
 
-    <Section
-        title="Credentials"
-        description="Leave the password blank to keep its saved value. Fill it in to replace it.">
+    <Section title="Credentials">
         <div class="space-y-4">
             <Field label="Username" id="username">
                 {#snippet children({ describedBy, invalid })}
@@ -200,13 +176,11 @@
                 id="password"
                 help="If two-factor authentication is enabled, create an app password in your Nextcloud security settings.">
                 {#snippet children({ describedBy, invalid })}
-                    <Input
+                    <MaskedCredentialInput
                         id="password"
                         name="password"
                         bind:value={password}
-                        type="password"
-                        placeholder="Enter a new password to update"
-                        autocomplete="new-password"
+                        hasStoredValue={data.storedCredentials.password}
                         aria-describedby={describedBy}
                         aria-invalid={invalid} />
                 {/snippet}

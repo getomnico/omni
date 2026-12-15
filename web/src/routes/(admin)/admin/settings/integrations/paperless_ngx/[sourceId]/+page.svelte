@@ -1,10 +1,16 @@
 <script lang="ts">
+    import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
     import { enhance } from '$app/forms'
-    import { Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Input } from '$lib/components/ui/input'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { PaperlessNgxSourceConfig } from '$lib/types'
 
@@ -21,37 +27,11 @@
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     const origEnabled = data.source.isActive
     const origBaseUrl = cfg.base_url ?? ''
 
     $effect(() => {
         hasUnsavedChanges = enabled !== origEnabled || baseUrl !== origBaseUrl || apiKey !== ''
-    })
-
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) cancel()
-        }
     })
 
     function validateForm(): boolean {
@@ -62,6 +42,8 @@
         return formErrors.length === 0
     }
 </script>
+
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
 
 <svelte:head>
     <title>Configure Paperless-ngx - {data.source.name}</title>
@@ -77,10 +59,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
             await update()
             isSubmitting = false
@@ -117,21 +95,17 @@
         </Field>
     </Section>
 
-    <Section
-        title="Credentials"
-        description="Leave the field blank to keep its saved value. Fill it in to replace it.">
+    <Section title="Credentials">
         <Field
             label="API key"
             id="api_key"
             help="Generate an API token in paperless-ngx under Settings → API.">
             {#snippet children({ describedBy, invalid })}
-                <Input
+                <MaskedCredentialInput
                     id="api_key"
                     name="api_key"
-                    type="password"
                     bind:value={apiKey}
-                    placeholder="Enter a new API key to update"
-                    autocomplete="new-password"
+                    hasStoredValue={data.storedCredentials.apiKey}
                     aria-describedby={describedBy}
                     aria-invalid={invalid} />
             {/snippet}

@@ -1,10 +1,16 @@
 <script lang="ts">
+    import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
     import { enhance } from '$app/forms'
-    import { Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import {
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Input } from '$lib/components/ui/input'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
 
     let { data }: PageProps = $props()
@@ -18,37 +24,7 @@
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     let originalEnabled = data.source.isActive
-
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
 
     $effect(() => {
         hasUnsavedChanges =
@@ -73,6 +49,8 @@
     }
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
     <title>{data.source.name} - Sources</title>
 </svelte:head>
@@ -91,11 +69,6 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()
@@ -118,22 +91,19 @@
         </p>
     </Section>
 
-    <Section
-        title="Credentials"
-        description="Leave a field blank to keep its saved value. Fill one in to replace it.">
+    <Section title="Credentials">
         <div class="space-y-4">
             <Field
                 label="Bot token"
                 id="bot-token"
                 help="Create a Slack app and copy its bot token from api.slack.com/apps.">
                 {#snippet children({ describedBy })}
-                    <Input
+                    <MaskedCredentialInput
                         id="bot-token"
                         name="botToken"
                         bind:value={botToken}
+                        hasStoredValue={data.storedCredentials.botToken}
                         placeholder="xoxb-..."
-                        type="password"
-                        autocomplete="new-password"
                         aria-describedby={describedBy} />
                 {/snippet}
             </Field>
@@ -143,13 +113,12 @@
                 optional
                 help="Turns on realtime updates through Socket Mode. Create it under Basic Information, with the connections:write scope.">
                 {#snippet children({ describedBy })}
-                    <Input
+                    <MaskedCredentialInput
                         id="app-token"
                         name="appToken"
                         bind:value={appToken}
+                        hasStoredValue={data.storedCredentials.appToken}
                         placeholder="xapp-..."
-                        type="password"
-                        autocomplete="new-password"
                         aria-describedby={describedBy} />
                 {/snippet}
             </Field>

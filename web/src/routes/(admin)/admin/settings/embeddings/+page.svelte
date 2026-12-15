@@ -1,15 +1,9 @@
 <script lang="ts">
-    import { InlineAlert, PageContainer, PageHeader, SettingsTabs } from '$lib/components/app'
+    import { InlineAlert, PageContainer, PageHeader } from '$lib/components/app'
     import ProviderCatalog from '$lib/components/providers/provider-catalog.svelte'
     import type { PageData } from './$types'
 
     let { data }: { data: PageData } = $props()
-
-    const providerTabs = [
-        { label: 'Models', href: '/admin/settings/llm' },
-        { label: 'Embeddings', href: '/admin/settings/embeddings' },
-        { label: 'Web search', href: '/admin/settings/web-search' },
-    ]
 </script>
 
 <svelte:head>
@@ -19,11 +13,7 @@
 <PageContainer width="wide">
     <PageHeader
         title="AI providers"
-        description="Models, embeddings and web search that power Omni.">
-        {#snippet tabs()}
-            <SettingsTabs tabs={providerTabs} label="AI provider sections" />
-        {/snippet}
-    </PageHeader>
+        description="Models, embeddings and web search that power Omni." />
 
     <div class="space-y-10">
         {#if data.providers.length === 0 && !data.catalogError}

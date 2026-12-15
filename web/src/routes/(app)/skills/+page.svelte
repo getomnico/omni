@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { responseErrorMessage } from '$lib/utils/response-error'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
@@ -56,8 +57,7 @@
         if (!deletingSkill) return
         const res = await fetch(`/api/skills/${deletingSkill.id}`, { method: 'DELETE' })
         if (!res.ok) {
-            const body = await res.json()
-            throw new Error(body.error ?? 'The server refused the request.')
+            throw new Error(await responseErrorMessage(res, "Couldn't delete the skill."))
         }
         toast.success('Skill deleted')
         await invalidateAll()
@@ -77,8 +77,7 @@
                 await goto(resolve('/skills'), { invalidateAll: true })
                 return
             }
-            const body = await res.json()
-            toast.error(body.error ?? "Couldn't clone the skill")
+            toast.error(await responseErrorMessage(res, "Couldn't clone the skill"))
         } catch {
             toast.error("Couldn't clone the skill")
         } finally {
