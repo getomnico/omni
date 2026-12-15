@@ -60,8 +60,6 @@ src/lib/components/reflink-hover-card.svelte:arbitrary-value
 src/lib/components/reflink-hover-card.svelte:button-cursor
 src/lib/components/reflink-hover-card.svelte:dark-variant
 src/lib/components/salesforce-connector-setup.svelte:arbitrary-value
-src/lib/components/search-results/search-result-item.svelte:dark-variant
-src/lib/components/search-results/search-result-item.svelte:palette-class
 src/lib/components/sidebar-user-menu.svelte:arbitrary-value
 src/lib/components/slack-connector-setup.svelte:palette-class
 src/lib/components/snowflake-connector-setup.svelte:palette-class
@@ -213,13 +211,6 @@ src/routes/(app)/change-password/+page.svelte:transition-all
 src/routes/(app)/chat/[chatId]/+page.svelte:dark-variant
 src/routes/(app)/chat/[chatId]/+page.svelte:page-max-width
 src/routes/(app)/chat/[chatId]/+page.svelte:palette-class
-src/routes/(app)/projects/+page.svelte:arbitrary-value
-src/routes/(app)/projects/+page.svelte:black-white
-src/routes/(app)/projects/+page.svelte:dark-variant
-src/routes/(app)/projects/+page.svelte:dashed-border
-src/routes/(app)/projects/+page.svelte:page-h1
-src/routes/(app)/projects/+page.svelte:page-max-width
-src/routes/(app)/projects/+page.svelte:transition-all
 src/routes/(app)/projects/[projectId]/+page.svelte:arbitrary-value
 src/routes/(app)/projects/[projectId]/+page.svelte:black-white
 src/routes/(app)/projects/[projectId]/+page.svelte:dashed-border
@@ -227,13 +218,6 @@ src/routes/(app)/projects/[projectId]/+page.svelte:page-h1
 src/routes/(app)/projects/[projectId]/+page.svelte:page-max-width
 src/routes/(app)/search/+page.svelte:dark-variant
 src/routes/(app)/search/+page.svelte:palette-class
-src/routes/(app)/skills/+page.svelte:arbitrary-value
-src/routes/(app)/skills/+page.svelte:bold
-src/routes/(app)/skills/+page.svelte:dashed-border
-src/routes/(app)/skills/+page.svelte:page-h1
-src/routes/(app)/skills/+page.svelte:page-max-width
-src/routes/(app)/skills/+page.svelte:palette-class
-src/routes/(app)/skills/+page.svelte:shadow-xs
 src/routes/(public)/auth/magic-link-sent/+page.svelte:bold
 src/routes/(public)/auth/magic-link-sent/+page.svelte:dark-variant
 src/routes/(public)/auth/magic-link-sent/+page.svelte:palette-class
