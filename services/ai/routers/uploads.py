@@ -7,8 +7,9 @@ the web layer (which has performed auth) as a form field.
 import logging
 
 import ulid
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 
+from attachments import IMAGE_MEDIA_TYPES
 from db.uploads import UploadsRepository
 
 logger = logging.getLogger(__name__)
@@ -71,3 +72,19 @@ async def get_upload(upload_id: str):
         "size_bytes": upload.size_bytes,
         "created_at": upload.created_at.isoformat(),
     }
+
+
+@router.get("/{upload_id}/content")
+async def get_upload_image(request: Request, upload_id: str, user_id: str):
+    """Image bytes for chat thumbnails. Only image types a browser can render
+    safely are served, so an upload can't become same-origin HTML or SVG."""
+    upload = await UploadsRepository().get(upload_id)
+    if not upload or upload.user_id != user_id:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if upload.content_type not in IMAGE_MEDIA_TYPES:
+        raise HTTPException(status_code=415, detail="Upload is not an image")
+    storage = request.app.state.content_storage
+    if storage is None:
+        raise HTTPException(status_code=503, detail="Content storage not initialized")
+    data = await storage.get_bytes(upload.content_id)
+    return Response(content=data, media_type=upload.content_type)

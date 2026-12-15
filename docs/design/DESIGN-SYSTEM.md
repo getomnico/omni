@@ -295,7 +295,7 @@ Flat by default. Three levels:
 - Buttons, links, rows, tabs, switches: `outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`.
 - Text inputs, textareas, select triggers: `focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30` (no offset, the border itself changes colour).
 - Invalid fields: `aria-invalid:border-destructive aria-invalid:ring-destructive/30`.
-- The composer shows `focus-within:border-ring` and no ring; a ring around a 720px box is too loud.
+- The composer shows no focus border or ring; the caret is the focus cue. A highlight around a 720px box is too loud.
 - `ring-[3px]` is replaced by `ring-2` everywhere.
 - Focus must be visible on every interactive element, including clickable ListRows and table rows. Never `outline-none` without a ring.
 
@@ -801,7 +801,7 @@ Don't: no raw JSON arguments in the collapsed row. No coloured status per step. 
 
 One component for Home, chat follow-up and project chat (today `user-input.svelte` and `project-chat-input.svelte` differ).
 
-Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-ring`, `p-2`, `min-h-28`. The text sits inset a further `px-2.5 pt-1` so the placeholder and the Attach icon look evenly spaced from the edge.
+Anatomy: `rounded-2xl border border-input bg-card shadow-sm` (no focus highlight), `p-2`, `min-h-28`. The text sits inset a further `px-2.5 pt-1` so the placeholder and the Attach icon look evenly spaced from the edge.
 
 ```
 [attachment chips, if any]
@@ -809,7 +809,8 @@ Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-
 [ + attach ] [ tools/sources ]                         [ model picker ] [ send ]
 ```
 
-- Attachment chips, when present: `flex flex-wrap gap-2`, above the text.
+- Attachments, when present: `flex flex-wrap items-center gap-2` above the text, with no inset of their own beyond `pb-1`, so they sit the shell's `p-2` from the top and left edges and the same distance above the text. Images show as `size-16 rounded-lg border` thumbnails (`object-cover`) with a `size-5` round remove button in the top-right corner; other files show as `h-16 w-52 rounded-lg border bg-muted` tiles: a `size-10` file icon box, then the name (truncated, `text-sm font-medium`) over the extension in capitals (`text-xs text-muted-foreground`), with the same remove button.
+- An image the chosen model can't read is never attached: a toast says which model can't read images and what to pick instead.
 - Bottom row `h-8 mt-auto flex items-center gap-1 pr-10`. Left: the Attach button, an `icon-sm` ghost button in `text-muted-foreground`. Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name).
 - Send is absolutely positioned `absolute right-2 bottom-2`, so it rides the bottom edge while the shell changes height: `size-8 rounded-md bg-primary text-primary-foreground`, `ArrowUp` icon. Disabled (`opacity-40`) when empty. While streaming it becomes Stop (`Square` icon, same size, `bg-foreground text-background`).
 - Mode switch: on Home and the Search page only, never in a chat or a project composer. A `radiogroup` ("Input mode") above the composer: two `h-8 rounded-md px-3 text-sm font-medium` buttons, "Chat" (`MessageCircle`) and "Search" (`Search`), `mb-3` and centred on Home, `mb-2` and left-aligned on the Search page. Selected is `bg-accent text-foreground`; arrow keys move between them. The choice persists as `inputMode`. Ctrl/Cmd+K stays with the command palette.

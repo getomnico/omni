@@ -28,6 +28,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
         providerType: model.providerType,
         isDefault: model.isDefault,
         routing: modelRouting(aiModels, model.id),
+        supportsVision: aiModels.get(model.id)?.supportsVision ?? null,
     }))
 
     // Resolve document titles for display. Content/permission enforcement stays

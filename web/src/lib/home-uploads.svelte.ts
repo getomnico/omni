@@ -1,8 +1,10 @@
 export type PendingUpload = {
     id: string
     filename: string
+    contentType: string
     sizeBytes: number
     uploading: boolean
+    previewUrl?: string
 }
 
 // Module scope so attachments survive a search submit (which leaves Home) and
