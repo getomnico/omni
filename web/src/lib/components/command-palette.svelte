@@ -10,7 +10,8 @@
 
     interface Props {
         open: boolean
-        recentChats: Chat[]
+        /** Layouts that already have the user's recent chats pass them; others leave it to the palette. */
+        recentChats?: Chat[]
         isAdmin: boolean
         timeZone?: string | null
     }
@@ -39,6 +40,8 @@
     const RECENT_LIMIT = 5
 
     let { open = $bindable(), recentChats, isAdmin, timeZone }: Props = $props()
+
+    let fetchedRecentChats = $state<ChatHit['chat'][]>([])
 
     let query = $state('')
     let chatHits = $state<ChatHit[]>([])
@@ -75,7 +78,9 @@
         needle ? skills.filter((s) => s.name.toLowerCase().includes(needle)).slice(0, 5) : [],
     )
     const visibleChats = $derived<ChatHit[]>(
-        needle ? chatHits : recentChats.slice(0, RECENT_LIMIT).map((chat) => ({ chat })),
+        needle
+            ? chatHits
+            : (recentChats ?? fetchedRecentChats).slice(0, RECENT_LIMIT).map((chat) => ({ chat })),
     )
     const hasMatches = $derived(
         visibleActions.length +
@@ -108,6 +113,12 @@
             ])
             projects = p.projects
             skills = s.skills
+            if (recentChats === undefined) {
+                const history = await fetchJson<{ items: ChatHit['chat'][] }>(
+                    `/api/chat/history?limit=${RECENT_LIMIT}&isStarred=false`,
+                )
+                fetchedRecentChats = history.items
+            }
             catalogFailed = false
         } catch {
             catalogFailed = true

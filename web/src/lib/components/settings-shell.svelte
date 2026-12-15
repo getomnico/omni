@@ -1,5 +1,6 @@
 <script lang="ts">
     import * as Sidebar from '$lib/components/ui/sidebar'
+    import CommandPalette from '$lib/components/command-palette.svelte'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
@@ -174,11 +175,14 @@
         })),
     )
 
+    let paletteOpen = $state(false)
+
     const sectionTabs = provideSettingsTabs(() => tabs)
 </script>
 
 <Sidebar.Provider>
     <SidebarNavigationClose />
+    <CommandPalette bind:open={paletteOpen} {isAdmin} />
     <AppSidebar {email} {isAdmin}>
         {#snippet header()}
             <a
