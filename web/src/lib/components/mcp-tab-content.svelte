@@ -253,19 +253,16 @@
     <Section title="2. Authentication">
         <div class="space-y-4">
             <Field label="Authentication" id="mcp-auth">
-                {#snippet children()}
-                    <Select.Root type="single" bind:value={authType}>
-                        <Select.Trigger id="mcp-auth" class="w-full">
-                            {authOptionLabel(authType)}
-                        </Select.Trigger>
-                        <Select.Content>
-                            <Select.Item value="">None</Select.Item>
-                            <Select.Item value={AuthType.BEARER_TOKEN}
-                                >Shared bearer token</Select.Item>
-                            <Select.Item value={AuthType.OAUTH}>Per-user OAuth</Select.Item>
-                        </Select.Content>
-                    </Select.Root>
-                {/snippet}
+                <Select.Root type="single" bind:value={authType}>
+                    <Select.Trigger id="mcp-auth" class="w-full">
+                        {authOptionLabel(authType)}
+                    </Select.Trigger>
+                    <Select.Content>
+                        <Select.Item value="">None</Select.Item>
+                        <Select.Item value={AuthType.BEARER_TOKEN}>Shared bearer token</Select.Item>
+                        <Select.Item value={AuthType.OAUTH}>Per-user OAuth</Select.Item>
+                    </Select.Content>
+                </Select.Root>
             </Field>
             {#if authType === AuthType.BEARER_TOKEN}
                 <Field label="Bearer token" id="mcp-token">

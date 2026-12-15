@@ -108,7 +108,7 @@
                             class="font-mono"
                             value={blocklist}
                             oninput={(event) => (blocklistDraft = event.currentTarget.value)}
-                            placeholder={'example.com\n*.example.com\nhttps://example.com/private'}
+                            placeholder="example.com&#10;*.example.com&#10;https://example.com/private"
                             aria-describedby={describedBy} />
                     {/snippet}
                 </Field>

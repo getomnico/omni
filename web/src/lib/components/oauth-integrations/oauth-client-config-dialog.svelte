@@ -136,12 +136,7 @@
         <div class="mt-4 space-y-4">
             {#if redirectUri}
                 <Field label="Redirect URI" id="oauth-redirect-uri">
-                    {#snippet children()}
-                        <CopyField
-                            id="oauth-redirect-uri"
-                            value={redirectUri}
-                            label="redirect URI" />
-                    {/snippet}
+                    <CopyField id="oauth-redirect-uri" value={redirectUri} label="redirect URI" />
                 </Field>
             {/if}
             {#if scopes.length > 0}

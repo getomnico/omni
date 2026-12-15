@@ -16,6 +16,8 @@
     import SourceSyncIntervalSetting from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
     import { Button } from '$lib/components/ui/button'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+    import { MoreHorizontal } from '@lucide/svelte'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { getSourceNoun, isSyncDisabledSource } from '$lib/utils/sources'
     import { formatRelativeTime, pluralize } from '$lib/utils/source-status'
@@ -57,14 +59,14 @@
         return parts.join(' · ')
     })
 
-    async function syncNow() {
+    async function syncNow(mode: 'incremental' | 'full' = 'incremental') {
         if (!data.source) return
         syncing = true
         try {
             const response = await fetch(`/api/sources/${data.source.id}/sync`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ sync_mode: 'incremental' }),
+                body: JSON.stringify({ sync_mode: mode }),
             })
             if (!response.ok) {
                 const body = (await response.json().catch(() => null)) as {
@@ -109,7 +111,26 @@
             {/snippet}
             {#snippet actions()}
                 {#if !isSyncDisabled && data.source?.isActive}
-                    <Button variant="outline" loading={syncing} onclick={syncNow}>Sync now</Button>
+                    <Button variant="outline" loading={syncing} onclick={() => syncNow()}
+                        >Sync now</Button>
+                    <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                            {#snippet child({ props })}
+                                <Button
+                                    {...props}
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="More actions">
+                                    <MoreHorizontal />
+                                </Button>
+                            {/snippet}
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                            <DropdownMenu.Item onSelect={() => syncNow('full')}>
+                                Run full sync
+                            </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                    </DropdownMenu.Root>
                 {/if}
             {/snippet}
         </PageHeader>
