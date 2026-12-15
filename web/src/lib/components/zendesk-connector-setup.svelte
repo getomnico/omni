@@ -1,6 +1,6 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import zendeskLogo from '$lib/images/icons/zendesk.svg'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
     import { Checkbox } from '$lib/components/ui/checkbox'
@@ -168,129 +168,131 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-lg">
-        <Dialog.Header>
-            <Dialog.Title>Connect Zendesk</Dialog.Title>
-            <Dialog.Description>
-                Index Zendesk Support tickets and Help Center articles (read-only). Credentials are
-                stored encrypted and never leave the server.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Zendesk"
+    logo={zendeskLogo}
+    description="Indexes Zendesk Support tickets and Help Center articles, read-only. Credentials are stored encrypted."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Connect your account">
         <div class="space-y-4">
-            <div class="space-y-1.5">
-                <Label for="zd-name">Connection name</Label>
-                <Input
-                    id="zd-name"
-                    bind:value={sourceName}
-                    placeholder="e.g. Company Support"
-                    disabled={isSubmitting} />
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="zd-subdomain">Zendesk subdomain</Label>
-                <Input
-                    id="zd-subdomain"
-                    bind:value={subdomain}
-                    placeholder="acme"
-                    disabled={isSubmitting}
-                    required />
-                <p class="text-muted-foreground text-xs">
-                    https://{subdomain.trim() || '<subdomain>'}.zendesk.com
-                </p>
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="zd-credential-type">Credential type</Label>
-                <Select.Root type="single" bind:value={credentialType} disabled={isSubmitting}>
-                    <Select.Trigger id="zd-credential-type" class="w-full cursor-pointer">
-                        {credentialType === 'api_token'
-                            ? 'API token'
-                            : 'OAuth access token (advanced)'}
-                    </Select.Trigger>
-                    <Select.Content>
-                        <Select.Item value="api_token" class="cursor-pointer"
-                            >API token</Select.Item>
-                        <Select.Item value="access_token" class="cursor-pointer"
-                            >OAuth access token (advanced)</Select.Item>
-                    </Select.Content>
-                </Select.Root>
-            </div>
-
-            {#if credentialType === 'api_token'}
-                <div class="space-y-1.5">
-                    <Label for="zd-email">Admin email</Label>
+            <Field label="Connection name" id="zd-name">
+                {#snippet children({ describedBy, invalid })}
                     <Input
-                        id="zd-email"
-                        type="email"
-                        bind:value={email}
-                        placeholder="admin@example.com"
-                        autocomplete="username"
+                        id="zd-name"
+                        bind:value={sourceName}
+                        placeholder="e.g. Company support"
                         disabled={isSubmitting}
-                        required />
-                </div>
-
-                <div class="space-y-1.5">
-                    <Label for="zd-token">API token</Label>
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Zendesk subdomain"
+                id="zd-subdomain"
+                help={`https://${subdomain.trim() || '<subdomain>'}.zendesk.com`}>
+                {#snippet children({ describedBy, invalid })}
                     <Input
-                        id="zd-token"
-                        type="password"
-                        bind:value={apiToken}
-                        autocomplete="new-password"
+                        id="zd-subdomain"
+                        bind:value={subdomain}
+                        placeholder="acme"
                         disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
                         required />
-                    <p class="text-muted-foreground text-xs">
-                        In Admin Center go to Apps and integrations → APIs → Zendesk API, enable
-                        token access and add an API token. The token must be created by an admin
-                        user.
-                    </p>
-                </div>
-            {:else}
-                <div class="space-y-1.5">
-                    <Label for="zd-access-token">Access token</Label>
-                    <Input
-                        id="zd-access-token"
-                        type="password"
-                        bind:value={accessToken}
-                        autocomplete="new-password"
-                        disabled={isSubmitting}
-                        required />
-                    <p class="text-muted-foreground text-xs">
-                        An OAuth access token for this account with read access, belonging to an
-                        admin. Omni cannot refresh it: when it expires, syncs fail until you save a
-                        new token on the settings page.
-                    </p>
-                </div>
-            {/if}
-
-            <div class="space-y-2">
-                <div class="flex items-center gap-2">
+                {/snippet}
+            </Field>
+            <div class="space-y-3">
+                <div class="flex items-center gap-2 text-sm">
                     <Checkbox id="zd-tickets" bind:checked={syncTickets} disabled={isSubmitting} />
-                    <Label for="zd-tickets" class="cursor-pointer">Sync tickets</Label>
+                    <Label for="zd-tickets" class="cursor-pointer font-normal">Sync tickets</Label>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 text-sm">
                     <Checkbox
                         id="zd-help-center"
                         bind:checked={syncHelpCenter}
                         disabled={isSubmitting} />
-                    <Label for="zd-help-center" class="cursor-pointer"
+                    <Label for="zd-help-center" class="cursor-pointer font-normal"
                         >Sync Help Center articles</Label>
                 </div>
             </div>
         </div>
-
-        <Dialog.Footer>
-            <Button
-                variant="outline"
-                onclick={handleCancel}
-                disabled={isSubmitting}
-                class="cursor-pointer">
-                Cancel
-            </Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting…' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+    <Section title="2. Paste credentials">
+        <div class="space-y-4">
+            <Field label="Credential type" id="zd-credential-type">
+                {#snippet children({ describedBy, invalid })}
+                    <Select.Root type="single" bind:value={credentialType} disabled={isSubmitting}>
+                        <Select.Trigger
+                            id="zd-credential-type"
+                            class="w-full cursor-pointer"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}>
+                            {credentialType === 'api_token'
+                                ? 'API token'
+                                : 'OAuth access token (advanced)'}
+                        </Select.Trigger>
+                        <Select.Content>
+                            <Select.Item value="api_token" class="cursor-pointer"
+                                >API token</Select.Item>
+                            <Select.Item value="access_token" class="cursor-pointer"
+                                >OAuth access token (advanced)</Select.Item>
+                        </Select.Content>
+                    </Select.Root>
+                {/snippet}
+            </Field>
+            {#if credentialType === 'api_token'}
+                <Field label="Admin email" id="zd-email">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="zd-email"
+                            type="email"
+                            bind:value={email}
+                            placeholder="admin@example.com"
+                            autocomplete="username"
+                            disabled={isSubmitting}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="API token"
+                    id="zd-token"
+                    help="In Admin Center, go to Apps and integrations, APIs, Zendesk API. Enable token access and add an API token. An admin user must create it.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="zd-token"
+                            type="password"
+                            bind:value={apiToken}
+                            autocomplete="new-password"
+                            disabled={isSubmitting}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+            {:else}
+                <Field
+                    label="Access token"
+                    id="zd-access-token"
+                    help="An OAuth access token with read access, belonging to an admin. Omni cannot refresh it: when it expires, syncs fail until you save a new token on the settings page.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="zd-access-token"
+                            type="password"
+                            bind:value={accessToken}
+                            autocomplete="new-password"
+                            disabled={isSubmitting}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+            {/if}
+        </div>
+    </Section>
+</ConnectorSheet>

@@ -31,23 +31,22 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
     import type { SubmitFunction } from '@sveltejs/kit'
-    import { Button } from '$lib/components/ui/button'
-    import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import * as Alert from '$lib/components/ui/alert'
-    import * as AlertDialog from '$lib/components/ui/alert-dialog'
-    import * as Dialog from '$lib/components/ui/dialog'
-    import {
-        ArrowRight,
-        Info,
-        Loader2,
-        Pencil,
-        Plus,
-        Search,
-        Trash2,
-        TriangleAlert,
-    } from '@lucide/svelte'
+    import { tick } from 'svelte'
+    import { ChevronDown, MoreHorizontal } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
+    import {
+        ConfirmDialog,
+        Field,
+        InlineAlert,
+        List,
+        ListRow,
+        Section,
+        StatusBadge,
+    } from '$lib/components/app'
+    import { Button } from '$lib/components/ui/button'
+    import * as Dialog from '$lib/components/ui/dialog'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+    import { Input } from '$lib/components/ui/input'
     import ProviderIcon from './provider-icon.svelte'
     import type { ProviderField } from '$lib/types/provider-catalog'
 
@@ -55,13 +54,7 @@
 
     const COLLAPSED_COUNT = 6
 
-    let query = $state('')
-    let activeGroupId = $state<string | null>(null)
-    let showAllMore = $state(false)
-
-    let visibleGroups = $derived(
-        activeGroupId ? groups.filter((g) => g.id === activeGroupId) : groups,
-    )
+    let expandedGroups = $state<string[]>([])
 
     interface CatalogEntry {
         group: ProviderGroup
@@ -74,45 +67,35 @@
         provider: ConfiguredProvider
     }
 
-    function specMatches(entry: CatalogEntry): boolean {
-        const needle = query.trim().toLowerCase()
-        if (!needle) return true
-        return [
-            entry.spec.label,
-            entry.spec.description,
-            entry.spec.provider_type,
-            entry.group.label,
-        ].some((text) => text.toLowerCase().includes(needle))
+    function connectedFor(group: ProviderGroup): ConnectedEntry[] {
+        return group.providers.map((provider) => ({
+            group,
+            provider,
+            spec: group.specs?.find((s) => s.provider_type === provider.providerType) ?? null,
+        }))
     }
 
-    let connected = $derived<ConnectedEntry[]>(
-        visibleGroups.flatMap((group) =>
-            group.providers.map((provider) => ({
-                group,
-                provider,
-                spec: group.specs?.find((s) => s.provider_type === provider.providerType) ?? null,
-            })),
-        ),
-    )
+    function availableFor(group: ProviderGroup): CatalogEntry[] {
+        const taken = new Set(group.providers.map((p) => p.providerType))
+        const entries = (group.specs ?? [])
+            .filter((spec) => !taken.has(spec.provider_type))
+            .map((spec) => ({ group, spec }))
+        return [
+            ...entries.filter((e) => e.spec.featured),
+            ...entries.filter((e) => !e.spec.featured),
+        ]
+    }
 
-    let available = $derived<CatalogEntry[]>(
-        visibleGroups.flatMap((group) => {
-            const taken = new Set(group.providers.map((p) => p.providerType))
-            return (group.specs ?? [])
-                .filter((spec) => !taken.has(spec.provider_type))
-                .map((spec) => ({ group, spec }))
-        }),
-    )
+    function visibleAvailable(group: ProviderGroup): CatalogEntry[] {
+        const entries = availableFor(group)
+        return expandedGroups.includes(group.id) ? entries : entries.slice(0, COLLAPSED_COUNT)
+    }
 
-    let featured = $derived(available.filter((e) => e.spec.featured && specMatches(e)))
-    let more = $derived(available.filter((e) => !e.spec.featured && specMatches(e)))
-    let searching = $derived(query.trim().length > 0)
-    let shownMore = $derived(searching || showAllMore ? more : more.slice(0, COLLAPSED_COUNT))
-    let errors = $derived(visibleGroups.filter((g) => g.catalogError))
-    let tabs = $derived([
-        { id: null, label: 'All' },
-        ...groups.map((g) => ({ id: g.id, label: g.label })),
-    ])
+    function toggleExpanded(groupId: string) {
+        expandedGroups = expandedGroups.includes(groupId)
+            ? expandedGroups.filter((id) => id !== groupId)
+            : [...expandedGroups, groupId]
+    }
 
     // Setup / edit dialog
     let dialogOpen = $state(false)
@@ -160,36 +143,62 @@
         return field.placeholder ?? ''
     }
 
-    // Confirm dialog
+    // Row actions share one hidden form: the menu items set its action and id, then submit it.
     let confirmOpen = $state(false)
     let confirmText = $state<ConfirmText>({ title: '', description: '', actionLabel: '' })
     let confirmDestructive = $state(true)
-    let confirmForm = $state<HTMLFormElement | null>(null)
+    let pendingAction = $state<{ action: string; id: string }>({ action: '', id: '' })
+    let actionForm = $state<HTMLFormElement | null>(null)
 
-    function askConfirm(event: MouseEvent, text: ConfirmText, destructive: boolean) {
-        confirmForm = (event.currentTarget as HTMLElement).closest('form')
+    async function runAction(action: string, id: string) {
+        pendingAction = { action, id }
+        await tick()
+        actionForm?.requestSubmit()
+    }
+
+    function askConfirm(text: ConfirmText, destructive: boolean, action: string, id: string) {
         confirmText = text
         confirmDestructive = destructive
+        pendingAction = { action, id }
         confirmOpen = true
     }
 
-    function confirmRemove(event: MouseEvent, entry: ConnectedEntry) {
+    function confirmRemove(entry: ConnectedEntry) {
         const warning = entry.group.removeWarning?.(entry.provider)
         askConfirm(
-            event,
             {
                 title: `Remove ${entry.provider.label}?`,
                 description: `This removes the saved configuration for ${entry.provider.label}.${warning ? ` ${warning}` : ''}`,
-                actionLabel: 'Remove',
+                actionLabel: 'Remove provider',
             },
             true,
+            entry.group.actions.remove,
+            entry.provider.id,
         )
+    }
+
+    function setCurrent(entry: ConnectedEntry) {
+        const confirm = entry.group.setCurrentConfirm
+        if (confirm) {
+            askConfirm(
+                confirm(entry.provider),
+                false,
+                entry.group.actions.setCurrent,
+                entry.provider.id,
+            )
+        } else {
+            runAction(entry.group.actions.setCurrent, entry.provider.id)
+        }
+    }
+
+    async function submitConfirmed() {
+        await tick()
+        actionForm?.requestSubmit()
     }
 
     const withToast: SubmitFunction = () => {
         return async ({ result, update }) => {
             await update()
-            confirmOpen = false
             if (result.type === 'success') {
                 toast.success(String(result.data?.message ?? 'Saved'))
             } else if (result.type === 'failure') {
@@ -213,198 +222,122 @@
     }
 </script>
 
-{#snippet rowBody(
-    name: string,
-    providerType: string,
-    description: string | null,
-    meta: string,
-    current: boolean,
-)}
-    <ProviderIcon {providerType} label={name} />
-    <div class="min-w-0 flex-1">
-        <p class="truncate text-sm font-semibold">{name}</p>
-        {#if description}
-            <p class="text-muted-foreground truncate text-sm">{description}</p>
-        {/if}
-        <p class="text-muted-foreground/80 mt-0.5 text-xs">
-            {#if current}<span class="text-foreground font-medium">Current</span> ·{/if}
-            {meta}
-        </p>
-    </div>
+<form
+    method="POST"
+    action={pendingAction.action}
+    use:enhance={withToast}
+    bind:this={actionForm}
+    hidden>
+    <input type="hidden" name="id" value={pendingAction.id} />
+</form>
+
+{#snippet providerIcon(providerType: string, label: string)}
+    <ProviderIcon {providerType} {label} />
 {/snippet}
 
-{#snippet catalogList(entries: CatalogEntry[])}
-    <ul class="grid grid-cols-1 gap-x-8 md:grid-cols-2">
-        {#each entries as entry (`${entry.group.id}:${entry.spec.provider_type}`)}
-            <li class="relative">
-                <button
-                    type="button"
-                    class="group/row hover:bg-accent/50 relative -mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors disabled:cursor-not-allowed"
-                    disabled={!entry.group.specs}
-                    onclick={() => openDialog(entry.group, entry.spec, null)}>
-                    {@render rowBody(
-                        entry.spec.label,
-                        entry.spec.provider_type,
-                        entry.spec.description,
-                        entry.group.label,
-                        false,
-                    )}
-                    <span
-                        class="bg-background flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-lg border opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
-                        aria-hidden="true">
-                        <Plus class="h-4 w-4" />
-                    </span>
-                </button>
-            </li>
-        {/each}
-    </ul>
-{/snippet}
-
-<div class="space-y-8">
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div class="relative flex-1">
-            <Search
-                class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-            <Input
-                type="search"
-                bind:value={query}
-                placeholder="Search providers"
-                aria-label="Search providers"
-                class="pl-9" />
-        </div>
-        {#if groups.length > 1}
-            <div class="bg-muted flex shrink-0 rounded-lg p-1" role="tablist">
-                {#each tabs as tab (tab.id ?? 'all')}
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeGroupId === tab.id}
-                        class="cursor-pointer rounded-md px-3 py-1 text-sm transition-colors {activeGroupId ===
-                        tab.id
-                            ? 'bg-background shadow-sm'
-                            : 'text-muted-foreground hover:text-foreground'}"
-                        onclick={() => (activeGroupId = tab.id)}>
-                        {tab.label}
-                    </button>
-                {/each}
-            </div>
-        {/if}
-    </div>
-
-    {#each errors as group (group.id)}
-        <Alert.Root variant="destructive">
-            <TriangleAlert class="h-4 w-4" />
-            <Alert.Description>
-                We couldn't load the list of {group.label.toLowerCase()} providers from the AI service
-                ({group.catalogError}). Your connected providers keep working, but you can't add or
-                edit one until the AI service is reachable.
-            </Alert.Description>
-        </Alert.Root>
-    {/each}
-
-    {#if connected.length > 0}
-        <section class="space-y-1">
-            <h3 class="text-base font-semibold">Connected</h3>
-            <ul class="grid grid-cols-1 gap-x-8 md:grid-cols-2">
-                {#each connected as entry (entry.provider.id)}
-                    {@const confirm = entry.group.setCurrentConfirm}
-                    <li
-                        class="group/row hover:bg-accent/50 relative -mx-3 flex items-start gap-3 rounded-xl px-3 py-3 transition-colors">
-                        {@render rowBody(
-                            entry.provider.label,
-                            entry.provider.providerType,
-                            entry.spec
-                                ? null
-                                : `This provider type (${entry.provider.providerType}) isn't available in this version of Omni.`,
-                            entry.group.label,
-                            entry.provider.isCurrent,
-                        )}
-                        <div
-                            class="flex shrink-0 items-center gap-1 self-center opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
-                            {#if !entry.provider.isCurrent && entry.spec}
-                                <form
-                                    method="POST"
-                                    action={entry.group.actions.setCurrent}
-                                    use:enhance={withToast}>
-                                    <input type="hidden" name="id" value={entry.provider.id} />
+<div class="space-y-10">
+    {#each groups as group (group.id)}
+        {@const connected = connectedFor(group)}
+        {@const available = availableFor(group)}
+        <Section
+            title={groups.length > 1 ? group.label : 'Providers'}
+            description={groups.length > 1 ? undefined : undefined}>
+            <div class="space-y-4">
+                {#if group.catalogError}
+                    <InlineAlert
+                        tone="danger"
+                        title={`Couldn't load ${group.label.toLowerCase()} providers`}
+                        description="Connected providers keep working. You can't add or edit one until the AI service is reachable."
+                        details={group.catalogError} />
+                {/if}
+                <List label={`${group.label} providers`}>
+                    {#each connected as entry (entry.provider.id)}
+                        <ListRow
+                            title={entry.provider.label}
+                            meta={entry.spec
+                                ? entry.spec.description
+                                : `The ${entry.provider.providerType} provider isn't available in this version of Omni.`}>
+                            {#snippet icon()}
+                                {@render providerIcon(
+                                    entry.provider.providerType,
+                                    entry.provider.label,
+                                )}
+                            {/snippet}
+                            {#snippet status()}
+                                {#if entry.provider.isCurrent}
+                                    <StatusBadge tone="neutral" label="Current" />
+                                {/if}
+                            {/snippet}
+                            {#snippet trailing()}
+                                {#if !entry.provider.isCurrent && entry.spec}
                                     <Button
-                                        type={confirm ? 'button' : 'submit'}
                                         variant="outline"
                                         size="sm"
-                                        class="h-8 cursor-pointer"
-                                        onclick={(e) => {
-                                            if (confirm)
-                                                askConfirm(e, confirm(entry.provider), false)
-                                        }}>
-                                        Set as current
-                                    </Button>
-                                </form>
-                            {/if}
-                            {#if entry.spec}
-                                {@const spec = entry.spec}
+                                        onclick={() => setCurrent(entry)}>Set as current</Button>
+                                {/if}
+                                <DropdownMenu.Root>
+                                    <DropdownMenu.Trigger>
+                                        {#snippet child({ props })}
+                                            <Button
+                                                {...props}
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label={`Actions for ${entry.provider.label}`}>
+                                                <MoreHorizontal />
+                                            </Button>
+                                        {/snippet}
+                                    </DropdownMenu.Trigger>
+                                    <DropdownMenu.Content align="end">
+                                        {#if entry.spec}
+                                            {@const spec = entry.spec}
+                                            <DropdownMenu.Item
+                                                onSelect={() =>
+                                                    openDialog(entry.group, spec, entry.provider)}>
+                                                Edit
+                                            </DropdownMenu.Item>
+                                        {/if}
+                                        <DropdownMenu.Item onSelect={() => confirmRemove(entry)}>
+                                            Remove
+                                        </DropdownMenu.Item>
+                                    </DropdownMenu.Content>
+                                </DropdownMenu.Root>
+                            {/snippet}
+                        </ListRow>
+                    {/each}
+                    {#each visibleAvailable(group) as entry (entry.spec.provider_type)}
+                        <ListRow title={entry.spec.label} meta={entry.spec.description}>
+                            {#snippet icon()}
+                                {@render providerIcon(entry.spec.provider_type, entry.spec.label)}
+                            {/snippet}
+                            {#snippet trailing()}
                                 <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    class="h-8 w-8 cursor-pointer"
-                                    title="Edit"
-                                    onclick={() => openDialog(entry.group, spec, entry.provider)}>
-                                    <Pencil class="h-4 w-4" />
+                                    variant="outline"
+                                    size="sm"
+                                    aria-label={`Connect ${entry.spec.label}`}
+                                    disabled={!group.specs}
+                                    onclick={() => openDialog(group, entry.spec, null)}>
+                                    Connect
                                 </Button>
-                            {/if}
-                            <form
-                                method="POST"
-                                action={entry.group.actions.remove}
-                                use:enhance={withToast}>
-                                <input type="hidden" name="id" value={entry.provider.id} />
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    class="hover:text-destructive h-8 w-8 cursor-pointer"
-                                    title="Remove"
-                                    onclick={(e) => confirmRemove(e, entry)}>
-                                    <Trash2 class="h-4 w-4" />
-                                </Button>
-                            </form>
-                        </div>
-                    </li>
-                {/each}
-            </ul>
-        </section>
-    {/if}
-
-    {#if featured.length > 0}
-        <section class="space-y-1">
-            <h3 class="text-base font-semibold">Featured</h3>
-            {@render catalogList(featured)}
-        </section>
-    {/if}
-
-    {#if more.length > 0}
-        <section class="space-y-1">
-            <div class="flex items-center justify-between">
-                <h3 class="text-base font-semibold">More providers</h3>
-                {#if !searching && more.length > COLLAPSED_COUNT}
-                    <button
-                        type="button"
-                        class="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 text-sm"
-                        onclick={() => (showAllMore = !showAllMore)}>
-                        {showAllMore ? 'Show fewer' : `Show all ${more.length}`}
-                        <ArrowRight class="h-4 w-4" />
-                    </button>
+                            {/snippet}
+                        </ListRow>
+                    {/each}
+                </List>
+                {#if available.length > COLLAPSED_COUNT}
+                    <Button variant="ghost" size="sm" onclick={() => toggleExpanded(group.id)}>
+                        {expandedGroups.includes(group.id)
+                            ? 'Show fewer'
+                            : `Show all ${available.length}`}
+                        <ChevronDown
+                            class={expandedGroups.includes(group.id) ? 'rotate-180' : ''} />
+                    </Button>
                 {/if}
             </div>
-            {@render catalogList(shownMore)}
-        </section>
-    {/if}
-
-    {#if searching && featured.length === 0 && more.length === 0}
-        <p class="text-muted-foreground text-sm">No providers match "{query}".</p>
-    {/if}
+        </Section>
+    {/each}
 </div>
 
 <Dialog.Root bind:open={dialogOpen}>
-    <Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+    <Dialog.Content class="sm:max-w-md">
         {#if dialogEntry}
             {@const spec = dialogEntry.spec}
             {@const group = dialogEntry.group}
@@ -423,30 +356,28 @@
                 {/if}
                 <input type="hidden" name="providerType" value={spec.provider_type} />
                 {#each spec.fields as field (field.key)}
-                    <div class="space-y-2">
-                        <Label for="provider-field-{field.key}">
-                            {field.label}{isRequired(field) ? ' *' : ''}
-                        </Label>
-                        <Input
-                            id="provider-field-{field.key}"
-                            name="config.{field.key}"
-                            type={inputType(field)}
-                            min={field.type === 'number' ? 1 : undefined}
-                            autocomplete={field.type === 'secret' ? 'off' : undefined}
-                            bind:value={values[field.key]}
-                            placeholder={placeholder(field)}
-                            required={isRequired(field)} />
-                        {#if field.help}
-                            <p class="text-muted-foreground text-sm">{field.help}</p>
-                        {/if}
-                    </div>
+                    <Field
+                        label={field.label}
+                        id={`provider-field-${field.key}`}
+                        optional={!isRequired(field)}
+                        help={field.help ?? undefined}>
+                        {#snippet children({ describedBy })}
+                            <Input
+                                id={`provider-field-${field.key}`}
+                                name={`config.${field.key}`}
+                                type={inputType(field)}
+                                min={field.type === 'number' ? 1 : undefined}
+                                autocomplete={field.type === 'secret' ? 'off' : undefined}
+                                bind:value={values[field.key]}
+                                placeholder={placeholder(field)}
+                                required={isRequired(field)}
+                                aria-describedby={describedBy} />
+                        {/snippet}
+                    </Field>
                 {/each}
 
                 {#if spec.setup_notice}
-                    <Alert.Root>
-                        <Info class="h-4 w-4" />
-                        <Alert.Description>{spec.setup_notice}</Alert.Description>
-                    </Alert.Root>
+                    <InlineAlert tone="info" title={spec.setup_notice} />
                 {/if}
 
                 {#if spec.docs_url}
@@ -454,26 +385,17 @@
                         href={spec.docs_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="text-sm underline underline-offset-4">
+                        class="text-link text-sm hover:underline">
                         Setup guide
                     </a>
                 {/if}
 
                 <Dialog.Footer>
-                    <Button
-                        variant="outline"
-                        type="button"
-                        class="cursor-pointer"
-                        onclick={() => (dialogOpen = false)}>
+                    <Button variant="outline" type="button" onclick={() => (dialogOpen = false)}>
                         Cancel
                     </Button>
-                    <Button type="submit" disabled={isSubmitting} class="cursor-pointer">
-                        {#if isSubmitting}
-                            <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                            Saving...
-                        {:else}
-                            {editing ? 'Update' : 'Connect'}
-                        {/if}
+                    <Button type="submit" loading={isSubmitting}>
+                        {editing ? 'Save changes' : 'Connect'}
                     </Button>
                 </Dialog.Footer>
             </form>
@@ -481,21 +403,10 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<AlertDialog.Root bind:open={confirmOpen}>
-    <AlertDialog.Content>
-        <AlertDialog.Header>
-            <AlertDialog.Title>{confirmText.title}</AlertDialog.Title>
-            <AlertDialog.Description>{confirmText.description}</AlertDialog.Description>
-        </AlertDialog.Header>
-        <AlertDialog.Footer>
-            <AlertDialog.Cancel class="cursor-pointer">Cancel</AlertDialog.Cancel>
-            <AlertDialog.Action
-                class="cursor-pointer {confirmDestructive
-                    ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
-                    : ''}"
-                onclick={() => confirmForm?.requestSubmit()}>
-                {confirmText.actionLabel}
-            </AlertDialog.Action>
-        </AlertDialog.Footer>
-    </AlertDialog.Content>
-</AlertDialog.Root>
+<ConfirmDialog
+    bind:open={confirmOpen}
+    title={confirmText.title}
+    description={confirmText.description}
+    confirmLabel={confirmText.actionLabel}
+    destructive={confirmDestructive}
+    onConfirm={submitConfirmed} />

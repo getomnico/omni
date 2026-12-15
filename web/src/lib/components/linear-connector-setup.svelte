@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import linearLogo from '$lib/images/icons/linear.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -79,38 +78,37 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Linear</Dialog.Title>
-            <Dialog.Description>
-                Set up your Linear integration to index issues, projects, and documents.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="api-key">API Key</Label>
+<ConnectorSheet
+    {open}
+    title="Add Linear"
+    logo={linearLogo}
+    description="Indexes issues, projects and documents."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Create an API key">
+        <p class="text-muted-foreground text-sm">
+            Create a personal API key in <a
+                href="https://linear.app/settings/api"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">Linear API settings</a
+            >.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
+        <Field label="API key" id="api-key">
+            {#snippet children({ describedBy })}
                 <Input
                     id="api-key"
                     bind:value={apiKey}
                     placeholder="lin_api_..."
                     type="password"
+                    autocomplete="off"
+                    aria-describedby={describedBy}
                     required />
-                <p class="text-muted-foreground text-sm">
-                    Create a personal API key at <a
-                        href="https://linear.app/settings/api"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">Linear API settings</a>
-                </p>
-            </div>
-        </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+            {/snippet}
+        </Field>
+    </Section>
+</ConnectorSheet>

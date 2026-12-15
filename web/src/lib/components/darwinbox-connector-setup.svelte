@@ -1,8 +1,8 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import { Checkbox } from '$lib/components/ui/checkbox'
+    import darwinboxLogo from '$lib/images/icons/darwinbox.jpg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import * as Select from '$lib/components/ui/select'
     import { AuthType } from '$lib/types'
     import { buildDarwinboxConfig, extractApiError } from '$lib/darwinbox-config'
@@ -190,81 +190,102 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Darwinbox</Dialog.Title>
-            <Dialog.Description>
-                Sync Darwinbox employee directory and organization data, and enable HR workflow
-                actions for agents. The dataset key controls which users and fields the API can
-                access; Omni attempts every available module and skips anything the provider denies.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Darwinbox"
+    logo={darwinboxLogo}
+    description="Syncs the employee directory and organization data. The dataset key controls which users and fields the API can access."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Choose how to authenticate">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="darwinbox-url">Darwinbox base URL</Label>
-                <Input
-                    id="darwinbox-url"
-                    bind:value={baseUrl}
-                    placeholder="https://acme.darwinbox.in"
-                    required />
-            </div>
-            <div class="space-y-2">
-                <Label for="darwinbox-auth-mode">Authentication mode</Label>
-                <Select.Root type="single" bind:value={authMode}>
-                    <Select.Trigger id="darwinbox-auth-mode" class="w-full">
-                        {authModeLabel(authMode)}
-                    </Select.Trigger>
-                    <Select.Content>
-                        <Select.Item value="basic">Basic auth + API key</Select.Item>
-                        <Select.Item value="client_credentials"
-                            >OAuth2 client credentials</Select.Item>
-                        <Select.Item value="dynamic_token">Legacy dynamic token</Select.Item>
-                    </Select.Content>
-                </Select.Root>
-                <p class="text-muted-foreground text-xs">
-                    Basic auth requires the Darwinbox API username, password, and API key. Token
-                    modes use client credentials and only require an API key if your tenant expects
-                    it.
-                </p>
-            </div>
+            <Field label="Darwinbox base URL" id="darwinbox-url">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="darwinbox-url"
+                        bind:value={baseUrl}
+                        placeholder="https://acme.darwinbox.in"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Authentication mode"
+                id="darwinbox-auth-mode"
+                help="Basic auth requires the Darwinbox API username, password and API key. Token modes use client credentials and only require an API key if your tenant expects it.">
+                {#snippet children({ describedBy })}
+                    <Select.Root type="single" bind:value={authMode}>
+                        <Select.Trigger
+                            id="darwinbox-auth-mode"
+                            class="w-full"
+                            aria-describedby={describedBy}>
+                            {authModeLabel(authMode)}
+                        </Select.Trigger>
+                        <Select.Content>
+                            <Select.Item value="basic">Basic auth + API key</Select.Item>
+                            <Select.Item value="client_credentials"
+                                >OAuth2 client credentials</Select.Item>
+                            <Select.Item value="dynamic_token">Legacy dynamic token</Select.Item>
+                        </Select.Content>
+                    </Select.Root>
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+    <Section title="2. Paste credentials">
+        <div class="space-y-4">
             {#if authMode === 'basic'}
-                <div class="grid gap-4 md:grid-cols-2">
-                    <div class="space-y-2">
-                        <Label for="darwinbox-username">API username</Label>
-                        <Input id="darwinbox-username" bind:value={username} required />
-                    </div>
-                    <div class="space-y-2">
-                        <Label for="darwinbox-password">API password</Label>
+                <Field label="API username" id="darwinbox-username">
+                    {#snippet children({ describedBy })}
+                        <Input
+                            id="darwinbox-username"
+                            bind:value={username}
+                            aria-describedby={describedBy}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field label="API password" id="darwinbox-password">
+                    {#snippet children({ describedBy })}
                         <Input
                             id="darwinbox-password"
                             bind:value={password}
                             type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
                             required />
-                    </div>
-                </div>
+                    {/snippet}
+                </Field>
             {:else}
-                <div class="grid gap-4 md:grid-cols-2">
-                    <div class="space-y-2">
-                        <Label for="darwinbox-client-id">Client ID</Label>
-                        <Input id="darwinbox-client-id" bind:value={clientId} required />
-                    </div>
-                    <div class="space-y-2">
-                        <Label for="darwinbox-client-secret">Client secret</Label>
+                <Field label="Client ID" id="darwinbox-client-id">
+                    {#snippet children({ describedBy })}
+                        <Input
+                            id="darwinbox-client-id"
+                            bind:value={clientId}
+                            aria-describedby={describedBy}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field label="Client secret" id="darwinbox-client-secret">
+                    {#snippet children({ describedBy })}
                         <Input
                             id="darwinbox-client-secret"
                             bind:value={clientSecret}
                             type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
                             required />
-                    </div>
-                </div>
+                    {/snippet}
+                </Field>
                 {#if authMode === 'dynamic_token'}
-                    <div class="grid gap-4 md:grid-cols-2">
-                        <div class="space-y-2">
-                            <Label for="darwinbox-grant-type">Grant type</Label>
+                    <Field label="Grant type" id="darwinbox-grant-type">
+                        {#snippet children({ describedBy })}
                             <Select.Root type="single" bind:value={grantType}>
-                                <Select.Trigger id="darwinbox-grant-type" class="w-full">
+                                <Select.Trigger
+                                    id="darwinbox-grant-type"
+                                    class="w-full"
+                                    aria-describedby={describedBy}>
                                     {grantTypeLabel(grantType)}
                                 </Select.Trigger>
                                 <Select.Content>
@@ -273,69 +294,79 @@
                                         >Authorization code</Select.Item>
                                 </Select.Content>
                             </Select.Root>
-                        </div>
-                        <div class="space-y-2">
-                            {#if grantType === 'refresh_token'}
-                                <Label for="darwinbox-refresh-token">Refresh token</Label>
+                        {/snippet}
+                    </Field>
+                    {#if grantType === 'refresh_token'}
+                        <Field label="Refresh token" id="darwinbox-refresh-token">
+                            {#snippet children({ describedBy })}
                                 <Input
                                     id="darwinbox-refresh-token"
                                     bind:value={refreshToken}
                                     type="password"
+                                    autocomplete="off"
+                                    aria-describedby={describedBy}
                                     required />
-                            {:else}
-                                <Label for="darwinbox-authorization-code">Authorization code</Label>
+                            {/snippet}
+                        </Field>
+                    {:else}
+                        <Field label="Authorization code" id="darwinbox-authorization-code">
+                            {#snippet children({ describedBy })}
                                 <Input
                                     id="darwinbox-authorization-code"
                                     bind:value={authorizationCode}
                                     type="password"
+                                    autocomplete="off"
+                                    aria-describedby={describedBy}
                                     required />
-                            {/if}
-                        </div>
-                    </div>
+                            {/snippet}
+                        </Field>
+                    {/if}
                 {/if}
             {/if}
-            <div class="grid gap-4 md:grid-cols-2">
-                <div class="space-y-2">
-                    <Label for="darwinbox-api-key">
-                        API key{authMode === 'basic' ? '' : ' (optional)'}
-                    </Label>
-                    <Input id="darwinbox-api-key" bind:value={apiKey} type="password" />
-                </div>
-                <div class="space-y-2">
-                    <Label for="darwinbox-dataset-key">Dataset key</Label>
+            <Field label="API key" id="darwinbox-api-key" optional={authMode !== 'basic'}>
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="darwinbox-api-key"
+                        bind:value={apiKey}
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+            <Field label="Dataset key" id="darwinbox-dataset-key">
+                {#snippet children({ describedBy })}
                     <Input
                         id="darwinbox-dataset-key"
                         bind:value={datasetKey}
                         type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
                         required />
-                </div>
-            </div>
-
-            <div class="space-y-3 rounded-md border p-3 text-sm">
-                <div class="font-medium">Access controls</div>
-                <label class="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" bind:checked={readOnly} />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+    <Section title="3. Set access controls">
+        <div class="space-y-4">
+            <div class="flex items-center gap-2">
+                <Checkbox id="darwinbox-read-only" bind:checked={readOnly} />
+                <label for="darwinbox-read-only" class="text-sm">
                     Read-only mode (prevents all mutations)
                 </label>
-                <div class="space-y-1">
-                    <Label for="darwinbox-participants">Approved action participant emails</Label>
+            </div>
+            <Field
+                label="Approved action participant emails"
+                id="darwinbox-participants"
+                optional
+                help="Leave empty to let every authenticated organization member invoke Darwinbox actions.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="darwinbox-participants"
                         bind:value={participantEmails}
-                        placeholder="user1@example.com, user2@example.com" />
-                    <p class="text-muted-foreground text-xs">
-                        Leave empty to let every authenticated organization member invoke Darwinbox
-                        actions.
-                    </p>
-                </div>
-            </div>
+                        placeholder="user1@example.com, user2@example.com"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

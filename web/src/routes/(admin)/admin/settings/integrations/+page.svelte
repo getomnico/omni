@@ -1,19 +1,23 @@
 <script lang="ts">
+    import { Cloud, Globe, HardDrive, KeyRound, Mail, Plug, Plus, RefreshCw } from '@lucide/svelte'
+    import type { Component } from 'svelte'
     import {
-        Card,
-        CardContent,
-        CardDescription,
-        CardHeader,
-        CardTitle,
-        CardFooter,
-    } from '$lib/components/ui/card'
+        CopyField,
+        DataTable,
+        EmptyState,
+        List,
+        ListRow,
+        PageContainer,
+        PageHeader,
+        Section,
+        SettingsTabs,
+        SourceLogo,
+        StatusBadge,
+        type DataTableColumn,
+        type SettingsTab,
+    } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
-    import ConnectorListItem from '$lib/components/connectors/connector-list-item.svelte'
-    import * as ButtonGroup from '$lib/components/ui/button-group/index.js'
-    import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
-    import * as Popover from '$lib/components/ui/popover'
-    import * as Alert from '$lib/components/ui/alert'
-    import * as Tabs from '$lib/components/ui/tabs'
+    import * as Tooltip from '$lib/components/ui/tooltip'
     import type { PageProps } from './$types'
     import googleLogo from '$lib/images/icons/google.svg'
     import googleAdsLogo from '$lib/images/icons/google-ads.svg'
@@ -34,21 +38,8 @@
     import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
     import paperlessLogo from '$lib/images/icons/paperless.svg'
     import imapLogo from '$lib/images/icons/imap.svg'
-    import { copyTextToClipboard } from '$lib/utils'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { isSyncDisabledSource } from '$lib/utils/sources'
-    import {
-        AlertTriangle,
-        Check,
-        ChevronDown,
-        Cloud,
-        Copy,
-        Globe,
-        HardDrive,
-        KeyRound,
-        Mail,
-        Plug,
-    } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import GoogleWorkspaceSetup from '$lib/components/google-workspace-setup.svelte'
     import McpTabContent from '$lib/components/mcp-tab-content.svelte'
@@ -74,9 +65,9 @@
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
-    import { Badge } from '$lib/components/ui/badge'
     import { SourceType } from '$lib/types'
-    import { formatDate, getSourceNoun, getStatusColor } from '$lib/utils/sources'
+    import { formatDate, getSourceNoun } from '$lib/utils/sources'
+    import { sourceRowState } from '$lib/utils/source-status'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
@@ -102,6 +93,7 @@
         registrationRequiresInitialAccessToken: boolean
     }
 
+    let mcpAddOpen = $state(false)
     let latestSyncRuns = $state<Map<SourceId, SyncRun>>(data.latestSyncRuns)
     let sourceHealth = $state<Map<SourceId, 'healthy' | 'unhealthy'>>(data.sourceHealth)
     let documentCounts = $state<Record<SourceId, number>>({})
@@ -110,14 +102,28 @@
         const tab = page.url.searchParams.get('tab')
         return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
     })
+    const sourceTabs: SettingsTab[] = [
+        { label: 'Sources', href: '/admin/settings/integrations' },
+        { label: 'OAuth apps', href: '/admin/settings/integrations?tab=oauth' },
+        { label: 'MCP servers', href: '/admin/settings/integrations?tab=mcp' },
+    ]
+
+    const oauthColumns: DataTableColumn[] = [
+        { key: 'app', label: 'App' },
+        { key: 'clientId', label: 'Client ID' },
+        { key: 'updated', label: 'Updated' },
+    ]
+    const halfway = $derived(Math.ceil(data.connectorCards.length / 2))
+    const availableColumns = $derived([
+        data.connectorCards.slice(0, halfway),
+        data.connectorCards.slice(halfway),
+    ])
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
-    let redirectUriCopied = $state(false)
     const googleAdsOAuthConfigured = $derived(
         data.oauthProviders.some(
             (provider) => provider.provider === 'google_ads' && provider.configured,
         ),
     )
-    let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
     $effect(() => {
         latestSyncRuns = data.latestSyncRuns
@@ -215,21 +221,6 @@
         activeOAuthProvider = null
     }
 
-    async function copyRedirectUri() {
-        try {
-            await copyTextToClipboard(data.oauthRedirectUri)
-            redirectUriCopied = true
-            toast.success('Redirect URI copied')
-            if (copyResetTimer) clearTimeout(copyResetTimer)
-            copyResetTimer = setTimeout(() => {
-                redirectUriCopied = false
-                copyResetTimer = null
-            }, 2000)
-        } catch {
-            toast.error('Failed to copy redirect URI')
-        }
-    }
-
     const integrationIcons: Record<string, string> = {
         google: googleLogo,
         google_ads: googleAdsLogo,
@@ -303,447 +294,236 @@
     <title>Sources - Settings</title>
 </svelte:head>
 
-<div class="h-full overflow-y-auto p-6 py-8 pb-24">
-    <div class="mx-auto max-w-screen-lg space-y-8">
-        <!-- Page Header -->
-        <div>
-            <h1 class="text-3xl font-bold tracking-tight">Sources</h1>
-            <p class="text-muted-foreground mt-2">
-                Manage organization-level data source connections
-            </p>
-        </div>
+{#snippet connectorLogo(iconPath: string | null, FallbackIcon: Component<{ class?: string }>)}
+    {#if iconPath}
+        <SourceLogo src={iconPath} size={5} />
+    {:else}
+        <FallbackIcon class="text-muted-foreground size-5" />
+    {/if}
+{/snippet}
 
-        <Tabs.Root value={activeTab}>
-            <Tabs.Content value="sources" class="space-y-8">
-                <!-- Connected Sources Section -->
-                <div class="space-y-4">
-                    <div>
-                        <h2 class="text-xl font-semibold">Organization Integrations</h2>
-                        <p class="text-muted-foreground text-sm">
-                            Org-level sources connected to Omni. Sync-enabled sources are indexed;
-                            MCP-only sources expose live agent actions without indexing data.
-                        </p>
-                    </div>
+<PageContainer width="wide">
+    <PageHeader title="Sources" description="Apps connected for everyone in your organization.">
+        {#snippet actions()}
+            {#if activeTab === 'sources'}
+                <Button href="#available-sources"><Plus />Add source</Button>
+            {:else if activeTab === 'mcp'}
+                <Button onclick={() => (mcpAddOpen = true)}><Plus />Add MCP server</Button>
+            {/if}
+        {/snippet}
+        {#snippet tabs()}
+            <SettingsTabs tabs={sourceTabs} label="Sources sections" />
+        {/snippet}
+    </PageHeader>
 
-                    {#if data.connectedSources.length > 0}
-                        <div class="space-y-2">
-                            {#each data.connectedSources as source (source.id)}
-                                {@const isSyncDisabled = isSyncDisabledSource(source)}
-                                {@const isPushed = data.pushSourceIds.includes(source.id)}
-                                {@const noun = getSourceNoun(source.sourceType as SourceType)}
-                                {@const sync = latestSyncRuns.get(source.id)}
-                                {@const health = sourceHealth.get(source.id)}
-                                {@const isSyncRunning = normalizeStatus(sync?.status) === 'running'}
-                                <div
-                                    class="bg-card flex items-center justify-between gap-4 rounded-lg border px-4 py-3">
-                                    <div class="flex flex-1 items-start gap-3">
-                                        {#if getSourceIconPath(source.sourceType as SourceType)}
-                                            <img
-                                                src={getSourceIconPath(
-                                                    source.sourceType as SourceType,
-                                                )}
-                                                alt={source.name}
-                                                class="h-6 w-6" />
-                                        {:else if source.sourceType === 'web'}
-                                            <Globe class="h-6 w-6" />
-                                        {:else if source.sourceType === 'local_files'}
-                                            <HardDrive class="h-6 w-6" />
-                                        {:else if source.sourceType === 'imap'}
-                                            <Mail class="h-6 w-6" />
-                                        {:else if source.sourceType === 'paperless_ngx'}
-                                            <HardDrive class="h-6 w-6" />
-                                        {:else if source.sourceType === 'nextcloud'}
-                                            <Cloud class="h-6 w-6" />
-                                        {/if}
-                                        <div class="flex flex-col gap-0.5">
-                                            <div class="flex items-center gap-2">
-                                                <span class="truncate overflow-hidden font-medium"
-                                                    >{source.name}</span>
-                                                <span
-                                                    class={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${getStatusColor(source.isActive)}`}>
-                                                    {source.isActive
-                                                        ? 'Enabled'
-                                                        : isPushed
-                                                          ? 'Revoked'
-                                                          : 'Disabled'}
-                                                </span>
-                                                {#if !isSyncDisabled && health === 'unhealthy'}
-                                                    <span
-                                                        class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900/20 dark:text-red-400">
-                                                        <AlertTriangle class="h-3 w-3" />
-                                                        Unhealthy
-                                                    </span>
-                                                    <Popover.Root>
-                                                        <Popover.Trigger
-                                                            class="cursor-pointer border-0 bg-transparent p-0 text-xs font-medium text-red-600 underline-offset-2 hover:underline">
-                                                            View error
-                                                        </Popover.Trigger>
-                                                        <Popover.Content
-                                                            align="start"
-                                                            class="bg-card w-96 max-w-[calc(100vw-2rem)] p-4">
-                                                            <Alert.Root
-                                                                class="border-0 bg-transparent p-0 text-red-900 dark:text-red-50">
-                                                                <AlertTriangle class="h-4 w-4" />
-                                                                <Alert.Title
-                                                                    >Source unhealthy</Alert.Title>
-                                                                <Alert.Description class="min-w-0">
-                                                                    Scheduled syncs have been paused
-                                                                    after repeated failures.
-                                                                    {#if sync?.errorMessage}
-                                                                        <div
-                                                                            class="mt-3 max-w-full min-w-0 space-y-1">
-                                                                            <div
-                                                                                class="text-xs font-medium">
-                                                                                Error message
-                                                                            </div>
-                                                                            <code
-                                                                                class="block max-h-48 max-w-full overflow-auto font-mono text-xs break-all whitespace-pre-wrap">
-                                                                                {sync.errorMessage}
-                                                                            </code>
-                                                                        </div>
-                                                                    {/if}
-                                                                </Alert.Description>
-                                                            </Alert.Root>
-                                                        </Popover.Content>
-                                                    </Popover.Root>
-                                                {/if}
-                                            </div>
-                                            {#if isSyncDisabled}
-                                                <div class="text-muted-foreground text-xs">
-                                                    MCP actions only · Source data is not synced
-                                                </div>
-                                            {:else}
-                                                <div
-                                                    class="text-muted-foreground flex items-center gap-1 text-xs">
-                                                    {#if sync && normalizeStatus(sync.status) === 'running'}
-                                                        {#if sync.documentsScanned && sync.documentsScanned > 0}
-                                                            <span
-                                                                >Syncing... {sync.documentsScanned.toLocaleString()}
-                                                                {noun} scanned{#if sync.documentsUpdated && sync.documentsUpdated > 0},
-                                                                    {sync.documentsUpdated.toLocaleString()}
-                                                                    updated{/if}
-                                                                {#if documentCounts[source.id]}
-                                                                    ({documentCounts[
-                                                                        source.id
-                                                                    ].toLocaleString()} indexed, scanned
-                                                                    includes duplicates across users)
-                                                                {/if}</span>
-                                                        {:else}
-                                                            <span>Syncing...</span>
-                                                        {/if}
-                                                    {:else if sync && normalizeStatus(sync.status) === 'failed'}
-                                                        <span
-                                                            class="text-destructive"
-                                                            title={sync.errorMessage}
-                                                            >Last sync failed: {formatDate(
-                                                                sync.completedAt ?? null,
-                                                                page.data.user?.configuration,
-                                                            )}</span>
-                                                    {:else}
-                                                        <span
-                                                            >Last sync: {formatDate(
-                                                                sync?.completedAt ?? null,
-                                                                page.data.user?.configuration,
-                                                            )}</span>
-                                                    {/if}
-                                                    {#if !sync || normalizeStatus(sync.status) !== 'running'}
-                                                        {#if documentCounts[source.id]}
-                                                            <span class="text-muted-foreground"
-                                                                >·</span>
-                                                            <span
-                                                                >{documentCounts[
-                                                                    source.id
-                                                                ].toLocaleString()}
-                                                                {noun} indexed</span>
-                                                        {/if}
-                                                    {/if}
-                                                </div>
-                                            {/if}
-                                        </div>
-                                    </div>
-                                    <div class="flex gap-2">
-                                        {#if source.isActive && !isSyncDisabled && !isPushed}
-                                            <ButtonGroup.Root>
-                                                <Button
-                                                    variant="default"
-                                                    size="sm"
-                                                    class="cursor-pointer"
-                                                    disabled={isSyncRunning}
-                                                    onclick={() => handleSync(source.id)}>
-                                                    Sync
-                                                </Button>
-                                                <DropdownMenu.Root>
-                                                    <DropdownMenu.Trigger>
-                                                        {#snippet child({ props })}
-                                                            <Button
-                                                                {...props}
-                                                                variant="default"
-                                                                size="sm"
-                                                                class="cursor-pointer px-2"
-                                                                disabled={isSyncRunning}
-                                                                aria-label="Choose sync mode">
-                                                                <ChevronDown class="h-4 w-4" />
-                                                            </Button>
-                                                        {/snippet}
-                                                    </DropdownMenu.Trigger>
-                                                    <DropdownMenu.Content align="end" class="w-56">
-                                                        <DropdownMenu.Item
-                                                            disabled={isSyncRunning}
-                                                            onSelect={() =>
-                                                                handleSync(
-                                                                    source.id,
-                                                                    'incremental',
-                                                                )}
-                                                            class="cursor-pointer items-start">
-                                                            <Check
-                                                                class="mt-0.5 h-4 w-4 text-green-600" />
-                                                            <div class="flex flex-col gap-0.5">
-                                                                <span>Run incremental sync</span>
-                                                                <span
-                                                                    class="text-muted-foreground text-xs">
-                                                                    Default / recommended
-                                                                </span>
-                                                            </div>
-                                                        </DropdownMenu.Item>
-                                                        <DropdownMenu.Item
-                                                            disabled={isSyncRunning}
-                                                            onSelect={() =>
-                                                                handleSync(source.id, 'full')}
-                                                            class="cursor-pointer items-start">
-                                                            <div class="h-4 w-4 shrink-0"></div>
-                                                            <div class="flex flex-col gap-0.5">
-                                                                <span>Run full sync</span>
-                                                                <span
-                                                                    class="text-muted-foreground text-xs">
-                                                                    Re-scan all data
-                                                                </span>
-                                                            </div>
-                                                        </DropdownMenu.Item>
-                                                    </DropdownMenu.Content>
-                                                </DropdownMenu.Root>
-                                            </ButtonGroup.Root>
-                                        {/if}
-                                        {#if !isPushed && (data.googleDwdEnabled || !usesDomainWideDelegation(source.sourceType))}
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                class="cursor-pointer"
-                                                href={getConfigureUrl(
-                                                    source.sourceType as SourceType,
-                                                    source.id,
-                                                )}>
-                                                Settings
-                                            </Button>
-                                        {/if}
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                    {:else}
-                        <div class="py-12 text-center">
-                            <p class="text-muted-foreground text-sm">
-                                No org-level integrations configured yet. Connect an integration
-                                below to get started.
-                            </p>
-                        </div>
-                    {/if}
-                </div>
-
-                <!-- Windshift server (personal OAuth source, server-level config) -->
-                {#if data.windshiftRegistered}
-                    <div class="space-y-4">
-                        <div>
-                            <h2 class="text-xl font-semibold">Windshift server</h2>
-                            <p class="text-muted-foreground text-sm">
-                                Windshift is a personal OAuth source: users connect it from My
-                                Integrations. Configure the Windshift server URL here — no env vars
-                                required.
-                            </p>
-                        </div>
-
-                        <Card class="flex flex-col">
-                            <CardHeader>
-                                <CardTitle class="flex items-center gap-3">
-                                    <div
-                                        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/70 bg-white/95 shadow-sm">
-                                        <img
-                                            src={windshiftLogo}
-                                            alt="Windshift"
-                                            class="h-6 w-6 object-contain" />
-                                    </div>
-                                    Windshift
-                                </CardTitle>
-                                <CardDescription>
-                                    Base URL of the Windshift instance Omni talks to. OAuth client
-                                    registration is automatic (DCR + PKCE); there is no client
-                                    secret to configure.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent class="flex-1 space-y-2">
-                                {#if data.windshiftConfig.base_url}
-                                    <div class="text-sm">
-                                        <span class="text-muted-foreground">Windshift URL:</span>
-                                        <code
-                                            class="bg-muted ml-2 rounded px-1.5 py-0.5 text-xs break-all">
-                                            {data.windshiftConfig.base_url}
-                                        </code>
-                                    </div>
-                                {:else if data.windshiftEffectiveBaseUrl}
-                                    <div class="text-sm">
-                                        <span class="text-muted-foreground"
-                                            >Serving via env fallback:</span>
-                                        <code
-                                            class="bg-muted ml-2 rounded px-1.5 py-0.5 text-xs break-all">
-                                            {data.windshiftEffectiveBaseUrl}
-                                        </code>
-                                    </div>
-                                {:else}
-                                    <Badge>Not configured</Badge>
-                                {/if}
-                            </CardContent>
-                            <CardFooter>
-                                <Button
-                                    size="sm"
-                                    variant={data.windshiftConfig.base_url ? 'outline' : 'default'}
-                                    class="cursor-pointer"
-                                    onclick={() => (activeSetup = 'windshift')}>
-                                    {data.windshiftConfig.base_url ? 'Edit' : 'Configure'}
-                                </Button>
-                            </CardFooter>
-                        </Card>
+    {#if activeTab === 'sources'}
+        <div class="space-y-10">
+            <Section title="Connected sources">
+                {#if data.connectedSources.length > 0}
+                    <List label="Connected sources">
+                        {#each data.connectedSources as source (source.id)}
+                            {@const isSyncDisabled = isSyncDisabledSource(source)}
+                            {@const isPushed = data.pushSourceIds.includes(source.id)}
+                            {@const noun = getSourceNoun(source.sourceType as SourceType)}
+                            {@const sync = latestSyncRuns.get(source.id) ?? null}
+                            {@const state = sourceRowState({
+                                isActive: source.isActive,
+                                isRevoked: isPushed && !source.isActive,
+                                syncDisabled: isSyncDisabled,
+                                health: sourceHealth.get(source.id),
+                                sync,
+                                documentCount: documentCounts[source.id],
+                                noun,
+                            })}
+                            {@const canConfigure =
+                                !isPushed &&
+                                (data.googleDwdEnabled ||
+                                    !usesDomainWideDelegation(source.sourceType))}
+                            {@const canSync = source.isActive && !isSyncDisabled && !isPushed}
+                            <ListRow
+                                title={source.name}
+                                meta={state.meta}
+                                muted={state.muted}
+                                href={canConfigure
+                                    ? getConfigureUrl(source.sourceType as SourceType, source.id)
+                                    : undefined}>
+                                {#snippet icon()}
+                                    {@render connectorLogo(
+                                        getSourceIconPath(source.sourceType as SourceType),
+                                        connectorFallbackIcons[source.sourceType] ?? Plug,
+                                    )}
+                                {/snippet}
+                                {#snippet status()}
+                                    {#if state.badge}
+                                        <StatusBadge
+                                            tone={state.badge.tone}
+                                            label={state.badge.label}
+                                            tooltip={state.badge.tooltip}
+                                            spinning={state.badge.spinning} />
+                                    {/if}
+                                {/snippet}
+                                {#snippet trailing()}
+                                    {#if canSync}
+                                        <Tooltip.Provider>
+                                            <Tooltip.Root>
+                                                <Tooltip.Trigger>
+                                                    {#snippet child({ props })}
+                                                        <Button
+                                                            {...props}
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={`Sync ${source.name} now`}
+                                                            disabled={normalizeStatus(
+                                                                sync?.status,
+                                                            ) === 'running'}
+                                                            onclick={() => handleSync(source.id)}>
+                                                            <RefreshCw />
+                                                        </Button>
+                                                    {/snippet}
+                                                </Tooltip.Trigger>
+                                                <Tooltip.Content>Sync now</Tooltip.Content>
+                                            </Tooltip.Root>
+                                        </Tooltip.Provider>
+                                    {/if}
+                                {/snippet}
+                            </ListRow>
+                        {/each}
+                    </List>
+                {:else}
+                    <div class="border-border border-y">
+                        <EmptyState
+                            size="inline"
+                            title="No sources connected yet"
+                            description="Add an app below and Omni starts indexing it for everyone in your organization." />
                     </div>
                 {/if}
+            </Section>
 
-                <!-- Connectors -->
-                <div class="space-y-4">
-                    <div>
-                        <h2 class="text-xl font-semibold">Connectors</h2>
-                        <p class="text-muted-foreground text-sm">
-                            Connect an app once and everyone in your organization can search it.
-                        </p>
-                    </div>
-
-                    <ul class="-mx-3 grid gap-x-8 gap-y-1 sm:grid-cols-2">
-                        {#each data.connectorCards as card (card.id)}
-                            <li>
-                                <ConnectorListItem
-                                    name={card.name}
-                                    description={card.description}
-                                    icon={getIntegrationIcon(card.id)}
-                                    fallbackIcon={connectorFallbackIcons[card.id] ?? Plug}
-                                    disabled={!card.org.available}
-                                    title={card.org.available ? undefined : card.org.reason}
-                                    onclick={() => setUpOrg(card)} />
-                            </li>
-                        {/each}
-                    </ul>
-                </div>
-            </Tabs.Content>
-
-            <Tabs.Content value="oauth" class="space-y-6">
-                <div>
-                    <h2 class="text-xl font-semibold">OAuth app clients</h2>
-                    <p class="text-muted-foreground text-sm">
-                        Configure OAuth clients for your connected apps. These clients are used when
-                        users set up their own connections, or when users invoke API calls to
-                        connected apps.
-                    </p>
-                </div>
-
-                <div class="space-y-6">
-                    {#if data.oauthProviders.length > 0}
-                        <div class="overflow-hidden rounded-lg border">
-                            <div
-                                class="bg-muted/50 text-muted-foreground grid grid-cols-[1.4fr_0.8fr_1fr_0.8fr] gap-4 px-4 py-3 text-sm font-medium">
-                                <div>Provider</div>
-                                <div>Status</div>
-                                <div>Last updated</div>
-                                <div class="text-right"></div>
-                            </div>
-                            {#each data.oauthProviders as provider (provider.provider)}
-                                <div
-                                    class="grid grid-cols-[1.4fr_0.8fr_1fr_0.8fr] items-center gap-4 border-t px-4 py-3 text-sm">
-                                    <div class="flex items-center gap-2 font-medium">
-                                        {#if oauthProviderIcons[provider.provider.split(':')[0]]}
-                                            <img
-                                                src={oauthProviderIcons[
-                                                    provider.provider.split(':')[0]
-                                                ]}
-                                                alt={provider.displayName}
-                                                class="h-5 w-5 shrink-0 object-contain" />
-                                        {:else}
-                                            <KeyRound
-                                                class="text-muted-foreground h-5 w-5 shrink-0" />
-                                        {/if}
-                                        {provider.displayName}
-                                    </div>
-                                    <div>
-                                        {#if provider.configured}
-                                            <Badge>Configured</Badge>
-                                        {:else}
-                                            <Badge>Not configured</Badge>
-                                        {/if}
-                                    </div>
-                                    <div class="text-muted-foreground">
-                                        {formatDate(
-                                            provider.updatedAt,
-                                            page.data.user?.configuration,
-                                        )}
-                                    </div>
-                                    <div class="text-right">
-                                        <Button
-                                            size="sm"
-                                            variant={provider.configured ? 'outline' : 'default'}
-                                            class="cursor-pointer"
-                                            onclick={() => (activeOAuthProvider = provider)}>
-                                            {provider.configured ? 'Edit' : 'Add client'}
-                                        </Button>
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                        <div class="space-y-2">
-                            <div class="text-sm font-medium">Shared redirect URI</div>
-                            <p class="text-muted-foreground text-sm">
-                                Use this callback URL when creating OAuth clients for your
-                                providers.
-                            </p>
-                            <div class="flex gap-2">
-                                <code
-                                    class="bg-muted text-muted-foreground flex-1 rounded-md px-3 py-2 text-sm break-all">
-                                    {data.oauthRedirectUri}
-                                </code>
+            {#if data.windshiftRegistered}
+                <Section
+                    title="Windshift server"
+                    description="Windshift is a personal source: people connect it from Connections. Set the server URL here.">
+                    <List label="Windshift server">
+                        <ListRow
+                            title="Windshift"
+                            meta={data.windshiftConfig.base_url ??
+                                data.windshiftEffectiveBaseUrl ??
+                                'Not configured'}>
+                            {#snippet icon()}
+                                <SourceLogo src={windshiftLogo} size={5} />
+                            {/snippet}
+                            {#snippet trailing()}
                                 <Button
                                     variant="outline"
-                                    class="cursor-pointer"
-                                    onclick={copyRedirectUri}>
-                                    {#if redirectUriCopied}
-                                        <Check class="h-4 w-4 text-green-600" />
-                                        Copied
-                                    {:else}
-                                        <Copy class="h-4 w-4" />
-                                        Copy
-                                    {/if}
+                                    size="sm"
+                                    aria-label={data.windshiftConfig.base_url
+                                        ? 'Edit Windshift server'
+                                        : 'Set up Windshift server'}
+                                    onclick={() => (activeSetup = 'windshift')}>
+                                    {data.windshiftConfig.base_url ? 'Edit' : 'Set up'}
                                 </Button>
-                            </div>
-                        </div>
-                    {:else}
-                        <div class="py-12 text-center">
-                            <p class="text-muted-foreground text-sm">
-                                No OAuth-capable connector manifests are currently registered.
-                            </p>
-                        </div>
-                    {/if}
+                            {/snippet}
+                        </ListRow>
+                    </List>
+                </Section>
+            {/if}
+
+            <Section
+                id="available-sources"
+                title="Available sources"
+                description="Add an app once to make it available to everyone.">
+                <div class="grid items-start gap-x-8 lg:grid-cols-2">
+                    {#each availableColumns as column, index (index)}
+                        <List label={`Available sources, part ${index + 1}`}>
+                            {#each column as card (card.id)}
+                                <ListRow title={card.name} meta={card.description}>
+                                    {#snippet icon()}
+                                        {@render connectorLogo(
+                                            getIntegrationIcon(card.id),
+                                            connectorFallbackIcons[card.id] ?? Plug,
+                                        )}
+                                    {/snippet}
+                                    {#snippet trailing()}
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            aria-label={`Add ${card.name}`}
+                                            disabled={!card.org.available}
+                                            title={card.org.available ? undefined : card.org.reason}
+                                            onclick={() => setUpOrg(card)}>Add</Button>
+                                    {/snippet}
+                                </ListRow>
+                            {/each}
+                        </List>
+                    {/each}
                 </div>
-            </Tabs.Content>
-            <Tabs.Content value="mcp" class="space-y-4">
-                <McpTabContent
-                    sources={data.mcpTab.sources}
-                    manifestBySourceType={data.mcpTab.manifestBySourceType} />
-            </Tabs.Content>
-        </Tabs.Root>
-    </div>
-</div>
+            </Section>
+        </div>
+    {:else if activeTab === 'oauth'}
+        <div class="space-y-10">
+            <Section
+                title="OAuth apps"
+                description="Client credentials that let people connect their own accounts.">
+                <DataTable
+                    columns={oauthColumns}
+                    rows={data.oauthProviders}
+                    rowKey={(provider) => provider.provider}
+                    label="OAuth apps"
+                    rowLabel={(provider) => `Edit ${provider.displayName}`}
+                    onRowClick={(provider) => (activeOAuthProvider = provider)}>
+                    {#snippet cell(provider, column)}
+                        {#if column.key === 'app'}
+                            <span class="flex items-center gap-3">
+                                {@render connectorLogo(
+                                    oauthProviderIcons[provider.provider.split(':')[0]] ?? null,
+                                    KeyRound,
+                                )}
+                                <span class="font-medium">{provider.displayName}</span>
+                                {#if !provider.configured}
+                                    <StatusBadge tone="neutral" label="Not set up" />
+                                {/if}
+                            </span>
+                        {:else if column.key === 'clientId'}
+                            <span class="text-muted-foreground font-mono text-xs">
+                                {typeof provider.config.oauth_client_id === 'string'
+                                    ? provider.config.oauth_client_id
+                                    : '-'}
+                            </span>
+                        {:else}
+                            <span class="text-muted-foreground">
+                                {provider.updatedAt
+                                    ? formatDate(
+                                          new Date(provider.updatedAt),
+                                          page.data.user?.configuration,
+                                      )
+                                    : '-'}
+                            </span>
+                        {/if}
+                    {/snippet}
+                    {#snippet empty()}
+                        <EmptyState
+                            size="inline"
+                            title="No OAuth apps"
+                            description="None of the installed connectors use OAuth yet." />
+                    {/snippet}
+                </DataTable>
+            </Section>
+            {#if data.oauthProviders.length > 0}
+                <Section
+                    id="redirect-uri"
+                    title="Redirect URI"
+                    description="Use this callback URL when you register an OAuth app with a provider.">
+                    <CopyField value={data.oauthRedirectUri} label="redirect URI" />
+                </Section>
+            {/if}
+        </div>
+    {:else}
+        <McpTabContent
+            bind:addOpen={mcpAddOpen}
+            sources={data.mcpTab.sources}
+            manifestBySourceType={data.mcpTab.manifestBySourceType} />
+    {/if}
+</PageContainer>
 
 {#if data.googleDwdEnabled}
     <GoogleWorkspaceSetup

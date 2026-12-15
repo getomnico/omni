@@ -1,14 +1,10 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import { Loader2 } from '@lucide/svelte'
+    import { SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
-    import notionLogo from '$lib/images/icons/notion.svg'
 
     let { data }: PageProps = $props()
 
@@ -58,8 +54,10 @@
 <svelte:head>
     <title>Configure Notion - {data.source.name}</title>
 </svelte:head>
+
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         isSubmitting = true
         return async ({ result, update }) => {
@@ -77,61 +75,37 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={notionLogo} alt="Notion" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        All pages and databases accessible to the connected integration will be
-                        indexed.
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+        <p class="text-muted-foreground mt-3 text-sm">
+            Only pages and databases that have been explicitly shared with your Notion integration
+            are indexed.
+        </p>
+    </Section>
 
-        <Card.Content class="space-y-3">
-            <p class="text-muted-foreground text-sm">
-                Only pages and databases that have been explicitly shared with your Notion
-                integration are indexed.
-            </p>
-            <ul class="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
-                <li>
-                    Open each Notion page or teamspace to index, click
-                    <span class="font-medium">… → Add connections</span>, and add this integration.
-                    Sharing inherits to child pages.
-                </li>
-                <li>
-                    On the integration's capabilities page, enable
-                    <span class="font-medium">Read content</span>, and under
-                    <span class="font-medium">User capabilities</span> select
-                    <span class="font-medium"> User information with email addresses </span>.
-                    Without it, listing workspace members returns 403 and group membership stays
-                    empty.
-                </li>
-            </ul>
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <Section title="Setup">
+        <ul class="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
+            <li>
+                Open each Notion page or teamspace to index, click
+                <span class="font-medium">… → Add connections</span>, and add this integration.
+                Sharing inherits to child pages.
+            </li>
+            <li>
+                On the integration's capabilities page, enable
+                <span class="font-medium">Read content</span>, and under
+                <span class="font-medium">User capabilities</span> select
+                <span class="font-medium"> User information with email addresses </span>. Without
+                it, listing workspace members returns 403 and group membership stays empty.
+            </li>
+        </ul>
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+        }} />
 </form>

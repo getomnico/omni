@@ -1,14 +1,10 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import { Loader2 } from '@lucide/svelte'
+    import { SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
-    import googleAdsLogo from '$lib/images/icons/google-ads.svg'
 
     let { data }: PageProps = $props()
 
@@ -63,6 +59,7 @@
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         isSubmitting = true
         return async ({ result, update }) => {
@@ -80,61 +77,37 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={googleAdsLogo} alt="Google Ads" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index Google Ads account structure and use live reporting actions for
-                        performance data.
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+        <p class="text-muted-foreground mt-3 text-sm">
+            Numeric metrics like clicks, impressions, cost, and conversions are not synced into the
+            index. Use Google Ads actions to fetch performance data live.
+        </p>
+    </Section>
 
-        <Card.Content class="space-y-4">
-            <div class="space-y-1">
-                <div class="text-sm font-medium">Customer IDs</div>
-                <p class="text-muted-foreground text-sm">
+    <Section title="Accounts">
+        <dl class="space-y-4">
+            <div>
+                <dt class="text-sm font-medium">Customer IDs</dt>
+                <dd class="text-muted-foreground text-sm">
                     {customerIds.length > 0 ? customerIds.join(', ') : 'No customer IDs configured'}
-                </p>
+                </dd>
             </div>
-
             {#if config.login_customer_id}
-                <div class="space-y-1">
-                    <div class="text-sm font-medium">Manager/login customer ID</div>
-                    <p class="text-muted-foreground text-sm">{config.login_customer_id}</p>
+                <div>
+                    <dt class="text-sm font-medium">Manager/login customer ID</dt>
+                    <dd class="text-muted-foreground text-sm">{config.login_customer_id}</dd>
                 </div>
             {/if}
+        </dl>
+    </Section>
 
-            <p class="text-muted-foreground text-sm">
-                Numeric metrics like clicks, impressions, cost, and conversions are not synced into
-                the index. Use Google Ads actions to fetch performance data live.
-            </p>
-        </Card.Content>
-
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+        }} />
 </form>

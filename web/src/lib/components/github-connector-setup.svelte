@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import githubLogo from '$lib/images/icons/github.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { Checkbox } from '$lib/components/ui/checkbox'
     import { AuthType, type GitHubSourceConfig, type GitHubCredentials } from '$lib/types'
     import { toast } from 'svelte-sonner'
@@ -115,76 +114,84 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect GitHub</Dialog.Title>
-            <Dialog.Description>
-                Set up your GitHub integration to index repositories, issues, PRs, and discussions.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add GitHub"
+    logo={githubLogo}
+    description="Indexes repositories, issues, pull requests and discussions."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Create a personal access token">
+        <p class="text-muted-foreground text-sm">
+            Create a token in your
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL -->
+            <a
+                href={tokenSettingsUrl}
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">GitHub token settings</a
+            >. It needs the <code>repo</code> and <code>read:org</code> scopes.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="github-token">Personal Access Token</Label>
-                <Input
-                    id="github-token"
-                    bind:value={token}
-                    placeholder="ghp_..."
-                    type="password"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Create a token at
-                    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL -->
-                    <a href={tokenSettingsUrl} target="_blank" class="text-blue-600 hover:underline"
-                        >GitHub Settings &rarr; Developer settings &rarr; Personal access tokens</a
-                    >. Requires <code>repo</code> and <code>read:org</code> scopes.
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="github-api-url">API URL (optional)</Label>
-                <Input
-                    id="github-api-url"
-                    bind:value={apiUrl}
-                    placeholder="https://api.github.com" />
-                <p class="text-muted-foreground text-sm">
-                    Leave blank for github.com. For GitHub Enterprise Server use
-                    https://&lt;host&gt;/api/v3.
-                </p>
-            </div>
-
-            <div class="flex items-center gap-2">
+            <Field label="Personal access token" id="github-token">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="github-token"
+                        bind:value={token}
+                        placeholder="ghp_..."
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="API URL"
+                id="github-api-url"
+                optional
+                help="Leave blank for github.com. For GitHub Enterprise Server use https://<host>/api/v3.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="github-api-url"
+                        bind:value={apiUrl}
+                        placeholder="https://api.github.com"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+            <div class="flex items-start gap-2">
                 <Checkbox
                     id="include-discussions"
                     bind:checked={includeDiscussions}
-                    class="cursor-pointer" />
-                <Label for="include-discussions" class="cursor-pointer">Include Discussions</Label>
-                <p class="text-muted-foreground text-sm">
-                    Index GitHub Discussions in addition to issues and PRs
-                </p>
+                    class="mt-0.5" />
+                <div class="flex flex-col gap-1">
+                    <label for="include-discussions" class="text-sm font-medium">
+                        Include discussions
+                    </label>
+                    <p class="text-muted-foreground text-sm">
+                        Index discussions in addition to issues and pull requests.
+                    </p>
+                </div>
             </div>
-
-            <div class="flex items-center gap-2">
-                <Checkbox id="include-forks" bind:checked={includeForks} class="cursor-pointer" />
-                <Label for="include-forks" class="cursor-pointer">Include Forks</Label>
-                <p class="text-muted-foreground text-sm">Also index forked repositories</p>
+            <div class="flex items-start gap-2">
+                <Checkbox id="include-forks" bind:checked={includeForks} class="mt-0.5" />
+                <div class="flex flex-col gap-1">
+                    <label for="include-forks" class="text-sm font-medium">Include forks</label>
+                    <p class="text-muted-foreground text-sm">Also index forked repositories.</p>
+                </div>
             </div>
-
-            <div class="flex items-center gap-2">
-                <Checkbox id="read-only" bind:checked={readOnly} class="cursor-pointer" />
-                <Label for="read-only" class="cursor-pointer">Read-only mode</Label>
-                <p class="text-muted-foreground text-sm">
-                    Only allow read operations (no creating issues, PRs, etc.)
-                </p>
+            <div class="flex items-start gap-2">
+                <Checkbox id="read-only" bind:checked={readOnly} class="mt-0.5" />
+                <div class="flex flex-col gap-1">
+                    <label for="read-only" class="text-sm font-medium">Read-only mode</label>
+                    <p class="text-muted-foreground text-sm">
+                        Only allow read operations, such as no creating issues or pull requests.
+                    </p>
+                </div>
             </div>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

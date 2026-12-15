@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import salesforceLogo from '$lib/images/icons/salesforce.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { Textarea } from '$lib/components/ui/textarea'
     import * as Tabs from '$lib/components/ui/tabs'
     import { AuthType } from '$lib/types'
@@ -221,180 +220,182 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Salesforce</Dialog.Title>
-            <Dialog.Description>
-                Sync Salesforce data into Omni, or enable native read actions with per-user OAuth.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <Tabs.Root bind:value={authMode}>
-            <div class="mt-1 mb-4 border-b pb-2">
-                <Tabs.List
-                    variant="line"
-                    class="gap-6 p-0"
-                    aria-label="Salesforce authentication mode">
-                    <Tabs.Trigger
-                        value="jwt"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        External Client App (JWT)
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="token"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        Access Token
-                    </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="no-sync"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
-                        Actions only
-                    </Tabs.Trigger>
+<ConnectorSheet
+    {open}
+    title="Add Salesforce"
+    logo={salesforceLogo}
+    description="Sync Salesforce data into Omni, or enable native read actions with per-user OAuth."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Choose how to connect">
+        <div class="space-y-3">
+            <Tabs.Root bind:value={authMode}>
+                <Tabs.List aria-label="Salesforce authentication mode">
+                    <Tabs.Trigger value="jwt" class="cursor-pointer"
+                        >External Client App</Tabs.Trigger>
+                    <Tabs.Trigger value="token" class="cursor-pointer">Access token</Tabs.Trigger>
+                    <Tabs.Trigger value="no-sync" class="cursor-pointer">Actions only</Tabs.Trigger>
                 </Tabs.List>
-            </div>
-
-            <Tabs.Content value="jwt" class="space-y-4 pt-1">
-                <div class="space-y-2">
-                    <Label for="consumer-key">Consumer Key</Label>
-                    <Input
-                        id="consumer-key"
-                        bind:value={consumerKey}
-                        placeholder="3MVG9..."
-                        required />
-                    <p class="text-muted-foreground text-sm">
-                        The External Client App's client ID (Setup &gt; External Client App Manager
-                        &gt; your app). Configure the JWT bearer flow on the app.
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="private-key">Private Key (PEM)</Label>
-                    <Textarea
-                        id="private-key"
-                        bind:value={privateKey}
-                        placeholder="-----BEGIN PRIVATE KEY-----..."
-                        rows={5}
-                        required />
-                    <p class="text-muted-foreground text-sm">
-                        The RSA private key paired with the certificate uploaded to the External
-                        Client App. The connector signs its own tokens — no password or security
-                        token needed.
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="username">Username</Label>
-                    <Input
-                        id="username"
-                        bind:value={username}
-                        placeholder="you@yourorg.com"
-                        required />
-                    <p class="text-muted-foreground text-sm">
-                        The Salesforce user the app acts as.
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="login-url">Login URL</Label>
-                    <Input id="login-url" bind:value={loginUrl} required />
-                    <p class="text-muted-foreground text-sm">
-                        https://login.salesforce.com (production) or https://test.salesforce.com
-                        (sandbox).
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="instance-url">Instance URL</Label>
-                    <Input
-                        id="instance-url"
-                        bind:value={instanceUrl}
-                        placeholder="https://yourorg-dev-ed.my.salesforce.com" />
-                    <p class="text-muted-foreground text-sm">
-                        Required to bind this Salesforce source to the correct organization.
-                    </p>
-                </div>
-            </Tabs.Content>
-
-            <Tabs.Content value="token" class="space-y-4 pt-1">
-                <div class="space-y-2">
-                    <Label for="instance-url-token">Instance URL</Label>
-                    <Input
-                        id="instance-url-token"
-                        bind:value={instanceUrl}
-                        placeholder="https://yourorg.salesforce.com"
-                        required />
-                    <p class="text-muted-foreground text-sm">
-                        Native actions require each user to authorize Salesforce through Omni.
-                        Example: https://yourorg.salesforce.com
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="access-token">Access Token</Label>
-                    <Input
-                        id="access-token"
-                        bind:value={accessToken}
-                        placeholder="Your Salesforce access token"
-                        type="password"
-                        required />
-                    <p class="text-muted-foreground text-sm">
-                        A session id or OAuth access token. Expires after a couple of hours — this
-                        mode is for quick trials only.
-                    </p>
-                </div>
-            </Tabs.Content>
-
-            <Tabs.Content value="no-sync" class="space-y-4 pt-1">
-                <div class="rounded-md border p-3 text-sm">
+            </Tabs.Root>
+            <p class="text-muted-foreground text-sm">
+                {#if authMode === 'jwt'}
+                    Configure the JWT bearer flow on an External Client App in Setup, then paste its
+                    key and your private key below.
+                {:else if authMode === 'token'}
+                    Use a session ID or OAuth access token. It expires after a couple of hours, so
+                    this mode is for quick trials only.
+                {:else}
                     Omni will not sync or index Salesforce records. Each user authorizes Salesforce
                     with their own account before using the native read actions. First authorize the
                     source org to bind this source to the correct Salesforce organization.
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="oauth-client-id">Client ID</Label>
-                    <Input
-                        id="oauth-client-id"
-                        bind:value={oauthClientId}
-                        placeholder="External Client App consumer key"
-                        required />
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="oauth-client-secret">Client Secret</Label>
-                    <Input
-                        id="oauth-client-secret"
-                        type="password"
-                        bind:value={oauthClientSecret}
-                        placeholder="External Client App consumer secret"
-                        required />
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="oauth-login-url">Login URL</Label>
-                    <Input id="oauth-login-url" bind:value={loginUrl} required />
-                    <p class="text-muted-foreground text-sm">
-                        Use https://login.salesforce.com for production or
-                        https://test.salesforce.com for a sandbox. Add Omni's OAuth callback URL,
-                        shown under OAuth Apps, to the External Client App.
-                    </p>
-                </div>
-            </Tabs.Content>
-        </Tabs.Root>
-
-        {#if authMode !== 'no-sync'}
-            <p class="text-muted-foreground text-xs">
-                Per-user native actions require an External Client App; configure it after connecting
-                under Integrations &gt; OAuth Apps (scoped to this org).
+                {/if}
             </p>
-        {/if}
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+            {#if authMode !== 'no-sync'}
+                <p class="text-muted-foreground text-sm">
+                    Per-user native actions require an External Client App. Configure it after
+                    adding the source, under Integrations, OAuth apps.
+                </p>
+            {/if}
+        </div>
+    </Section>
+    <Section title="2. Paste credentials">
+        <div class="space-y-4">
+            {#if authMode === 'jwt'}
+                <Field
+                    label="Consumer key"
+                    id="consumer-key"
+                    help="The External Client App's client ID (Setup, External Client App Manager).">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="consumer-key"
+                            bind:value={consumerKey}
+                            placeholder="3MVG9..."
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Private key (PEM)"
+                    id="private-key"
+                    help="The RSA private key paired with the certificate uploaded to the app. No password or security token needed.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Textarea
+                            id="private-key"
+                            bind:value={privateKey}
+                            placeholder="-----BEGIN PRIVATE KEY-----..."
+                            rows={5}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field label="Username" id="username" help="The Salesforce user the app acts as.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="username"
+                            bind:value={username}
+                            placeholder="you@yourorg.com"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Login URL"
+                    id="login-url"
+                    help="Use https://login.salesforce.com for production or https://test.salesforce.com for a sandbox.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="login-url"
+                            bind:value={loginUrl}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Instance URL"
+                    id="instance-url"
+                    help="Binds this source to the correct Salesforce organization.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="instance-url"
+                            bind:value={instanceUrl}
+                            placeholder="https://yourorg-dev-ed.my.salesforce.com"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+            {:else if authMode === 'token'}
+                <Field
+                    label="Instance URL"
+                    id="instance-url-token"
+                    help="Native actions require each user to authorize Salesforce through Omni.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="instance-url-token"
+                            bind:value={instanceUrl}
+                            placeholder="https://yourorg.salesforce.com"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field label="Access token" id="access-token">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="access-token"
+                            bind:value={accessToken}
+                            placeholder="Your Salesforce access token"
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+            {:else}
+                <Field label="Client ID" id="oauth-client-id">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="oauth-client-id"
+                            bind:value={oauthClientId}
+                            placeholder="External Client App consumer key"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field label="Client secret" id="oauth-client-secret">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="oauth-client-secret"
+                            bind:value={oauthClientSecret}
+                            placeholder="External Client App consumer secret"
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Login URL"
+                    id="oauth-login-url"
+                    help="Use https://login.salesforce.com for production or https://test.salesforce.com for a sandbox. Add Omni's OAuth callback URL, shown under OAuth apps, to the External Client App.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="oauth-login-url"
+                            bind:value={loginUrl}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid}
+                            required />
+                    {/snippet}
+                </Field>
+            {/if}
+        </div>
+    </Section>
+</ConnectorSheet>
