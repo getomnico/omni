@@ -1,28 +1,24 @@
 <script lang="ts">
     import { page } from '$app/state'
     import { SourceType } from '$lib/types'
-    import type { SearchResult } from '$lib/types/search'
-    import { getDocumentIconPath, shouldInvertIconOnDark } from '$lib/utils/icons'
+    import type { GmailExtra, JiraAttributes, SearchResult, SlackExtra } from '$lib/types/search'
+    import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
+    import { SourceLogo } from '$lib/components/app'
     import { FileText } from '@lucide/svelte'
     import { marked } from 'marked'
-    import GmailMetadata from './gmail-metadata.svelte'
-    import SlackMetadata from './slack-metadata.svelte'
-    import JiraMetadata from './jira-metadata.svelte'
-    import ImapCitationSource from './imap-citation-source.svelte'
     import { formatDate } from '$lib/utils/datetime'
 
     let { result, sourcesLookup }: { result: SearchResult; sourcesLookup: Map<string, string> } =
         $props()
 
     let sourceType = $derived(sourcesLookup.get(result.document.source_id))
-    let extra = $derived(result.document.metadata?.extra || {})
-    let attributes = $derived(result.document.attributes || {})
+    let extra = $derived((result.document.metadata?.extra ?? {}) as GmailExtra & SlackExtra)
+    let attributes = $derived(result.document.attributes ?? {})
     let metadata = $derived(result.document.metadata)
 
     let icon = $derived.by(() => {
-        if (!sourceType) return { iconPath: null, useFileText: true }
-        const iconPath = getDocumentIconPath(sourceType, result.document.content_type)
-        return { iconPath, useFileText: !iconPath }
+        if (!sourceType) return { iconPath: null }
+        return { iconPath: getDocumentIconPath(sourceType, result.document.content_type) }
     })
 
     function getDisplayDate(): string {
@@ -111,78 +107,92 @@
     function renderHighlight(text: string): string {
         return marked.parseInline(text.replaceAll('\n', ' '), { async: false }) as string
     }
+
+    // Per-source facts, joined into the last meta line as plain text.
+    let metaLine = $derived.by(() => {
+        const parts: string[] = []
+        if (metadata?.author && !/^[\w-]*:?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(metadata.author)) {
+            parts.push(metadata.author)
+        }
+        if (sourceType === SourceType.GMAIL) {
+            const people = (extra?.participants ?? []).filter(
+                (p) => !/no-?reply/i.test(p.split('@')[0]),
+            )
+            if (people.length > 0) parts.push(people.slice(0, 3).join(', '))
+        } else if (sourceType === SourceType.SLACK) {
+            const slack = extra?.slack
+            if (slack?.authors?.length) parts.push(slack.authors.slice(0, 3).join(', '))
+            if (slack?.message_count) parts.push(`${slack.message_count} messages`)
+        } else if (sourceType === SourceType.JIRA) {
+            const jira: JiraAttributes = attributes
+            const facts = [
+                jira.issue_key,
+                jira.issue_type,
+                jira.status,
+                jira.priority,
+                jira.assignee,
+            ]
+            parts.push(...facts.filter((fact): fact is string => Boolean(fact)))
+        }
+        if (sourceType === SourceType.NEXTCLOUD && typeof attributes.path === 'string') {
+            parts.push(attributes.path)
+        }
+        parts.push(`Updated ${getDisplayDate()}`)
+        return parts.join(' · ')
+    })
+
+    let location = $derived.by(() => {
+        const name = sourceType ? getSourceDisplayName(sourceType as SourceType) : undefined
+        const path =
+            sourceType === SourceType.SLACK && metadata?.path
+                ? metadata.path
+                : result.document.url
+                  ? formatUrlAsBreadcrumbs(result.document.url, 80)
+                  : undefined
+        return [name, path].filter(Boolean).join(' · ')
+    })
+
+    let snippet = $derived(
+        result.highlights.length > 0
+            ? result.highlights.slice(0, 2).map(renderHighlight).join(' … ')
+            : null,
+    )
 </script>
 
-<div class="flex gap-3">
-    <!-- Icon -->
-    <div class="flex-shrink-0">
-        {#if icon.useFileText}
-            <FileText class="text-muted-foreground h-5 w-5" />
+<li class="py-4">
+    <div class="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
+        {#if icon.iconPath}
+            <SourceLogo src={icon.iconPath} size={4} />
         {:else}
-            <img
-                src={icon.iconPath}
-                alt="Source icon"
-                class="h-7 w-7 {sourceType && shouldInvertIconOnDark(sourceType)
-                    ? 'dark:invert'
-                    : ''}" />
+            <FileText class="size-4 shrink-0" />
         {/if}
+        <span class="truncate">{location}</span>
     </div>
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- external document link -->
+    <a
+        href={result.document.url || '#'}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-foreground focus-visible:ring-ring mt-1 block rounded-sm text-base font-medium outline-none hover:underline focus-visible:ring-2">
+        {result.document.title}
+    </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+    {#if snippet}
+        <p class="highlight-content text-muted-foreground mt-1 line-clamp-2 text-sm">
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- markdown of searcher highlights, as before -->
+            {@html snippet}
+        </p>
+    {:else if result.content}
+        <p class="text-muted-foreground mt-1 line-clamp-2 text-sm">
+            {truncateContent(result.content)}
+        </p>
+    {/if}
+    <p class="text-faint-foreground mt-1.5 truncate text-xs">{metaLine}</p>
+</li>
 
-    <!-- Content -->
-    <div class="min-w-0 flex-1">
-        <!-- Title + URL -->
-        <a
-            href={result.document.url || '#'}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="group block">
-            <h3
-                class="text-xl leading-tight text-blue-700 group-hover:underline dark:text-blue-300">
-                {result.document.title}
-            </h3>
-            {#if result.document.url}
-                <div class="text-muted-foreground mb-1 text-sm">
-                    {formatUrlAsBreadcrumbs(result.document.url || 'No URL available')}
-                </div>
-            {/if}
-        </a>
-
-        <!-- Source-specific metadata -->
-        {#if sourceType === SourceType.GMAIL}
-            <GmailMetadata {extra} />
-        {:else if sourceType === SourceType.SLACK}
-            <SlackMetadata {extra} {metadata} />
-        {:else if sourceType === SourceType.JIRA}
-            <JiraMetadata {attributes} />
-        {:else if sourceType === SourceType.IMAP}
-            <ImapCitationSource source={attributes.doc_source} />
-        {:else if sourceType === SourceType.NEXTCLOUD && attributes.path}
-            <p class="text-muted-foreground/70 mb-1 text-xs">{attributes.path}</p>
-        {/if}
-
-        <!-- Date + Excerpt/Content -->
-        {#if result.highlights.length > 0}
-            <div
-                class="highlight-content text-muted-foreground line-clamp-3 text-sm leading-relaxed">
-                <span>{getDisplayDate()}</span>
-                <span class="opacity-60"> · </span>
-                {#each result.highlights.slice(0, 2) as highlight}
-                    <span>{@html renderHighlight(highlight)}</span>
-                    {#if highlight !== result.highlights[result.highlights.length - 1]}
-                        <span> ... </span>
-                    {/if}
-                {/each}
-            </div>
-        {:else if result.content}
-            <div class="text-muted-foreground text-sm leading-relaxed">
-                <span>{getDisplayDate()}</span>
-                <span class="opacity-60"> · </span>
-                {truncateContent(result.content)}
-            </div>
-        {:else}
-            <div class="text-muted-foreground text-sm">
-                {getDisplayDate()}
-            </div>
-        {/if}
-    </div>
-</div>
+<style>
+    .highlight-content :global(strong) {
+        font-weight: 500;
+        color: var(--foreground);
+    }
+</style>
