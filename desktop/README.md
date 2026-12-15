@@ -23,9 +23,9 @@ To skip Omni Cloud, for a self-hosted workspace or local development, set the wo
 
 1. The `OMNI_WORKSPACE_URL` environment variable.
 2. `workspaceUrl` in `settings.json` in the app's data folder:
-   - macOS: `~/Library/Application Support/Omni/settings.json`
-   - Windows: `%APPDATA%\Omni\settings.json`
-   - Linux: `~/.config/Omni/settings.json`
+   - macOS: `~/Library/Application Support/co.getomni.desktop/settings.json`
+   - Windows: `%APPDATA%\co.getomni.desktop\settings.json`
+   - Linux: `~/.local/share/co.getomni.desktop/settings.json`
 
 ```json
 { "workspaceUrl": "https://omni.example.com" }
