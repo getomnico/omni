@@ -385,8 +385,8 @@
 
         {#if authMode !== 'no-sync'}
             <p class="text-muted-foreground text-xs">
-                Per-user native actions require an External Client App; configure it after
-                connecting under Integrations &gt; OAuth Apps (scoped to this org).
+                Per-user native actions require an External Client App; configure it after connecting
+                under Integrations &gt; OAuth Apps (scoped to this org).
             </p>
         {/if}
 

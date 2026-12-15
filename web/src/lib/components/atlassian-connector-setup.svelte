@@ -43,13 +43,8 @@
             if (!saToken.trim()) {
                 throw new Error('Service account token is required')
             }
-            if (
-                (orgId.trim() && !orgAdminApiKey.trim()) ||
-                (!orgId.trim() && orgAdminApiKey.trim())
-            ) {
-                throw new Error(
-                    'Organization ID and Organization API Key must be provided together',
-                )
+            if ((orgId.trim() && !orgAdminApiKey.trim()) || (!orgId.trim() && orgAdminApiKey.trim())) {
+                throw new Error('Organization ID and Organization API Key must be provided together')
             }
 
             const credentials: Record<string, string> = {
@@ -194,18 +189,19 @@
                     Create a service account at <a
                         href="https://admin.atlassian.com/"
                         target="_blank"
-                        class="text-blue-600 hover:underline">admin.atlassian.com</a> → Service accounts.
-                    Free orgs include 5. Grant the service account Confluence and Jira product access,
-                    and issue a token with read scopes for both products.
+                        class="text-blue-600 hover:underline">admin.atlassian.com</a> →
+                    Service accounts. Free orgs include 5. Grant the service account
+                    Confluence and Jira product access, and issue a token with read
+                    scopes for both products.
                 </p>
             </div>
 
-            <div class="space-y-4 border-t pt-4">
+            <div class="border-t pt-4 space-y-4">
                 <div>
                     <h3 class="text-sm font-medium">Organization Admin (optional)</h3>
                     <p class="text-muted-foreground text-xs">
-                        Improves coverage for users with private email visibility. Requires
-                        Atlassian Guard.
+                        Improves coverage for users with private email visibility.
+                        Requires Atlassian Guard.
                     </p>
                 </div>
 

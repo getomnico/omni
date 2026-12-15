@@ -708,10 +708,7 @@
 
         <Tabs.Root bind:value={activeTab} onValueChange={(v) => selectTab(v as GoogleAuthMode)}>
             <div class="border-b pb-2">
-                <Tabs.List
-                    variant="line"
-                    class="gap-6 p-0"
-                    aria-label="Google Workspace setup mode">
+                <Tabs.List variant="line" class="gap-6 p-0" aria-label="Google Workspace setup mode">
                     <Tabs.Trigger
                         value="domain_wide_delegation"
                         class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
