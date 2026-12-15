@@ -1,6 +1,6 @@
 # Omni design system
 
-Version 2, 2026-12-15. Grounded in `docs/design/REVIEW.md` and reconciled with the approved mockups in `docs/design/mockups/`. This is the reference for the implementation pass in `web/`.
+Version 2, 2026-12-15. Grounded in the UI review and reconciled with the approved mockups in the approved mockups (kept on the unmerged `design-mockups` branch while the pages are built, then deleted). This is the reference for the implementation pass in `web/`.
 
 Scope: this evolves the current product. The app shell, the sidebar, Inter, the shadcn-svelte base, the warm light background and the GitHub-dimmed dark palette all stay. What changes is that there is one way to do each thing, and every value comes from a token.
 
@@ -1278,7 +1278,7 @@ Decided:
 - Settings navigation is the left rail for sections plus top tabs inside a section. The "decision needed" block and the tabs-only alternative are removed (3.2, 3.5).
 - The four review findings in section 7: skeleton fill, neutral StatusBadge fill, sidebar hover, dark logo files.
 
-Changed to match the mockups (the 14 deviations in `mockups/NOTES.md`):
+Changed to match the mockups (the 14 deviations in the mockup notes on the `design-mockups` branch):
 
 1. The TopBar exists only on chat pages; every other page has none and its title sits 32px from the top (3.1, 3.4).
 2. Avatar and unit tile fill is `bg-accent` (4.14, 2.1).
@@ -1327,4 +1327,4 @@ Unchanged: every colour value in 2.1. The mockups' `tokens.css` matches the two 
 
 ### Version 1 (2026-12-15)
 
-First version, written from `docs/design/REVIEW.md` before the mockups.
+First version, written from the UI review before the mockups.
