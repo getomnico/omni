@@ -759,17 +759,17 @@ Column: `max-w-3xl px-6`, turns `space-y-8`, with `pt-6 pb-8` around the list of
 
 **User message**: right-aligned, `flex flex-col items-end gap-2`. Attachments render as Chips above the bubble. Bubble: `max-w-xl rounded-xl bg-muted px-4 py-2.5 text-base leading-7` (`py-2.5` is the one use of that step, see 2.3). Hover reveals `icon-sm` ghost actions below, right-aligned: Copy, Edit.
 
-**Assistant message**: no bubble, no avatar, full column width, blocks `space-y-4`. Order: tool-call row (4.16), prose, sources row, footer.
+**Assistant message**: no bubble, no avatar, full column width, blocks `space-y-4`. Order: tool-call row (4.16), prose, sources button, footer.
 
 - Prose: `prose` with `text-base leading-7`, blocks `space-y-4`, headings capped at `text-lg font-semibold`, `strong` in `font-semibold`, links `text-link underline underline-offset-2`, lists `pl-6 space-y-1` with markers in `text-muted-foreground`.
 - Inline code: `rounded-sm bg-muted px-1 py-0.5 font-mono`, with the typography plugin's backtick pseudo-elements disabled.
 - Code block: `rounded-lg border bg-card overflow-hidden`, header `h-9 pl-3 pr-1 border-b text-xs text-muted-foreground` with language left and an `icon-sm` ghost copy button right, body `p-4 font-mono text-sm overflow-x-auto`.
 - Tables in prose: the DataTable cell styles, horizontally scrollable.
-- **Citation chip** (`app/citation-chip.svelte`): `inline-flex h-5 items-center gap-1 rounded-sm bg-muted px-1.5 text-xs text-muted-foreground whitespace-nowrap align-middle cursor-pointer`, hover `bg-accent text-foreground`. Source logo `size-3` plus a short title ("LLP Agreement Notarized 1.pdf · My Drive"). No superscript numbers. Hover opens the existing reflink hover card; click opens the source. It is used inline, directly after the claim it supports, and in the sources row.
-- **Sources row**: the list of sources for an answer is a row of citation chips, not a ListRow list, which is too heavy inside a message. `flex flex-wrap items-center gap-1.5`, led by the label "Sources" in `text-xs text-muted-foreground mr-1`. One chip per distinct source, in order of first use. Hidden when the answer cites nothing. More than six sources: show five, then a chip-styled "+3 more" button that expands the row in place.
+- **Citation chip** (`app/citation-chip.svelte`): `inline-flex h-5 items-center gap-1 rounded-sm bg-muted px-1.5 text-xs text-muted-foreground whitespace-nowrap align-middle cursor-pointer`, hover `bg-accent text-foreground`. Source logo `size-3` plus a short title ("LLP Agreement Notarized 1.pdf · My Drive"). No superscript numbers. Hover opens the existing reflink hover card; click opens the original in a new tab. A source with no link (an IMAP email, an uploaded file) renders as plain text with no hover or click state. It is used inline, directly after the claim it supports.
+- **Sources button and Sheet**: below the prose, an `outline sm` button with `Library` and "6 sources" opens a right-side Sheet listing every source the answer cites, one row each, in order of first use. Hidden when the answer cites nothing. Header: "Sources" with the count in `text-sm font-normal text-muted-foreground`. Body: a ListRow list (4.6) with the connector logo `size-5` (`Mail` for email, `FileText` when the app is unknown), the title, and meta "App · date" ("Email · account · folder · date" for IMAP). A row with a link opens the original in a new tab and ends with `ExternalLink`; a row with no link is not clickable.
 - Footer, `mt-3 -ml-2 flex items-center gap-1` (the negative margin lines the first icon up with the text edge): `icon-sm` ghost buttons Copy, Good response, Bad response, Retry, then the model name as `text-xs text-faint-foreground ml-2`. Always visible on the last message, on hover for earlier ones. The centred model pill above the first message is removed.
 
-**Streaming**: text appears in place; sources row and footer hidden until done; the Composer's send button becomes Stop.
+**Streaming**: text appears in place; sources button and footer hidden until done; the Composer's send button becomes Stop.
 
 **Error turn**: an InlineAlert `danger` in the assistant position with a plain title ("The model provider rejected the request"), a description with the cause when known ("The Google Gemini account is out of credits. Add credits or pick another model."), a "Retry" button, and an extras row with "Details" (the raw payload) and an admin-only "Open AI providers" link. No copy, rating or share actions on an error.
 
@@ -1169,7 +1169,7 @@ The enterprise repo imports these from `$lib/components/app` and adds no layout 
 | `routes/(app)/+layout.svelte` and sidebar | Order and groups per 3.2, no "Recents" label; first-message title fallback; theme toggle into `sidebar-user-menu.svelte`; TopBar rendered on chat routes only, with the collapsed-sidebar toggle per 3.1; "Search" opens the command palette |
 | `components/user-input.svelte`, `project-chat-input.svelte` | Merge into `app/composer.svelte` |
 | `components/tool-calls-group.svelte`, `tool-message.svelte`, `tool-approval-card.svelte` | Restyle per 4.16 |
-| `components/markdown-message.svelte`, `ai-response.svelte`, `agent-message.svelte` | Prose, code, citation chips, sources row, footer, error turn per 4.15; inline widgets per 4c.3 |
+| `components/markdown-message.svelte`, `ai-response.svelte`, `agent-message.svelte` | Prose, code, citation chips, sources button, footer, error turn per 4.15; inline widgets per 4c.3 |
 | `components/search-results/search-result-item.svelte`, `routes/(app)/search/+page.svelte` | Per 4.18, with the `sr-only` title; AI answer per 4c.2; remove all palette classes |
 | `components/sources/source-sync-health.svelte` | Becomes a StatusBadge mapping; healthy returns nothing |
 | `components/mcp-tab-content.svelte`, `providers/provider-catalog.svelte` | ListRow lists |

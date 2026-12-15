@@ -453,6 +453,50 @@ describe('normalizeCitation', () => {
             expect(typeof n.sourceName).toBe('string')
         }
     })
+
+    it('takes the link, app and date of a read document from its resolved document', () => {
+        const c = {
+            type: 'char_location' as const,
+            document_index: 0,
+            document_title: 'Renewal Review',
+            start_char_index: 0,
+            end_char_index: 10,
+            cited_text: 'Pricing stays flat.',
+        }
+        const n = normalizeCitation(c, {
+            documentId: 'DOC_READ',
+            url: 'https://app.fireflies.ai/view/abc',
+            source: 'https://app.fireflies.ai/view/abc',
+            sourceType: 'fireflies',
+            date: '2026-06-26T10:00:00+00:00',
+        })
+        expect(n.href).toBe('https://app.fireflies.ai/view/abc')
+        expect(n.sourceName).toBe('Fireflies')
+        expect(n.date).toBe('2026-06-26T10:00:00+00:00')
+        expect(n.iconSrc).not.toBeNull()
+        expect(n.sourceId).toBe(JSON.stringify(['indexed_document', 'DOC_READ']))
+    })
+
+    it('marks a read email as IMAP without a link', () => {
+        const c = {
+            type: 'char_location' as const,
+            document_index: 0,
+            document_title: 'Quarterly numbers',
+            start_char_index: 0,
+            end_char_index: 10,
+            cited_text: 'Revenue grew.',
+        }
+        const n = normalizeCitation(c, {
+            documentId: 'DOC_MAIL',
+            url: null,
+            source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
+            sourceType: 'imap',
+            date: null,
+        })
+        expect(n.href).toBeNull()
+        expect(n.isImap).toBe(true)
+        expect(n.iconHint).toBe('imap:Work / INBOX / 2026-01-15 / Quarterly numbers')
+    })
 })
 
 // ---------------------------------------------------------------------------

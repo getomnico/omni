@@ -1,16 +1,23 @@
 """Repository for document-related database operations."""
 
+import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
-from asyncpg import Pool
+from asyncpg import Pool, Record
+
+from datetime_utils import document_content_date
 
 from .connection import get_db_pool
 
 logger = logging.getLogger(__name__)
 
-_COLUMNS = "d.id, d.content_id, d.source_id, d.external_id, d.title, d.content_type"
+_COLUMNS = (
+    "d.id, d.content_id, d.source_id, d.external_id, d.title, d.content_type, "
+    "d.url, s.source_type, d.metadata, d.attributes"
+)
 
 
 _DELETED_FILTER = "AND s.is_deleted = false"
@@ -58,6 +65,32 @@ class Document:
     external_id: Optional[str] = None
     title: Optional[str] = None
     content_type: Optional[str] = None
+    url: Optional[str] = None
+    source_type: Optional[str] = None
+    content_date: Optional[datetime] = None
+
+
+def _parse_json_object(raw: str | None) -> dict | None:
+    if raw is None:
+        return None
+    value = json.loads(raw)
+    return value if isinstance(value, dict) else None
+
+
+def _document_from_row(row: Record) -> Document:
+    metadata = _parse_json_object(row["metadata"])
+    attributes = _parse_json_object(row["attributes"])
+    return Document(
+        id=row["id"],
+        content_id=row["content_id"],
+        source_id=row["source_id"],
+        external_id=row["external_id"],
+        title=row["title"],
+        content_type=row["content_type"],
+        url=row["url"],
+        source_type=row["source_type"],
+        content_date=document_content_date(metadata, attributes),
+    )
 
 
 @dataclass
@@ -89,21 +122,11 @@ class DocumentsRepository:
 
         pool = await self._get_pool()
         rows = await pool.fetch(
-            f"SELECT {_COLUMNS} FROM documents d WHERE d.id = ANY($1)",
+            f"SELECT {_COLUMNS} FROM documents d LEFT JOIN sources s ON d.source_id = s.id WHERE d.id = ANY($1)",
             document_ids,
         )
 
-        return {
-            row["id"]: Document(
-                id=row["id"],
-                content_id=row["content_id"],
-                source_id=row["source_id"],
-                external_id=row["external_id"],
-                title=row["title"],
-                content_type=row["content_type"],
-            )
-            for row in rows
-        }
+        return {row["id"]: _document_from_row(row) for row in rows}
 
     async def get_by_id(
         self,
@@ -129,14 +152,7 @@ class DocumentsRepository:
             row = await pool.fetchrow(query, document_id)
 
         if row:
-            return Document(
-                id=row["id"],
-                content_id=row["content_id"],
-                source_id=row["source_id"],
-                external_id=row["external_id"],
-                title=row["title"],
-                content_type=row["content_type"],
-            )
+            return _document_from_row(row)
         return None
 
     async def get_by_external_id(
@@ -163,14 +179,7 @@ class DocumentsRepository:
             row = await pool.fetchrow(query, external_id)
 
         if row:
-            return Document(
-                id=row["id"],
-                content_id=row["content_id"],
-                source_id=row["source_id"],
-                external_id=row["external_id"],
-                title=row["title"],
-                content_type=row["content_type"],
-            )
+            return _document_from_row(row)
         return None
 
     async def find_embedded_content_donors(

@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Snippet } from 'svelte'
-    import { ChevronRight } from '@lucide/svelte'
+    import { ChevronRight, ExternalLink } from '@lucide/svelte'
     import { cn } from '$lib/utils'
 
     interface Props {
@@ -9,6 +9,8 @@
         meta?: string | Snippet
         /** When set, the whole row links here and ends with a chevron. */
         href?: string
+        /** The link leaves Omni: it opens in a new tab and the row ends with an external-link icon. */
+        external?: boolean
         /** Dims the title, for paused or disabled things. */
         muted?: boolean
         icon?: Snippet
@@ -21,6 +23,7 @@
         title,
         meta,
         href,
+        external = false,
         muted = false,
         icon,
         status,
@@ -51,6 +54,8 @@
                 <!-- eslint-disable svelte/no-navigation-without-resolve -- callers pass resolved hrefs -->
                 <a
                     {href}
+                    target={external ? '_blank' : undefined}
+                    rel={external ? 'noopener noreferrer' : undefined}
                     data-row-link
                     class={cn(
                         'truncate text-sm font-medium outline-none after:absolute after:inset-0',
@@ -82,7 +87,9 @@
             {@render trailing()}
         </div>
     {/if}
-    {#if href}
+    {#if href && external}
+        <ExternalLink class="text-faint-foreground size-4 shrink-0" aria-hidden="true" />
+    {:else if href}
         <ChevronRight class="text-faint-foreground size-4 shrink-0" aria-hidden="true" />
     {/if}
 </li>
