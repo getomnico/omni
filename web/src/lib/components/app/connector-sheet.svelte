@@ -60,7 +60,7 @@
             }}>
             <Sheet.Body>
                 {#if description}
-                    <p class="text-muted-foreground -mb-2 text-sm">{description}</p>
+                    <p class="text-muted-foreground text-sm">{description}</p>
                 {/if}
                 {@render children()}
             </Sheet.Body>
