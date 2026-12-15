@@ -1,0 +1,37 @@
+body {
+    align-items: stretch;
+}
+main.approve {
+    max-width: none;
+    width: 100%;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+}
+main.approve h1 {
+    font-size: 18px;
+}
+pre {
+    flex: 1;
+    min-height: 60px;
+    overflow: auto;
+    margin: 8px 0 16px;
+    padding: 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+label {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 16px;
+    font-size: 14px;
+}
+.actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { ConnectorSheet, Field, Section } from '$lib/components/app'
     import salesforceLogo from '$lib/images/icons/salesforce.svg'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Input } from '$lib/components/ui/input'
     import { Textarea } from '$lib/components/ui/textarea'
     import * as Tabs from '$lib/components/ui/tabs'
@@ -161,7 +162,10 @@
                 const returnTo = encodeURIComponent(
                     `/admin/settings/integrations/salesforce/${source.id}`,
                 )
-                window.location.href = `/api/oauth/start?source_id=${source.id}&flow=user_read&return_to=${returnTo}`
+                void openConnectorOAuth(
+                    `/api/oauth/start?source_id=${source.id}&flow=user_read&return_to=${returnTo}`,
+                    (url) => (window.location.href = url),
+                )
                 return
             }
 

@@ -36,6 +36,7 @@ from config import (
     SANDBOX_URL,
 )
 from db import (
+    ChatLocalFoldersRepository,
     ChatsRepository,
     CompactionsRepository,
     MessagesRepository,
@@ -73,6 +74,7 @@ from prompts import (
     attach_memories,
     build_agent_chat_system_prompt,
     build_chat_system_prompt,
+    local_folder_section,
     stamp_sent_at,
 )
 from provider_cache import ResolvedModel
@@ -144,6 +146,7 @@ from tools.connector_handler import (
     ToolsetSummary,
     fetch_active_sources_from_connector_manager,
 )
+from tools.local_tool_handler import LocalToolHandler
 from tools.mcp_capability_handler import McpCapabilityHandler
 from tools.meta_handler import (
     MetaToolHandler,
@@ -249,6 +252,7 @@ class RegistryResult:
     sources: list[Source]
     search_operators: list[SearchOperator]
     sources_fetch_succeeded: bool = False
+    local_tool_handler: LocalToolHandler | None = None
 
 
 def _loaded_source_ids(
@@ -459,6 +463,11 @@ async def _build_registry(
         registry.register(skill_handler)
         always_on_handlers.append(skill_handler)
 
+    local_tool_handler = await _build_local_tool_handler(request, chat)
+    if local_tool_handler is not None:
+        registry.register(local_tool_handler)
+        always_on_handlers.append(local_tool_handler)
+
     return RegistryResult(
         registry=registry,
         always_on_handlers=always_on_handlers,
@@ -468,7 +477,24 @@ async def _build_registry(
         sources=sources,
         sources_fetch_succeeded=sources_fetch_succeeded,
         search_operators=search_operators,
+        local_tool_handler=local_tool_handler,
     )
+
+
+async def _build_local_tool_handler(
+    request: Request, chat: Chat
+) -> LocalToolHandler | None:
+    """Local file tools, only for a chat with a folder on the user's device attached.
+
+    Agent chats never get them: their registry is built elsewhere.
+    """
+    redis_client = request.app.state.redis_client
+    if chat.agent_id is not None or redis_client is None:
+        return None
+    folder = await ChatLocalFoldersRepository().get(chat.id)
+    if folder is None:
+        return None
+    return await LocalToolHandler.for_folder(folder, redis_client)
 
 
 async def _build_delegate_handler(
@@ -1200,6 +1226,15 @@ class StreamChatHandler:
                 is not None,
                 project_instructions=project_instructions,
                 project_context_lines=project_context_lines,
+                local_folder=(
+                    local_folder_section(
+                        build_result.local_tool_handler.folder_label,
+                        build_result.local_tool_handler.read_only,
+                        build_result.local_tool_handler.allow_commands,
+                    )
+                    if build_result.local_tool_handler is not None
+                    else None
+                ),
             )
 
         # ---- Common setup (repair, compaction, etc.) ----

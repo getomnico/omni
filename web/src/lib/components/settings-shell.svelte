@@ -22,6 +22,7 @@
         ChartColumn,
         Cpu,
         FileText,
+        Laptop,
         Mail,
         Plug,
         Shield,
@@ -56,6 +57,12 @@
             ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain }]
             : []),
         { id: 'my-usage', href: '/settings/usage', label: 'Usage', icon: ChartColumn },
+        {
+            id: 'desktop-devices',
+            href: '/settings/devices',
+            label: 'Desktop devices',
+            icon: Laptop,
+        },
     ])
 
     const coreAdminNavItems = $derived<AdminNavItem[]>([

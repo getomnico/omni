@@ -489,6 +489,38 @@ export const apiKeys = pgTable('api_keys', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+export const devices = pgTable('devices', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    platform: text('platform').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true, mode: 'date' })
+        .notNull()
+        .defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+})
+
+export const chatLocalFolders = pgTable('chat_local_folders', {
+    chatId: text('chat_id')
+        .primaryKey()
+        .references(() => chats.id, { onDelete: 'cascade' }),
+    deviceId: text('device_id')
+        .notNull()
+        .references(() => devices.id, { onDelete: 'cascade' }),
+    rootId: text('root_id').notNull(),
+    rootLabel: text('root_label').notNull(),
+    editsApprovalId: text('edits_approval_id').references(() => toolApprovals.id, {
+        onDelete: 'set null',
+    }),
+    attachedAt: timestamp('attached_at', { withTimezone: true, mode: 'date' })
+        .notNull()
+        .defaultNow(),
+})
+
 export type User = typeof user.$inferSelect
 export type Source = typeof sources.$inferSelect
 export type Document = typeof documents.$inferSelect
@@ -519,3 +551,5 @@ export type AgentRunLog = typeof agentRunLogs.$inferSelect
 export type Skill = typeof skills.$inferSelect
 
 export type ApiKey = typeof apiKeys.$inferSelect
+export type Device = typeof devices.$inferSelect
+export type ChatLocalFolder = typeof chatLocalFolders.$inferSelect

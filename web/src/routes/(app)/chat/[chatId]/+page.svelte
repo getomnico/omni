@@ -55,6 +55,9 @@
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
+    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
+    import { ChatFolderState } from '$lib/desktop/chat-folder.svelte'
     import QuestionCard from '$lib/components/question-card.svelte'
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
@@ -262,6 +265,11 @@
     let chatContentRef: HTMLDivElement
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
     let userInputRef: ReturnType<typeof UserInput>
+
+    const chatFolder = new ChatFolderState()
+    $effect(() => {
+        void chatFolder.load(data.chat.id)
+    })
 
     let isStreaming = $state(false)
     let stopInProgress = $state(false)
@@ -2244,8 +2252,8 @@
         )
     }
 
-    function handleApproval(decision: 'approved' | 'denied') {
-        return submitApprovals(actionApprovals(), decision)
+    function handleApproval(decision: 'approved' | 'denied', allowEditsForChat = false) {
+        return submitApprovals(actionApprovals(), decision, undefined, allowEditsForChat)
     }
 
     function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
@@ -2260,6 +2268,7 @@
         items: ApprovalRequiredItem[],
         decision: 'approved' | 'denied',
         answer?: QuestionAnswer,
+        allowEditsForChat = false,
     ) {
         if (!pendingApproval || items.length === 0) {
             console.warn('Tool approval decision ignored because nothing is pending', { decision })
@@ -2277,6 +2286,7 @@
                     approvalId,
                     approvalIds,
                     decision,
+                    ...(allowEditsForChat ? { allowEditsForChat } : {}),
                     answer,
                 }),
             })
@@ -3073,6 +3083,20 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
+                {#if chatFolder.folder}
+                    <div
+                        class="bg-muted/50 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2 text-sm">
+                        <span class="text-muted-foreground shrink-0">Folder:</span>
+                        <LocalFolderChip
+                            label={chatFolder.folder.label}
+                            status={chatFolder.status} />
+                        {#if chatFolder.status === 'browser'}
+                            <span class="text-muted-foreground text-xs">
+                                Only available in the Omni desktop app on that computer.
+                            </span>
+                        {/if}
+                    </div>
+                {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
                     {#if message.role === 'user'}
@@ -3226,7 +3250,19 @@
                     }} />
             </div>
 
+            {#snippet folderControl()}
+                <LocalFolderPicker
+                    selectedRootId={chatFolder.folder?.rootId ?? null}
+                    onSelect={(folder) => chatFolder.attach(data.chat.id, folder)} />
+            {/snippet}
+
             {#snippet uploadChips()}
+                {#if chatFolder.folder && chatFolder.status !== 'browser'}
+                    <LocalFolderChip
+                        label={chatFolder.folder.label}
+                        status={chatFolder.status}
+                        onDetach={() => chatFolder.detach(data.chat.id)} />
+                {/if}
                 {#if pendingUploads.length > 0}
                     <div class="flex flex-wrap gap-2">
                         {#each pendingUploads as up (up.id)}
@@ -3280,6 +3316,7 @@
                             onAttachClick={() => uploadInputEl?.click()}
                             onFilesDropped={(files) => handleFilesSelected(files)}
                             attachments={uploadChips}
+                            {folderControl}
                             placeholders={{
                                 chat: questionPending ? 'Or reply directly…' : 'Reply...',
                                 search: 'Search for something else...',

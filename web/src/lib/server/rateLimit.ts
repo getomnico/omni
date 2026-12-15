@@ -50,6 +50,14 @@ export async function rateLimit(
     }
 }
 
+/** Whether `key` has used up its attempts, without counting this call as one. */
+export function isRateLimited(key: string, maxAttempts: number, windowSeconds: number): boolean {
+    const existing = attempts.get(key)
+    if (!existing) return false
+    if (Date.now() - existing.firstAttempt > windowSeconds * 1000) return false
+    return existing.count >= maxAttempts
+}
+
 export async function applyRateLimit(
     ip: string,
     key: string,

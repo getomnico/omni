@@ -34,12 +34,14 @@ const foundUser = {
     isActive: true,
 }
 
-function makeEvent() {
+function makeEvent(path = '/login') {
     const body = new FormData()
     body.set('email', 'user@example.com')
     body.set('password', 'correct-horse')
+    const url = new URL(path, 'http://localhost')
     return {
-        request: new Request('http://localhost/login', {
+        url,
+        request: new Request(url, {
             method: 'POST',
             body,
             headers: { 'user-agent': 'test-agent' },
@@ -64,7 +66,10 @@ describe('password login', () => {
         vi.mocked(userRepository.findByEmail).mockResolvedValue(foundUser as never)
         vi.mocked(verify).mockResolvedValue(true)
 
-        await expect(actions.default(makeEvent())).rejects.toMatchObject({ status: 302 })
+        await expect(actions.default(makeEvent())).rejects.toMatchObject({
+            status: 302,
+            location: '/',
+        })
 
         expect(emitEvent).toHaveBeenCalledWith('auth.login', {
             ...requestFields,
@@ -91,5 +96,18 @@ describe('password login', () => {
             reason: 'invalid_password',
             attemptedEmail: 'user@example.com',
         })
+    })
+
+    it('returns to a same-site redirect_to path and ignores others', async () => {
+        vi.mocked(userRepository.findByEmail).mockResolvedValue(foundUser as never)
+        vi.mocked(verify).mockResolvedValue(true)
+        const target = '/desktop/authorize?state=abc'
+
+        await expect(
+            actions.default(makeEvent(`/login?redirect_to=${encodeURIComponent(target)}`)),
+        ).rejects.toMatchObject({ status: 302, location: target })
+        await expect(
+            actions.default(makeEvent('/login?redirect_to=%2F%2Fevil.example')),
+        ).rejects.toMatchObject({ status: 302, location: '/' })
     })
 })

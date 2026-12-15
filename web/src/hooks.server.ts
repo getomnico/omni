@@ -3,6 +3,7 @@ import { sequence } from '@sveltejs/kit/hooks'
 import { redirect } from '@sveltejs/kit'
 import * as auth from '$lib/server/auth.js'
 import { validateApiKey } from '$lib/server/apiKeys.js'
+import { handleDesktopDeviceAuth, isDesktopDeviceRequest } from '$lib/server/desktop.js'
 import { rateLimit } from '$lib/server/rateLimit.js'
 import { recordUserActivity } from '$lib/server/userActivity.js'
 import { Logger } from '$lib/server/logger.js'
@@ -13,8 +14,14 @@ import { serverExtensions } from '$lib/server/extensions/registry'
 initTelemetry()
 
 const handleAuth: Handle = async ({ event, resolve }) => {
-    // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)
+    event.locals.desktopDeviceId = null
     const authHeader = event.request.headers.get('authorization')
+
+    if (isDesktopDeviceRequest(event)) {
+        return handleDesktopDeviceAuth({ event, resolve })
+    }
+
+    // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)
     const xApiKey = event.request.headers.get('x-api-key')
     const apiKeyValue =
         (authHeader?.startsWith('Bearer omni_') ? authHeader.slice(7) : null) || xApiKey

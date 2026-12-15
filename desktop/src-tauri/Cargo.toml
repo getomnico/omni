@@ -1,0 +1,49 @@
+[package]
+name = "omni-desktop"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "omni_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+tauri-plugin-updater = "2.14"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-opener = "2.7"
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+tauri-plugin-window-state = "2"
+omni-desktop-net = { path = "../net" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+url = "2"
+futures-util = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+sha2 = "0.10"
+rand = "0.9"
+uuid = { version = "1", features = ["v4"] }
+time = { version = "0.3", features = ["formatting", "parsing", "serde", "macros"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+ignore = "0.4"
+globset = "0.4"
+regex = "1"
+hostname = "0.4"
+dirs = "6"
+dunce = "1"
+semver = "1"
+tokio-util = "0.7"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { ConnectorSheet, Field, InlineAlert, Section } from '$lib/components/app'
     import googleAdsLogo from '$lib/images/icons/google-ads.svg'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Input } from '$lib/components/ui/input'
     import { AuthType, ServiceProvider, SourceType, type GoogleAdsSourceConfig } from '$lib/types'
     import { toast } from 'svelte-sonner'
@@ -83,7 +84,10 @@
 
             toast.success('Google Ads source created. Continue with Google to authorize access.')
             const returnTo = encodeURIComponent('/admin/settings/integrations?success=connected')
-            window.location.href = `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`
+            void openConnectorOAuth(
+                `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`,
+                (url) => (window.location.href = url),
+            )
         } catch (error: any) {
             console.error('Error setting up Google Ads:', error)
             toast.error(error.message || 'Failed to set up Google Ads')

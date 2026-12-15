@@ -3,6 +3,7 @@
     import { Checkbox } from '$lib/components/ui/checkbox'
     import { Textarea } from '$lib/components/ui/textarea'
     import snowflakeLogo from '$lib/images/icons/snowflake.svg'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
@@ -124,7 +125,10 @@
                         : 'Snowflake source configured',
                 )
                 if (mcpEnabled) {
-                    window.location.href = `/api/oauth/start?source_id=${encodeURIComponent(source.id)}&flow=user_read`
+                    void openConnectorOAuth(
+                        `/api/oauth/start?source_id=${encodeURIComponent(source.id)}&flow=user_read`,
+                        (url) => (window.location.href = url),
+                    )
                     return
                 }
                 onSuccess?.()
@@ -148,7 +152,10 @@
                 throw new Error('Failed to save Snowflake metadata credentials')
             if (mcpEnabled) {
                 toast.success('Snowflake configured. Starting OAuth discovery.')
-                window.location.href = `/api/oauth/start?source_id=${encodeURIComponent(source.id)}&flow=user_read`
+                void openConnectorOAuth(
+                    `/api/oauth/start?source_id=${encodeURIComponent(source.id)}&flow=user_read`,
+                    (url) => (window.location.href = url),
+                )
                 return
             }
             toast.success('Snowflake connected successfully')

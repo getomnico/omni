@@ -53,6 +53,7 @@
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
         attachments?: Snippet
+        folderControl?: Snippet
         mentionedDocs?: MentionedDocument[]
         canSubmit?: boolean
         ariaLabel?: string
@@ -90,6 +91,7 @@
         onAttachClick,
         onFilesDropped,
         attachments,
+        folderControl,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
         ariaLabel = undefined,
@@ -757,6 +759,9 @@
                         <Tooltip.Content>Attach files</Tooltip.Content>
                     </Tooltip.Root>
                 </Tooltip.Provider>
+            {/if}
+            {#if folderControl && inputMode === 'chat'}
+                {@render folderControl()}
             {/if}
             <div class="ml-auto flex items-center gap-1">
                 {#if fixedModelLabel}

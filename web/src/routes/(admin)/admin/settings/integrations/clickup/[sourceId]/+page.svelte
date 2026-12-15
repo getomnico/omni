@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
@@ -270,7 +271,9 @@
                 </SettingRow>
             </SettingRows>
 
-            <Button href={actionOAuthUrl}>
+            <Button
+                href={actionOAuthUrl}
+                onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, actionOAuthUrl)}>
                 {data.actionAuth.authorized
                     ? 'Update ClickUp authorization'
                     : 'Authorize my ClickUp account'}

@@ -15,6 +15,12 @@
     const ssoEnabled = $derived(
         data.googleAuthEnabled || data.oktaAuthEnabled || data.entraAuthEnabled,
     )
+
+    function ssoHref(path: string): string {
+        return data.ssoRedirectUri
+            ? `${path}?redirect_uri=${encodeURIComponent(data.ssoRedirectUri)}`
+            : path
+    }
 </script>
 
 <svelte:head>
@@ -40,19 +46,19 @@
     {#if ssoEnabled}
         <div class="space-y-4">
             {#if data.googleAuthEnabled}
-                <Button variant="outline" size="lg" class="w-full" href="/auth/google">
+                <Button variant="outline" size="lg" class="w-full" href={ssoHref('/auth/google')}>
                     <img src={googleIcon} alt="" class="size-4" />
                     Sign in with Google
                 </Button>
             {/if}
             {#if data.oktaAuthEnabled}
-                <Button variant="outline" size="lg" class="w-full" href="/auth/okta">
+                <Button variant="outline" size="lg" class="w-full" href={ssoHref('/auth/okta')}>
                     <img src={oktaIcon} alt="" class="size-4" />
                     Sign in with Okta
                 </Button>
             {/if}
             {#if data.entraAuthEnabled}
-                <Button variant="outline" size="lg" class="w-full" href="/auth/entra">
+                <Button variant="outline" size="lg" class="w-full" href={ssoHref('/auth/entra')}>
                     <img src={microsoftIcon} alt="" class="size-4" />
                     Sign in with Microsoft
                 </Button>
