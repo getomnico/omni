@@ -38,7 +38,7 @@
     )
 </script>
 
-<svelte:head><title>Configure Darwinbox - {data.source.name}</title></svelte:head>
+<svelte:head><title>{data.source.name} - Sources - Omni</title></svelte:head>
 
 <form
     method="POST"

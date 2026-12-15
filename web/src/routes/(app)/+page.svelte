@@ -192,7 +192,7 @@
 </script>
 
 <svelte:head>
-    <title>Omni - Enterprise Search</title>
+    <title>Omni</title>
 </svelte:head>
 
 <div class="flex min-h-full flex-col items-center justify-center pb-14">

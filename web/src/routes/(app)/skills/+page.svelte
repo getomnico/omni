@@ -86,7 +86,7 @@
     }
 </script>
 
-<svelte:head><title>Skills · Omni</title></svelte:head>
+<svelte:head><title>Skills - Omni</title></svelte:head>
 
 <PageContainer>
     <PageHeader

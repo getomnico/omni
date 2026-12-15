@@ -16,8 +16,11 @@
     let { label, icon, description, for: forId, class: className, children }: Props = $props()
 </script>
 
-<div data-slot="setting-row" class={cn('flex items-center justify-between gap-6 py-4', className)}>
-    <div class="min-w-0">
+<div
+    data-slot="setting-row"
+    class={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4', className)}>
+    <!-- min-w-48 lets a wide control wrap under the label on narrow screens -->
+    <div class="min-w-48 flex-1">
         <div class="flex items-center gap-2">
             {#if icon}
                 {@render icon()}

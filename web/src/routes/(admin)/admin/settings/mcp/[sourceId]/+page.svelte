@@ -147,7 +147,7 @@
     }
 </script>
 
-<svelte:head><title>{source.name} - MCP servers</title></svelte:head>
+<svelte:head><title>{source.name} - MCP servers - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader

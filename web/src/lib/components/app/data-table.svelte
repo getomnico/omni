@@ -110,7 +110,7 @@
         </Delayed>
     {:else}
         <div class="border-border overflow-hidden rounded-lg border">
-            <div class="overflow-x-auto">
+            <div class="relative overflow-x-auto">
                 <table class="w-full text-sm" aria-label={label}>
                     <thead>
                         <tr class="border-border h-10 border-b">

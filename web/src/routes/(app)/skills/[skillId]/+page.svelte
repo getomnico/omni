@@ -29,7 +29,7 @@
     }
 </script>
 
-<svelte:head><title>{data.skill.name} · Omni</title></svelte:head>
+<svelte:head><title>{data.skill.name} - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader title={data.skill.name} backHref={resolve('/skills')} backLabel="Skills" />

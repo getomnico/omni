@@ -125,7 +125,7 @@
             copiedLink = true
             setTimeout(() => (copiedLink = false), 2000)
         } catch {
-            toast.error('Failed to copy link')
+            toast.error("Couldn't copy the link")
         }
     }
 
@@ -374,7 +374,8 @@
                     src={themeStore.current.omniLogoDark}
                     alt="Omni logo"
                     class="omni-logo-dark size-5 rounded-sm" />
-                <span class="text-base font-semibold">{themeStore.current.omniName}</span>
+                <span class="text-lg font-semibold tracking-tight"
+                    >{themeStore.current.omniName}</span>
             </a>
         {/snippet}
 
@@ -549,8 +550,10 @@
                         </div>
                     </header>
                 {:else}
-                    <SidebarTrigger
-                        class="fixed top-2 left-2 z-50 size-11 cursor-pointer md:hidden" />
+                    <!-- An in-flow bar, so the trigger never sits on top of the page title -->
+                    <div class="flex h-14 shrink-0 items-center px-2 md:hidden">
+                        <SidebarTrigger class="size-11 cursor-pointer" />
+                    </div>
                     <SidebarCollapsedToggle />
                 {/if}
 

@@ -99,7 +99,7 @@
 <UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
 
 <svelte:head>
-    <title>Configure Web Crawler - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form

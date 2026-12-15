@@ -52,7 +52,7 @@
 <UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
 
 <svelte:head>
-    <title>{data.source.name} - Sources</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
 
 <form

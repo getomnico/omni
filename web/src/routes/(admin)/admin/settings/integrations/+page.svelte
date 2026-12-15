@@ -8,10 +8,8 @@
         PageContainer,
         PageHeader,
         Section,
-        SettingsTabs,
         SourceLogo,
         StatusBadge,
-        type SettingsTab,
     } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import * as Tooltip from '$lib/components/ui/tooltip'
@@ -77,20 +75,6 @@
         const tab = page.url.searchParams.get('tab')
         return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
     })
-    const sourceTabs: SettingsTab[] = $derived([
-        { label: 'Sources', href: '/admin/settings/integrations', active: activeTab === 'sources' },
-        {
-            label: 'OAuth apps',
-            href: '/admin/settings/integrations?tab=oauth',
-            active: activeTab === 'oauth',
-        },
-        {
-            label: 'MCP servers',
-            href: '/admin/settings/integrations?tab=mcp',
-            active: activeTab === 'mcp',
-        },
-    ])
-
     const halfway = $derived(Math.ceil(data.connectorCards.length / 2))
     const availableColumns = $derived([
         data.connectorCards.slice(0, halfway),
@@ -236,7 +220,7 @@
 </script>
 
 <svelte:head>
-    <title>Sources - Settings</title>
+    <title>Sources - Settings - Omni</title>
 </svelte:head>
 
 {#snippet connectorLogo(iconPath: string | null, FallbackIcon: Component<{ class?: string }>)}
@@ -255,9 +239,6 @@
             {:else if activeTab === 'mcp'}
                 <Button onclick={() => (mcpAddOpen = true)}><Plus />Add MCP server</Button>
             {/if}
-        {/snippet}
-        {#snippet tabs()}
-            <SettingsTabs tabs={sourceTabs} label="Sources sections" />
         {/snippet}
     </PageHeader>
 

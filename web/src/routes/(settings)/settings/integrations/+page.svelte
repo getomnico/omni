@@ -247,7 +247,7 @@
 </script>
 
 <svelte:head>
-    <title>Connections - Settings</title>
+    <title>Connections - Settings - Omni</title>
 </svelte:head>
 
 {#snippet connectorLogo(iconPath: string | null, fallback: Component<{ class?: string }>)}

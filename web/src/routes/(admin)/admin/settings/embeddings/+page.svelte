@@ -7,7 +7,7 @@
 </script>
 
 <svelte:head>
-    <title>AI providers - Settings</title>
+    <title>AI providers - Settings - Omni</title>
 </svelte:head>
 
 <PageContainer width="wide">

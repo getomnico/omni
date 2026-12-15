@@ -118,7 +118,7 @@
 
 <UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
 
-<svelte:head><title>Configure Snowflake - {data.source.name}</title></svelte:head>
+<svelte:head><title>{data.source.name} - Sources - Omni</title></svelte:head>
 
 <div class="space-y-10">
     <form

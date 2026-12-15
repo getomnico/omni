@@ -24,7 +24,7 @@
     }
 </script>
 
-<svelte:head><title>New skill · Omni</title></svelte:head>
+<svelte:head><title>New skill - Omni</title></svelte:head>
 
 <PageContainer width="narrow">
     <PageHeader title="New skill" backHref={resolve('/skills')} backLabel="Skills" />

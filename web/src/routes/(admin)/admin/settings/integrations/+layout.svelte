@@ -12,6 +12,7 @@
         SettingRow,
         SettingRows,
         SourceLogo,
+        StatusBadge,
     } from '$lib/components/app'
     import SourceSyncIntervalSetting from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
@@ -20,7 +21,7 @@
     import { MoreHorizontal } from '@lucide/svelte'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { getSourceNoun, isSyncDisabledSource } from '$lib/utils/sources'
-    import { formatRelativeTime, pluralize } from '$lib/utils/source-status'
+    import { sourceRowState } from '$lib/utils/source-status'
     import type { SourceType } from '$lib/types'
     import type { LayoutData } from './$types.js'
 
@@ -49,15 +50,19 @@
     const latestFailedRun = $derived(
         data.syncRuns.find((run) => run.status.toLowerCase() === 'failed'),
     )
-    const meta = $derived.by(() => {
-        if (!data.source) return undefined
-        if (isSyncDisabled) return 'Actions only · Data is not synced'
-        if (!latestRun?.completedAt) return 'Never synced'
-        const noun = getSourceNoun(data.source.sourceType as SourceType)
-        const parts = [`Synced ${formatRelativeTime(latestRun.completedAt)}`]
-        if (data.documentCount) parts.push(pluralize(data.documentCount, noun))
-        return parts.join(' · ')
-    })
+    const headerState = $derived(
+        data.source
+            ? sourceRowState({
+                  isActive: data.source.isActive,
+                  isRevoked: false,
+                  syncDisabled: isSyncDisabled,
+                  health: data.health,
+                  sync: latestRun ?? null,
+                  documentCount: data.documentCount ?? undefined,
+                  noun: getSourceNoun(data.source.sourceType as SourceType),
+              })
+            : undefined,
+    )
 
     async function syncNow(mode: 'incremental' | 'full' = 'incremental') {
         if (!data.source) return
@@ -99,9 +104,18 @@
     <PageContainer width="narrow">
         <PageHeader
             title={data.source.name}
-            description={meta}
+            description={headerState?.meta}
             backHref="/admin/settings/integrations"
             backLabel="Sources">
+            {#snippet status()}
+                {#if headerState?.badge}
+                    <StatusBadge
+                        tone={headerState.badge.tone}
+                        label={headerState.badge.label}
+                        spinning={headerState.badge.spinning}
+                        tooltip={headerState.badge.tooltip} />
+                {/if}
+            {/snippet}
             {#snippet icon()}
                 {#if iconPath}
                     <SourceLogo src={iconPath} size={6} />

@@ -120,7 +120,7 @@
 </script>
 
 <svelte:head>
-    <title>Search · Omni</title>
+    <title>Search - Omni</title>
 </svelte:head>
 
 <PageContainer>

@@ -180,7 +180,7 @@
     }
 </script>
 
-<svelte:head><title>Projects · Omni</title></svelte:head>
+<svelte:head><title>Projects - Omni</title></svelte:head>
 
 <PageContainer>
     <PageHeader
