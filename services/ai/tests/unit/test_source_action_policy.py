@@ -422,3 +422,69 @@ async def test_connector_tools_keep_one_order_whatever_the_catalog_order():
 
     assert await tool_names(manifests) == await tool_names(manifests[::-1])
     assert await tool_names(manifests) == ["crm__lookup", "wiki__lookup"]
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"read_only": False}, {"lookup", "update_record", "undeclared_mode"}),
+        ({"read_only": True}, {"lookup"}),
+        ({}, {"lookup"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_write_actions_are_offered_only_when_source_allows_writes(
+    config: dict[str, object], expected: set[str]
+):
+    handler = ConnectorToolHandler(
+        connector_manager_url="http://cm.test",
+        user_id="user-1",
+        is_admin=True,
+        prefetched_sources=[_source("src", config)],
+    )
+    manifest = {
+        "source_type": "crm",
+        "manifest": {
+            "actions": [
+                {"name": "lookup", "mode": "read"},
+                {"name": "update_record", "mode": "write"},
+                {"name": "undeclared_mode"},
+            ]
+        },
+    }
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("http://cm.test/connectors").mock(
+            return_value=Response(200, json=[manifest])
+        )
+        await handler._ensure_initialized()
+
+    assert {action.action_name for action in handler.actions.values()} == expected
+
+
+@pytest.mark.asyncio
+async def test_read_only_manifest_hides_write_actions_even_when_source_allows_them():
+    handler = ConnectorToolHandler(
+        connector_manager_url="http://cm.test",
+        user_id="user-1",
+        is_admin=True,
+        prefetched_sources=[_source("writes-on", {"read_only": False})],
+    )
+    manifest = {
+        "source_type": "crm",
+        "manifest": {
+            "read_only": True,
+            "actions": [
+                {"name": "lookup", "mode": "read"},
+                {"name": "update_record", "mode": "write"},
+            ],
+        },
+    }
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("http://cm.test/connectors").mock(
+            return_value=Response(200, json=[manifest])
+        )
+        await handler._ensure_initialized()
+
+    assert {action.action_name for action in handler.actions.values()} == {"lookup"}

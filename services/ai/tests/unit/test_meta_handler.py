@@ -53,6 +53,7 @@ async def _make_handler(
             source_type=action.source_type,
             is_active=True,
             is_deleted=False,
+            config={"read_only": False},
         )
         manifest = manifests.setdefault(
             action.source_type,

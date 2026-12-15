@@ -20,8 +20,6 @@
     let syncEnabled = $state(untrack(() => data.config.syncEnabled))
     let mcpEnabled = $state(untrack(() => data.config.mcpEnabled))
     let includeTags = $state(untrack(() => data.config.includeTags))
-    let writeToolsEnabled = $state(untrack(() => data.config.writeToolsEnabled))
-    let readOnly = $state(untrack(() => data.config.readOnly))
     let submitting = $state(false)
     let skipUnsavedCheck = $state(false)
     let accountUrl = $state(untrack(() => data.config.accountUrl))
@@ -37,8 +35,6 @@
             syncEnabled !== data.config.syncEnabled ||
             mcpEnabled !== data.config.mcpEnabled ||
             includeTags !== data.config.includeTags ||
-            writeToolsEnabled !== data.config.writeToolsEnabled ||
-            readOnly !== data.config.readOnly ||
             accountUrl !== data.config.accountUrl ||
             warehouse !== data.config.warehouse ||
             role !== data.config.role ||
@@ -289,27 +285,8 @@
                             authorization. Create a new source to connect a different endpoint.
                         </p>
                     {/if}
-                    <label class="flex items-center gap-2 text-sm"
-                        ><input
-                            type="checkbox"
-                            name="writeToolsEnabled"
-                            value="true"
-                            bind:checked={writeToolsEnabled} /> Permit write-capable tools</label>
-                    <input type="hidden" name="writeToolsEnabled" value="false" />
-                    <label class="flex items-center gap-2 text-sm"
-                        ><input
-                            type="checkbox"
-                            name="readOnly"
-                            value="true"
-                            bind:checked={readOnly} /> Keep source read-only</label>
-                    <input type="hidden" name="readOnly" value="false" />
                 {:else}
                     <input type="hidden" name="mcpEndpointUrl" value={mcpEndpointUrl} />
-                    <input
-                        type="hidden"
-                        name="writeToolsEnabled"
-                        value={writeToolsEnabled ? 'true' : 'false'} />
-                    <input type="hidden" name="readOnly" value={readOnly ? 'true' : 'false'} />
                 {/if}
             </section>
         </Card.Content>

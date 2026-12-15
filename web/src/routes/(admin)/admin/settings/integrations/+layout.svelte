@@ -2,6 +2,7 @@
     import SourceSyncHealth from '$lib/components/sources/source-sync-health.svelte'
     import SourceSyncIntervalCard from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
+    import SourceWriteToolsCard from '$lib/components/sources/source-write-tools-card.svelte'
     import { Button } from '$lib/components/ui/button'
     import * as Card from '$lib/components/ui/card'
     import { ArrowLeft } from '@lucide/svelte'
@@ -36,6 +37,13 @@
             {/if}
 
             {@render children()}
+
+            {#if data.hasWriteTools}
+                <SourceWriteToolsCard
+                    sourceId={data.source.id}
+                    allowWriteTools={(data.source.config as Record<string, unknown>).read_only ===
+                        false} />
+            {/if}
 
             {#if !isSyncDisabled}
                 <SourceSyncIntervalCard

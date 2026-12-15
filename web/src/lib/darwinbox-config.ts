@@ -2,7 +2,6 @@ import type { DarwinboxSourceConfig } from '$lib/types'
 
 export interface DarwinboxConfigSelection {
     baseUrl: string
-    readOnly: boolean
     participantMode: 'all' | 'allowlist'
     participantEmails: string[]
 }
@@ -27,7 +26,6 @@ export function buildDarwinboxConfig(
     return {
         ...existing,
         base_url: baseUrl,
-        read_only: selection.readOnly,
         authorization: {
             ...existing?.authorization,
             participant_mode: selection.participantMode,

@@ -30,7 +30,6 @@
     let authorizationCode = $state('')
     let refreshToken = $state('')
     let datasetKey = $state('')
-    let readOnly = $state(true)
     let participantEmails = $state('')
     let isSubmitting = $state(false)
 
@@ -67,7 +66,6 @@
                 .filter(Boolean)
             const config = buildDarwinboxConfig({
                 baseUrl,
-                readOnly,
                 participantMode: participants.length > 0 ? 'allowlist' : 'all',
                 participantEmails: participants,
             })
@@ -159,7 +157,6 @@
         authorizationCode = ''
         refreshToken = ''
         datasetKey = ''
-        readOnly = true
         participantEmails = ''
         isSubmitting = false
     }
@@ -313,10 +310,6 @@
 
             <div class="space-y-3 rounded-md border p-3 text-sm">
                 <div class="font-medium">Access controls</div>
-                <label class="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" bind:checked={readOnly} />
-                    Read-only mode (prevents all mutations)
-                </label>
                 <div class="space-y-1">
                     <Label for="darwinbox-participants">Approved action participant emails</Label>
                     <Input

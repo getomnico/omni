@@ -31,6 +31,7 @@ async def test_manifest_preserves_undeclared_and_explicit_empty_action_scopes():
         name="Example",
         is_active=True,
         is_deleted=False,
+        config={"read_only": False},
     )
     handler = ConnectorToolHandler(
         connector_manager_url="http://cm.test",
@@ -74,6 +75,7 @@ async def test_manifest_mcp_actions_populate_supports_user_oauth():
         name="Darwinbox",
         is_active=True,
         is_deleted=False,
+        config={"read_only": False},
     )
     source_gmail = Source(
         id="src-gm",
@@ -81,6 +83,7 @@ async def test_manifest_mcp_actions_populate_supports_user_oauth():
         name="Gmail",
         is_active=True,
         is_deleted=False,
+        config={"read_only": False},
     )
     handler = ConnectorToolHandler(
         connector_manager_url="http://cm.test",
@@ -137,9 +140,7 @@ def _register_action(handler: ConnectorToolHandler, source_id: str) -> None:
 
 
 class _CredentialConnection:
-    def __init__(
-        self, credential: dict | _QueryRoutingConnection
-    ) -> None:
+    def __init__(self, credential: dict | _QueryRoutingConnection) -> None:
         self.credential = credential
 
     async def fetchrow(self, query: str, *_args: object) -> dict | None:
@@ -353,7 +354,9 @@ class TestConnectorHandlerOAuthRequired:
         async def failing_get_db_pool() -> _CredentialPool:
             raise AssertionError("credential queries must not run for org-only actions")
 
-        monkeypatch.setattr(connector_handler_module, "get_db_pool", failing_get_db_pool)
+        monkeypatch.setattr(
+            connector_handler_module, "get_db_pool", failing_get_db_pool
+        )
 
         payload = await handler.check_oauth_required(
             "darwinbox__get_my_leave_balance",
@@ -385,9 +388,13 @@ class TestConnectorHandlerOAuthRequired:
         handler._initialized = True
 
         async def failing_get_db_pool() -> _CredentialPool:
-            raise AssertionError("credential queries must not run for admin-only actions")
+            raise AssertionError(
+                "credential queries must not run for admin-only actions"
+            )
 
-        monkeypatch.setattr(connector_handler_module, "get_db_pool", failing_get_db_pool)
+        monkeypatch.setattr(
+            connector_handler_module, "get_db_pool", failing_get_db_pool
+        )
 
         payload = await handler.check_oauth_required(
             "google__list_domain_users",

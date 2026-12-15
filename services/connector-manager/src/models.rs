@@ -104,6 +104,15 @@ pub struct SourceSyncOverview {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceDetail {
+    #[serde(flatten)]
+    pub overview: SourceSyncOverview,
+    /// Whether the source's connector offers any write action or write
+    /// tool, so the admin page knows to show "Allow write tools".
+    pub has_write_tools: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TriggerSyncRequest {
     pub source_id: String,
     #[serde(default)]

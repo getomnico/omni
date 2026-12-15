@@ -100,8 +100,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
                 typeof config.mcp_endpoint_url === 'string' ? config.mcp_endpoint_url : '',
             canChangeMcpEndpoint: !config.source_binding && userCredentials.length === 0,
             hasOrgJwtCredentials: orgCredentials?.authType === AuthType.JWT,
-            writeToolsEnabled: config.write_tools_enabled === true,
-            readOnly: config.read_only !== false,
         },
         actionAuth: {
             authorized: Boolean(credentials),
@@ -220,8 +218,6 @@ export const actions: Actions = {
                 mcp_enabled: mcpEnabled,
                 mcp_endpoint_url: mcpEndpointUrl,
                 oauth_issuer_url: accountUrl.origin,
-                write_tools_enabled: mcpEnabled && parseBoolean(form, 'writeToolsEnabled'),
-                read_only: !mcpEnabled || parseBoolean(form, 'readOnly'),
             }
             await updateSourceById(source.id, { isActive: enabled, config })
 

@@ -34,7 +34,6 @@ export const actions: Actions = {
             const candidate = buildDarwinboxConfig(
                 {
                     baseUrl: previous.base_url,
-                    readOnly: form.has('read_only'),
                     participantMode:
                         form.get('participant_mode') === 'allowlist' ? 'allowlist' : 'all',
                     participantEmails: list(form, 'participant_emails').map((email) =>
