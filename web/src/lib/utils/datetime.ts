@@ -108,3 +108,28 @@ export function formatChatTimestamp(value: DateInput, timeZone?: TimeZoneInput):
         timeZone: zone,
     }).format(date)
 }
+
+const RELATIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+/** "12 min ago" or "Yesterday" within a week, otherwise the plain date. */
+export function formatRelativeDate(
+    value: DateInput,
+    timeZone?: TimeZoneInput,
+    now: Date = new Date(),
+): string {
+    const date = toDate(value)
+    if (!date) return '-'
+    const elapsed = now.getTime() - date.getTime()
+    if (elapsed < 0 || elapsed >= RELATIVE_WINDOW_MS) return formatDate(date, timeZone)
+
+    const minutes = Math.floor(elapsed / 60_000)
+    if (minutes < 1) return 'Just now'
+    if (minutes < 60) return `${minutes} min ago`
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) return `${hours} h ago`
+
+    const zone = safeTimeZone(timeZone)
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    if (calendarDayKey(date, zone) === calendarDayKey(yesterday, zone)) return 'Yesterday'
+    return `${Math.floor(hours / 24)} days ago`
+}
