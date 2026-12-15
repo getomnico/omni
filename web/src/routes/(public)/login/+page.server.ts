@@ -207,7 +207,9 @@ export const actions: Actions = {
                 })
             }
 
-            const validPassword = await verify(foundUser.passwordHash, password)
+            // Users who sign in another way (SSO, sign-in tokens) have no password to check.
+            const validPassword =
+                !!foundUser.passwordHash && (await verify(foundUser.passwordHash, password))
             if (!validPassword) {
                 emitFailure('invalid_password', email)
                 return fail(400, {
