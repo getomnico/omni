@@ -20,7 +20,6 @@ src/lib/components/artifacts/pdf/pdf-viewer.svelte:button-cursor
 src/lib/components/artifacts/viewers/artifact-html-viewer.svelte:black-white
 src/lib/components/artifacts/viewers/artifact-xlsx-viewer.svelte:inline-colour
 src/lib/components/atlassian-connector-setup.svelte:palette-class
-src/lib/components/chat-history-search.svelte:arbitrary-value
 src/lib/components/clickup-connector-setup.svelte:palette-class
 src/lib/components/connectors/connector-list-item.svelte:arbitrary-value
 src/lib/components/delegate-row.svelte:arbitrary-value
@@ -62,7 +61,6 @@ src/lib/components/reflink-hover-card.svelte:dark-variant
 src/lib/components/salesforce-connector-setup.svelte:arbitrary-value
 src/lib/components/search-results/search-result-item.svelte:dark-variant
 src/lib/components/search-results/search-result-item.svelte:palette-class
-src/lib/components/sidebar-user-menu.svelte:arbitrary-value
 src/lib/components/slack-connector-setup.svelte:palette-class
 src/lib/components/snowflake-connector-setup.svelte:palette-class
 src/lib/components/sources/source-sync-health.svelte:dark-variant
@@ -181,8 +179,6 @@ src/routes/(admin)/admin/settings/memory/+page.svelte:palette-class
 src/routes/(admin)/admin/settings/web-search/+page.svelte:bold
 src/routes/(admin)/admin/settings/web-search/+page.svelte:page-h1
 src/routes/(admin)/admin/settings/web-search/+page.svelte:page-max-width
-src/routes/(app)/+layout.svelte:bold
-src/routes/(app)/+layout.svelte:shadow-xs
 src/routes/(app)/+page.svelte:bold
 src/routes/(app)/+page.svelte:native-dialog
 src/routes/(app)/+page.svelte:page-h1
