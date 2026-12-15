@@ -50,6 +50,9 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 120
 MAX_COMMAND_TIMEOUT_SECONDS = 600
 DEVICE_CONFIRM_SECONDS = 300
 COMMAND_RESULT_MARGIN_SECONDS = 30
+# After a stop, how long to wait for the device's final word on the command, so a decision the
+# user already made in the app is still recorded.
+STOPPED_COMMAND_RESULT_SECONDS = 5.0
 
 
 # omni-web uses the same keys (web/src/lib/server/desktopChannel.ts).
@@ -439,15 +442,13 @@ class LocalToolHandler:
             popped = await self._redis.blpop([result_key], timeout=timeout_seconds)
             answered = popped is not None
         finally:
-            # A result that arrives after this is turned away as unknown.
-            await self._redis.delete(request_key)
             if not answered and tool_name == RUN_COMMAND:
-                # Stopped or timed out: the device ends the command and closes its question.
                 await asyncio.shield(
-                    self._redis.publish(
-                        device_channel_key(device_id), request.cancel_message()
-                    )
+                    self._settle_stopped_command(request, tool_input, context)
                 )
+            else:
+                # A result that arrives after this is turned away as unknown.
+                await self._redis.delete(request_key)
 
         if popped is None:
             logger.warning(
@@ -492,6 +493,33 @@ class LocalToolHandler:
             return _error(result.error)
         text = "Done." if result.content is None else _cap_content(result.content)
         return ToolResult(content=[{"type": "text", "text": text}])
+
+    async def _settle_stopped_command(
+        self, request: DeviceToolRequest, tool_input: dict, context: ToolContext
+    ) -> None:
+        """Stopped or timed out: the device ends the command, closes its question and answers."""
+        device_id = self._folder.device_id
+        request_key = request_device_key(request.id)
+        try:
+            await self._redis.publish(
+                device_channel_key(device_id), request.cancel_message()
+            )
+            popped = await self._redis.blpop(
+                [request_result_key(request.id)],
+                timeout=STOPPED_COMMAND_RESULT_SECONDS,
+            )
+        finally:
+            await self._redis.delete(request_key)
+        if popped is None:
+            return
+        try:
+            result = DeviceToolResult.model_validate_json(popped[1])
+        except ValidationError:
+            logger.exception("Malformed local tool result from device %s", device_id)
+            return
+        # None when the user hadn't answered yet, so nothing was decided.
+        if result.command is not None:
+            await self._record_command(tool_input, result.command, context)
 
     async def _record_command(
         self, tool_input: dict, decision: CommandDecision, context: ToolContext
