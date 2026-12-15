@@ -68,10 +68,14 @@ export function getSourceNoun(sourceType: SourceType): string {
     return sourceNouns[sourceType] ?? 'documents'
 }
 
+export function pluralizeNoun(noun: string, count: number): string {
+    return count === 1 ? noun.replace(/s$/, '') : noun
+}
+
 export function getStatusColor(isActive: boolean) {
     return isActive
-        ? 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400'
-        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300'
+        ? 'bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-300'
+        : 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
 }
 
 export function getSyncRunStatusColor(status: string) {

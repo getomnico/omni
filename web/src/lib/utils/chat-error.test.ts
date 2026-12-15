@@ -1,28 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import { describeChatError } from './chat-error'
+import { formatChatError } from './chat-error'
 
-describe('describeChatError', () => {
-    it('explains a 402 as out of credits and keeps the raw text as details', () => {
-        const raw = "Failed to generate response: 402 RESOURCE_EXHAUSTED. {'error': {'code': 402}}"
-        const result = describeChatError(raw, { provider: 'gemini', statusCode: 402 })
-        expect(result.title).toBe('The model provider rejected the request')
-        expect(result.description).toBe(
-            'The Google Gemini account is out of credits. Add credits or pick another model.',
+describe('formatChatError', () => {
+    it('pulls the readable message out of a provider payload', () => {
+        const result = formatChatError(
+            "Failed to generate response: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}, 'request_id': 'req_1'}",
         )
-        expect(result.details.startsWith('402 RESOURCE_EXHAUSTED')).toBe(true)
-    })
-
-    it('recognises an invalid key without a status code', () => {
-        const result = describeChatError('Failed to generate response: invalid x-api-key', {
-            provider: 'anthropic',
+        expect(result).toEqual({
+            title: 'Failed to generate response',
+            detail: 'invalid x-api-key',
         })
-        expect(result.description).toContain('Anthropic account did not accept the API key')
     })
 
-    it('falls back to a generic title for unknown errors', () => {
-        const result = describeChatError('boom')
-        expect(result.title).toBe('Something went wrong while generating a response')
-        expect(result.description).toBeNull()
-        expect(result.details).toBe('boom')
+    it('keeps a plain provider message as the detail', () => {
+        const result = formatChatError('Failed to generate response: You have no credits.')
+        expect(result).toEqual({
+            title: 'Failed to generate response',
+            detail: 'You have no credits.',
+        })
+    })
+
+    it('leaves messages without the prefix alone', () => {
+        expect(formatChatError('Output limit reached')).toEqual({
+            title: 'Output limit reached',
+            detail: null,
+        })
+    })
+
+    it('truncates long unstructured detail', () => {
+        const result = formatChatError(`Failed to generate response: ${'x'.repeat(500)}`)
+        expect(result.detail?.length).toBeLessThanOrEqual(241)
     })
 })

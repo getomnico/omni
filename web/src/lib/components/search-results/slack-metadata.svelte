@@ -12,7 +12,7 @@
 </script>
 
 {#if channelName || authors.length > 0 || messageCount}
-    <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+    <div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
         {#if channelName}
             <span class="bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-medium"
                 >{channelName}</span>
@@ -28,7 +28,7 @@
             </span>
         {/if}
         {#if messageCount}
-            <span class="text-gray-400">({messageCount} messages)</span>
+            <span class="text-muted-foreground/70">({messageCount} messages)</span>
         {/if}
     </div>
 {/if}

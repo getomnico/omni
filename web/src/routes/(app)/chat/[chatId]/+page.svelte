@@ -88,7 +88,7 @@
     import UserInput from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { CitationChip, InlineAlert } from '$lib/components/app'
-    import { describeChatError } from '$lib/utils/chat-error'
+    import { describeChatError } from '$lib/utils/chat-provider-error'
     import type { Attachment } from 'svelte/attachments'
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
@@ -3287,7 +3287,7 @@
                             data-testid={`chat-message-${message.origMessageId}`}
                             class="group mt-8 flex w-full min-w-0 flex-col gap-4">
                             <div
-                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
