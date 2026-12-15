@@ -12,6 +12,8 @@
         coveredSourceTypes?: string[]
         onSuccess?: () => void
         onCancel?: () => void
+        /** Where to land after Google sends the person back. Defaults to the Integrations page. */
+        returnTo?: string
     }
 
     let {
@@ -20,6 +22,7 @@
         coveredSourceTypes = [],
         onSuccess,
         onCancel,
+        returnTo,
     }: Props = $props()
 
     let driveAlreadyConnected = $derived(connectedSourceTypes.includes('google_drive'))
@@ -45,7 +48,8 @@
         if (driveSelected) serviceTypes.push('google_drive')
         if (gmailSelected) serviceTypes.push('gmail')
 
-        window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}`
+        const returnParam = returnTo ? `&return_to=${encodeURIComponent(returnTo)}` : ''
+        window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}${returnParam}`
     }
 
     function handleCancel() {

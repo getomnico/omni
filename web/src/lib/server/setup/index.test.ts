@@ -36,8 +36,6 @@ const ctx: SetupStepContext = {
         id: 'user-1',
         email: 'admin@example.com',
         role: 'admin',
-        isActive: true,
-        mustChangePassword: false,
     },
     logger,
 }

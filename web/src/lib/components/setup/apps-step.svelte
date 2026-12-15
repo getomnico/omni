@@ -6,12 +6,13 @@
     import OrgConnectorSetup from '$lib/components/connectors/org-connector-setup.svelte'
     import ConnectedRow from './connected-row.svelte'
     import StepHeading from './step-heading.svelte'
+    import { syncSummary } from './sync-summary'
     import {
         connectorFallbackIcon,
         connectorIcon,
         connectorIconInvertsOnDark,
     } from '$lib/connectors/icons'
-    import type { AppsStepData, ConnectedAppSync } from '$lib/setup/core-steps'
+    import type { AppsStepData } from '$lib/setup/core-steps'
     import type { SetupStepProps } from '$lib/setup/types'
     import { ChevronDown, Search } from '@lucide/svelte'
 
@@ -34,23 +35,6 @@
     })
     const shown = $derived(showAll || query.trim() ? matches : matches.slice(0, COLLAPSED_COUNT))
 
-    function syncText(sync: ConnectedAppSync): string {
-        switch (sync.state) {
-            case 'waiting':
-                return 'Waiting for its first sync.'
-            case 'running':
-                return 'Syncing now. You can keep going.'
-            case 'completed':
-                return sync.documentsProcessed === null
-                    ? 'Synced.'
-                    : `Synced ${sync.documentsProcessed.toLocaleString()} documents.`
-            case 'failed':
-                return 'The last sync failed. Open its settings to see why.'
-            case 'cancelled':
-                return 'The last sync was stopped.'
-        }
-    }
-
     async function setupDone() {
         activeSetup = null
         await invalidateAll()
@@ -66,7 +50,7 @@
         {#each step.connected as app (app.sourceId)}
             <ConnectedRow
                 name={app.name}
-                meta={syncText(app.sync)}
+                meta={syncSummary(app.sync)}
                 icon={app.connectorId ? connectorIcon(app.connectorId) : null}
                 fallbackIcon={connectorFallbackIcon(app.connectorId)}
                 invertOnDark={app.connectorId !== null &&

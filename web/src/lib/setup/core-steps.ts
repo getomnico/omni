@@ -1,9 +1,12 @@
 import type { ConnectorSetupInfo } from '$lib/connector-setup'
 import type { LlmProviderType } from '$lib/llm-providers'
+import type { PersonalConnectorOffer } from '$lib/personal-connections'
 
 export const CORE_SETUP_STEP_IDS = {
     MODELS: 'models',
     APPS: 'apps',
+    INVITE: 'invite',
+    ACCOUNTS: 'accounts',
 } as const
 
 export interface ModelsStepData {
@@ -37,4 +40,25 @@ export interface AppsStepData {
     googleDwdEnabled: boolean
     googleAdsOAuthConfigured: boolean
     oauthRedirectUri: string
+}
+
+export interface InviteStepData {
+    /** The address people open to sign in. */
+    appUrl: string
+    /** Everyone who has an account, including the admin. */
+    userCount: number
+}
+
+export interface PersonalApp {
+    sourceId: string
+    name: string
+    connectorId: string | null
+    sync: ConnectedAppSync
+    /** A personal Drive waits for its owner to pick folders before it syncs. */
+    needsDriveFolders: boolean
+}
+
+export interface AccountsStepData {
+    connected: PersonalApp[]
+    available: PersonalConnectorOffer[]
 }

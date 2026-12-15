@@ -2,7 +2,7 @@ import type { Logger } from '$lib/server/logger'
 import type { SetupAudience } from '$lib/setup/types'
 
 export interface SetupStepContext {
-    user: NonNullable<App.Locals['user']>
+    user: Pick<NonNullable<App.Locals['user']>, 'id' | 'email' | 'role'>
     logger: Logger
 }
 

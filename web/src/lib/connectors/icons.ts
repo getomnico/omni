@@ -18,6 +18,7 @@ import githubLogo from '$lib/images/icons/github.svg'
 import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
 import paperlessLogo from '$lib/images/icons/paperless.svg'
 import imapLogo from '$lib/images/icons/imap.svg'
+import windshiftLogo from '$lib/images/icons/windshift.png'
 
 /** Logos by connector id, e.g. `google` for the connector behind Drive, Gmail and Chat. */
 const CONNECTOR_ICONS: Record<string, string> = {
@@ -39,6 +40,7 @@ const CONNECTOR_ICONS: Record<string, string> = {
     nextcloud: nextcloudLogo,
     paperless_ngx: paperlessLogo,
     imap: imapLogo,
+    windshift: windshiftLogo,
 }
 
 const CONNECTOR_FALLBACK_ICONS: Record<string, Component<{ class?: string }>> = {

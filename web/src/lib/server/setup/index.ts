@@ -1,6 +1,7 @@
 import { serverExtensions } from '$lib/server/extensions/registry'
 import type { OmniServerExtension } from '$lib/server/extensions/types'
 import type { SetupAudience, SetupStep } from '$lib/setup/types'
+import { chatRepository } from '$lib/server/db/chats'
 import { coreSetupSteps } from './core-steps'
 import { getSetupState, setSetupState } from './state'
 import type { SetupStepContext, SetupStepDefinition } from './types'
@@ -84,8 +85,13 @@ export function needsSetup(audience: SetupAudience, steps: SetupStep[]): boolean
 export async function setupRedirect(ctx: SetupStepContext): Promise<string | null> {
     const audience = setupAudienceFor(ctx.user)
     if ((await getSetupState(audience, ctx.user.id)) !== null) return null
+    // Members who were already using Omni before setup existed shouldn't be interrupted.
+    const alreadyActive =
+        audience === 'member' &&
+        (await chatRepository.getByUserId(ctx.user.id, { limit: 1 })).length > 0
     const steps = await listSetupSteps(ctx, audience)
     if (
+        !alreadyActive &&
         needsSetup(
             audience,
             steps.map(({ step }) => step),

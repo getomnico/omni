@@ -12,12 +12,8 @@ import {
 import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
-import { loadConnectorCatalog } from '$lib/server/connector-setup'
-import {
-    coveredSourceTypes,
-    orgSourceCoversUser,
-    type ConnectorSetupInfo,
-} from '$lib/connector-setup'
+import { orgSourceCoversUser } from '$lib/connector-setup'
+import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
 import type { PageServerLoad, Actions } from './$types'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
@@ -75,74 +71,8 @@ export const load: PageServerLoad = async ({ locals }) => {
     }
 
     const email = locals.user.email
-    const orgSources = (await sourcesRepository.getOrgWide()).filter((source) =>
-        supportsDataSync(source.integrationType),
-    )
-
-    let connectors: ConnectorSetupInfo[] = []
-    let configuredProviders = new Set<string>()
-    try {
-        const catalog = await loadConnectorCatalog()
-        connectors = catalog.connectors
-        configuredProviders = catalog.configuredProviders
-    } catch (err) {
-        locals.logger.warn('Failed to load the connector catalog', err)
-    }
-
-    const connectedTypes = new Set(userSources.map((source) => source.sourceType))
-    const availableToConnect = connectors.flatMap((connector) => {
-        if (!connector.individual.available) return []
-        if (!connector.oauthProvider || !configuredProviders.has(connector.oauthProvider)) return []
-        const covered = coveredSourceTypes(connector.personalSourceTypes, orgSources, email)
-        const connectable = connector.personalSourceTypes.filter(
-            (sourceType) => !covered.includes(sourceType) && !connectedTypes.has(sourceType),
-        )
-        if (connectable.length === 0) return []
-        return [
-            {
-                id: connector.id,
-                name: connector.name,
-                description: connector.description,
-                connectableSourceTypes: connectable,
-                coveredSourceTypes: covered,
-                connectedSourceTypes: connector.personalSourceTypes.filter((sourceType) =>
-                    connectedTypes.has(sourceType),
-                ),
-            },
-        ]
-    })
-
-    const connectorNameBySourceType = new Map(
-        connectors.flatMap((connector) =>
-            connector.sourceTypes.map((sourceType) => [sourceType, connector.name] as const),
-        ),
-    )
-    const connectorIdBySourceType = new Map(
-        connectors.flatMap((connector) =>
-            connector.sourceTypes.map((sourceType) => [sourceType, connector.id] as const),
-        ),
-    )
-    const connectorDescriptionBySourceType = new Map(
-        connectors.flatMap((connector) =>
-            connector.sourceTypes.map((sourceType) => [sourceType, connector.description] as const),
-        ),
-    )
-    const providedByOrgMap = new Map<
-        string,
-        { name: string; description: string | undefined; sourceType: string }
-    >()
-    for (const source of orgSources) {
-        if (!orgSourceCoversUser(source, email)) continue
-        const key = connectorIdBySourceType.get(source.sourceType) ?? source.id
-        if (providedByOrgMap.has(key)) continue
-        providedByOrgMap.set(key, {
-            name: connectorNameBySourceType.get(source.sourceType) ?? source.name,
-            description: connectorDescriptionBySourceType.get(source.sourceType),
-            sourceType: source.sourceType,
-        })
-    }
-    const providedByOrg = [...providedByOrgMap].map(([id, value]) => ({ id, ...value }))
-    providedByOrg.sort((a, b) => a.name.localeCompare(b.name))
+    const { orgSources, availableToConnect, providedByOrg, connectorNameBySourceType } =
+        await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
 
     // An admin can widen the org filter after someone connected their own
     // account. Nothing is removed for them; they are asked to disconnect.
