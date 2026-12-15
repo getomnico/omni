@@ -59,23 +59,25 @@ function collectUploadIds(messages: ChatMessage[]): Set<string> {
     return ids
 }
 
-async function resolveUploadFilenames(
+async function resolveUploads(
     ids: Iterable<string>,
     fetch: typeof globalThis.fetch,
-): Promise<Record<string, string>> {
-    const result: Record<string, string> = {}
+): Promise<{ filenames: Record<string, string>; contentTypes: Record<string, string> }> {
+    const filenames: Record<string, string> = {}
+    const contentTypes: Record<string, string> = {}
     const lookups = Array.from(ids).map(async (id) => {
         try {
             const resp = await fetch(`/api/uploads/${id}`)
             if (!resp.ok) return
-            const upload = (await resp.json()) as { filename: string }
-            result[id] = upload.filename
+            const upload = (await resp.json()) as { filename: string; contentType: string }
+            filenames[id] = upload.filename
+            contentTypes[id] = upload.contentType
         } catch {
             // Swallow — unresolved IDs fall back client-side.
         }
     })
     await Promise.all(lookups)
-    return result
+    return { filenames, contentTypes }
 }
 
 export const load = async ({ params, locals, fetch, depends }) => {
@@ -132,7 +134,10 @@ export const load = async ({ params, locals, fetch, depends }) => {
     }
 
     const uploadIds = collectUploadIds(messages)
-    const uploadFilenames = await resolveUploadFilenames(uploadIds, fetch)
+    const { filenames: uploadFilenames, contentTypes: uploadContentTypes } = await resolveUploads(
+        uploadIds,
+        fetch,
+    )
     const projects = await new ProjectRepository().getByUserId(locals.user.id)
     const activePathMessages = await chatMessageRepository.getActivePath(chat.id)
     const activePathToolCallIds = collectActiveUnansweredToolCallIds(activePathMessages)
@@ -182,6 +187,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         imageSupport: await imageSupportPromise,
         agent,
         uploadFilenames,
+        uploadContentTypes,
         pendingApprovals,
         pendingOAuth,
         approvedOAuth,

@@ -1,18 +1,22 @@
 <script lang="ts">
     import { FileText, Loader2, X } from '@lucide/svelte'
+    import * as Dialog from '$lib/components/ui/dialog'
     import { cn } from '$lib/utils'
 
     interface Props {
         filename?: string
         uploading?: boolean
-        /** Local object URL of an attached image; shows a thumbnail instead of a file tile. */
+        /** URL of an attached image; shows a thumbnail instead of a file tile. */
         previewUrl?: string
+        /** Opens the image full size when the thumbnail is clicked. */
+        expandable?: boolean
         onRemove?: () => void
     }
 
-    let { filename, uploading = false, previewUrl, onRemove }: Props = $props()
+    let { filename, uploading = false, previewUrl, expandable = false, onRemove }: Props = $props()
     let loading = $derived(uploading || filename === undefined)
     let extension = $derived(fileExtension(filename))
+    let expanded = $state(false)
 
     function fileExtension(name: string | undefined): string | null {
         const dot = name?.lastIndexOf('.') ?? -1
@@ -25,7 +29,23 @@
     <div
         class="border-input bg-muted relative size-16 shrink-0 overflow-hidden rounded-lg border"
         title={filename}>
-        <img src={previewUrl} alt={filename ?? 'Attached image'} class="size-full object-cover" />
+        {#if expandable}
+            <button
+                type="button"
+                aria-label={filename ? `Open ${filename}` : 'Open image'}
+                class="focus-visible:ring-ring size-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                onclick={() => (expanded = true)}>
+                <img
+                    src={previewUrl}
+                    alt={filename ?? 'Attached image'}
+                    class="size-full object-cover" />
+            </button>
+        {:else}
+            <img
+                src={previewUrl}
+                alt={filename ?? 'Attached image'}
+                class="size-full object-cover" />
+        {/if}
         {#if loading}
             <div class="bg-background/60 absolute inset-0 grid place-items-center">
                 <Loader2 class="text-muted-foreground size-4 animate-spin" />
@@ -72,4 +92,16 @@
             </button>
         {/if}
     </div>
+{/if}
+
+{#if expandable && previewUrl}
+    <Dialog.Root bind:open={expanded}>
+        <Dialog.Content size="lg" showCloseButton class="items-center sm:max-w-4xl">
+            <Dialog.Title class="sr-only">{filename ?? 'Attached image'}</Dialog.Title>
+            <img
+                src={previewUrl}
+                alt={filename ?? 'Attached image'}
+                class="max-h-[70vh] w-auto max-w-full rounded-md object-contain" />
+        </Dialog.Content>
+    </Dialog.Root>
 {/if}

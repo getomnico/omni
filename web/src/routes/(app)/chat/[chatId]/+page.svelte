@@ -113,6 +113,7 @@
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+    let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
     const subagents = new SubagentRunsState()
 
     // An Auto chat has no model until its first run, which announces it on the stream.
@@ -188,6 +189,7 @@
             activeStreamingMessageId = null
             editingMessageId = null
             uploadFilenames = { ...data.uploadFilenames }
+            uploadContentTypes = { ...data.uploadContentTypes }
             pendingApproval = pendingApprovalFromData()
             oauthEventByToolCallId = {}
             oauthBlockerActive = data.pendingOAuth !== null
@@ -2565,10 +2567,11 @@
         if (hasRichBlocks) {
             for (const up of pendingUploads) {
                 uploadFilenames[up.id] = up.filename
+                uploadContentTypes[up.id] = up.contentType
             }
             const uploadBlocks: UserMessageBlock[] = attachmentIds.map((id) => {
                 const up = pendingUploads.find((u) => u.id === id)
-                const isImage = !!up?.contentType.startsWith('image/')
+                const isImage = isModelImage(up?.contentType)
                 return {
                     type: isImage ? 'image' : 'document',
                     source: { type: 'omni_upload', upload_id: id },
@@ -2813,9 +2816,15 @@
                 </div>
             {/if}
             {#if uploads.length > 0}
-                <div class="mb-2 flex flex-wrap justify-end gap-1">
+                <div class="mb-2 flex flex-wrap items-center justify-end gap-2">
                     {#each uploads as up (up.uploadId)}
-                        <UploadChip filename={uploadFilenames[up.uploadId]} />
+                        {@const isImage = isModelImage(uploadContentTypes[up.uploadId])}
+                        <UploadChip
+                            filename={uploadFilenames[up.uploadId]}
+                            previewUrl={isImage
+                                ? `/api/uploads/${encodeURIComponent(up.uploadId)}/content`
+                                : undefined}
+                            expandable={isImage} />
                     {/each}
                 </div>
             {/if}
