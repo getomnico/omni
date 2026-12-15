@@ -112,7 +112,10 @@ class ToolRegistry:
         for handler in self._handlers:
             if handler.can_handle(tool_name):
                 return handler.requires_approval(tool_name)
-        return True  # Unknown tools require approval by default
+        # An unknown tool only returns an error, so there is nothing to approve.
+        # Asking would show a card for a tool the chat no longer has, such as a
+        # folder's command tool after the device goes offline.
+        return False
 
     async def check_oauth_required(
         self, tool_name: str, tool_input: dict, context: ToolContext
