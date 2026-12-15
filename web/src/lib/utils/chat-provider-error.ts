@@ -9,7 +9,7 @@ export interface ChatErrorInfo {
 export interface ChatErrorDisplay {
     title: string
     description: string | null
-    details: string
+    details: string | null
 }
 
 const FAILED_PREFIX = 'Failed to generate response:'
@@ -46,8 +46,11 @@ export function describeChatError(message: string, info: ChatErrorInfo = {}): Ch
         return {
             title: message,
             description: 'Continue to pick up where it stopped.',
-            details: message,
+            details: null,
         }
+    }
+    if (!message.startsWith(FAILED_PREFIX) && info.statusCode == null) {
+        return { title: message, description: null, details: null }
     }
     const provider = providerName(info.provider)
     const account = provider ? `The ${provider} account` : 'The model provider account'

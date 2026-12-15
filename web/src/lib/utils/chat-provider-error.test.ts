@@ -9,7 +9,7 @@ describe('describeChatError', () => {
         expect(result.description).toBe(
             'The Google Gemini account is out of credits. Add credits or pick another model.',
         )
-        expect(result.details.startsWith('402 RESOURCE_EXHAUSTED')).toBe(true)
+        expect(result.details?.startsWith('402 RESOURCE_EXHAUSTED')).toBe(true)
     })
 
     it('recognises an invalid key without a status code', () => {
@@ -19,8 +19,14 @@ describe('describeChatError', () => {
         expect(result.description).toContain('Anthropic account did not accept the API key')
     })
 
-    it('falls back to a generic title for unknown errors', () => {
-        const result = describeChatError('boom')
+    it('keeps messages the server already wrote for people', () => {
+        const result = describeChatError('The response reached the output limit.')
+        expect(result.title).toBe('The response reached the output limit.')
+        expect(result.details).toBeNull()
+    })
+
+    it('falls back to a generic title for unknown provider failures', () => {
+        const result = describeChatError('Failed to generate response: boom')
         expect(result.title).toBe('Something went wrong while generating a response')
         expect(result.description).toBeNull()
         expect(result.details).toBe('boom')

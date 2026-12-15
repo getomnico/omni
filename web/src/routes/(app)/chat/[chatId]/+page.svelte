@@ -16,7 +16,6 @@
         Copy,
         ThumbsUp,
         ThumbsDown,
-        Share,
         Check,
         CircleAlert,
         CircleAlertIcon,
@@ -480,7 +479,6 @@
     }
 
     let copiedMessageId = $state<number | null>(null)
-    let copiedUrl = $state(false)
     let messageFeedback = $state<Record<string, 'upvote' | 'downvote'>>({})
     function pendingApprovalFromData(): ApprovalRequiredEvent | null {
         const approvals = data.pendingApprovals.length > 0 ? data.pendingApprovals : []
@@ -651,19 +649,6 @@
         } catch (error) {
             console.error('Failed to copy message:', error)
             toast.error('Failed to copy message')
-        }
-    }
-
-    async function copyCurrentUrlToClipboard() {
-        try {
-            await copyTextToClipboard(window.location.href)
-            copiedUrl = true
-            setTimeout(() => {
-                copiedUrl = false
-            }, 2000)
-        } catch (error) {
-            console.error('Failed to copy URL:', error)
-            toast.error('Failed to copy link')
         }
     }
 
@@ -2999,29 +2984,6 @@
                 </Tooltip.Root>
             </Tooltip.Provider>
         {/if}
-        <Tooltip.Provider delayDuration={300}>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            class="cursor-pointer"
-                            size="icon-sm"
-                            variant="ghost"
-                            onclick={copyCurrentUrlToClipboard}>
-                            {#if copiedUrl}
-                                <Check class="text-success-foreground size-4" />
-                            {:else}
-                                <Share class="size-4" />
-                            {/if}
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <p>Share</p>
-                </Tooltip.Content>
-            </Tooltip.Root>
-        </Tooltip.Provider>
         {#if modelLabel}
             <span data-testid="chat-model" class="text-faint-foreground ml-2 text-xs">
                 {modelLabel}
@@ -3078,7 +3040,7 @@
         tone="danger"
         title={failure.title}
         description={failure.description ?? undefined}
-        details={extraDetail ? `${failure.details}\n${extraDetail}` : failure.details}>
+        details={[failure.details, extraDetail].filter((part) => part).join('\n') || undefined}>
         {#snippet action()}
             {#if onRetry}
                 <Button
