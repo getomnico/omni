@@ -9,7 +9,10 @@ export const load: PageServerLoad = async ({ locals }) => {
     }
     const devices = await listDesktopDevices(locals.user.id)
     const online = await Promise.all(devices.map((device) => isDeviceConnected(device.id)))
-    return { devices: devices.map((device, i) => ({ ...device, online: online[i] })) }
+    return {
+        devices: devices.map((device, i) => ({ ...device, online: online[i] })),
+        currentDeviceId: locals.session?.deviceId ?? null,
+    }
 }
 
 export const actions: Actions = {

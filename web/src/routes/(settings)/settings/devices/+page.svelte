@@ -66,7 +66,11 @@
         {:else}
             <List>
                 {#each data.devices as device (device.id)}
-                    <ListRow title={device.name} meta={meta(device)}>
+                    <ListRow
+                        title={device.id === data.currentDeviceId
+                            ? `${device.name} (this computer)`
+                            : device.name}
+                        meta={meta(device)}>
                         {#snippet icon()}
                             <Laptop class="text-muted-foreground size-5" />
                         {/snippet}
