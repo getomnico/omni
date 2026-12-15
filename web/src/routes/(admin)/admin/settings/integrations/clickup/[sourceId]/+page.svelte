@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
@@ -9,7 +10,6 @@
     import { Input } from '$lib/components/ui/input'
     import { Loader2, X } from '@lucide/svelte'
     import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import { page } from '$app/state'
     import type { PageProps } from './$types'
     import clickupLogo from '$lib/images/icons/clickup.svg'
@@ -134,16 +134,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     $effect(() => {
         const spacesChanged =

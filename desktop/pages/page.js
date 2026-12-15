@@ -42,7 +42,7 @@ for (const el of document.querySelectorAll('[data-hide-if]')) {
 }
 if (params.get('title') !== null) document.title = params.get('title');
 
-// Bundled pages talk to the app through window.omniShell, which the preload only gives file: pages.
+// Bundled pages talk to the app through window.omniShell, defined in bridge.js.
 for (const el of document.querySelectorAll('[data-action]')) {
     el.addEventListener('click', () => window.omniShell?.action(el.dataset.action));
 }

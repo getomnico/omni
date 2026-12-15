@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
@@ -9,7 +10,6 @@
     import { Loader2, KeyRound, AlertTriangle } from '@lucide/svelte'
     import { Badge } from '$lib/components/ui/badge'
     import { onMount, untrack } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import { toast } from 'svelte-sonner'
     import type { PageProps } from './$types'
     import salesforceLogo from '$lib/images/icons/salesforce.svg'
@@ -52,16 +52,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     type ScopedOAuthProvider = {
         provider: string

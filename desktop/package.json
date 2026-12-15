@@ -1,38 +1,15 @@
 {
   "name": "omni-desktop",
-  "productName": "Omni",
   "version": "0.1.0",
   "description": "Omni desktop app",
   "license": "Apache-2.0",
-  "author": {
-    "name": "Omni",
-    "email": "hello@getomni.co"
-  },
-  "homepage": "https://getomni.co",
-  "desktopName": "omni.desktop",
   "private": true,
-  "main": "out/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "npm run build && electron .",
-    "check": "tsc -p tsconfig.json --noEmit",
-    "dist": "npm run build && electron-builder --linux --win --mac",
-    "dist:linux": "npm run build && electron-builder --linux",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts"
+    "tauri": "tauri",
+    "start": "tauri dev --no-watch",
+    "build": "tauri build"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
-    "@types/picomatch": "^4.0.3",
-    "electron": "45.7.0",
-    "electron-builder": "26.18.0",
-    "typescript": "^5.9.0"
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.11",
-    "ignore": "^7.0.17",
-    "picomatch": "^4.0.7",
-    "re2js": "^2.11.0"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmDialog } from '$lib/components/confirm'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import * as Card from '$lib/components/ui/card'
@@ -204,12 +205,14 @@
                         <form
                             method="POST"
                             action="?/deleteAll"
-                            use:enhance={({ cancel }) => {
-                                if (
-                                    !confirm(
-                                        'Delete every memory Omni has about you? This cannot be undone.',
-                                    )
-                                ) {
+                            use:enhance={async ({ cancel }) => {
+                                const confirmed = await confirmDialog({
+                                    title: 'Delete every memory Omni has about you?',
+                                    message: 'This cannot be undone.',
+                                    confirmLabel: 'Delete all',
+                                    destructive: true,
+                                })
+                                if (!confirmed) {
                                     cancel()
                                     return
                                 }

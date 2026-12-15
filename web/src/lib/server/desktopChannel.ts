@@ -62,6 +62,7 @@ export type CloseReason = 'replaced' | 'revoked'
 type ChannelMessage =
     | { type: 'tool_request'; request: ToolRequest }
     | { type: 'tool_cancel'; request_id: string }
+    | { type: 'pick_folder'; request_id: string }
     | { type: 'close'; reason: CloseReason; except_connection_id: string | null }
 
 type ChannelListener = (message: string) => void
@@ -95,11 +96,11 @@ function parseChannelMessage(raw: string): ChannelMessage {
         }
         return { type: 'close', reason, except_connection_id: except }
     }
-    if (value.type === 'tool_cancel') {
+    if (value.type === 'tool_cancel' || value.type === 'pick_folder') {
         if (typeof value.request_id !== 'string' || value.request_id.length === 0) {
-            throw new Error('Malformed tool cancel')
+            throw new Error(`Malformed ${value.type}`)
         }
-        return { type: 'tool_cancel', request_id: value.request_id }
+        return { type: value.type, request_id: value.request_id }
     }
     if (value.type === 'tool_request' && isRecord(value.request)) {
         const r = value.request
@@ -235,6 +236,8 @@ export async function openDeviceChannel(deviceId: string): Promise<Response> {
             write(sseEvent('tool_request', message.request))
         } else if (message.type === 'tool_cancel') {
             write(sseEvent('tool_cancel', { id: message.request_id }))
+        } else if (message.type === 'pick_folder') {
+            write(sseEvent('pick_folder', { id: message.request_id }))
         } else if (message.except_connection_id !== connectionId) {
             closeWith(message.reason)
         }
@@ -439,4 +442,70 @@ export async function submitToolResult(
     if (outcome === 1) return 'accepted'
     if (outcome === -1) return 'already_answered'
     return 'unknown'
+}
+
+/** Long enough for the app's notice about sharing plus the folder picker. */
+const PICK_FOLDER_TIMEOUT_MS = 10 * 60 * 1000
+const PICK_FOLDER_POLL_MS = 250
+
+export interface PickedFolder {
+    root_id: string
+    label: string
+    read_only: boolean
+}
+
+export type PickFolderOutcome =
+    | { ok: true; folder: PickedFolder | null }
+    | { ok: false; status: 409 | 502 | 504; error: string }
+
+function parsePickedFolder(content: string | null): PickedFolder | null {
+    const value: unknown = content === null ? null : JSON.parse(content)
+    if (value === null) return null
+    if (
+        !isRecord(value) ||
+        typeof value.root_id !== 'string' ||
+        typeof value.label !== 'string' ||
+        typeof value.read_only !== 'boolean'
+    ) {
+        throw new Error('Malformed picked folder')
+    }
+    return { root_id: value.root_id, label: value.label, read_only: value.read_only }
+}
+
+/**
+ * Asks the desktop app on the device to show its folder picker, and waits for the answer.
+ * The workspace page can't reach the app directly; it goes through the device channel like
+ * the assistant's tools do.
+ */
+export async function requestPickFolder(
+    deviceId: string,
+    signal: AbortSignal,
+): Promise<PickFolderOutcome> {
+    const redis = await getRedisClient()
+    if (!(await redis.get(deviceConnectionKey(deviceId)))) {
+        return { ok: false, status: 409, error: 'The desktop app on this device is not connected' }
+    }
+    const requestId = crypto.randomUUID()
+    const ttlSeconds = Math.ceil(PICK_FOLDER_TIMEOUT_MS / 1000) + 60
+    await redis.setEx(requestDeviceKey(requestId), ttlSeconds, deviceId)
+    const message: ChannelMessage = { type: 'pick_folder', request_id: requestId }
+    await redis.publish(deviceChannelKey(deviceId), JSON.stringify(message))
+
+    const deadline = Date.now() + PICK_FOLDER_TIMEOUT_MS
+    try {
+        while (Date.now() < deadline && !signal.aborted) {
+            const raw = await redis.lPop(requestResultKey(requestId))
+            if (raw !== null) {
+                const parsed = parseToolResult(JSON.parse(raw))
+                if (!parsed.ok || !parsed.result.ok) {
+                    return { ok: false, status: 502, error: "The app couldn't share a folder" }
+                }
+                return { ok: true, folder: parsePickedFolder(parsed.result.content) }
+            }
+            await new Promise((resolve) => setTimeout(resolve, PICK_FOLDER_POLL_MS))
+        }
+        return { ok: false, status: 504, error: 'No folder was chosen in time' }
+    } finally {
+        await redis.del(requestDeviceKey(requestId))
+    }
 }

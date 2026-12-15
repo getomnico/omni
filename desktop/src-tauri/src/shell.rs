@@ -1,0 +1,907 @@
+//! The main window and the flows behind it: sign in through the browser, wake and open the
+//! workspace with the device token, renew its session, and sign out.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tauri::webview::{
+    Cookie, DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
+};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use url::Url;
+
+use crate::account::{Account, AccountError, AccountStore};
+use crate::cloud::{
+    AuthorizeParams, CloudApi, CloudConfig, CloudError, Loopback, SignInResult, WorkspaceState,
+    authorize_url, create_pkce, create_state, desktop_platform, is_loopback_host,
+};
+use crate::local::service::{ChannelTarget, LocalFiles};
+use crate::navigation::{
+    is_allowed_external, is_bundled_page, open_in_browser, same_origin, workspace_may_load,
+};
+use crate::window_state::{DEFAULT_HEIGHT, DEFAULT_WIDTH, WindowStateStore};
+
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const WAKE_POLL: Duration = Duration::from_secs(3);
+/// A workspace that sends us back to its login page this soon after we renewed the session there is left alone.
+const SESSION_RETRY: Duration = Duration::from_secs(60);
+pub const MAIN_WINDOW_PREFIX: &str = "main-";
+const SIGNED_OUT_ERROR: &str = "This device was signed out. Sign in again.";
+
+const BRIDGE_SCRIPT: &str = include_str!("workspace_bridge.js");
+
+/// How the app finds its workspace.
+pub enum Mode {
+    /// Signed in through Omni Cloud with a device token.
+    Cloud { config: CloudConfig, api: CloudApi },
+    /// A workspace address set by hand: no sign-in, the workspace's own login applies.
+    Manual { url: Url },
+    /// The address set by hand isn't usable.
+    ConfigError {
+        message: String,
+        settings_path: PathBuf,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellAction {
+    SignIn,
+    SignOut,
+    Retry,
+}
+
+impl ShellAction {
+    pub fn parse(raw: &str) -> Option<ShellAction> {
+        match raw {
+            "sign-in" => Some(ShellAction::SignIn),
+            "sign-out" => Some(ShellAction::SignOut),
+            "retry" => Some(ShellAction::Retry),
+            _ => None,
+        }
+    }
+}
+
+struct MainWindow {
+    label: String,
+    /// The workspace it shows, or None for a window of the app's own pages.
+    origin: Option<String>,
+    /// Set just before the app itself loads one of its pages, which the workspace can't do.
+    pages_allowed: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct State {
+    account: Option<Account>,
+    window: Option<MainWindow>,
+    /// Ends a sign-in still waiting for the browser.
+    pending_sign_in: Option<tokio::sync::oneshot::Sender<()>>,
+    last_renewed: Option<Instant>,
+}
+
+pub struct Shell {
+    app: AppHandle,
+    pub mode: Mode,
+    accounts: AccountStore,
+    window_state: WindowStateStore,
+    state: Mutex<State>,
+    /// Bumped by every sign-in, connect and sign-out, so a slower earlier one stops when it notices.
+    generation: AtomicU64,
+    next_window: AtomicU64,
+    local: Arc<LocalFiles>,
+    /// For the workspace and Omni Cloud, through the proxy bridge.
+    client: reqwest::Client,
+    /// Called when the menu should change, such as after signing in.
+    pub on_menu_change: Box<dyn Fn(&AppHandle) + Send + Sync>,
+}
+
+/// A workspace address from OMNI_WORKSPACE_URL or settings.json: https, or http on this computer.
+pub fn parse_workspace_url(raw: &str) -> Result<Url, String> {
+    let url = Url::parse(raw).map_err(|_| format!("Not a valid URL: {raw}"))?;
+    let local = url.host_str().is_some_and(is_loopback_host);
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err(format!(
+            "Workspace address must use https (http is only allowed for localhost): {raw}"
+        ));
+    }
+    Ok(url)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsFile {
+    workspace_url: Option<String>,
+}
+
+/// The env var wins over the settings file so a developer can point one run elsewhere.
+pub fn manual_workspace(
+    env: &HashMap<String, String>,
+    settings: &std::path::Path,
+) -> Result<Option<Url>, String> {
+    if let Some(raw) = env.get("OMNI_WORKSPACE_URL").filter(|v| !v.is_empty()) {
+        return parse_workspace_url(raw).map(Some);
+    }
+    let raw = match std::fs::read(settings) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("{} couldn't be read: {err}", settings.display())),
+    };
+    let parsed: SettingsFile = serde_json::from_slice(&raw)
+        .map_err(|err| format!("{} must contain a JSON object: {err}", settings.display()))?;
+    parsed
+        .workspace_url
+        .map(|raw| parse_workspace_url(&raw))
+        .transpose()
+}
+
+fn bundled_url(page: &str, query: &[(&str, &str)]) -> Url {
+    let base = if cfg!(windows) {
+        "http://tauri.localhost/"
+    } else {
+        "tauri://localhost/"
+    };
+    let mut url = Url::parse(base)
+        .and_then(|b| b.join(page))
+        .expect("a valid page URL");
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+    url
+}
+
+fn login_redirect(url: &Url, origin: &str) -> Option<String> {
+    if !same_origin(url, origin) || url.path() != "/login" {
+        return None;
+    }
+    let to = url
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_to")
+        .map(|(_, v)| v.into_owned());
+    Some(match to {
+        Some(to) if to.starts_with('/') && !to.starts_with("//") => to,
+        _ => "/".into(),
+    })
+}
+
+fn js_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a serializable string")
+}
+
+/// A path in the Downloads folder that doesn't exist yet: "report.pdf", then "report (2).pdf".
+fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let name = std::path::Path::new(name)
+        .file_name()
+        .map_or_else(|| "download".into(), |n| n.to_string_lossy().into_owned());
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem.to_owned(), format!(".{ext}")),
+        _ => (name.clone(), String::new()),
+    };
+    let mut candidate = dir.join(&name);
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    candidate
+}
+
+#[derive(Default)]
+struct StatusPage<'a> {
+    title: &'a str,
+    message: Option<&'a str>,
+    spinner: bool,
+    retry: bool,
+    sign_out: bool,
+}
+
+impl Shell {
+    pub fn new(
+        app: AppHandle,
+        dir: PathBuf,
+        mode: Mode,
+        local: Arc<LocalFiles>,
+        client: reqwest::Client,
+        on_menu_change: Box<dyn Fn(&AppHandle) + Send + Sync>,
+    ) -> Arc<Shell> {
+        let accounts = AccountStore::new(&dir);
+        let account = matches!(mode, Mode::Cloud { .. })
+            .then(|| accounts.load())
+            .flatten();
+        Arc::new(Shell {
+            app,
+            mode,
+            accounts,
+            window_state: WindowStateStore::new(&dir),
+            state: Mutex::new(State {
+                account,
+                ..Default::default()
+            }),
+            generation: AtomicU64::new(0),
+            next_window: AtomicU64::new(1),
+            local,
+            client,
+            on_menu_change,
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().expect("shell state lock")
+    }
+
+    pub fn signed_in(&self) -> bool {
+        self.state().account.is_some()
+    }
+
+    fn bump(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn current(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) == generation
+    }
+
+    fn menu_changed(&self) {
+        (self.on_menu_change)(&self.app);
+    }
+
+    pub fn main_window(&self) -> Option<WebviewWindow> {
+        let label = self.state().window.as_ref().map(|w| w.label.clone())?;
+        self.app.get_webview_window(&label)
+    }
+
+    pub fn focus_main_window(&self) {
+        if let Some(window) = self.main_window() {
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+
+    /// Opens the window for the first time, or again on macOS after the last one was closed.
+    pub fn open_main_window(self: &Arc<Self>) {
+        match &self.mode {
+            Mode::Manual { url } => {
+                if let Some(window) =
+                    self.window_for(Some(url.origin().ascii_serialization()), None)
+                {
+                    let _ = window.navigate(url.clone());
+                }
+            }
+            Mode::ConfigError {
+                message,
+                settings_path,
+            } => {
+                let path = settings_path.display().to_string();
+                self.show_page("setup.html", &[("settingsPath", &path), ("error", message)]);
+            }
+            Mode::Cloud { .. } => {
+                let account = self.state().account.clone();
+                match account {
+                    Some(account) => {
+                        let shell = self.clone();
+                        tauri::async_runtime::spawn(async move { shell.connect(account).await });
+                    }
+                    None => self.show_sign_in(&[]),
+                }
+            }
+        }
+    }
+
+    /// The window for a workspace, or for the app's own pages when origin is None. Replaces the
+    /// old one when that changes, so the new page gets its own script and navigation rules.
+    fn window_for(
+        self: &Arc<Self>,
+        origin: Option<String>,
+        device_id: Option<&str>,
+    ) -> Option<WebviewWindow> {
+        {
+            let state = self.state();
+            if let Some(current) = state.window.as_ref()
+                && current.origin == origin
+                && let Some(window) = self.app.get_webview_window(&current.label)
+            {
+                return Some(window);
+            }
+        }
+        let label = format!(
+            "{MAIN_WINDOW_PREFIX}{}",
+            self.next_window.fetch_add(1, Ordering::SeqCst)
+        );
+        let pages_allowed = Arc::new(AtomicBool::new(true));
+        let window =
+            match self.build_window(&label, origin.clone(), device_id, pages_allowed.clone()) {
+                Ok(window) => window,
+                Err(err) => {
+                    tracing::error!("The window couldn't be opened: {err}");
+                    return None;
+                }
+            };
+        let old = self.state().window.replace(MainWindow {
+            label,
+            origin,
+            pages_allowed,
+        });
+        if let Some(old) = old.and_then(|old| self.app.get_webview_window(&old.label)) {
+            self.window_state.save(&old);
+            let _ = old.destroy();
+        }
+        Some(window)
+    }
+
+    fn build_window(
+        self: &Arc<Self>,
+        label: &str,
+        origin: Option<String>,
+        device_id: Option<&str>,
+        pages_allowed: Arc<AtomicBool>,
+    ) -> tauri::Result<WebviewWindow> {
+        let mut builder =
+            WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App("status.html".into()))
+                .title("Omni")
+                .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+                .min_inner_size(480.0, 400.0)
+                .visible(false)
+                .disable_drag_drop_handler();
+
+        if let Some(origin) = origin.clone() {
+            let script = BRIDGE_SCRIPT
+                .replace("__OMNI_ORIGIN__", &js_string(&origin))
+                .replace(
+                    "__OMNI_DEVICE_ID__",
+                    &device_id.map_or_else(|| "null".into(), js_string),
+                )
+                .replace(
+                    "__OMNI_VERSION__",
+                    &js_string(&self.app.package_info().version.to_string()),
+                )
+                .replace("__OMNI_PLATFORM__", &js_string(std::env::consts::OS));
+            builder = builder.initialization_script(script);
+        }
+
+        let nav_origin = origin.clone();
+        let nav_pages = pages_allowed.clone();
+        builder = builder.on_navigation(move |url| {
+            if is_bundled_page(url) {
+                // Once per page the app loads itself, so the workspace can't navigate here.
+                return nav_origin.is_none() || nav_pages.swap(false, Ordering::SeqCst);
+            }
+            match &nav_origin {
+                Some(origin) => workspace_may_load(url, origin),
+                None => false,
+            }
+        });
+
+        let popup_origin = origin.clone();
+        builder = builder.on_new_window(move |url, _features| {
+            if is_allowed_external(&url, popup_origin.as_deref()) {
+                open_in_browser(&url);
+            }
+            NewWindowResponse::Deny
+        });
+
+        let downloads = self.app.path().download_dir().ok();
+        builder = builder.on_download(move |_webview, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                let Some(dir) = downloads.as_ref() else {
+                    return false;
+                };
+                let name = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .or_else(|| {
+                        url.path_segments()
+                            .and_then(|mut s| s.next_back())
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "download".into());
+                *destination = unique_download_path(dir, &name);
+                true
+            }
+            DownloadEvent::Finished { path, success, .. } => {
+                if success && let Some(path) = path {
+                    let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+                }
+                true
+            }
+            _ => true,
+        });
+
+        let permission_origin = origin.clone();
+        builder = builder.on_permission_request(move |webview, kind| {
+            let on_workspace = permission_origin
+                .as_deref()
+                .zip(webview.url().ok())
+                .is_some_and(|(origin, url)| same_origin(&url, origin));
+            match kind {
+                PermissionKind::Notifications | PermissionKind::ClipboardRead if on_workspace => {
+                    PermissionResponse::Allow
+                }
+                _ => PermissionResponse::Deny,
+            }
+        });
+
+        let weak = Arc::downgrade(self);
+        let load_origin = origin.clone();
+        builder = builder.on_page_load(move |window, payload| {
+            let Some(shell) = weak.upgrade() else { return };
+            if payload.event() == PageLoadEvent::Finished && !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+            }
+            let Some(origin) = load_origin.as_deref() else {
+                return;
+            };
+            // The workspace sends a signed-out visitor to its login page. With a device token, open a new session instead.
+            if payload.event() == PageLoadEvent::Started
+                && let Some(next) = login_redirect(payload.url(), origin)
+            {
+                shell.renew_session(next);
+            }
+        });
+
+        let window = builder.build()?;
+        self.window_state.restore(&window);
+        let weak = Arc::downgrade(self);
+        let saved = window.clone();
+        window.on_window_event(move |event| {
+            if let (WindowEvent::CloseRequested { .. }, Some(shell)) = (event, weak.upgrade()) {
+                shell.window_state.save(&saved);
+            }
+        });
+        Ok(window)
+    }
+
+    fn show_page(self: &Arc<Self>, page: &str, query: &[(&str, &str)]) {
+        let Some(window) = self.window_for(None, None) else {
+            return;
+        };
+        self.load_page(&window, page, query);
+    }
+
+    fn load_page(&self, window: &WebviewWindow, page: &str, query: &[(&str, &str)]) {
+        if let Some(current) = self
+            .state()
+            .window
+            .as_ref()
+            .filter(|w| w.label == window.label())
+        {
+            current.pages_allowed.store(true, Ordering::SeqCst);
+        }
+        let _ = window.navigate(bundled_url(page, query));
+    }
+
+    fn show_sign_in(self: &Arc<Self>, query: &[(&str, &str)]) {
+        self.show_page("signin.html", query);
+    }
+
+    fn show_status(self: &Arc<Self>, status: StatusPage<'_>) {
+        let mut query = vec![("title", status.title)];
+        if let Some(message) = status.message {
+            query.push(("message", message));
+        }
+        for (flag, on) in [
+            ("spinner", status.spinner),
+            ("retry", status.retry),
+            ("signOut", status.sign_out),
+        ] {
+            if on {
+                query.push((flag, "1"));
+            }
+        }
+        self.show_page("status.html", &query);
+    }
+
+    pub fn handle_action(self: &Arc<Self>, action: ShellAction) {
+        let shell = self.clone();
+        match action {
+            ShellAction::SignIn => {
+                tauri::async_runtime::spawn(async move { shell.sign_in().await });
+            }
+            ShellAction::SignOut => {
+                tauri::async_runtime::spawn(async move { shell.sign_out().await });
+            }
+            ShellAction::Retry => {
+                let account = self.state().account.clone();
+                match account {
+                    Some(account) => {
+                        tauri::async_runtime::spawn(async move { shell.connect(account).await });
+                    }
+                    None => self.open_main_window(),
+                }
+            }
+        }
+    }
+
+    async fn sign_in(self: &Arc<Self>) {
+        let Mode::Cloud { config, api } = &self.mode else {
+            return;
+        };
+        if let Some(cancel) = self.state().pending_sign_in.take() {
+            let _ = cancel.send(());
+        }
+        let generation = self.bump();
+        let pkce = create_pkce();
+        let state = create_state();
+        let listener = match Loopback::start(state.clone(), config.base_domain.clone()).await {
+            Ok(listener) => listener,
+            Err(err) => {
+                tracing::error!("The sign-in listener couldn't start: {err}");
+                return self.show_sign_in(&[("error", "Sign-in failed. Try again.")]);
+            }
+        };
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        self.state().pending_sign_in = Some(cancel);
+        self.show_sign_in(&[("waiting", "1")]);
+        let device_name = hostname::get()
+            .ok()
+            .and_then(|h| h.into_string().ok())
+            .unwrap_or_else(|| "Omni desktop".into());
+        let url = authorize_url(
+            &config.url,
+            &AuthorizeParams {
+                redirect_uri: &listener.redirect_uri,
+                challenge: &pkce.challenge,
+                state: &state,
+                device_name: &device_name,
+                platform: desktop_platform(),
+            },
+        );
+        if let Err(err) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>) {
+            tracing::error!("The browser couldn't be opened: {err}");
+            return self.show_sign_in(&[("error", "Omni couldn't open your browser.")]);
+        }
+
+        let result = tokio::select! {
+            result = listener.wait(SIGN_IN_TIMEOUT) => result,
+            _ = cancelled => return,
+        };
+        if !self.current(generation) {
+            return;
+        }
+        let (code, workspace) = match result {
+            None => return self.show_sign_in(&[("error", "Sign-in timed out. Try again.")]),
+            Some(SignInResult::Failed(message)) => {
+                return self.show_sign_in(&[("error", &message)]);
+            }
+            Some(SignInResult::Ok { code, workspace }) => (code, workspace),
+        };
+        let device = match api
+            .exchange_code(&workspace.origin, &code, &pkce.verifier)
+            .await
+        {
+            Ok(device) => device,
+            Err(err) => {
+                tracing::warn!("The sign-in code couldn't be exchanged: {err}");
+                if self.current(generation) {
+                    self.show_sign_in(&[("error", "Sign-in failed. Try again.")]);
+                }
+                return;
+            }
+        };
+        let account = Account {
+            origin: workspace.origin,
+            slug: workspace.slug,
+            device_id: device.device_id,
+            device_token: device.device_token,
+        };
+        if let Err(err) = self.accounts.save(&account) {
+            tracing::error!("The sign-in couldn't be saved: {err:?}");
+            let message = match err {
+                AccountError::SecureStorage(_) => err.to_string(),
+                AccountError::Io(_) => "Sign-in failed. Try again.".into(),
+            };
+            return self.show_sign_in(&[("error", &message)]);
+        }
+        if !self.current(generation) {
+            return;
+        }
+        self.state().account = Some(account.clone());
+        self.menu_changed();
+        self.focus_main_window();
+        self.connect(account).await;
+    }
+
+    /// Checks the workspace with Omni Cloud, waits while it wakes, then opens it.
+    async fn connect(self: &Arc<Self>, account: Account) {
+        let Mode::Cloud { config, api } = &self.mode else {
+            return;
+        };
+        let generation = self.bump();
+        let mut shown = "";
+        let opening = format!("Opening {}", account.slug);
+        self.show_status(StatusPage {
+            title: &opening,
+            spinner: true,
+            ..Default::default()
+        });
+        loop {
+            let state = match api.workspace_state(&config.url, &account.slug).await {
+                Ok(state) => state,
+                Err(err) => {
+                    tracing::warn!("Omni Cloud couldn't be reached: {err}");
+                    if !self.current(generation) {
+                        return;
+                    }
+                    return self.show_status(StatusPage {
+                        title: "Can't reach Omni Cloud",
+                        message: Some("Check your connection. If it works, Omni Cloud may be down; try again in a few minutes."),
+                        retry: true,
+                        ..Default::default()
+                    });
+                }
+            };
+            if !self.current(generation) {
+                return;
+            }
+            match state {
+                WorkspaceState::Ready => break,
+                WorkspaceState::Unavailable => {
+                    let message = format!(
+                        "{} isn't available. If you think this is a mistake, contact Omni support.",
+                        account.slug
+                    );
+                    return self.show_status(StatusPage {
+                        title: "Workspace unavailable",
+                        message: Some(&message),
+                        retry: true,
+                        sign_out: true,
+                        ..Default::default()
+                    });
+                }
+                WorkspaceState::Waking => {
+                    if shown != "waking" {
+                        shown = "waking";
+                        let message = format!(
+                            "{} went to sleep while nobody was using it. It's starting again, and this window updates on its own.",
+                            account.slug
+                        );
+                        self.show_status(StatusPage {
+                            title: "Waking your workspace",
+                            message: Some(&message),
+                            spinner: true,
+                            ..Default::default()
+                        });
+                    }
+                    tokio::time::sleep(WAKE_POLL).await;
+                    if !self.current(generation) {
+                        return;
+                    }
+                }
+            }
+        }
+        self.open_workspace(&account, generation, "/").await;
+    }
+
+    fn renew_session(self: &Arc<Self>, path: String) {
+        let account = {
+            let mut state = self.state();
+            let Some(account) = state.account.clone() else {
+                return;
+            };
+            if state
+                .last_renewed
+                .is_some_and(|at| at.elapsed() < SESSION_RETRY)
+            {
+                return;
+            }
+            state.last_renewed = Some(Instant::now());
+            account
+        };
+        let shell = self.clone();
+        let generation = self.generation.load(Ordering::SeqCst);
+        tauri::async_runtime::spawn(async move {
+            shell.open_workspace(&account, generation, &path).await
+        });
+    }
+
+    /// Gets a session with the device token, puts it in the window's cookies and loads path in the workspace.
+    async fn open_workspace(self: &Arc<Self>, account: &Account, generation: u64, path: &str) {
+        let Mode::Cloud { config, api } = &self.mode else {
+            return;
+        };
+        let issued = match api
+            .request_session(&account.origin, &account.device_token)
+            .await
+        {
+            Ok(issued) => issued,
+            Err(err) => {
+                if !self.current(generation) {
+                    return;
+                }
+                if matches!(err, CloudError::Revoked) {
+                    return self.signed_out(Some(SIGNED_OUT_ERROR));
+                }
+                tracing::warn!("The workspace couldn't be reached: {err}");
+                let host = Url::parse(&account.origin)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default();
+                let message = format!("Omni couldn't connect to {host}.");
+                return self.show_status(StatusPage {
+                    title: "Can't reach your workspace",
+                    message: Some(&message),
+                    retry: true,
+                    sign_out: true,
+                    ..Default::default()
+                });
+            }
+        };
+        if !self.current(generation) {
+            return;
+        }
+        // The address was checked against the Cloud domain when this device signed in.
+        let Ok(origin_url) = Url::parse(&account.origin) else {
+            return;
+        };
+        let Some(window) = self.window_for(Some(account.origin.clone()), Some(&account.device_id))
+        else {
+            return;
+        };
+        let host = origin_url.host_str().unwrap_or_default().to_owned();
+        let expires = cookie_expiry(issued.expires_at);
+        let cookie = Cookie::build((issued.cookie_name, issued.token))
+            .domain(host)
+            .path("/")
+            .http_only(true)
+            .secure(origin_url.scheme() == "https")
+            .same_site(tauri::webview::cookie::SameSite::Lax)
+            .expires(expires)
+            .build();
+        if let Err(err) = window.set_cookie(cookie) {
+            tracing::error!("The session cookie couldn't be set: {err}");
+        }
+        if let Ok(target) = origin_url.join(path) {
+            let _ = window.navigate(target);
+        }
+        self.connect_local_files(account, config.url.clone(), api.clone());
+    }
+
+    /// Opens the device channel for local folders. The workspace was just seen awake.
+    fn connect_local_files(self: &Arc<Self>, account: &Account, cloud_url: Url, api: CloudApi) {
+        let slug = account.slug.clone();
+        let weak = Arc::downgrade(self);
+        let revoked_account = account.clone();
+        self.local.connect(ChannelTarget {
+            origin: account.origin.clone(),
+            device_token: account.device_token.clone(),
+            client: self.client.clone(),
+            is_asleep: Box::new(move || {
+                let api = api.clone();
+                let cloud_url = cloud_url.clone();
+                let slug = slug.clone();
+                Box::pin(async move { api.workspace_asleep(&cloud_url, &slug).await })
+            }),
+            on_revoked: Box::new(move || {
+                let Some(shell) = weak.upgrade() else { return };
+                if shell.state().account.as_ref() == Some(&revoked_account) {
+                    shell.signed_out(Some(SIGNED_OUT_ERROR));
+                }
+            }),
+        });
+    }
+
+    fn signed_out(self: &Arc<Self>, error: Option<&str>) {
+        self.local.disconnect();
+        let account = self.state().account.take();
+        if let Some(account) = account {
+            self.accounts.clear(&account);
+        }
+        self.menu_changed();
+        match error {
+            Some(error) => self.show_sign_in(&[("error", error)]),
+            None => self.show_sign_in(&[]),
+        }
+    }
+
+    pub async fn sign_out(self: &Arc<Self>) {
+        let Mode::Cloud { api, .. } = &self.mode else {
+            return;
+        };
+        let Some(account) = self.state().account.clone() else {
+            return;
+        };
+        self.bump();
+        self.local.disconnect();
+        let revoked = match api
+            .revoke_device(&account.origin, &account.device_token)
+            .await
+        {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!("The device couldn't be revoked: {err}");
+                false
+            }
+        };
+        if let Some(window) = self.main_window() {
+            let _ = window.clear_all_browsing_data();
+        }
+        self.signed_out((!revoked).then_some(
+            "You're signed out here, but Omni couldn't reach your workspace. Remove this device in Settings → Desktop devices.",
+        ));
+    }
+}
+
+fn cookie_expiry(at: time::OffsetDateTime) -> tauri::webview::cookie::Expiration {
+    tauri::webview::cookie::Expiration::DateTime(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_redirects_are_kept_on_the_workspace() {
+        let origin = "https://acme.cloud.getomni.co";
+        let url = |raw: &str| Url::parse(raw).unwrap();
+        assert_eq!(
+            login_redirect(
+                &url("https://acme.cloud.getomni.co/login?redirect_to=/chat/1"),
+                origin
+            )
+            .as_deref(),
+            Some("/chat/1")
+        );
+        assert_eq!(
+            login_redirect(
+                &url("https://acme.cloud.getomni.co/login?redirect_to=//evil.com"),
+                origin
+            )
+            .as_deref(),
+            Some("/")
+        );
+        assert_eq!(
+            login_redirect(&url("https://acme.cloud.getomni.co/login"), origin).as_deref(),
+            Some("/")
+        );
+        assert_eq!(
+            login_redirect(&url("https://acme.cloud.getomni.co/chat"), origin),
+            None
+        );
+        assert_eq!(login_redirect(&url("https://evil.com/login"), origin), None);
+    }
+
+    #[test]
+    fn manual_workspace_addresses() {
+        assert!(parse_workspace_url("https://omni.example.com").is_ok());
+        assert!(parse_workspace_url("http://localhost:3000").is_ok());
+        assert!(parse_workspace_url("http://omni.example.com").is_err());
+        assert!(parse_workspace_url("nope").is_err());
+        let env = HashMap::from([(
+            "OMNI_WORKSPACE_URL".to_owned(),
+            "http://127.0.0.1:3000".to_owned(),
+        )]);
+        let missing =
+            std::env::temp_dir().join(format!("omni-settings-{}.json", uuid::Uuid::new_v4()));
+        assert_eq!(
+            manual_workspace(&env, &missing).unwrap().unwrap().as_str(),
+            "http://127.0.0.1:3000/"
+        );
+        assert_eq!(manual_workspace(&HashMap::new(), &missing).unwrap(), None);
+        std::fs::write(&missing, r#"{"workspaceUrl": "ftp://x"}"#).unwrap();
+        assert!(manual_workspace(&HashMap::new(), &missing).is_err());
+        std::fs::remove_file(missing).unwrap();
+    }
+
+    #[test]
+    fn downloads_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("omni-dl-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            unique_download_path(&dir, "report.pdf"),
+            dir.join("report.pdf")
+        );
+        std::fs::write(dir.join("report.pdf"), "x").unwrap();
+        assert_eq!(
+            unique_download_path(&dir, "report.pdf"),
+            dir.join("report (2).pdf")
+        );
+        assert_eq!(
+            unique_download_path(&dir, "../../etc/passwd"),
+            dir.join("passwd")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

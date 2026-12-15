@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Label } from '$lib/components/ui/label'
@@ -7,7 +8,6 @@
     import * as Alert from '$lib/components/ui/alert'
     import { AlertCircle, Loader2, Globe } from '@lucide/svelte'
     import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { WebSourceConfig } from '$lib/types'
     import WebConnectorForm from '$lib/components/web-connector-form.svelte'
@@ -98,16 +98,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     $effect(() => {
         const blacklistChanged =

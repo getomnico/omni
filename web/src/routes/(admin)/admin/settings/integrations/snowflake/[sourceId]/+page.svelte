@@ -1,7 +1,7 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
-    import { beforeNavigate } from '$app/navigation'
     import { onMount, untrack } from 'svelte'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
@@ -120,14 +120,7 @@
             if (beforeUnloadHandler) window.removeEventListener('beforeunload', beforeUnloadHandler)
         }
     })
-    beforeNavigate(({ cancel }) => {
-        if (
-            hasUnsavedChanges &&
-            !skipUnsavedCheck &&
-            !confirm('You have unsaved changes. Are you sure you want to leave this page?')
-        )
-            cancel()
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     const userReadOAuthUrl = $derived(
         `/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`,

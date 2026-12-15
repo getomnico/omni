@@ -1,6 +1,6 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { enhance } from '$app/forms'
-    import { beforeNavigate } from '$app/navigation'
     import { onMount } from 'svelte'
     import { Button } from '$lib/components/ui/button'
     import * as Card from '$lib/components/ui/card'
@@ -45,14 +45,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const ok = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!ok) cancel()
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     const modeOptions = [
         {

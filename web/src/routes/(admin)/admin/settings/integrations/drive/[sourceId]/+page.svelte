@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { confirmBeforeLeaving } from '$lib/components/confirm'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
@@ -13,7 +14,6 @@
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
     import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
     import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
     import type { GoogleDirectoryUser, SearchUsersResponse } from '$lib/types/search'
     import { AuthType } from '$lib/types'
@@ -242,16 +242,7 @@
         }
     })
 
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
+    confirmBeforeLeaving(() => hasUnsavedChanges && !skipUnsavedCheck)
 
     $effect(() => {
         if (!isJwt) {
