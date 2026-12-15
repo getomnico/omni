@@ -3,10 +3,10 @@
 use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Wry};
 
 use crate::local::service::LocalFiles;
-use crate::shell::{Shell, ShellAction};
+use crate::shell::{MAIN_WINDOW_PREFIX, Shell, ShellAction};
 use crate::updater::{UpdateState, Updater};
 
 const LOCAL_FOLDERS: &str = "local-folders";
@@ -138,6 +138,9 @@ pub fn refresh(app: &AppHandle) {
             if let Err(err) = app.set_menu(menu) {
                 tracing::warn!("The menu couldn't be set: {err}");
             }
+            for window in app.webview_windows().into_values() {
+                remove_from_secondary(&window);
+            }
         }
         Err(err) => tracing::warn!("The menu couldn't be built: {err}"),
     }
@@ -197,5 +200,19 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         _ => {}
+    }
+}
+
+/// Linux and Windows put the app menu on every window, and each rebuild puts it back. Only the
+/// workspace windows should show it, not the folders or approval windows.
+pub fn remove_from_secondary<R: Runtime>(window: &WebviewWindow<R>) {
+    if cfg!(target_os = "macos") || window.label().starts_with(MAIN_WINDOW_PREFIX) {
+        return;
+    }
+    if let Err(err) = window.remove_menu() {
+        tracing::warn!(
+            "The menu couldn't be removed from {}: {err}",
+            window.label()
+        );
     }
 }

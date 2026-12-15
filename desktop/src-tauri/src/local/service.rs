@@ -326,7 +326,7 @@ impl LocalFiles {
             Self::focus(&window);
             return Ok(());
         }
-        WebviewWindowBuilder::new(
+        let window = WebviewWindowBuilder::new(
             &self.app,
             FOLDERS_WINDOW,
             WebviewUrl::App("folders.html".into()),
@@ -338,6 +338,7 @@ impl LocalFiles {
         .on_navigation(crate::navigation::is_bundled_page)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()?;
+        crate::menu::remove_from_secondary(&window);
         Ok(())
     }
 
@@ -454,6 +455,7 @@ impl LocalFiles {
                 .on_navigation(crate::navigation::is_bundled_page)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+        crate::menu::remove_from_secondary(&window);
         if let Some(main) = self.main_window() {
             let _ = main.request_user_attention(Some(tauri::UserAttentionType::Informational));
         }
