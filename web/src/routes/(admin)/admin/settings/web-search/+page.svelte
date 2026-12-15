@@ -34,8 +34,8 @@
         return async ({ result, update }) => {
             await update()
             saving = false
-            blocklistDraft = null
             if (result.type === 'success') {
+                blocklistDraft = null
                 toast.success(String(result.data?.message ?? 'Saved'))
             } else if (result.type === 'failure') {
                 toast.error(String(result.data?.error ?? 'Something went wrong'))

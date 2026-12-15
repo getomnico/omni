@@ -124,19 +124,15 @@
     async function confirmDisconnect() {
         const source = sourceToDisconnect
         if (!source) return
-        try {
-            const response = await fetch(`/api/sources/${source.id}`, {
-                method: 'DELETE',
-            })
-            if (!response.ok) {
-                const body = await response.json().catch(() => null)
-                throw new Error(body?.message || 'Failed to disconnect source')
-            }
-            toast.success(`${source.name} disconnected`)
-            await invalidateAll()
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Couldn't disconnect the source")
+        const response = await fetch(`/api/sources/${source.id}`, {
+            method: 'DELETE',
+        })
+        if (!response.ok) {
+            const body = await response.json().catch(() => null)
+            throw new Error(body?.message || 'Failed to disconnect source')
         }
+        toast.success(`${source.name} disconnected`)
+        await invalidateAll()
     }
 
     let showGoogleOAuthSetup = $state(false)
@@ -511,7 +507,7 @@
     onCancel={() => (showWindshiftSetup = false)} />
 
 <ConfirmDialog
-    open={showDriveScopeWarning}
+    bind:open={showDriveScopeWarning}
     title="Change Google Drive folders?"
     description="Omni starts a full sync with the new selection. New files are added, and files you removed may stay searchable until a later cleanup."
     confirmLabel="Save and start indexing"
@@ -519,7 +515,12 @@
     onCancel={() => (showDriveScopeWarning = false)} />
 
 <ConfirmDialog
-    open={sourceToDisconnect !== null}
+    bind:open={
+        () => sourceToDisconnect !== null,
+        (value) => {
+            if (!value) sourceToDisconnect = null
+        }
+    }
     title={`Disconnect ${sourceToDisconnect?.name ?? ''}?`}
     description="Omni stops syncing this account. You can connect it again at any time. Indexed data is removed."
     confirmLabel="Disconnect"

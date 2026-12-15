@@ -25,21 +25,23 @@
     let { data }: PageProps = $props()
     const source = $derived(data.source)
 
-    const initialName = data.source.name
-    const initialEndpointUrl = String(
-        (data.source.config as Record<string, unknown>).endpoint_url ?? '',
-    )
-    const initialAuthType: string = data.source.authType ?? ''
-    const initialWriteToolsEnabled =
-        (data.source.config as Record<string, unknown>).write_tools_enabled !== false
-    const initialDestructiveToolsEnabled =
-        (data.source.config as Record<string, unknown>).destructive_tools_enabled === true
+    const sourceConfig = $derived(data.source.config as Record<string, unknown>)
+    const initialName = $derived(data.source.name)
+    const initialEndpointUrl = $derived(String(sourceConfig.endpoint_url ?? ''))
+    const initialAuthType = $derived<string>(data.source.authType ?? '')
+    const initialWriteToolsEnabled = $derived(sourceConfig.write_tools_enabled !== false)
+    const initialDestructiveToolsEnabled = $derived(sourceConfig.destructive_tools_enabled === true)
 
+    // svelte-ignore state_referenced_locally
     let name = $state(initialName)
+    // svelte-ignore state_referenced_locally
     let endpointUrl = $state(initialEndpointUrl)
+    // svelte-ignore state_referenced_locally
     let authType = $state<string>(initialAuthType)
     let bearerToken = $state('')
+    // svelte-ignore state_referenced_locally
     let writeToolsEnabled = $state(initialWriteToolsEnabled)
+    // svelte-ignore state_referenced_locally
     let destructiveToolsEnabled = $state(initialDestructiveToolsEnabled)
     let isTesting = $state(false)
     let isSaving = $state(false)
