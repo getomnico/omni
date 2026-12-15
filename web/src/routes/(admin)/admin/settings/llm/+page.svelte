@@ -35,10 +35,8 @@
         Section,
         SettingRow,
         SettingRows,
-        SettingsTabs,
         SourceLogo,
         StatusBadge,
-        type SettingsTab,
     } from '$lib/components/app'
     import { MODEL_TIERS, MODEL_TIER_LABELS, type ModelTier } from '$lib/model-selection'
     import { postFormAction } from '$lib/utils/form-action'
@@ -159,12 +157,6 @@
         },
     ]
     const NONE = '__none__'
-
-    const tabs: SettingsTab[] = [
-        { label: 'Models', href: '/admin/settings/llm' },
-        { label: 'Embeddings', href: '/admin/settings/embeddings' },
-        { label: 'Web search', href: '/admin/settings/web-search' },
-    ]
 
     const emptyProviderForm: ProviderFormState = {
         name: '',
@@ -553,9 +545,6 @@
                 <Plus />
                 Connect provider
             </Button>
-        {/snippet}
-        {#snippet tabs()}
-            <SettingsTabs {tabs} label="AI provider sections" />
         {/snippet}
     </PageHeader>
 
@@ -992,12 +981,14 @@
                                         title={model.displayName}
                                         meta={`${model.modelId} · ${tier ? MODEL_TIER_LABELS[tier] : 'Not rated'}`}>
                                         {#snippet status()}
-                                            {#if model.isDefault}
-                                                <StatusBadge tone="neutral" label="Default" />
-                                            {/if}
-                                            {#if model.isSecondary}
-                                                <StatusBadge tone="neutral" label="Secondary" />
-                                            {/if}
+                                            <span class="flex gap-1">
+                                                {#if model.isDefault}
+                                                    <StatusBadge tone="neutral" label="Default" />
+                                                {/if}
+                                                {#if model.isSecondary}
+                                                    <StatusBadge tone="neutral" label="Secondary" />
+                                                {/if}
+                                            </span>
                                         {/snippet}
                                         {#snippet trailing()}
                                             <DropdownMenu.Root>

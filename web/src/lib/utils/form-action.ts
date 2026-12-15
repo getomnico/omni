@@ -3,14 +3,9 @@ import { invalidateAll } from '$app/navigation'
 
 export type FormActionOutcome = { ok: true; message: string | null } | { ok: false; error: string }
 
-interface SuccessData {
-    message?: string
-}
+type SuccessData = { message?: string }
 
-interface FailureData {
-    error?: string
-    deleteError?: string
-}
+type FailureData = { error?: string; deleteError?: string }
 
 /**
  * Posts to a named SvelteKit form action of the current page without a <form>.

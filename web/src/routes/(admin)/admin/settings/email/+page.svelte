@@ -57,8 +57,8 @@
 
     const providerDescriptions: Record<EmailProviderType, string> = {
         acs: 'Azure Communication Services',
-        resend: 'The Resend API',
-        smtp: 'Any SMTP server',
+        resend: 'the Resend API',
+        smtp: 'any SMTP server',
     }
 
     let sheetOpen = $state(false)
