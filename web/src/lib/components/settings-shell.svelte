@@ -238,14 +238,16 @@
         </header>
         <SidebarCollapsedToggle />
         <main class="flex min-h-0 min-w-0 flex-1 flex-col">
-            {#if tabs.length && !sectionTabs.claimed}
-                <div class="mx-auto w-full max-w-5xl shrink-0 px-4 pt-8 md:px-6">
-                    <SettingsTabs {tabs} label="{title} sections" />
-                </div>
-            {/if}
             <div class="min-h-0 flex-1 overflow-y-auto">
                 {@render children()}
             </div>
+            <!-- After children in the markup so a page's PageHeader has claimed the tabs before
+                 this renders on the server; order-first puts it back above the page. -->
+            {#if tabs.length && !sectionTabs.claimed}
+                <div class="order-first mx-auto w-full max-w-5xl shrink-0 px-4 pt-8 md:px-6">
+                    <SettingsTabs {tabs} label="{title} sections" />
+                </div>
+            {/if}
         </main>
     </div>
 </Sidebar.Provider>

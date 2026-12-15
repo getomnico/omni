@@ -36,10 +36,7 @@
     // Claimed during init, not in an effect, so server-rendered markup already has the tabs
     // under the title instead of in the shell's fallback strip.
     if (sectionTabs && !titleHidden && !tabs) {
-        sectionTabs.claimed = true
-        onDestroy(() => {
-            sectionTabs.claimed = false
-        })
+        onDestroy(sectionTabs.claim())
     }
 </script>
 

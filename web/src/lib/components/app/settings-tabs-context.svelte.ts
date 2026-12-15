@@ -13,6 +13,20 @@ export class SettingsTabsState {
 
     claimed = $state(false)
 
+    // The incoming page claims before the outgoing one is destroyed, so a single flag would be
+    // cleared by the outgoing page's release.
+    private readonly claimants = new Set<symbol>()
+
+    claim(): () => void {
+        const token = Symbol('claim')
+        this.claimants.add(token)
+        this.claimed = true
+        return () => {
+            this.claimants.delete(token)
+            this.claimed = this.claimants.size > 0
+        }
+    }
+
     get tabs(): SettingsTab[] {
         return this.source()
     }
