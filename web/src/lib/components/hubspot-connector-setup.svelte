@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import hubspotLogo from '$lib/images/icons/hubspot.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -83,38 +82,37 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect HubSpot</Dialog.Title>
-            <Dialog.Description>
-                Set up your HubSpot integration using a private app access token.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="access-token">Access Token</Label>
+<ConnectorSheet
+    {open}
+    title="Add HubSpot"
+    logo={hubspotLogo}
+    description="Uses a private app access token."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Create a private app">
+        <p class="text-muted-foreground text-sm">
+            Create a private app and copy its access token in <a
+                href="https://app.hubspot.com/private-apps/"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">HubSpot private apps settings</a
+            >.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
+        <Field label="Access token" id="access-token">
+            {#snippet children({ describedBy })}
                 <Input
                     id="access-token"
                     bind:value={accessToken}
                     placeholder="pat-na1-..."
                     type="password"
+                    autocomplete="off"
+                    aria-describedby={describedBy}
                     required />
-                <p class="text-muted-foreground text-sm">
-                    Create a private app and get an access token at <a
-                        href="https://app.hubspot.com/private-apps/"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">HubSpot Private Apps settings</a>
-                </p>
-            </div>
-        </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+            {/snippet}
+        </Field>
+    </Section>
+</ConnectorSheet>

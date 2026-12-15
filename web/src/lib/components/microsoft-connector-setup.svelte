@@ -1,12 +1,9 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, CopyField, Field, Section } from '$lib/components/app'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
+    import microsoftLogo from '$lib/images/icons/microsoft.svg'
     import { AuthType } from '$lib/types'
-    import { copyTextToClipboard } from '$lib/utils'
     import { toast } from 'svelte-sonner'
-    import { Check, Copy } from '@lucide/svelte'
 
     interface Props {
         open: boolean
@@ -15,19 +12,12 @@
         onCancel?: () => void
     }
 
-    let {
-        open = false,
-        oauthRedirectUri = '',
-        onSuccess,
-        onCancel,
-    }: Props = $props()
+    let { open = false, oauthRedirectUri = '', onSuccess, onCancel }: Props = $props()
 
     let tenantId = $state('')
     let clientId = $state('')
     let clientSecret = $state('')
     let isSubmitting = $state(false)
-    let redirectUriCopied = $state(false)
-    let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
     const microsoftSources = [
         { name: 'OneDrive', sourceType: 'one_drive' },
@@ -150,137 +140,102 @@
             onCancel()
         }
     }
-
-    async function copyRedirectUri() {
-        if (!oauthRedirectUri) return
-        try {
-            await copyTextToClipboard(oauthRedirectUri)
-            redirectUriCopied = true
-            toast.success('Redirect URI copied')
-            if (copyResetTimer) clearTimeout(copyResetTimer)
-            copyResetTimer = setTimeout(() => {
-                redirectUriCopied = false
-                copyResetTimer = null
-            }, 2000)
-        } catch {
-            toast.error('Failed to copy redirect URI')
-        }
-    }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Microsoft 365</Dialog.Title>
-            <Dialog.Description>
-                Set up your Microsoft 365 integration using an Azure AD app registration. This will
-                connect OneDrive, Outlook, Outlook Calendar, SharePoint, and Teams.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <div
-            class="bg-muted/50 text-muted-foreground rounded-md border p-3 text-xs leading-relaxed">
+<ConnectorSheet
+    {open}
+    title="Add Microsoft 365"
+    logo={microsoftLogo}
+    description="Connects OneDrive, Outlook, Outlook Calendar, SharePoint and Teams through one Azure AD app registration."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Register the app">
+        <div class="text-muted-foreground space-y-3 text-sm">
             <p>
-                Grant <span class="font-medium">both</span> Application permissions (used for
-                org-wide sync) and Delegated permissions (used when individual users connect
-                their account for tools) on Microsoft Graph for this app registration. Omni
-                reuses the same client credentials for both flows.
+                Grant <span class="text-foreground font-medium">both</span> application permissions (used
+                for org-wide sync) and delegated permissions (used when individual users connect their
+                account for tools) on Microsoft Graph. Omni reuses the same client credentials for both
+                flows.
             </p>
-            <div class="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                <div>
-                    <p class="text-foreground font-medium">Application permissions</p>
-                    <p>Files.Read.All, Sites.Read.All, Mail.Read, Calendars.Read,
-                    User.Read.All, Chat.Read.All, ChatMessage.Read.All</p>
-                </div>
-                <div>
-                    <p class="text-foreground font-medium">Delegated permissions</p>
-                    <p>User.Read, Calendars.Read, Calendars.ReadWrite</p>
-                </div>
+            <div>
+                <p class="text-foreground font-medium">Application permissions</p>
+                <p>
+                    Files.Read.All, Sites.Read.All, Mail.Read, Calendars.Read, User.Read.All,
+                    Chat.Read.All, ChatMessage.Read.All
+                </p>
+            </div>
+            <div>
+                <p class="text-foreground font-medium">Delegated permissions</p>
+                <p>User.Read, Calendars.Read, Calendars.ReadWrite</p>
             </div>
             {#if oauthRedirectUri}
-                <div class="mt-2">
+                <div class="space-y-1.5">
                     <p class="text-foreground font-medium">Redirect URI</p>
                     <p>
-                        Add under <span class="font-medium">Authentication</span> as a
-                        <span class="font-medium">Web</span> platform redirect URI — without it,
-                        users hitting “Connect account” get
+                        Add it under <span class="text-foreground font-medium">Authentication</span>
+                        as a <span class="text-foreground font-medium">Web</span> platform redirect
+                        URI. Without it, users who click "Connect account" get
                         <span class="font-mono">AADSTS500113</span>.
                     </p>
-                    <div class="mt-1 flex gap-2">
-                        <code
-                            class="bg-background text-muted-foreground flex-1 rounded border px-2 py-1 break-all">
-                            {oauthRedirectUri}
-                        </code>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            class="cursor-pointer"
-                            onclick={copyRedirectUri}>
-                            {#if redirectUriCopied}
-                                <Check class="h-3.5 w-3.5 text-green-600" />
-                                Copied
-                            {:else}
-                                <Copy class="h-3.5 w-3.5" />
-                                Copy
-                            {/if}
-                        </Button>
-                    </div>
+                    <CopyField value={oauthRedirectUri} label="redirect URI" />
                 </div>
             {/if}
-            <p class="mt-2">
-                Then click <span class="font-medium">Grant admin consent</span> for the
-                tenant in Azure (App registrations → API permissions). Without granted
-                consent, sources authenticate but every sync fails with
+            <p>
+                Then select <span class="text-foreground font-medium">Grant admin consent</span> for
+                the tenant in Azure (App registrations, API permissions). Without consent, sources
+                authenticate but every sync fails with
                 <span class="font-mono">Insufficient privileges</span>.
             </p>
         </div>
-
+    </Section>
+    <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="ms-tenant-id">Tenant ID</Label>
-                <Input
-                    id="ms-tenant-id"
-                    bind:value={tenantId}
-                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Your Azure AD tenant ID. Find it in the Azure Portal under "Azure Active
-                    Directory" > "Overview".
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="ms-client-id">Application (Client) ID</Label>
-                <Input
-                    id="ms-client-id"
-                    bind:value={clientId}
-                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    The Application (client) ID from your Azure AD app registration.
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="ms-client-secret">Client Secret</Label>
-                <Input
-                    id="ms-client-secret"
-                    bind:value={clientSecret}
-                    type="password"
-                    placeholder="Enter your client secret"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    A client secret from your Azure AD app registration under "Certificates &
-                    secrets".
-                </p>
-            </div>
+            <Field
+                label="Tenant ID"
+                id="ms-tenant-id"
+                help="Find it in the Azure portal under Azure Active Directory, Overview.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="ms-tenant-id"
+                        bind:value={tenantId}
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Application (client) ID"
+                id="ms-client-id"
+                help="The application (client) ID from your app registration.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="ms-client-id"
+                        bind:value={clientId}
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Client secret"
+                id="ms-client-secret"
+                help="Create one under Certificates & secrets in your app registration.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="ms-client-secret"
+                        bind:value={clientSecret}
+                        type="password"
+                        autocomplete="off"
+                        placeholder="Enter your client secret"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

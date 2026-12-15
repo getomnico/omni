@@ -1,12 +1,8 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
+    import { Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import { AlertCircle, Loader2 } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
@@ -70,22 +66,10 @@
 <svelte:head>
     <title>Configure Paperless-ngx - {data.source.name}</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as err}
-                    <li>{err}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) return async () => {}
         isSubmitting = true
@@ -102,83 +86,65 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root>
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title>{data.source.name}</Card.Title>
-                    <Card.Description class="mt-1">
-                        Index documents and OCR content from paperless-ngx
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content class="space-y-6">
-            <!-- Connection -->
-            <div class="space-y-4">
-                <h3 class="text-sm font-semibold">Connection</h3>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+    </Section>
 
-                <div class="space-y-1.5">
-                    <Label for="base_url">Paperless-ngx URL</Label>
-                    <Input
-                        id="base_url"
-                        name="base_url"
-                        bind:value={baseUrl}
-                        placeholder="https://paperless.example.com"
-                        required />
-                    <p class="text-muted-foreground text-xs">
-                        The base URL of your paperless-ngx instance.
-                    </p>
-                </div>
-            </div>
+    <Section title="Connection">
+        <Field
+            label="Paperless-ngx URL"
+            id="base_url"
+            help="The base URL of your paperless-ngx instance.">
+            {#snippet children({ describedBy, invalid })}
+                <Input
+                    id="base_url"
+                    name="base_url"
+                    bind:value={baseUrl}
+                    placeholder="https://paperless.example.com"
+                    required
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid} />
+            {/snippet}
+        </Field>
+    </Section>
 
-            <!-- Credentials -->
-            <div class="space-y-4 border-t pt-4">
-                <h3 class="text-sm font-semibold">Credentials</h3>
+    <Section
+        title="Credentials"
+        description="Leave the field blank to keep its saved value. Fill it in to replace it.">
+        <Field
+            label="API key"
+            id="api_key"
+            help="Generate an API token in paperless-ngx under Settings → API.">
+            {#snippet children({ describedBy, invalid })}
+                <Input
+                    id="api_key"
+                    name="api_key"
+                    type="password"
+                    bind:value={apiKey}
+                    placeholder="Enter a new API key to update"
+                    autocomplete="new-password"
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid} />
+            {/snippet}
+        </Field>
+    </Section>
 
-                <div class="space-y-1.5">
-                    <Label for="api_key">
-                        API key
-                        <span class="text-muted-foreground ml-1 font-normal">
-                            (leave blank to keep current)
-                        </span>
-                    </Label>
-                    <Input
-                        id="api_key"
-                        name="api_key"
-                        type="password"
-                        bind:value={apiKey}
-                        placeholder="Enter a new API key to update"
-                        autocomplete="new-password" />
-                    <p class="text-muted-foreground text-xs">
-                        Generate an API token in paperless-ngx under
-                        <em>Settings → API</em>.
-                    </p>
-                </div>
-            </div>
-        </Card.Content>
-
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                    Saving…
-                {:else}
-                    Save changes
-                {/if}
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = origEnabled
+            baseUrl = origBaseUrl
+            apiKey = ''
+            formErrors = []
+        }} />
 </form>

@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import clickupLogo from '$lib/images/icons/clickup.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { Checkbox } from '$lib/components/ui/checkbox'
     import { AuthType } from '$lib/types'
     import { toast } from 'svelte-sonner'
@@ -83,47 +82,47 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect ClickUp</Dialog.Title>
-            <Dialog.Description>
-                Set up your ClickUp integration to index tasks and docs.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add ClickUp"
+    logo={clickupLogo}
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Get an API token">
+        <p class="text-muted-foreground text-sm">
+            Copy your personal API token from ClickUp under <a
+                href="https://app.clickup.com/settings/apps"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">Settings, Apps</a
+            >.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="clickup-token">API Token</Label>
-                <Input
-                    id="clickup-token"
-                    bind:value={token}
-                    placeholder="pk_..."
-                    type="password"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Get your personal API token from ClickUp
-                    <a
-                        href="https://app.clickup.com/settings/apps"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">Settings &rarr; Apps</a>
-                </p>
-            </div>
-
-            <div class="flex items-center gap-2">
-                <Checkbox id="include-docs" bind:checked={includeDocs} class="cursor-pointer" />
-                <Label for="include-docs" class="cursor-pointer">Include Docs</Label>
-                <p class="text-muted-foreground text-sm">
-                    Also index ClickUp Docs in addition to tasks
-                </p>
+            <Field label="API token" id="clickup-token">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="clickup-token"
+                        bind:value={token}
+                        placeholder="pk_..."
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <div class="flex items-start gap-2">
+                <Checkbox id="include-docs" bind:checked={includeDocs} class="mt-0.5" />
+                <div class="flex flex-col gap-1">
+                    <label for="include-docs" class="text-sm font-medium">Include docs</label>
+                    <p class="text-muted-foreground text-sm">
+                        Also index ClickUp docs in addition to tasks.
+                    </p>
+                </div>
             </div>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

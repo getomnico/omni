@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, InlineAlert, Section } from '$lib/components/app'
+    import googleAdsLogo from '$lib/images/icons/google-ads.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType, ServiceProvider, SourceType, type GoogleAdsSourceConfig } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -99,70 +98,70 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Google Ads</Dialog.Title>
-            <Dialog.Description>
-                Index Google Ads account structure and enable live GAQL/report actions. Numeric
-                performance metrics are fetched live by actions, not synced into the index.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Google Ads"
+    logo={googleAdsLogo}
+    description="Indexes account structure and enables live report actions. Performance metrics are fetched live, not synced into the index. After adding the source you continue with Google to authorize access."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    {#if !oauthConfigured}
+        <InlineAlert
+            tone="warning"
+            title="Google Ads OAuth client is not configured"
+            description="Configure one in the OAuth app clients tab first. Omni uses it to authorize access with Google." />
+    {/if}
+    <Section title="1. Name the source">
+        <Field label="Source name" id="google-ads-name">
+            {#snippet children({ describedBy })}
+                <Input
+                    id="google-ads-name"
+                    bind:value={sourceName}
+                    placeholder="Google Ads"
+                    aria-describedby={describedBy} />
+            {/snippet}
+        </Field>
+    </Section>
+    <Section title="2. Enter account details">
         <div class="space-y-4">
-            {#if !oauthConfigured}
-                <div
-                    class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                    Configure a Google Ads OAuth client in the OAuth app clients tab before
-                    connecting. Omni will use that OAuth client to authorize access with Google.
-                </div>
-            {/if}
-
-            <div class="space-y-2">
-                <Label for="google-ads-name">Source name</Label>
-                <Input id="google-ads-name" bind:value={sourceName} placeholder="Google Ads" />
-            </div>
-
-            <div class="space-y-2">
-                <Label for="google-ads-developer-token">Developer token</Label>
-                <Input
-                    id="google-ads-developer-token"
-                    bind:value={developerToken}
-                    type="password"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Required by the Google Ads API. Configure production/basic access in Google Ads
-                    API Center.
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="google-ads-customer-ids">Customer IDs</Label>
-                <Input
-                    id="google-ads-customer-ids"
-                    bind:value={customerIds}
-                    placeholder="1234567890, 0987654321"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Comma- or space-separated Google Ads customer IDs to index.
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="google-ads-login-customer-id"
-                    >Manager/login customer ID (optional)</Label>
-                <Input
-                    id="google-ads-login-customer-id"
-                    bind:value={loginCustomerId}
-                    placeholder="1234567890" />
-            </div>
+            <Field
+                label="Developer token"
+                id="google-ads-developer-token"
+                help="Required by the Google Ads API. Configure production or basic access in Google Ads API Center.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="google-ads-developer-token"
+                        bind:value={developerToken}
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Customer IDs"
+                id="google-ads-customer-ids"
+                help="Comma- or space-separated Google Ads customer IDs to index.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="google-ads-customer-ids"
+                        bind:value={customerIds}
+                        placeholder="1234567890, 0987654321"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field label="Manager or login customer ID" id="google-ads-login-customer-id" optional>
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="google-ads-login-customer-id"
+                        bind:value={loginCustomerId}
+                        placeholder="1234567890"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Continue with Google'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

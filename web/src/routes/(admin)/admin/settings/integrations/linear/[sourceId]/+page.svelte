@@ -1,14 +1,10 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import { Loader2 } from '@lucide/svelte'
+    import { SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
-    import linearLogo from '$lib/images/icons/linear.svg'
 
     let { data }: PageProps = $props()
 
@@ -58,8 +54,10 @@
 <svelte:head>
     <title>Configure Linear - {data.source.name}</title>
 </svelte:head>
+
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         isSubmitting = true
         return async ({ result, update }) => {
@@ -77,45 +75,20 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={linearLogo} alt="Linear" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index issues, projects, documents, and project updates from Linear
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+        <p class="text-muted-foreground mt-3 text-sm">
+            All accessible issues, projects, documents, and project updates will be indexed from
+            your Linear workspace.
+        </p>
+    </Section>
 
-        <Card.Content>
-            <p class="text-muted-foreground text-sm">
-                All accessible issues, projects, documents, and project updates will be indexed from
-                your Linear workspace.
-            </p>
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+        }} />
 </form>

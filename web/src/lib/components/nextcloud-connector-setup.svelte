@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType, ServiceProvider, SourceType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -164,134 +163,145 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-lg">
-        <Dialog.Header>
-            <Dialog.Title>Connect Nextcloud</Dialog.Title>
-            <Dialog.Description>
-                Index files from your Nextcloud instance. Uses WebDAV for read-only access.
-                Credentials are stored encrypted and never leave the server.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Nextcloud"
+    logo={nextcloudLogo}
+    description="Indexes files from your Nextcloud instance over WebDAV, read-only. Credentials are stored encrypted."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Connect your server">
         <div class="space-y-4">
-            <!-- Source name -->
-            <div class="space-y-1.5">
-                <Label for="nc-name">Connection name</Label>
-                <Input
-                    id="nc-name"
-                    bind:value={sourceName}
-                    placeholder="e.g. Company Nextcloud"
-                    disabled={isSubmitting} />
-            </div>
-
-            <!-- Server URL -->
-            <div class="space-y-1.5">
-                <Label for="nc-url">Nextcloud server URL</Label>
-                <Input
-                    id="nc-url"
-                    bind:value={serverUrl}
-                    placeholder="https://cloud.example.com"
-                    disabled={isSubmitting}
-                    required />
-                <p class="text-muted-foreground text-xs">
-                    The base URL of your Nextcloud instance (without /remote.php).
-                </p>
-            </div>
-
-            <!-- Credentials -->
-            <div class="space-y-1.5">
-                <Label for="nc-user">Username</Label>
-                <Input
-                    id="nc-user"
-                    bind:value={username}
-                    placeholder="your-username"
-                    autocomplete="username"
-                    disabled={isSubmitting}
-                    required />
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="nc-pass">Password</Label>
-                <Input
-                    id="nc-pass"
-                    type="password"
-                    bind:value={password}
-                    placeholder="Your password or app password"
-                    autocomplete="current-password"
-                    disabled={isSubmitting}
-                    required />
-                <p class="text-muted-foreground text-xs">
-                    If two-factor authentication is enabled, create an app password in your
-                    Nextcloud Security settings.
-                </p>
-            </div>
-
-            <!-- Optional: advanced options -->
-            <details class="space-y-3">
+            <Field label="Connection name" id="nc-name">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="nc-name"
+                        bind:value={sourceName}
+                        placeholder="e.g. Company Nextcloud"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Server URL"
+                id="nc-url"
+                help="The base URL of your Nextcloud instance, without /remote.php.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="nc-url"
+                        bind:value={serverUrl}
+                        placeholder="https://cloud.example.com"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+    <Section title="2. Paste credentials">
+        <div class="space-y-4">
+            <Field label="Username" id="nc-user">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="nc-user"
+                        bind:value={username}
+                        placeholder="your-username"
+                        autocomplete="username"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Password"
+                id="nc-pass"
+                help="If two-factor authentication is on, create an app password in your Nextcloud security settings.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="nc-pass"
+                        type="password"
+                        bind:value={password}
+                        placeholder="Your password or app password"
+                        autocomplete="current-password"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+            <details class="space-y-4">
                 <summary
                     class="text-muted-foreground hover:text-foreground cursor-pointer text-sm select-none">
-                    Advanced options (base path, file filters, size limit)
+                    Advanced options
                 </summary>
-
-                <div class="space-y-3 pt-1">
-                    <div class="space-y-1.5">
-                        <Label for="nc-basepath">Base path</Label>
-                        <Input
-                            id="nc-basepath"
-                            bind:value={basePath}
-                            placeholder="/ (entire file tree)"
-                            disabled={isSubmitting} />
-                        <p class="text-muted-foreground text-xs">
-                            Only sync files under this path (e.g. /Documents). Leave as / for
-                            everything.
-                        </p>
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <Label for="nc-allowlist"
-                            >Only sync these file extensions (comma-separated)</Label>
-                        <Input
-                            id="nc-allowlist"
-                            bind:value={extensionAllowlistRaw}
-                            placeholder="pdf, docx, md (leave blank for all)"
-                            disabled={isSubmitting} />
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <Label for="nc-denylist"
-                            >Never sync these file extensions (comma-separated)</Label>
-                        <Input
-                            id="nc-denylist"
-                            bind:value={extensionDenylistRaw}
-                            placeholder="tmp, log, bak"
-                            disabled={isSubmitting} />
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <Label for="nc-maxsize">Skip files larger than (MB, 0 = no limit)</Label>
-                        <Input
-                            id="nc-maxsize"
-                            type="number"
-                            bind:value={maxFileSizeMb}
-                            min={0}
-                            disabled={isSubmitting} />
-                    </div>
+                <div class="space-y-4 pt-4">
+                    <Field
+                        label="Base path"
+                        id="nc-basepath"
+                        help="Only sync files under this path, such as /Documents. Use / for everything.">
+                        {#snippet children({ describedBy, invalid })}
+                            <Input
+                                id="nc-basepath"
+                                bind:value={basePath}
+                                placeholder="/"
+                                disabled={isSubmitting}
+                                aria-describedby={describedBy}
+                                aria-invalid={invalid} />
+                        {/snippet}
+                    </Field>
+                    <Field
+                        label="Only sync these file extensions"
+                        id="nc-allowlist"
+                        optional
+                        help="Comma-separated. Leave blank for all.">
+                        {#snippet children({ describedBy, invalid })}
+                            <Input
+                                id="nc-allowlist"
+                                bind:value={extensionAllowlistRaw}
+                                placeholder="pdf, docx, md"
+                                disabled={isSubmitting}
+                                aria-describedby={describedBy}
+                                aria-invalid={invalid} />
+                        {/snippet}
+                    </Field>
+                    <Field
+                        label="Never sync these file extensions"
+                        id="nc-denylist"
+                        optional
+                        help="Comma-separated.">
+                        {#snippet children({ describedBy, invalid })}
+                            <Input
+                                id="nc-denylist"
+                                bind:value={extensionDenylistRaw}
+                                placeholder="tmp, log, bak"
+                                disabled={isSubmitting}
+                                aria-describedby={describedBy}
+                                aria-invalid={invalid} />
+                        {/snippet}
+                    </Field>
+                    <Field
+                        label="Skip files larger than (MB)"
+                        id="nc-maxsize"
+                        optional
+                        help="0 means no limit.">
+                        {#snippet children({ describedBy, invalid })}
+                            <Input
+                                id="nc-maxsize"
+                                type="number"
+                                bind:value={maxFileSizeMb}
+                                min={0}
+                                disabled={isSubmitting}
+                                aria-describedby={describedBy}
+                                aria-invalid={invalid} />
+                        {/snippet}
+                    </Field>
                 </div>
             </details>
         </div>
-
-        <Dialog.Footer>
-            <Button
-                variant="outline"
-                onclick={handleCancel}
-                disabled={isSubmitting}
-                class="cursor-pointer">
-                Cancel
-            </Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting…' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

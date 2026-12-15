@@ -1,5 +1,8 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
+    import { ConnectorSheet, Field, InlineAlert, Section } from '$lib/components/app'
+    import { Checkbox } from '$lib/components/ui/checkbox'
+    import { Textarea } from '$lib/components/ui/textarea'
+    import snowflakeLogo from '$lib/images/icons/snowflake.svg'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
@@ -163,73 +166,157 @@
     }
 </script>
 
-<Dialog.Root bind:open>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Snowflake</Dialog.Title>
-            <Dialog.Description
-                >Index metadata only. Warehouse rows and query results remain live-only.</Dialog.Description>
-        </Dialog.Header>
-        <div class="grid gap-3">
-            <Label for="snowflake-account">Account URL</Label>
-            <Input
-                id="snowflake-account"
-                bind:value={accountUrl}
-                placeholder="https://account.snowflakecomputing.com" />
-            <label class="flex items-center gap-2 text-sm"
-                ><input type="checkbox" bind:checked={syncEnabled} /> Sync metadata</label>
-            {#if syncEnabled}
-                <Label for="snowflake-databases">Databases (comma separated)</Label>
-                <Input id="snowflake-databases" bind:value={databases} placeholder="ANALYTICS" />
-                <Label for="snowflake-warehouse">Metadata warehouse</Label>
-                <Input id="snowflake-warehouse" bind:value={warehouse} />
-                <Label for="snowflake-role">Metadata role</Label>
-                <Input id="snowflake-role" bind:value={role} />
-                <Label for="snowflake-user">Metadata service username</Label>
-                <Input id="snowflake-user" bind:value={username} />
-                <Label for="snowflake-key">Private key (PEM)</Label>
-                <textarea
-                    id="snowflake-key"
-                    class="min-h-24 rounded-md border p-2 text-sm"
-                    bind:value={privateKey}></textarea>
-                <Label for="snowflake-passphrase">Private key passphrase (optional)</Label>
-                <Input
-                    id="snowflake-passphrase"
-                    type="password"
-                    bind:value={privateKeyPassphrase} />
-            {/if}
-            <label class="flex items-center gap-2 text-sm"
-                ><input type="checkbox" bind:checked={mcpEnabled} /> Enable managed MCP tools</label>
+<ConnectorSheet
+    {open}
+    title="Add Snowflake"
+    logo={snowflakeLogo}
+    description="Indexes metadata only. Warehouse rows and query results stay live-only."
+    submitLabel="Add source"
+    {submitting}
+    onSubmit={submit}
+    onCancel={() => onCancel?.()}>
+    <Section title="1. Connect your account">
+        <div class="space-y-4">
+            <Field label="Account URL" id="snowflake-account">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="snowflake-account"
+                        bind:value={accountUrl}
+                        placeholder="https://account.snowflakecomputing.com"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                {/snippet}
+            </Field>
+            <div class="flex items-center gap-2 text-sm">
+                <Checkbox id="snowflake-sync" bind:checked={syncEnabled} />
+                <Label for="snowflake-sync" class="font-normal">Sync metadata</Label>
+            </div>
+        </div>
+    </Section>
+    {#if syncEnabled}
+        <Section title="2. Paste credentials">
+            <div class="space-y-4">
+                <Field label="Databases" id="snowflake-databases" help="Comma-separated.">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-databases"
+                            bind:value={databases}
+                            placeholder="ANALYTICS"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="Metadata warehouse" id="snowflake-warehouse">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-warehouse"
+                            bind:value={warehouse}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="Metadata role" id="snowflake-role">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-role"
+                            bind:value={role}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="Metadata service username" id="snowflake-user">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-user"
+                            bind:value={username}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="Private key (PEM)" id="snowflake-key">
+                    {#snippet children({ describedBy, invalid })}
+                        <Textarea
+                            id="snowflake-key"
+                            bind:value={privateKey}
+                            rows={5}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="Private key passphrase" id="snowflake-passphrase" optional>
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-passphrase"
+                            bind:value={privateKeyPassphrase}
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+            </div>
+        </Section>
+    {/if}
+    <Section title={syncEnabled ? '3. Managed MCP tools' : '2. Managed MCP tools'}>
+        <div class="space-y-4">
+            <div class="flex items-center gap-2 text-sm">
+                <Checkbox id="snowflake-mcp-enabled" bind:checked={mcpEnabled} />
+                <Label for="snowflake-mcp-enabled" class="font-normal"
+                    >Enable managed MCP tools</Label>
+            </div>
             {#if mcpEnabled}
-                <Label for="snowflake-mcp">Managed MCP endpoint</Label>
-                <Input
-                    id="snowflake-mcp"
-                    bind:value={mcpEndpoint}
-                    placeholder="https://account/api/v2/databases/.../mcp-servers/..." />
-                <Label for="snowflake-client-id">OAuth client ID</Label>
-                <Input id="snowflake-client-id" bind:value={mcpClientId} />
-                <Label for="snowflake-client-secret">OAuth client secret</Label>
-                <Input id="snowflake-client-secret" type="password" bind:value={mcpClientSecret} />
-                <label class="flex items-center gap-2 text-sm"
-                    ><input type="checkbox" bind:checked={writeToolsEnabled} /> Enable write-capable MCP
-                    tools</label>
+                <Field label="Managed MCP endpoint" id="snowflake-mcp">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-mcp"
+                            bind:value={mcpEndpoint}
+                            placeholder="https://account/api/v2/databases/.../mcp-servers/..."
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="OAuth client ID" id="snowflake-client-id">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-client-id"
+                            bind:value={mcpClientId}
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <Field label="OAuth client secret" id="snowflake-client-secret">
+                    {#snippet children({ describedBy, invalid })}
+                        <Input
+                            id="snowflake-client-secret"
+                            bind:value={mcpClientSecret}
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
+                            aria-invalid={invalid} />
+                    {/snippet}
+                </Field>
+                <div class="flex items-center gap-2 text-sm">
+                    <Checkbox id="snowflake-write-tools" bind:checked={writeToolsEnabled} />
+                    <Label for="snowflake-write-tools" class="font-normal"
+                        >Enable write-capable MCP tools</Label>
+                </div>
                 {#if writeToolsEnabled}
-                    <label class="flex items-center gap-2 text-sm"
-                        ><input type="checkbox" bind:checked={readOnly} /> Keep source read-only</label>
+                    <div class="flex items-center gap-2 text-sm">
+                        <Checkbox id="snowflake-read-only" bind:checked={readOnly} />
+                        <Label for="snowflake-read-only" class="font-normal"
+                            >Keep source read-only</Label>
+                    </div>
                 {/if}
-                <p class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-                    Snowflake MCP tools have not been discovered. Connect Snowflake and discover
-                    tools using a user OAuth credential.
-                </p>
-                <Button class="cursor-pointer" variant="outline" onclick={submit}
-                    >Connect Snowflake and discover tools</Button>
+                <InlineAlert
+                    tone="info"
+                    title="Snowflake MCP tools have not been discovered"
+                    description="Add Snowflake and discover tools using a user OAuth credential.">
+                    {#snippet action()}
+                        <Button variant="outline" size="sm" onclick={submit}
+                            >Add and discover tools</Button>
+                    {/snippet}
+                </InlineAlert>
             {/if}
         </div>
-        <Dialog.Footer>
-            <Button class="cursor-pointer" variant="outline" onclick={() => onCancel?.()}
-                >Cancel</Button>
-            <Button class="cursor-pointer" disabled={submitting} onclick={submit}
-                >Connect Snowflake</Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>
