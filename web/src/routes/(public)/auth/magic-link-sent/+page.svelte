@@ -4,13 +4,13 @@
     $: email = $page.url.searchParams.get('email') || ''
 </script>
 
-<div class="flex min-h-screen items-center justify-center bg-gray-50">
-    <div class="w-full max-w-md space-y-8">
+<div>
+    <div class="w-full space-y-8">
         <div class="text-center">
             <div
-                class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-100">
+                class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-950">
                 <svg
-                    class="h-6 w-6 text-green-600"
+                    class="h-6 w-6 text-green-600 dark:text-green-400"
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24">
@@ -21,8 +21,8 @@
                         d="M5 13l4 4L19 7" />
                 </svg>
             </div>
-            <h2 class="mt-6 text-3xl font-bold text-gray-900">Check your email</h2>
-            <p class="mt-2 text-sm text-gray-600">
+            <h2 class="text-foreground mt-6 text-3xl font-bold">Check your email</h2>
+            <p class="text-muted-foreground mt-2 text-sm">
                 We've sent a secure login link to
                 {#if email}
                     <span class="font-medium">{email}</span>
@@ -32,8 +32,8 @@
             </p>
         </div>
 
-        <div class="rounded-md bg-blue-50 p-4">
-            <div class="text-sm text-blue-700">
+        <div class="rounded-md bg-blue-50 p-4 dark:bg-blue-950">
+            <div class="text-sm text-blue-700 dark:text-blue-200">
                 <p class="font-medium">What's next?</p>
                 <ul class="mt-2 list-inside list-disc space-y-1">
                     <li>Check your email inbox (and spam folder)</li>
@@ -44,14 +44,18 @@
         </div>
 
         <div class="space-y-2 text-center">
-            <p class="text-sm text-gray-500">The link will expire in 15 minutes for security.</p>
+            <p class="text-muted-foreground text-sm">
+                The link will expire in 15 minutes for security.
+            </p>
             <div class="flex justify-center space-x-4">
                 <a
                     href="/auth/request-magic-link"
-                    class="text-sm text-blue-600 hover:text-blue-500">
+                    class="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300">
                     Send another link
                 </a>
-                <a href="/login" class="text-sm text-blue-600 hover:text-blue-500">
+                <a
+                    href="/login"
+                    class="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300">
                     Back to login
                 </a>
             </div>

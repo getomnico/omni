@@ -6,11 +6,11 @@
     let email = ''
 </script>
 
-<div class="flex min-h-screen items-center justify-center bg-gray-50">
-    <div class="w-full max-w-md space-y-8">
+<div>
+    <div class="w-full space-y-8">
         <div class="text-center">
-            <h2 class="mt-6 text-3xl font-bold text-gray-900">Request Magic Link</h2>
-            <p class="mt-2 text-sm text-gray-600">
+            <h2 class="text-foreground mt-6 text-3xl font-bold">Request Magic Link</h2>
+            <p class="text-muted-foreground mt-2 text-sm">
                 Enter your work email to receive a secure login link
             </p>
         </div>
@@ -27,7 +27,7 @@
             }}>
             <div class="space-y-4">
                 <div>
-                    <label for="email" class="block text-sm font-medium text-gray-700">
+                    <label for="email" class="text-foreground block text-sm font-medium">
                         Email address
                     </label>
                     <input
@@ -37,14 +37,14 @@
                         autocomplete="email"
                         required
                         bind:value={email}
-                        class="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 placeholder-gray-400 shadow-sm focus:border-blue-500 focus:ring-blue-500 focus:outline-none"
+                        class="border-input bg-card placeholder:text-muted-foreground mt-1 block w-full rounded-md border px-3 py-2 shadow-sm focus:border-blue-500 focus:ring-blue-500 focus:outline-none"
                         placeholder="you@company.com" />
                 </div>
             </div>
 
             {#if $page.form?.error}
-                <div class="rounded-md bg-red-50 p-4">
-                    <div class="text-sm text-red-700">
+                <div class="rounded-md bg-red-50 p-4 dark:bg-red-950">
+                    <div class="text-sm text-red-700 dark:text-red-200">
                         {$page.form.error}
                     </div>
                 </div>
@@ -69,7 +69,9 @@
             </div>
 
             <div class="text-center">
-                <a href="/login" class="text-sm text-blue-600 hover:text-blue-500">
+                <a
+                    href="/login"
+                    class="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300">
                     Back to login
                 </a>
             </div>
