@@ -1,95 +1,196 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
+    import { deserialize } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
     import * as Dialog from '$lib/components/ui/dialog'
-    import * as AlertDialog from '$lib/components/ui/alert-dialog'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+    import * as Select from '$lib/components/ui/select'
     import * as Tooltip from '$lib/components/ui/tooltip'
+    import * as Avatar from '$lib/components/ui/avatar'
     import { Button } from '$lib/components/ui/button'
-    import { copyTextToClipboard } from '$lib/utils'
     import { Input } from '$lib/components/ui/input'
     import { Label } from '$lib/components/ui/label'
-    import { Badge } from '$lib/components/ui/badge'
-    import * as Select from '$lib/components/ui/select'
+    import {
+        ConfirmDialog,
+        DataTable,
+        EmptyState,
+        PageContainer,
+        PageHeader,
+        StatusBadge,
+        type DataTableColumn,
+        type DataTableSort,
+    } from '$lib/components/app'
+    import { copyTextToClipboard } from '$lib/utils'
+    import { formatDate, formatDateTime, formatRelativeDate } from '$lib/utils/datetime'
     import { toast } from 'svelte-sonner'
-    import { formatDate as formatDateOnly } from '$lib/utils/datetime'
+    import { MoreHorizontal, Plus, Search, Users } from '@lucide/svelte'
     import type { PageData, ActionData } from './$types'
-    import { Plus, Pencil, Key, Power, Trash2, Search } from '@lucide/svelte'
 
     let { data, form }: { data: PageData; form: ActionData } = $props()
 
     type Role = 'admin' | 'user' | 'viewer'
+    type UserRow = PageData['users'][number]
+    type RoleFilter = 'all' | Role
+
+    const PAGE_SIZE = 25
 
     const roleOptions: { value: Role; label: string }[] = [
         { value: 'viewer', label: 'Viewer' },
-        { value: 'user', label: 'User' },
+        { value: 'user', label: 'Member' },
         { value: 'admin', label: 'Admin' },
     ]
 
     const roleLabels: Record<Role, string> = {
         viewer: 'Viewer',
-        user: 'User',
+        user: 'Member',
         admin: 'Admin',
     }
+
+    function parseRole(value: string): Role {
+        const role = roleOptions.find((option) => option.value === value)
+        if (!role) throw new Error(`Unknown user role: ${value}`)
+        return role.value
+    }
+
+    const filterLabels: Record<RoleFilter, string> = {
+        all: 'All roles',
+        admin: 'Admins',
+        user: 'Members',
+        viewer: 'Viewers',
+    }
+
+    const columns: DataTableColumn[] = [
+        { key: 'email', label: 'User' },
+        { key: 'role', label: 'Role' },
+        { key: 'status', label: 'Status' },
+        { key: 'createdAt', label: 'Created', sortable: true },
+        { key: 'lastActiveAt', label: 'Last active', sortable: true },
+    ]
 
     let showCreateDialog = $state(false)
     let showEditDialog = $state(false)
     let showDeleteDialog = $state(false)
     let showPasswordDialog = $state(false)
     let isSubmitting = $state(false)
-    let searchQuery = $state(data.searchQuery || '')
+    const searchQuery = $derived(data.searchQuery)
+    let roleFilter = $state<RoleFilter>('all')
+    let sort = $state<DataTableSort>({ key: 'createdAt', direction: 'asc' })
+    let pageIndex = $state(0)
 
     let generatedPassword = $state('')
     let passwordUserEmail = $state('')
 
-    let createForm = $state({
-        email: '',
-        role: 'user' as 'admin' | 'user' | 'viewer',
+    let createForm = $state({ email: '', role: 'user' as Role })
+    let editForm = $state({ userId: '', email: '', role: 'user' as Role })
+    let deleteTarget = $state<UserRow | null>(null)
+
+    const filtered = $derived(
+        data.users.filter((user) => roleFilter === 'all' || user.role === roleFilter),
+    )
+
+    const sorted = $derived.by(() => {
+        const key = sort.key === 'lastActiveAt' ? 'lastActiveAt' : 'createdAt'
+        const direction = sort.direction === 'asc' ? 1 : -1
+        return [...filtered].sort((a, b) => {
+            const left = a[key] ? new Date(a[key]).getTime() : 0
+            const right = b[key] ? new Date(b[key]).getTime() : 0
+            return (left - right) * direction
+        })
     })
 
-    let editForm = $state({
-        userId: '',
-        email: '',
-        role: 'user' as 'admin' | 'user' | 'viewer',
-    })
+    const pageRows = $derived(sorted.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE))
 
-    let deleteUserId = $state('')
-    let deleteUserEmail = $state('')
+    const pagination = $derived(
+        sorted.length > PAGE_SIZE
+            ? {
+                  from: pageIndex * PAGE_SIZE + 1,
+                  to: Math.min((pageIndex + 1) * PAGE_SIZE, sorted.length),
+                  total: sorted.length,
+                  onPrevious: () => (pageIndex -= 1),
+                  onNext: () => (pageIndex += 1),
+              }
+            : undefined,
+    )
 
-    function formatDate(date: Date | null) {
-        if (!date) return 'N/A'
-        return formatDateOnly(date, data.user.configuration)
+    function onSort(key: string) {
+        sort =
+            sort.key === key
+                ? { key, direction: sort.direction === 'asc' ? 'desc' : 'asc' }
+                : { key, direction: 'desc' }
+        pageIndex = 0
+    }
+
+    function initials(email: string): string {
+        return email.slice(0, 2).toUpperCase()
     }
 
     function openCreateDialog() {
-        createForm = {
-            email: '',
-            role: 'user',
-        }
+        createForm = { email: '', role: 'user' }
         showCreateDialog = true
     }
 
-    function openEditDialog(user: any) {
-        editForm = {
-            userId: user.id,
-            email: user.email,
-            role: user.role,
-        }
+    function openEditDialog(user: UserRow) {
+        editForm = { userId: user.id, email: user.email, role: parseRole(user.role) }
         showEditDialog = true
     }
 
-    function openDeleteDialog(user: any) {
-        deleteUserId = user.id
-        deleteUserEmail = user.email
+    function openDeleteDialog(user: UserRow) {
+        deleteTarget = user
         showDeleteDialog = true
     }
 
     async function copyPassword() {
         try {
             await copyTextToClipboard(generatedPassword)
-            toast.success('Password copied to clipboard')
-        } catch (err) {
-            toast.error('Failed to copy password')
+            toast.success('Password copied')
+        } catch {
+            toast.error("Couldn't copy the password")
         }
+    }
+
+    async function postAction(action: string, userId: string): Promise<ActionData> {
+        const body = new FormData()
+        body.set('userId', userId)
+        const response = await fetch(`?/${action}`, {
+            method: 'POST',
+            body,
+            headers: { 'x-sveltekit-action': 'true' },
+        })
+        const result = deserialize(await response.text())
+        if (result.type === 'error') throw new Error(result.error?.message ?? 'Request failed')
+        if (result.type === 'failure') {
+            throw new Error(String(result.data?.error ?? 'Request failed'))
+        }
+        await invalidateAll()
+        return result.type === 'success' ? (result.data as ActionData) : null
+    }
+
+    async function resetPassword(user: UserRow) {
+        try {
+            const result = await postAction('resetPassword', user.id)
+            if (result?.password) {
+                generatedPassword = result.password
+                passwordUserEmail = user.email
+                showPasswordDialog = true
+            }
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Couldn't reset the password")
+        }
+    }
+
+    async function toggleActive(user: UserRow) {
+        try {
+            await postAction('toggleActive', user.id)
+            toast.success(user.isActive ? 'User deactivated' : 'User activated')
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Couldn't update the user")
+        }
+    }
+
+    async function deleteUser() {
+        if (!deleteTarget) return
+        await postAction('deleteUser', deleteTarget.id)
+        toast.success('User deleted')
     }
 
     $effect(() => {
@@ -100,20 +201,10 @@
                 generatedPassword = form.password
                 passwordUserEmail = form.email || ''
                 showPasswordDialog = true
-                toast.success('User created successfully')
-            } else if (form.action === 'resetPassword' && form.password) {
-                generatedPassword = form.password
-                passwordUserEmail = form.email || ''
-                showPasswordDialog = true
-                toast.success('Password reset successfully')
+                toast.success('User added')
             } else if (form.action === 'updateUser') {
                 showEditDialog = false
-                toast.success('User updated successfully')
-            } else if (form.action === 'deleteUser') {
-                showDeleteDialog = false
-                toast.success('User deleted successfully')
-            } else if (form.action === 'toggleActive') {
-                toast.success(form.message || 'User status updated')
+                toast.success('User updated')
             }
             invalidateAll()
         } else if (form?.error) {
@@ -123,223 +214,167 @@
     })
 </script>
 
-<div class="h-full overflow-y-auto p-6 py-8 pb-24">
-    <div class="mx-auto max-w-screen-lg space-y-8">
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-3xl font-bold tracking-tight">Users</h1>
-                <p class="text-muted-foreground mt-2">
-                    Create and manage user accounts and permissions
-                </p>
-            </div>
-            <Button onclick={openCreateDialog} class="cursor-pointer">
-                <Plus />
-                Add User
-            </Button>
-        </div>
+<svelte:head>
+    <title>Users - Settings</title>
+</svelte:head>
 
-        <div class="space-y-3">
-            <form method="GET" class="relative max-w-md">
+<PageContainer>
+    <PageHeader title="Users" description="People with an Omni account.">
+        {#snippet actions()}
+            <Button onclick={openCreateDialog}>
+                <Plus />
+                Add user
+            </Button>
+        {/snippet}
+    </PageHeader>
+
+    <DataTable
+        label="Users"
+        {columns}
+        rows={pageRows}
+        rowKey={(user) => user.id}
+        {sort}
+        {onSort}
+        {pagination}>
+        {#snippet toolbar()}
+            <form method="GET" class="relative w-full max-w-xs">
                 <Search
-                    class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                    class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
                 <Input
                     type="search"
                     name="search"
-                    placeholder="Search users by email..."
+                    aria-label="Search users"
+                    placeholder="Search users"
                     value={searchQuery}
-                    class="bg-card pl-9" />
+                    class="pl-9" />
             </form>
+            <Select.Root
+                type="single"
+                bind:value={roleFilter}
+                onValueChange={() => (pageIndex = 0)}>
+                <Select.Trigger class="min-w-40 cursor-pointer" aria-label="Filter by role">
+                    {filterLabels[roleFilter]}
+                </Select.Trigger>
+                <Select.Content>
+                    {#each Object.entries(filterLabels) as [value, label] (value)}
+                        <Select.Item {value} {label} class="cursor-pointer">{label}</Select.Item>
+                    {/each}
+                </Select.Content>
+            </Select.Root>
+        {/snippet}
 
-            <div class="ring-border overflow-hidden rounded-lg shadow ring-1">
-                <table class="divide-border min-w-full divide-y">
-                    <thead class="bg-muted/50">
-                        <tr>
-                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
-                                >Email</th>
-                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
-                                >Role</th>
-                            <th class="text-foreground px-6 py-3 text-left text-sm font-semibold"
-                                >Status</th>
-                            <th
-                                class="text-foreground px-6 py-3 text-left text-sm font-semibold whitespace-nowrap"
-                                >Created</th>
-                            <th
-                                class="text-foreground px-6 py-3 text-left text-sm font-semibold whitespace-nowrap"
-                                >Last active</th>
-                            <th
-                                class="text-foreground w-px px-6 py-3 text-right text-sm font-semibold"
-                            ></th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-border bg-card divide-y">
-                        {#each data.users as user}
-                            <tr class="group">
-                                <td class="px-6 py-4">
-                                    <div class="text-foreground text-sm font-medium">
-                                        {user.email}
-                                    </div>
-                                    {#if user.mustChangePassword}
-                                        <Badge class="mt-1 text-xs">Must change password</Badge>
-                                    {/if}
-                                </td>
-                                <td class="text-muted-foreground px-6 py-4 text-sm capitalize">
-                                    {user.role}
-                                </td>
-                                <td class="px-6 py-4 text-sm">
-                                    <Badge
-                                        class={user.isActive
-                                            ? 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400'
-                                            : ''}>
-                                        {user.isActive ? 'Active' : 'Inactive'}
-                                    </Badge>
-                                </td>
-                                <td
-                                    class="text-muted-foreground px-6 py-4 text-sm whitespace-nowrap">
-                                    {formatDate(user.createdAt)}
-                                </td>
-                                <td
-                                    class="text-muted-foreground px-6 py-4 text-sm whitespace-nowrap">
-                                    {user.lastActiveAt ? formatDate(user.lastActiveAt) : 'Never'}
-                                </td>
-                                <td class="w-px px-6 py-4 text-right text-sm">
-                                    <div
-                                        class="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                                        <Tooltip.Provider delayDuration={300}>
-                                            <Tooltip.Root>
-                                                <Tooltip.Trigger>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        class="h-8 w-8 cursor-pointer"
-                                                        onclick={() => openEditDialog(user)}>
-                                                        <Pencil class="h-4 w-4" />
-                                                    </Button>
-                                                </Tooltip.Trigger>
-                                                <Tooltip.Content>
-                                                    <p>Edit user</p>
-                                                </Tooltip.Content>
-                                            </Tooltip.Root>
-                                        </Tooltip.Provider>
+        {#snippet cell(user, column)}
+            {#if column.key === 'email'}
+                <span class="flex items-center gap-2 font-medium">
+                    <Avatar.Root class="size-6">
+                        <Avatar.Fallback
+                            class="bg-accent text-muted-foreground text-xs font-medium">
+                            {initials(user.email)}
+                        </Avatar.Fallback>
+                    </Avatar.Root>
+                    <span class="max-w-xs truncate" title={user.email}>{user.email}</span>
+                </span>
+            {:else if column.key === 'role'}
+                {roleLabels[parseRole(user.role)]}
+            {:else if column.key === 'status'}
+                {#if !user.isActive}
+                    <StatusBadge tone="neutral" label="Deactivated" />
+                {:else if user.mustChangePassword}
+                    <StatusBadge tone="neutral" label="Must change password" />
+                {/if}
+            {:else if column.key === 'createdAt'}
+                <span class="text-muted-foreground">
+                    {formatDate(user.createdAt, data.user.configuration)}
+                </span>
+            {:else if column.key === 'lastActiveAt'}
+                <span class="text-muted-foreground">
+                    {#if user.lastActiveAt}
+                        <Tooltip.Provider delayDuration={300}>
+                            <Tooltip.Root>
+                                <Tooltip.Trigger class="cursor-default">
+                                    {formatRelativeDate(user.lastActiveAt, data.user.configuration)}
+                                </Tooltip.Trigger>
+                                <Tooltip.Content>
+                                    {formatDateTime(user.lastActiveAt, data.user.configuration)}
+                                </Tooltip.Content>
+                            </Tooltip.Root>
+                        </Tooltip.Provider>
+                    {:else}
+                        Never
+                    {/if}
+                </span>
+            {/if}
+        {/snippet}
 
-                                        <Tooltip.Provider delayDuration={300}>
-                                            <Tooltip.Root>
-                                                <Tooltip.Trigger>
-                                                    {#if user.id === data.user.id}
-                                                        <Button
-                                                            type="button"
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            class="h-8 w-8 cursor-pointer"
-                                                            disabled>
-                                                            <Key class="h-4 w-4" />
-                                                        </Button>
-                                                    {:else}
-                                                        <form
-                                                            method="POST"
-                                                            action="?/resetPassword"
-                                                            use:enhance={() => {
-                                                                isSubmitting = true
-                                                                return async ({ update }) => {
-                                                                    await update()
-                                                                }
-                                                            }}>
-                                                            <input
-                                                                type="hidden"
-                                                                name="userId"
-                                                                value={user.id} />
-                                                            <Button
-                                                                type="submit"
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                class="h-8 w-8 cursor-pointer"
-                                                                disabled={isSubmitting}>
-                                                                <Key class="h-4 w-4" />
-                                                            </Button>
-                                                        </form>
-                                                    {/if}
-                                                </Tooltip.Trigger>
-                                                <Tooltip.Content>
-                                                    <p>
-                                                        {user.id === data.user.id
-                                                            ? 'Use Change Password from your profile for your own account'
-                                                            : 'Reset password'}
-                                                    </p>
-                                                </Tooltip.Content>
-                                            </Tooltip.Root>
-                                        </Tooltip.Provider>
+        {#snippet rowMenu(user)}
+            <DropdownMenu.Root>
+                <DropdownMenu.Trigger>
+                    {#snippet child({ props })}
+                        <Button
+                            {...props}
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Actions for {user.email}">
+                            <MoreHorizontal />
+                        </Button>
+                    {/snippet}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content align="end">
+                    <DropdownMenu.Item onSelect={() => openEditDialog(user)}>
+                        Edit user
+                    </DropdownMenu.Item>
+                    {#if user.id !== data.user.id}
+                        <DropdownMenu.Item onSelect={() => resetPassword(user)}>
+                            Reset password
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => toggleActive(user)}>
+                            {user.isActive ? 'Deactivate' : 'Activate'}
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Separator />
+                        <DropdownMenu.Item
+                            variant="destructive"
+                            onSelect={() => openDeleteDialog(user)}>
+                            Delete user
+                        </DropdownMenu.Item>
+                    {/if}
+                </DropdownMenu.Content>
+            </DropdownMenu.Root>
+        {/snippet}
 
-                                        <Tooltip.Provider delayDuration={300}>
-                                            <Tooltip.Root>
-                                                <Tooltip.Trigger>
-                                                    <form
-                                                        method="POST"
-                                                        action="?/toggleActive"
-                                                        use:enhance={() => {
-                                                            isSubmitting = true
-                                                            return async ({ update }) => {
-                                                                await update()
-                                                            }
-                                                        }}>
-                                                        <input
-                                                            type="hidden"
-                                                            name="userId"
-                                                            value={user.id} />
-                                                        <Button
-                                                            type="submit"
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            class="h-8 w-8 cursor-pointer"
-                                                            disabled={isSubmitting}>
-                                                            <Power class="h-4 w-4" />
-                                                        </Button>
-                                                    </form>
-                                                </Tooltip.Trigger>
-                                                <Tooltip.Content>
-                                                    <p>
-                                                        {user.isActive ? 'Deactivate' : 'Activate'} user
-                                                    </p>
-                                                </Tooltip.Content>
-                                            </Tooltip.Root>
-                                        </Tooltip.Provider>
+        {#snippet empty()}
+            {#if data.searchQuery}
+                <EmptyState
+                    size="inline"
+                    title={`No users match "${data.searchQuery}"`}
+                    description="Check the spelling or try a shorter search.">
+                    {#snippet action()}
+                        <Button variant="outline" size="sm" href="?">Clear search</Button>
+                    {/snippet}
+                </EmptyState>
+            {:else}
+                <EmptyState
+                    size="inline"
+                    icon={Users}
+                    title="No users with this role"
+                    description="Choose another role to see more people." />
+            {/if}
+        {/snippet}
+    </DataTable>
+</PageContainer>
 
-                                        <Tooltip.Provider delayDuration={300}>
-                                            <Tooltip.Root>
-                                                <Tooltip.Trigger>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        class="text-destructive hover:text-destructive h-8 w-8 cursor-pointer"
-                                                        onclick={() => openDeleteDialog(user)}>
-                                                        <Trash2 class="h-4 w-4" />
-                                                    </Button>
-                                                </Tooltip.Trigger>
-                                                <Tooltip.Content>
-                                                    <p>Delete user</p>
-                                                </Tooltip.Content>
-                                            </Tooltip.Root>
-                                        </Tooltip.Provider>
-                                    </div>
-                                </td>
-                            </tr>
-                        {/each}
-                        {#if data.users.length === 0}
-                            <tr>
-                                <td colspan="6" class="text-muted-foreground px-6 py-8 text-center">
-                                    No users found
-                                </td>
-                            </tr>
-                        {/if}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-</div>
+<ConfirmDialog
+    bind:open={showDeleteDialog}
+    destructive
+    title={`Delete user "${deleteTarget?.email ?? ''}"?`}
+    description="Their account and sign-in access are removed. This cannot be undone."
+    confirmLabel="Delete user"
+    errorTitle="Couldn't delete the user"
+    onConfirm={deleteUser} />
 
 <Dialog.Root bind:open={showCreateDialog}>
     <Dialog.Content>
         <Dialog.Header>
-            <Dialog.Title>Create New User</Dialog.Title>
+            <Dialog.Title>Add user</Dialog.Title>
             <Dialog.Description>
                 Create a new user account. A temporary password will be generated and must be
                 changed on first login.
@@ -389,7 +424,7 @@
                     Cancel
                 </Button>
                 <Button type="submit" disabled={isSubmitting}>
-                    {isSubmitting ? 'Creating...' : 'Create User'}
+                    {isSubmitting ? 'Adding...' : 'Add user'}
                 </Button>
             </Dialog.Footer>
         </form>
@@ -399,7 +434,7 @@
 <Dialog.Root bind:open={showEditDialog}>
     <Dialog.Content>
         <Dialog.Header>
-            <Dialog.Title>Edit User</Dialog.Title>
+            <Dialog.Title>Edit user</Dialog.Title>
             <Dialog.Description>Update user information and role</Dialog.Description>
         </Dialog.Header>
         <form
@@ -446,46 +481,17 @@
                     Cancel
                 </Button>
                 <Button type="submit" disabled={isSubmitting}>
-                    {isSubmitting ? 'Updating...' : 'Update User'}
+                    {isSubmitting ? 'Saving...' : 'Save changes'}
                 </Button>
             </Dialog.Footer>
         </form>
     </Dialog.Content>
 </Dialog.Root>
 
-<AlertDialog.Root bind:open={showDeleteDialog}>
-    <AlertDialog.Content>
-        <AlertDialog.Header>
-            <AlertDialog.Title>Are you sure?</AlertDialog.Title>
-            <AlertDialog.Description>
-                This will permanently delete the user account for <strong>{deleteUserEmail}</strong
-                >. This action cannot be undone.
-            </AlertDialog.Description>
-        </AlertDialog.Header>
-        <AlertDialog.Footer>
-            <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-            <form
-                method="POST"
-                action="?/deleteUser"
-                use:enhance={() => {
-                    isSubmitting = true
-                    return async ({ update }) => {
-                        await update()
-                    }
-                }}>
-                <input type="hidden" name="userId" value={deleteUserId} />
-                <AlertDialog.Action type="submit" disabled={isSubmitting} class="bg-destructive">
-                    {isSubmitting ? 'Deleting...' : 'Delete User'}
-                </AlertDialog.Action>
-            </form>
-        </AlertDialog.Footer>
-    </AlertDialog.Content>
-</AlertDialog.Root>
-
 <Dialog.Root bind:open={showPasswordDialog}>
     <Dialog.Content>
         <Dialog.Header>
-            <Dialog.Title>Temporary Password</Dialog.Title>
+            <Dialog.Title>Temporary password</Dialog.Title>
             <Dialog.Description>
                 Share this temporary password with <strong>{passwordUserEmail}</strong>. They will
                 be required to change it on first login.
