@@ -3428,7 +3428,6 @@
                             onAttachClick={() => uploadInputEl?.click()}
                             onFilesDropped={(files) => handleFilesSelected(files)}
                             attachments={uploadChips}
-                            modeSelectorEnabled={false}
                             placeholders={{
                                 chat: questionPending ? 'Or reply directly…' : 'Reply...',
                                 search: 'Search for something else...',

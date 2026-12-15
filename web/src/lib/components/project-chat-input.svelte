@@ -135,7 +135,6 @@
         bind:value
         bind:mentionedDocs
         inputMode="chat"
-        modeSelectorEnabled={false}
         onSubmit={submit}
         onInput={(input) => (value = input)}
         onAttachClick={() => uploadInput?.click()}

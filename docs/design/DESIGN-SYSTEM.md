@@ -311,6 +311,7 @@ Three durations, one easing. Add to `@theme`: `--ease-standard: cubic-bezier(0.2
 | Dialogs | overlay fade `duration-150`; content fade plus `zoom-in-95` `duration-150` |
 | Sheets, sidebar collapse | slide `duration-200` |
 | Disclosure (tool-call group, Details) | height `duration-200` |
+| Composer morph (Chat to Search) | height `duration-200 ease-standard`, toolbar `transition-[opacity,visibility] duration-100`, send button `transition-transform duration-200` |
 | Streaming text | each new block fades in over `duration-150`; no per-character effects |
 | Skeleton | `animate-pulse` |
 
@@ -800,22 +801,25 @@ Don't: no raw JSON arguments in the collapsed row. No coloured status per step. 
 
 One component for Home, chat follow-up and project chat (today `user-input.svelte` and `project-chat-input.svelte` differ).
 
-Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-ring`, `p-3`.
+Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-ring`, `p-2`, `min-h-28`. The text sits inset a further `px-2.5 pt-1` so the placeholder and the Attach icon look evenly spaced from the edge.
 
 ```
 [attachment chips, if any]
-[textarea: text-base leading-6, min-h-12, max-h-60, px-1 pt-1, no border, placeholder text-faint-foreground]
-[ + attach ] [ tools/sources ] [ mode ]                [ model picker ] [ send ]
+[text: text-base leading-6, min-h-12, max-h-60, no border, placeholder text-faint-foreground]
+[ + attach ] [ tools/sources ]                         [ model picker ] [ send ]
 ```
 
-- Attachment chips, when present: `flex flex-wrap gap-2 mb-2`.
-- Bottom row `mt-2 flex items-center gap-1`. Left: `icon-sm` ghost buttons "Attach files" and "Tools and sources", then the mode control: an icon-only segmented control, `h-8`, with "Chat" and "Search" (`ml-1`). Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name), then Send (`ml-1`).
-- Send: `size-8 rounded-md bg-primary text-primary-foreground`, `ArrowUp` icon. Disabled (`opacity-40`) when empty. While streaming it becomes Stop (`Square` icon, same size, `bg-foreground text-background`).
-- The model picker and the mode control are present in every Composer instance, not only on Home.
+- Attachment chips, when present: `flex flex-wrap gap-2`, above the text.
+- Bottom row `h-8 mt-auto flex items-center gap-1 pr-10`. Left: the Attach button, an `icon-sm` ghost button in `text-muted-foreground`. Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name).
+- Send is absolutely positioned `absolute right-2 bottom-2`, so it rides the bottom edge while the shell changes height: `size-8 rounded-md bg-primary text-primary-foreground`, `ArrowUp` icon. Disabled (`opacity-40`) when empty. While streaming it becomes Stop (`Square` icon, same size, `bg-foreground text-background`).
+- Mode switch: on Home and the Search page only, never in a chat or a project composer. A `radiogroup` ("Input mode") above the composer: two `h-8 rounded-md px-3 text-sm font-medium` buttons, "Chat" (`MessageCircle`) and "Search" (`Search`), `mb-3` and centred on Home, `mb-2` and left-aligned on the Search page. Selected is `bg-accent text-foreground`; arrow keys move between them. The choice persists as `inputMode`. Ctrl/Cmd+K stays with the command palette.
+- Search bar state: the same shell morphs to a single line, `h-12`, still `rounded-2xl`. A `size-4 text-muted-foreground` `Search` icon leads, the placeholder is "Search for anything", the text never wraps, and Send shows `ArrowRight` with `aria-label="Search"`. Attach, the model picker, upload chips and the @-mention popover are hidden with `opacity-0 invisible inert` (never unmounted, so nothing pops). Enter submits. Multi-line text is joined into one line, and the line breaks come back if the user returns to chat without editing. Pending uploads stay and reappear in chat; file drops and pastes are ignored in search. The recent-searches popover opens only after the morph ends. With reduced motion the swap is instant.
+- Home keeps the composer in a `min-h-28` slot so the greeting and the switch do not move when the bar shrinks; the setup reminder and suggestion Chips follow with a `-translate-y-16` transform.
+- The model picker is present in every chat Composer instance.
 - Placeholder: "Ask anything" on Home, "Reply..." in a chat.
 - Keys: `Enter` sends, `Shift+Enter` newline, `Esc` stops generation, `/` focuses the Composer from anywhere.
 - In a chat the Composer is sticky at the bottom of the column with `pb-4`, and a `h-6 bg-gradient-to-t from-background to-transparent` mask sits above it. The scroll-to-bottom button (`size-8 rounded-full border bg-popover shadow-md`) floats centred `bottom-full mb-3`, above the mask, never over text.
-- Home: the chat column is vertically centred in the area below the (empty) TopBar, with `pb-14` so the block is centred on the whole main area. Greeting in the Hero role, centred, `mb-8`, time-aware ("Good morning, Alex"); then the Composer; then up to four suggestion Chips built from connected sources, centred, `mt-4`, each led by the source's `size-4` logo.
+- Home: the chat column is vertically centred in the area below the (empty) TopBar, with `pb-14` so the block is centred on the whole main area. Greeting in the Hero role, centred, `mb-8`, led by the `size-8` Omni mark (decorative, inside the `h1`, `gap-3`), time-aware ("Good morning, Alex"); then the Composer; then up to four suggestion Chips built from connected sources, centred, `mt-4`, each led by the source's `size-4` logo.
 - Queued messages render above the Composer as rows, `flex items-center gap-2 rounded-lg bg-chat-queued-message px-3 py-2 mb-2 text-sm`, text truncated, with an `icon-sm` ghost remove button.
 
 Don't: no ring on focus, no second border inside the box, no legend or widget content bleeding into it (give the sticky wrapper `bg-background` and its own stacking context).
