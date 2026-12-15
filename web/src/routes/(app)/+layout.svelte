@@ -381,8 +381,7 @@
 
         {#if data.starredChats.length > 0}
             <SidebarGroup class="p-0">
-                <SidebarGroupLabel class="mt-4 mb-1 h-auto px-2 py-0 first:mt-0"
-                    >Starred</SidebarGroupLabel>
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto px-2 py-0">Starred</SidebarGroupLabel>
                 <SidebarGroupContent>
                     <SidebarMenu class="gap-0">
                         {#each data.starredChats as chat (chat.id)}
@@ -395,7 +394,7 @@
 
         {#each recentGroups as group (group.label)}
             <SidebarGroup class="p-0">
-                <SidebarGroupLabel class="mt-4 mb-1 h-auto px-2 py-0 first:mt-0"
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto px-2 py-0"
                     >{group.label}</SidebarGroupLabel>
                 <SidebarGroupContent>
                     <SidebarMenu class="gap-0">
