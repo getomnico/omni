@@ -15,6 +15,7 @@
 </svelte:head>
 
 <AuthShell
+    footer={!data.isFirstUser ? footer : undefined}
     title={data.isFirstUser ? 'Create the admin account' : 'Create your account'}
     description={data.isFirstUser
         ? 'This account sets up Omni for your organization.'
@@ -85,10 +86,8 @@
             {loading ? 'Creating account...' : 'Create account'}
         </Button>
     </form>
-
-    {#snippet footer()}
-        {#if !data.isFirstUser}
-            Already have an account? <a href="/login" class="text-link hover:underline">Sign in</a>
-        {/if}
-    {/snippet}
 </AuthShell>
+
+{#snippet footer()}
+    Already have an account? <a href="/login" class="text-link hover:underline">Sign in</a>
+{/snippet}

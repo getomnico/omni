@@ -1,4 +1,4 @@
-import { fail, redirect } from '@sveltejs/kit'
+import { fail, isRedirect, redirect } from '@sveltejs/kit'
 import { MagicLinkService } from '$lib/server/magicLinks'
 import { DomainService } from '$lib/server/domains'
 import { EmailService } from '$lib/server/email'
@@ -97,6 +97,7 @@ export const actions: Actions = {
             // Success - redirect to confirmation page
             throw redirect(302, `/auth/magic-link-sent?email=${encodeURIComponent(validEmail)}`)
         } catch (error) {
+            if (isRedirect(error)) throw error
             console.error('Error processing magic link request:', error)
             return fail(500, {
                 error: 'An unexpected error occurred. Please try again.',

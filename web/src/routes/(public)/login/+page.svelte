@@ -12,7 +12,6 @@
 
     let loading = $state(false)
 
-    const errorMessage = $derived(form?.error ?? data.error)
     const ssoEnabled = $derived(
         data.googleAuthEnabled || data.oktaAuthEnabled || data.entraAuthEnabled,
     )
@@ -23,15 +22,18 @@
 </svelte:head>
 
 <AuthShell
+    footer={data.passwordAuthEnabled ? footer : undefined}
     title="Sign in to Omni"
     description={data.passwordAuthEnabled
         ? 'Use your work email and password.'
         : 'Use your work account.'}>
     {#snippet notice()}
-        {#if data.success}
+        {#if form?.error}
+            <InlineAlert tone="danger" title={form.error} />
+        {:else if data.success}
             <InlineAlert tone="info" title={data.success} />
-        {:else if errorMessage}
-            <InlineAlert tone="danger" title={errorMessage} />
+        {:else if data.error}
+            <InlineAlert tone="danger" title={data.error} />
         {/if}
     {/snippet}
 
@@ -106,10 +108,8 @@
             </Button>
         </form>
     {/if}
-
-    {#snippet footer()}
-        {#if data.passwordAuthEnabled}
-            Don't have an account? <a href="/signup" class="text-link hover:underline">Sign up</a>
-        {/if}
-    {/snippet}
 </AuthShell>
+
+{#snippet footer()}
+    Don't have an account? <a href="/signup" class="text-link hover:underline">Sign up</a>
+{/snippet}

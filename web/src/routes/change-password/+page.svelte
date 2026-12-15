@@ -15,27 +15,6 @@
     let newPassword = $state('')
     let confirmPassword = $state('')
     let showPassword = $state(false)
-
-    function getPasswordStrength(password: string): {
-        strength: number
-        label: string
-        color: string
-    } {
-        if (!password) return { strength: 0, label: '', color: '' }
-
-        let strength = 0
-        if (password.length >= 8) strength += 1
-        if (password.length >= 12) strength += 1
-        if (/[a-z]/.test(password) && /[A-Z]/.test(password)) strength += 1
-        if (/\d/.test(password)) strength += 1
-        if (/[^a-zA-Z0-9]/.test(password)) strength += 1
-
-        if (strength <= 2) return { strength, label: 'Weak', color: 'text-danger-foreground' }
-        if (strength <= 3) return { strength, label: 'Medium', color: 'text-warning-foreground' }
-        return { strength, label: 'Strong', color: 'text-success-foreground' }
-    }
-
-    let passwordStrength = $derived(getPasswordStrength(newPassword))
 </script>
 
 <svelte:head>
@@ -43,6 +22,7 @@
 </svelte:head>
 
 <AuthShell
+    footer={!data.mustChangePassword ? footer : undefined}
     title="Change your password"
     description={data.mustChangePassword
         ? 'Your account has a temporary password. Set a new one to continue.'
@@ -102,17 +82,6 @@
                     aria-invalid={invalid}
                     required
                     bind:value={newPassword} />
-                {#if newPassword}
-                    <div class="flex items-center gap-2 text-sm">
-                        <div class="bg-muted h-1.5 flex-1 overflow-hidden rounded-sm">
-                            <div
-                                class="bg-primary h-full transition-[width] duration-150"
-                                style="width: {(passwordStrength.strength / 5) * 100}%">
-                            </div>
-                        </div>
-                        <span class={passwordStrength.color}>{passwordStrength.label}</span>
-                    </div>
-                {/if}
             {/snippet}
         </Field>
 
@@ -143,10 +112,8 @@
             {isSubmitting ? 'Changing password...' : 'Change password'}
         </Button>
     </form>
-
-    {#snippet footer()}
-        {#if !data.mustChangePassword}
-            <a href="/" class="text-link hover:underline">Cancel</a>
-        {/if}
-    {/snippet}
 </AuthShell>
+
+{#snippet footer()}
+    <a href="/" class="text-link hover:underline">Cancel</a>
+{/snippet}

@@ -20,11 +20,11 @@
             <img
                 src={themeStore.current.omniLogoLight}
                 alt=""
-                class="omni-logo-light size-8 rounded-lg" />
+                class="omni-logo-light size-6 rounded-sm" />
             <img
                 src={themeStore.current.omniLogoDark}
                 alt=""
-                class="omni-logo-dark size-8 rounded-lg" />
+                class="omni-logo-dark size-6 rounded-sm" />
             <span class="text-lg font-semibold tracking-tight">{themeStore.current.omniName}</span>
         </div>
 

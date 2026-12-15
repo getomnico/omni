@@ -43,15 +43,18 @@
         action="/auth/request-magic-link"
         use:enhance={() => {
             return async ({ result }) => {
+                secondsLeft = RESEND_DELAY_SECONDS
+                sentAgain = false
                 if (result.type === 'failure') {
                     const message = result.data?.error
-                    sendError = typeof message === 'string' ? message : 'Could not send the link.'
-                    sentAgain = false
-                    return
+                    sendError =
+                        typeof message === 'string' ? message : 'The link could not be sent.'
+                } else if (result.type === 'error') {
+                    sendError = result.error.message
+                } else {
+                    sendError = null
+                    sentAgain = true
                 }
-                sendError = null
-                sentAgain = result.type === 'redirect'
-                secondsLeft = RESEND_DELAY_SECONDS
             }
         }}>
         {#if email}
