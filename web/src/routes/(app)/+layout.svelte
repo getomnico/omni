@@ -431,7 +431,7 @@
 
         <SidebarGroup class="p-0">
             <SidebarGroupContent>
-                <SidebarMenu class="gap-0">
+                <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton>
                             {#snippet child({ props })}
@@ -456,7 +456,7 @@
 
         <SidebarGroup class="mt-3 p-0">
             <SidebarGroupContent>
-                <SidebarMenu class="gap-0">
+                <SidebarMenu>
                     {#if data.agentsEnabled}
                         {@render navItem('/agents', 'Agents', Bot)}
                     {/if}
@@ -470,7 +470,7 @@
             <SidebarGroup class="p-0">
                 <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Starred</SidebarGroupLabel>
                 <SidebarGroupContent>
-                    <SidebarMenu class="gap-0">
+                    <SidebarMenu>
                         {#each data.starredChats as chat (chat.id)}
                             {@render chatItem(chat)}
                         {/each}
@@ -483,7 +483,7 @@
             <SidebarGroup class="p-0">
                 <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">{group.label}</SidebarGroupLabel>
                 <SidebarGroupContent>
-                    <SidebarMenu class="gap-0">
+                    <SidebarMenu>
                         {#each group.chats as chat (chat.id)}
                             {@render chatItem(chat)}
                         {/each}

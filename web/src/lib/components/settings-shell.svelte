@@ -207,7 +207,7 @@
                 <Sidebar.GroupLabel class="mt-4 mb-1 first:mt-0"
                     >{section.label}</Sidebar.GroupLabel>
                 <Sidebar.GroupContent>
-                    <Sidebar.Menu class="gap-0">
+                    <Sidebar.Menu>
                         {#each section.entries as entry (entry.item.id)}
                             <Sidebar.MenuItem>
                                 <Sidebar.MenuButton isActive={isActive(entry)}>
