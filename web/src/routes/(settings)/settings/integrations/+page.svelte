@@ -47,9 +47,11 @@
     let togglingSourceId = $state<string | null>(null)
 
     type SourceId = string
+    // Sources that have never synced come back from the status stream with every run field null.
+    type NeverSyncedEntry = { id: null; sourceId: SourceId }
     type SyncStatusPayload = {
         overall?: {
-            latestSyncRuns?: SyncRun[]
+            latestSyncRuns?: (SyncRun | NeverSyncedEntry)[]
             documentCounts?: Record<SourceId, number>
         }
     }
@@ -77,6 +79,7 @@
                 if (statusData.overall?.latestSyncRuns) {
                     const updated = new Map(latestSyncRuns)
                     for (const sync of statusData.overall.latestSyncRuns) {
+                        if (sync.id === null) continue
                         updated.set(sync.sourceId, sync)
                     }
                     latestSyncRuns = updated
