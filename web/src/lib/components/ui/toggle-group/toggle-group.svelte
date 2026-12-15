@@ -40,7 +40,7 @@ get along, so we shut typescript up by casting `value` to `never`.
 	data-variant={variant}
 	data-size={size}
 	class={cn(
-		"group/toggle-group data-[variant=outline]:shadow-xs flex w-fit items-center rounded-md",
+		"group/toggle-group border-input inline-flex w-fit items-center gap-0.5 rounded-md border p-0.5 data-[size=default]:h-9 data-[size=sm]:h-8",
 		className
 	)}
 	{...restProps}

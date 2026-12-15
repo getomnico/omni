@@ -180,9 +180,7 @@
                                         id={preset.value}
                                         class="sr-only" />
                                     {#if preset.isDefault}
-                                        <Badge
-                                            variant="secondary"
-                                            class="absolute top-2 right-2 text-xs">
+                                        <Badge class="absolute top-2 right-2 text-xs">
                                             Default
                                         </Badge>
                                     {/if}

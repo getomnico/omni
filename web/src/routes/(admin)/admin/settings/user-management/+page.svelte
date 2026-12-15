@@ -161,8 +161,7 @@
                                         {user.email}
                                     </div>
                                     {#if user.mustChangePassword}
-                                        <Badge variant="outline" class="mt-1 text-xs"
-                                            >Must change password</Badge>
+                                        <Badge class="mt-1 text-xs">Must change password</Badge>
                                     {/if}
                                 </td>
                                 <td class="text-muted-foreground px-6 py-4 text-sm capitalize">
@@ -170,7 +169,6 @@
                                 </td>
                                 <td class="px-6 py-4 text-sm">
                                     <Badge
-                                        variant={user.isActive ? 'secondary' : 'destructive'}
                                         class={user.isActive
                                             ? 'border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400'
                                             : ''}>

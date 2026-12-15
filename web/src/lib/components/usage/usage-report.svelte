@@ -73,7 +73,7 @@
                 <Button
                     href="?days={range}"
                     size="sm"
-                    variant={range === days ? 'secondary' : 'ghost'}
+                    variant={range === days ? 'outline' : 'ghost'}
                     class="cursor-pointer">
                     {range} days
                 </Button>

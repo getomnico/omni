@@ -231,7 +231,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addSpace}
                             disabled={!enabled || !spaceInput.trim()}>
                             Add

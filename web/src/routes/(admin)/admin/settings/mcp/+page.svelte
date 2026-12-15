@@ -161,13 +161,13 @@
                             <div class="flex flex-wrap items-center gap-2">
                                 <Server class="h-4 w-4 shrink-0" />
                                 <span class="font-medium">{source.name}</span>
-                                <Badge variant="outline">{source.sourceType}</Badge>
-                                <Badge variant={m ? 'secondary' : 'outline'}>
+                                <Badge>{source.sourceType}</Badge>
+                                <Badge>
                                     {m ? 'Available' : 'Unavailable'}
                                 </Badge>
-                                <Badge variant="outline">{authLabel(source.authType)}</Badge>
+                                <Badge>{authLabel(source.authType)}</Badge>
                                 {#if !(source.config as Record<string, unknown>).write_tools_enabled}
-                                    <Badge variant="outline">Read-only</Badge>
+                                    <Badge>Read-only</Badge>
                                 {/if}
                             </div>
                             <div class="text-muted-foreground text-xs">
@@ -268,7 +268,7 @@
                 {#if probe?.ok}
                     <div class="rounded-md border p-3 text-sm">
                         <div class="flex flex-wrap items-center gap-2">
-                            <Badge variant="secondary">Connected</Badge>
+                            <Badge>Connected</Badge>
                             {#if probe.serverName}<span>{probe.serverName}</span>{/if}
                             {#if probe.serverVersion}<span class="text-muted-foreground"
                                     >v{probe.serverVersion}</span

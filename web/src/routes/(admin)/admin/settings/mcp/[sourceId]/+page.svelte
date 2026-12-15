@@ -157,7 +157,7 @@
                         <CardTitle>Connection</CardTitle>
                     </div>
                     <div class="flex shrink-0 items-center gap-2 text-sm">
-                        <Badge variant={data.manifest.available ? 'secondary' : 'outline'}>
+                        <Badge>
                             {data.manifest.available ? 'Available' : 'Unavailable'}
                         </Badge>
                         {#if probeSummary}
@@ -267,7 +267,7 @@
                 </CardHeader>
                 <CardContent class="space-y-4">
                     <div class="flex flex-wrap items-center gap-2 text-sm">
-                        <Badge variant={data.oauth.configured ? 'secondary' : 'outline'}
+                        <Badge
                             >{data.oauth.configured
                                 ? 'OAuth configured'
                                 : 'OAuth not configured'}</Badge>

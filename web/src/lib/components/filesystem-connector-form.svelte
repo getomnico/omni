@@ -117,7 +117,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addExtension}
                             disabled={disabled || !extensionInput.trim()}>
                             Add
@@ -164,7 +164,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addPattern}
                             disabled={disabled || !patternInput.trim()}>
                             Add

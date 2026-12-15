@@ -239,7 +239,7 @@
         </p>
         <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
             {#if data.actionAuth.authorized}
-                <Badge variant="secondary">
+                <Badge>
                     Authorized{data.actionAuth.principalEmail
                         ? ` as ${data.actionAuth.principalEmail}`
                         : ''}
@@ -250,7 +250,7 @@
                     </span>
                 {/if}
             {:else}
-                <Badge variant="outline">Not authorized for your account</Badge>
+                <Badge>Not authorized for your account</Badge>
             {/if}
         </div>
         {#if isNoSync && !data.actionAuth.authorized}

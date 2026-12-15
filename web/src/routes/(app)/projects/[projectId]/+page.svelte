@@ -328,7 +328,7 @@
                 <h1 class="text-2xl font-semibold tracking-tight break-words sm:text-3xl">
                     {data.project.name}
                 </h1>
-                {#if data.project.isArchived}<Badge variant="outline">Archived</Badge>{/if}
+                {#if data.project.isArchived}<Badge>Archived</Badge>{/if}
             </div>
             {#if data.project.description}
                 <p class="text-muted-foreground mt-2 text-sm">{data.project.description}</p>
