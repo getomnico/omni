@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
+    import slackLogo from '$lib/images/icons/slack.svg'
     import { AuthType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -93,52 +92,53 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Slack</Dialog.Title>
-            <Dialog.Description>
-                Set up your Slack integration using a bot token.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Slack"
+    logo={slackLogo}
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Create a Slack app">
+        <p class="text-muted-foreground text-sm">
+            Create an app at <a
+                href="https://api.slack.com/apps"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">api.slack.com/apps</a
+            >, install it to your workspace and copy its bot token.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="bot-token">Bot Token</Label>
-                <Input
-                    id="bot-token"
-                    bind:value={botToken}
-                    placeholder="xoxb-..."
-                    type="password"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Create a Slack app and get a bot token at <a
-                        href="https://api.slack.com/apps"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">api.slack.com/apps</a>
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="app-token">App-Level Token (optional)</Label>
-                <Input
-                    id="app-token"
-                    bind:value={appToken}
-                    placeholder="xapp-..."
-                    type="password" />
-                <p class="text-muted-foreground text-sm">
-                    Enables realtime updates via Socket Mode. Generate one under your Slack App
-                    &rarr; Settings &rarr; Basic Information &rarr; App-Level Tokens with the
-                    <code class="bg-muted rounded px-1">connections:write</code> scope.
-                </p>
-            </div>
+            <Field label="Bot token" id="bot-token">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="bot-token"
+                        bind:value={botToken}
+                        placeholder="xoxb-..."
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="App-level token"
+                id="app-token"
+                optional
+                help="Turns on realtime updates through Socket Mode. Create it under Basic Information, with the connections:write scope.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="app-token"
+                        bind:value={appToken}
+                        placeholder="xapp-..."
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

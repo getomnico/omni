@@ -1,9 +1,8 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
+    import * as Sheet from '$lib/components/ui/sheet'
+    import { Section, SourceLogo } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
     import { Checkbox } from '$lib/components/ui/checkbox'
-    import * as Card from '$lib/components/ui/card'
     import * as Tabs from '$lib/components/ui/tabs'
     import * as Alert from '$lib/components/ui/alert'
     import { Loader2, CheckCircle2, XCircle, AlertCircle } from '@lucide/svelte'
@@ -11,6 +10,7 @@
     import type { ConnectorActionResponse } from '$lib/types'
     import { toast } from 'svelte-sonner'
     import { goto } from '$app/navigation'
+    import googleWorkspaceLogo from '$lib/images/icons/google.svg'
     import googleDriveLogo from '$lib/images/icons/google-drive.svg'
     import gmailLogo from '$lib/images/icons/gmail.svg'
     import googleChatLogo from '$lib/images/icons/google-chat.svg'
@@ -696,76 +696,69 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Google Workspace</Dialog.Title>
-            <Dialog.Description>
-                Set up Google Drive sync with a service account — either org-wide with domain-wide
-                delegation, or for one or more shared drives without DWD.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <Tabs.Root bind:value={activeTab} onValueChange={(v) => selectTab(v as GoogleAuthMode)}>
-            <div class="border-b pb-2">
-                <Tabs.List variant="line" class="gap-6 p-0" aria-label="Google Workspace setup mode">
-                    <Tabs.Trigger
-                        value="domain_wide_delegation"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
+<Sheet.Root {open} onOpenChange={(o) => !o && handleCancel()}>
+    <Sheet.Content>
+        <Sheet.Header>
+            <Sheet.Title>
+                <SourceLogo src={googleWorkspaceLogo} size={5} />
+                Add Google Workspace
+            </Sheet.Title>
+            <Sheet.Description class="sr-only">
+                Set up Google Drive sync with a service account, either org-wide with domain-wide
+                delegation or for shared drives without it.
+            </Sheet.Description>
+        </Sheet.Header>
+        <Sheet.Body>
+            <Tabs.Root bind:value={activeTab} onValueChange={(v) => selectTab(v as GoogleAuthMode)}>
+                <Tabs.List aria-label="Google Workspace setup mode">
+                    <Tabs.Trigger value="domain_wide_delegation" class="cursor-pointer">
                         Domain-wide delegation
                     </Tabs.Trigger>
-                    <Tabs.Trigger
-                        value="service_account_direct"
-                        class="data-[state=active]:text-foreground data-[state=active]:after:bg-foreground text-muted-foreground h-11 cursor-pointer rounded-none px-1 data-[state=active]:font-semibold data-[state=active]:after:bottom-[-10px] data-[state=active]:after:opacity-100">
+                    <Tabs.Trigger value="service_account_direct" class="cursor-pointer">
                         Shared drive (no DWD)
                     </Tabs.Trigger>
                 </Tabs.List>
-            </div>
 
-            <Tabs.Content value="domain_wide_delegation" class="space-y-4 pt-4">
-                <div class="space-y-2">
-                    <Label>Services to connect</Label>
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        <label
-                            class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
-                            <Checkbox bind:checked={connectDrive} />
-                            <img src={googleDriveLogo} alt="Google Drive" class="h-5 w-5" />
-                            <span class="font-medium">Google Drive</span>
-                        </label>
-                        <label
-                            class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
-                            <Checkbox bind:checked={connectGmail} />
-                            <img src={gmailLogo} alt="Gmail" class="h-5 w-5" />
-                            <span class="font-medium">Gmail</span>
-                        </label>
-                        <label
-                            class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
-                            <Checkbox bind:checked={connectChat} />
-                            <img src={googleChatLogo} alt="Google Chat" class="h-5 w-5" />
-                            <span class="font-medium">Google Chat</span>
-                        </label>
-                    </div>
-                </div>
+                <Tabs.Content value="domain_wide_delegation" class="space-y-8 pt-6">
+                    <Section title="1. Choose services">
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <label
+                                class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
+                                <Checkbox bind:checked={connectDrive} />
+                                <img src={googleDriveLogo} alt="Google Drive" class="h-5 w-5" />
+                                <span class="font-medium">Google Drive</span>
+                            </label>
+                            <label
+                                class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
+                                <Checkbox bind:checked={connectGmail} />
+                                <img src={gmailLogo} alt="Gmail" class="h-5 w-5" />
+                                <span class="font-medium">Gmail</span>
+                            </label>
+                            <label
+                                class="hover:bg-muted/50 flex flex-1 cursor-pointer items-center gap-3 rounded-lg border p-3">
+                                <Checkbox bind:checked={connectChat} />
+                                <img src={googleChatLogo} alt="Google Chat" class="h-5 w-5" />
+                                <span class="font-medium">Google Chat</span>
+                            </label>
+                        </div>
+                    </Section>
 
-                <GoogleServiceAccountForm
-                    bind:serviceAccountJson
-                    bind:principalEmail
-                    bind:domain
-                    mode="dwd"
-                    onCredentialsChange={handleDwdCredentialsChange}
-                    onAccountDetailsChange={handleDwdAccountDetailsChange}
-                    onCredentialReplacementStart={handleDwdCredentialReplacementStart}
-                    onCredentialReplacementCancel={handleDwdCredentialReplacementCancel} />
+                    <Section title="2. Paste credentials">
+                        <GoogleServiceAccountForm
+                            bind:serviceAccountJson
+                            bind:principalEmail
+                            bind:domain
+                            mode="dwd"
+                            onCredentialsChange={handleDwdCredentialsChange}
+                            onAccountDetailsChange={handleDwdAccountDetailsChange}
+                            onCredentialReplacementStart={handleDwdCredentialReplacementStart}
+                            onCredentialReplacementCancel={handleDwdCredentialReplacementCancel} />
+                    </Section>
 
-                {#if connectDrive}
-                    <Card.Root class="border-dashed">
-                        <Card.Header>
-                            <Card.Title class="text-sm">Drive Folder Filters</Card.Title>
-                            <Card.Description class="text-xs">
-                                Optionally restrict indexing to specific shared drives and folders.
-                            </Card.Description>
-                        </Card.Header>
-                        <Card.Content>
+                    {#if connectDrive}
+                        <Section
+                            title="3. Limit what is indexed"
+                            description="Optionally restrict indexing to specific shared drives and folders.">
                             {#key driveSelectorRevision}
                                 <GoogleDriveFolderSelector
                                     bind:selected={driveFolderFilters}
@@ -774,72 +767,72 @@
                                     {domain}
                                     authMode="domain_wide_delegation" />
                             {/key}
-                        </Card.Content>
-                    </Card.Root>
-                {/if}
-            </Tabs.Content>
+                        </Section>
+                    {/if}
+                </Tabs.Content>
 
-            <Tabs.Content value="service_account_direct" class="space-y-4 pt-4">
-                <GoogleServiceAccountForm
-                    bind:serviceAccountJson={saServiceAccountJson}
-                    bind:domain={saDomain}
-                    mode="sa-direct"
-                    showDomain
-                    onCredentialsChange={handleSaCredentialsChange}
-                    onAccountDetailsChange={handleSaAccountDetailsChange}
-                    onCredentialReplacementStart={handleSaCredentialReplacementStart}
-                    onCredentialReplacementCancel={handleSaCredentialReplacementCancel} />
+                <Tabs.Content value="service_account_direct" class="space-y-8 pt-6">
+                    <Section title="1. Paste credentials">
+                        <GoogleServiceAccountForm
+                            bind:serviceAccountJson={saServiceAccountJson}
+                            bind:domain={saDomain}
+                            mode="sa-direct"
+                            showDomain
+                            onCredentialsChange={handleSaCredentialsChange}
+                            onAccountDetailsChange={handleSaAccountDetailsChange}
+                            onCredentialReplacementStart={handleSaCredentialReplacementStart}
+                            onCredentialReplacementCancel={handleSaCredentialReplacementCancel} />
+                    </Section>
 
-                {#if saServiceAccountJson.trim()}
-                    {#if groupAccessValidation.pending}
+                    {#if saServiceAccountJson.trim()}
+                        {#if groupAccessValidation.pending}
+                            <Alert.Root>
+                                <Loader2 class="h-4 w-4 animate-spin" />
+                                <Alert.Title>Checking Workspace group access</Alert.Title>
+                                <Alert.Description>
+                                    Verifying that this service account can list groups and group
+                                    members.
+                                </Alert.Description>
+                            </Alert.Root>
+                        {:else if groupAccessValidation.ok}
+                            <Alert.Root>
+                                <CheckCircle2 class="text-success-foreground h-4 w-4" />
+                                <Alert.Title>Workspace group access verified</Alert.Title>
+                                <Alert.Description>
+                                    Found {groupAccessValidation.groups} groups and
+                                    {groupAccessValidation.memberships} active memberships. Group membership
+                                    events will be emitted during sync.
+                                </Alert.Description>
+                            </Alert.Root>
+                        {:else}
+                            <Alert.Root variant="destructive">
+                                <AlertCircle class="h-4 w-4" />
+                                <Alert.Title>Workspace group access required</Alert.Title>
+                                <Alert.Description>
+                                    {groupAccessValidation.error ??
+                                        'Enter your Workspace domain to validate group membership access.'}
+                                    The service account must be able to list Workspace groups and group
+                                    members before this source can be created.
+                                </Alert.Description>
+                            </Alert.Root>
+                        {/if}
+                    {/if}
+
+                    {#if saDriveFilters.length > 0 && !allDrivesValidated}
                         <Alert.Root>
-                            <Loader2 class="h-4 w-4 animate-spin" />
-                            <Alert.Title>Checking Workspace group access</Alert.Title>
-                            <Alert.Description>
-                                Verifying that this service account can list groups and group
-                                members.
-                            </Alert.Description>
-                        </Alert.Root>
-                    {:else if groupAccessValidation.ok}
-                        <Alert.Root>
-                            <CheckCircle2 class="h-4 w-4 text-green-600" />
-                            <Alert.Title>Workspace group access verified</Alert.Title>
-                            <Alert.Description>
-                                Found {groupAccessValidation.groups} groups and
-                                {groupAccessValidation.memberships} active memberships. Group membership
-                                events will be emitted during sync.
-                            </Alert.Description>
-                        </Alert.Root>
-                    {:else}
-                        <Alert.Root variant="destructive">
                             <AlertCircle class="h-4 w-4" />
-                            <Alert.Title>Workspace group access required</Alert.Title>
+                            <Alert.Title>Shared drive access required</Alert.Title>
                             <Alert.Description>
-                                {groupAccessValidation.error ??
-                                    'Enter your Workspace domain to validate group membership access.'}
-                                The service account must be able to list Workspace groups and group members
-                                before this source can be created.
+                                Add the service account email to each shared drive as
+                                <span class="font-medium"> Content manager </span> or
+                                <span class="font-medium"> Manager</span>. Viewer/Commenter roles
+                                cannot read ACLs and the sync will fail closed. This setup is
+                                Drive-only — Gmail and Google Chat are not available in this mode.
                             </Alert.Description>
                         </Alert.Root>
                     {/if}
-                {/if}
 
-                {#if saDriveFilters.length > 0 && !allDrivesValidated}
-                    <Alert.Root>
-                        <AlertCircle class="h-4 w-4" />
-                        <Alert.Title>Shared drive access required</Alert.Title>
-                        <Alert.Description>
-                            Add the service account email to each shared drive as
-                            <span class="font-medium"> Content manager </span> or
-                            <span class="font-medium"> Manager</span>. Viewer/Commenter roles cannot
-                            read ACLs and the sync will fail closed. This setup is Drive-only —
-                            Gmail and Google Chat are not available in this mode.
-                        </Alert.Description>
-                    </Alert.Root>
-                {/if}
-
-                <Card.Root class="border-dashed">
-                    <Card.Content class="space-y-3">
+                    <Section title="2. Choose shared drives">
                         {#key saSelectorRevision}
                             <GoogleDriveFolderSelector
                                 bind:selected={saDriveFilters}
@@ -850,68 +843,65 @@
                                 disabled={!saServiceAccountJson.trim()}
                                 onSelectedChange={handleSaSelectionChange} />
                         {/key}
-                    </Card.Content>
-                </Card.Root>
+                    </Section>
 
-                {#if saDriveFilters.length > 0}
-                    <div class="space-y-2">
-                        <Label class="text-sm font-medium">Access Validation</Label>
-                        <div class="space-y-2">
-                            {#each saDriveFilters as filter (filter.driveId)}
-                                {@const v = accessValidation[filter.driveId]}
-                                <div
-                                    class="flex items-center justify-between rounded-lg border p-3 text-sm">
-                                    <div class="flex items-center gap-2">
-                                        {#if v?.pending}
-                                            <Loader2 class="h-4 w-4 animate-spin" />
-                                        {:else if v?.ok}
-                                            <CheckCircle2 class="h-4 w-4 text-green-600" />
-                                        {:else}
-                                            <XCircle class="h-4 w-4 text-red-600" />
-                                        {/if}
-                                        <span class="font-medium">{filter.name}</span>
-                                        {#if v?.ok && v?.role}
-                                            <span class="text-muted-foreground text-xs">
-                                                — {v.role === 'organizer'
-                                                    ? 'Manager'
-                                                    : 'Content manager'}
+                    {#if saDriveFilters.length > 0}
+                        <Section title="3. Access validation">
+                            <div class="space-y-2">
+                                {#each saDriveFilters as filter (filter.driveId)}
+                                    {@const v = accessValidation[filter.driveId]}
+                                    <div
+                                        class="flex items-center justify-between rounded-lg border p-3 text-sm">
+                                        <div class="flex items-center gap-2">
+                                            {#if v?.pending}
+                                                <Loader2 class="h-4 w-4 animate-spin" />
+                                            {:else if v?.ok}
+                                                <CheckCircle2
+                                                    class="text-success-foreground h-4 w-4" />
+                                            {:else}
+                                                <XCircle class="text-danger-foreground h-4 w-4" />
+                                            {/if}
+                                            <span class="font-medium">{filter.name}</span>
+                                            {#if v?.ok && v?.role}
+                                                <span class="text-muted-foreground text-xs">
+                                                    — {v.role === 'organizer'
+                                                        ? 'Manager'
+                                                        : 'Content manager'}
+                                                </span>
+                                            {/if}
+                                        </div>
+                                        {#if v && !v.pending && !v.ok && v.error}
+                                            <span
+                                                class="text-danger-foreground max-w-56 text-right text-xs">
+                                                {v.error}
                                             </span>
                                         {/if}
                                     </div>
-                                    {#if v && !v.pending && !v.ok && v.error}
-                                        <span class="text-destructive max-w-56 text-right text-xs">
-                                            {v.error}
-                                        </span>
-                                    {/if}
-                                </div>
-                            {/each}
-                        </div>
-                        {#if validationInProgress}
-                            <p class="text-muted-foreground text-xs">
-                                Checking service account role on each selected drive…
-                            </p>
-                        {/if}
-                    </div>
-                {/if}
-            </Tabs.Content>
-        </Tabs.Root>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
+                                {/each}
+                            </div>
+                            {#if validationInProgress}
+                                <p class="text-muted-foreground text-xs">
+                                    Checking service account role on each selected drive…
+                                </p>
+                            {/if}
+                        </Section>
+                    {/if}
+                </Tabs.Content>
+            </Tabs.Root>
+        </Sheet.Body>
+        <Sheet.Footer>
+            <Button type="button" variant="outline" onclick={handleCancel}>Cancel</Button>
             <Button
+                type="button"
                 onclick={handleSubmit}
-                disabled={isSubmitting ||
-                    (activeTab === 'service_account_direct' &&
-                        (!allDrivesValidated ||
-                            !groupAccessValidated ||
-                            validationInProgress ||
-                            groupAccessValidation.pending))}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                {activeTab === 'service_account_direct' ? 'Connect and Sync' : 'Connect'}
+                loading={isSubmitting}
+                disabled={activeTab === 'service_account_direct' &&
+                    (!allDrivesValidated ||
+                        !groupAccessValidated ||
+                        validationInProgress ||
+                        groupAccessValidation.pending)}>
+                Add source
             </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+        </Sheet.Footer>
+    </Sheet.Content>
+</Sheet.Root>

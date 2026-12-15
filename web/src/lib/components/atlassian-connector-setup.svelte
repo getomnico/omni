@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import atlassianLogo from '$lib/images/icons/atlassian.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType, type ConfluenceSourceConfig, type JiraSourceConfig } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -43,8 +42,13 @@
             if (!saToken.trim()) {
                 throw new Error('Service account token is required')
             }
-            if ((orgId.trim() && !orgAdminApiKey.trim()) || (!orgId.trim() && orgAdminApiKey.trim())) {
-                throw new Error('Organization ID and Organization API Key must be provided together')
+            if (
+                (orgId.trim() && !orgAdminApiKey.trim()) ||
+                (!orgId.trim() && orgAdminApiKey.trim())
+            ) {
+                throw new Error(
+                    'Organization ID and Organization API Key must be provided together',
+                )
             }
 
             const credentials: Record<string, string> = {
@@ -154,82 +158,82 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Atlassian</Dialog.Title>
-            <Dialog.Description>
-                Connect Confluence and Jira using an Atlassian service account.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Atlassian"
+    logo={atlassianLogo}
+    description="Adds Confluence and Jira using an Atlassian service account."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Create a service account">
+        <p class="text-muted-foreground text-sm">
+            Create a service account at <a
+                href="https://admin.atlassian.com/"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">admin.atlassian.com</a> under Service accounts. Free
+            orgs include 5. Grant it Confluence and Jira product access, and issue a token with read scopes
+            for both products.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="domain">Atlassian Domain</Label>
-                <Input
-                    id="domain"
-                    bind:value={domain}
-                    placeholder="company.atlassian.net"
-                    type="text"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Your Atlassian site (e.g., company.atlassian.net).
-                </p>
-            </div>
-
-            <div class="space-y-2">
-                <Label for="sa-token">Service Account Token</Label>
-                <Input
-                    id="sa-token"
-                    bind:value={saToken}
-                    placeholder="ATSTT…"
-                    type="password"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    Create a service account at <a
-                        href="https://admin.atlassian.com/"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">admin.atlassian.com</a> →
-                    Service accounts. Free orgs include 5. Grant the service account
-                    Confluence and Jira product access, and issue a token with read
-                    scopes for both products.
-                </p>
-            </div>
-
-            <div class="border-t pt-4 space-y-4">
-                <div>
-                    <h3 class="text-sm font-medium">Organization Admin (optional)</h3>
-                    <p class="text-muted-foreground text-xs">
-                        Improves coverage for users with private email visibility.
-                        Requires Atlassian Guard.
-                    </p>
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="org-id">Organization ID</Label>
+            <Field
+                label="Atlassian domain"
+                id="domain"
+                help="Your Atlassian site, such as company.atlassian.net.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="domain"
+                        bind:value={domain}
+                        placeholder="company.atlassian.net"
+                        type="text"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field label="Service account token" id="sa-token">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="sa-token"
+                        bind:value={saToken}
+                        placeholder="ATSTT…"
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Organization ID"
+                id="org-id"
+                optional
+                help="Improves coverage for users with private email visibility. Requires Atlassian Guard. Provide it together with the organization API key.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="org-id"
                         bind:value={orgId}
                         placeholder="UUID from admin.atlassian.com"
-                        type="text" />
-                </div>
-
-                <div class="space-y-2">
-                    <Label for="org-admin-api-key">Organization API Key</Label>
+                        type="text"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Organization API key"
+                id="org-admin-api-key"
+                optional
+                help="Bearer token from admin.atlassian.com under API keys.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="org-admin-api-key"
                         bind:value={orgAdminApiKey}
-                        placeholder="Bearer token from admin.atlassian.com → API keys"
-                        type="password" />
-                </div>
-            </div>
+                        type="password"
+                        autocomplete="off"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

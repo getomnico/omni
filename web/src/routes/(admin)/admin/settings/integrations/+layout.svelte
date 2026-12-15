@@ -1,13 +1,27 @@
 <script lang="ts">
-    import SourceSyncHealth from '$lib/components/sources/source-sync-health.svelte'
-    import SourceSyncIntervalCard from '$lib/components/sources/source-sync-interval-card.svelte'
+    import type { Snippet } from 'svelte'
+    import { Globe, HardDrive, Mail, Cloud, Plug } from '@lucide/svelte'
+    import { toast } from 'svelte-sonner'
+    import { goto, invalidateAll } from '$app/navigation'
+    import {
+        ConfirmDialog,
+        InlineAlert,
+        PageContainer,
+        PageHeader,
+        Section,
+        SettingRow,
+        SettingRows,
+        SourceLogo,
+    } from '$lib/components/app'
+    import SourceSyncIntervalSetting from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
     import { Button } from '$lib/components/ui/button'
-    import * as Card from '$lib/components/ui/card'
-    import { ArrowLeft } from '@lucide/svelte'
-    import { isSyncDisabledSource } from '$lib/utils/sources'
-    import RemoveSourceDialog from './remove-source-dialog.svelte'
-    import type { Snippet } from 'svelte'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+    import { MoreHorizontal } from '@lucide/svelte'
+    import { getSourceIconPath } from '$lib/utils/icons'
+    import { getSourceNoun, isSyncDisabledSource } from '$lib/utils/sources'
+    import { formatRelativeTime, pluralize } from '$lib/utils/source-status'
+    import type { SourceType } from '$lib/types'
     import type { LayoutData } from './$types.js'
 
     interface Props {
@@ -17,63 +31,159 @@
 
     let { data, children }: Props = $props()
     let showRemoveDialog = $state(false)
+    let syncing = $state(false)
 
     const isSyncDisabled = $derived(data.source ? isSyncDisabledSource(data.source) : false)
+    const iconPath = $derived(data.source ? getSourceIconPath(data.source.sourceType) : null)
+    const fallbackIcons: Record<string, typeof Plug> = {
+        web: Globe,
+        local_files: HardDrive,
+        imap: Mail,
+        paperless_ngx: HardDrive,
+        nextcloud: Cloud,
+    }
+    const FallbackIcon = $derived(
+        data.source ? (fallbackIcons[data.source.sourceType] ?? Plug) : Plug,
+    )
+    const latestRun = $derived(data.syncRuns[0])
+    const latestFailedRun = $derived(
+        data.syncRuns.find((run) => run.status.toLowerCase() === 'failed'),
+    )
+    const meta = $derived.by(() => {
+        if (!data.source) return undefined
+        if (isSyncDisabled) return 'Actions only · Data is not synced'
+        if (!latestRun?.completedAt) return 'Never synced'
+        const noun = getSourceNoun(data.source.sourceType as SourceType)
+        const parts = [`Synced ${formatRelativeTime(latestRun.completedAt)}`]
+        if (latestRun.documentsUpdated) parts.push(pluralize(latestRun.documentsUpdated, noun))
+        return parts.join(' · ')
+    })
+
+    async function syncNow(mode: 'incremental' | 'full' = 'incremental') {
+        if (!data.source) return
+        syncing = true
+        try {
+            const response = await fetch(`/api/sources/${data.source.id}/sync`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ sync_mode: mode }),
+            })
+            if (!response.ok) {
+                const body = (await response.json().catch(() => null)) as {
+                    message?: string
+                } | null
+                throw new Error(body?.message ?? "Couldn't start the sync")
+            }
+            toast.success('Sync started')
+            await invalidateAll()
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Couldn't start the sync")
+        } finally {
+            syncing = false
+        }
+    }
+
+    async function deleteSource() {
+        if (!data.source) return
+        const response = await fetch(`/api/sources/${data.source.id}`, { method: 'DELETE' })
+        if (!response.ok) {
+            const body = (await response.json().catch(() => null)) as { message?: string } | null
+            throw new Error(body?.message ?? "Couldn't delete the source")
+        }
+        toast.success(`${data.source.name} deleted`)
+        await goto('/admin/settings/integrations', { invalidateAll: true })
+    }
 </script>
 
 {#if data.source}
-    <div class="h-full overflow-y-auto p-6 py-8 pb-24">
-        <div class="mx-auto max-w-screen-lg space-y-4">
-            <a
-                href="/admin/settings/integrations"
-                class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm transition-colors">
-                <ArrowLeft class="h-4 w-4" />
-                Back to Integrations
-            </a>
+    <PageContainer width="narrow">
+        <PageHeader
+            title={data.source.name}
+            description={meta}
+            backHref="/admin/settings/integrations"
+            backLabel="Sources">
+            {#snippet icon()}
+                {#if iconPath}
+                    <SourceLogo src={iconPath} size={6} />
+                {:else}
+                    <FallbackIcon class="text-muted-foreground size-6" aria-hidden="true" />
+                {/if}
+            {/snippet}
+            {#snippet actions()}
+                {#if !isSyncDisabled && data.source?.isActive}
+                    <Button variant="outline" loading={syncing} onclick={() => syncNow()}
+                        >Sync now</Button>
+                    <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                            {#snippet child({ props })}
+                                <Button
+                                    {...props}
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="More actions">
+                                    <MoreHorizontal />
+                                </Button>
+                            {/snippet}
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                            <DropdownMenu.Item onSelect={() => syncNow('full')}>
+                                Run full sync
+                            </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                    </DropdownMenu.Root>
+                {/if}
+            {/snippet}
+        </PageHeader>
 
-            {#if !isSyncDisabled}
-                <SourceSyncHealth health={data.health} syncRuns={data.syncRuns} />
+        <div class="space-y-10">
+            {#if !isSyncDisabled && data.health === 'unhealthy'}
+                <InlineAlert
+                    tone="danger"
+                    title={`Couldn't sync ${data.source.name}`}
+                    description="Scheduled syncs are paused after repeated failures. Fix the cause, then sync again."
+                    details={latestFailedRun?.errorMessage ?? undefined} />
             {/if}
 
             {@render children()}
 
             {#if !isSyncDisabled}
-                <SourceSyncIntervalCard
-                    sourceId={data.source.id}
-                    syncIntervalSeconds={data.source.syncIntervalSeconds} />
+                <Section title="Schedule">
+                    <SourceSyncIntervalSetting
+                        sourceId={data.source.id}
+                        syncIntervalSeconds={data.source.syncIntervalSeconds} />
+                </Section>
 
-                <SyncRunHistory runs={data.syncRuns} />
+                <Section title="Sync history" description="The latest 10 sync runs.">
+                    <SyncRunHistory runs={data.syncRuns} />
+                </Section>
             {/if}
 
-            <Card.Root>
-                <Card.Content class="flex items-center justify-between">
-                    <div>
-                        <Card.Title>Delete Source</Card.Title>
-                        <Card.Description>
-                            {#if isSyncDisabled}
-                                Permanently delete this source and its credentials. This source does
-                                not sync or index data.
-                            {:else}
-                                Permanently delete this source and all its synced data, credentials,
-                                and sync history
-                            {/if}
-                        </Card.Description>
-                    </div>
-                    <Button
-                        variant="destructive"
-                        class="cursor-pointer"
-                        onclick={() => (showRemoveDialog = true)}>
-                        Delete Permanently
-                    </Button>
-                </Card.Content>
-            </Card.Root>
+            <Section title="Danger zone">
+                <SettingRows>
+                    <SettingRow
+                        label="Delete source"
+                        description={isSyncDisabled
+                            ? 'Removes this source and its credentials. It does not sync or index data.'
+                            : 'Removes all indexed data, credentials and sync history for this source.'}>
+                        <Button
+                            variant="outline"
+                            class="text-danger-foreground"
+                            onclick={() => (showRemoveDialog = true)}>Delete source</Button>
+                    </SettingRow>
+                </SettingRows>
+            </Section>
         </div>
-    </div>
+    </PageContainer>
 
-    <RemoveSourceDialog
+    <ConfirmDialog
         bind:open={showRemoveDialog}
-        sourceId={data.source.id}
-        sourceName={data.source.name} />
+        title={`Delete source "${data.source.name}"?`}
+        description="This removes all indexed documents, credentials and sync history, and stops syncing. This cannot be undone."
+        confirmLabel="Delete source"
+        destructive
+        typeToConfirm={data.source.name}
+        errorTitle={`Couldn't delete ${data.source.name}`}
+        onConfirm={deleteSource} />
 {:else}
     {@render children()}
 {/if}

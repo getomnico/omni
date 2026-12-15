@@ -1,11 +1,7 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import { AlertCircle, Loader2, Globe } from '@lucide/svelte'
+    import { InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
@@ -23,7 +19,7 @@
 
     const config = getConfig()
 
-    let webEnabled = $state(data.source ? data.source.isActive : false)
+    let enabled = $state(data.source.isActive)
     let rootUrl = $state(config.root_url || '')
     let maxDepth = $state(config.max_depth ?? 10)
     let maxPages = $state(config.max_pages ?? 10000)
@@ -42,7 +38,7 @@
 
     let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
-    let originalWebEnabled = data.source ? data.source.isActive : false
+    let originalEnabled = data.source.isActive
     let originalRootUrl = rootUrl
     let originalMaxDepth = maxDepth
     let originalMaxPages = maxPages
@@ -54,12 +50,12 @@
     function validateForm() {
         formErrors = []
 
-        if (webEnabled && !rootUrl.trim()) {
+        if (enabled && !rootUrl.trim()) {
             formErrors = [...formErrors, 'Root URL is required when web crawler is enabled']
             return false
         }
 
-        if (webEnabled && rootUrl.trim()) {
+        if (enabled && rootUrl.trim()) {
             try {
                 new URL(rootUrl.trim())
             } catch {
@@ -115,7 +111,7 @@
             JSON.stringify(originalBlacklistPatterns.sort())
 
         hasUnsavedChanges =
-            webEnabled !== originalWebEnabled ||
+            enabled !== originalEnabled ||
             rootUrl !== originalRootUrl ||
             maxDepth !== originalMaxDepth ||
             maxPages !== originalMaxPages ||
@@ -129,22 +125,10 @@
 <svelte:head>
     <title>Configure Web Crawler - {data.source.name}</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive" class="mb-6">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as error}
-                    <li>{error}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) {
             return async () => {}
@@ -165,50 +149,46 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <Globe class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index content from public websites and documentation
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="webEnabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="webEnabled"
-                        bind:checked={webEnabled}
-                        name="webEnabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content>
-            <WebConnectorForm
-                bind:rootUrl
-                bind:maxDepth
-                bind:maxPages
-                bind:respectRobotsTxt
-                bind:includeSubdomains
-                bind:blacklistPatterns
-                bind:userAgent
-                disabled={!webEnabled} />
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+        {#if enabled}
+            <input type="hidden" name="webEnabled" value="on" />
+        {/if}
+    </Section>
+
+    <Section title="Crawler">
+        <WebConnectorForm
+            bind:rootUrl
+            bind:maxDepth
+            bind:maxPages
+            bind:respectRobotsTxt
+            bind:includeSubdomains
+            bind:blacklistPatterns
+            bind:userAgent
+            disabled={!enabled} />
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+            rootUrl = originalRootUrl
+            maxDepth = originalMaxDepth
+            maxPages = originalMaxPages
+            respectRobotsTxt = originalRespectRobotsTxt
+            includeSubdomains = originalIncludeSubdomains
+            blacklistPatterns = [...originalBlacklistPatterns]
+            userAgent = originalUserAgent
+            formErrors = []
+        }} />
 </form>

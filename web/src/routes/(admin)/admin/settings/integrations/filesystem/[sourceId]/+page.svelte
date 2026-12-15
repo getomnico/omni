@@ -1,11 +1,7 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
+    import { InlineAlert, SaveBar, Section, SettingRow, SettingRows } from '$lib/components/app'
     import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import { AlertCircle, Loader2, HardDrive } from '@lucide/svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
@@ -124,22 +120,10 @@
 <svelte:head>
     <title>Configure Filesystem - {data.source.name}</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive" class="mb-6">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as error}
-                    <li>{error}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) {
             return async () => {}
@@ -160,48 +144,48 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <HardDrive class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index files from local directories
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="filesystemEnabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="filesystemEnabled"
-                        bind:checked={filesystemEnabled}
-                        name="filesystemEnabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content>
-            <FilesystemConnectorForm
-                bind:name
-                bind:basePath
-                bind:fileExtensions
-                bind:excludePatterns
-                bind:maxFileSizeMb
-                disabled={!filesystemEnabled} />
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
+    <Section title="Sync">
+        <SettingRows>
+            <SettingRow
+                label="Pause syncing"
+                description="Keeps indexed data but stops checking for changes.">
+                <Switch
+                    checked={!filesystemEnabled}
+                    onCheckedChange={(paused) => (filesystemEnabled = !paused)}
+                    aria-label="Pause syncing" />
+                {#if filesystemEnabled}
+                    <input type="hidden" name="filesystemEnabled" value="on" />
                 {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+            </SettingRow>
+        </SettingRows>
+    </Section>
+
+    <Section title="Directory">
+        <FilesystemConnectorForm
+            bind:name
+            bind:basePath
+            bind:fileExtensions
+            bind:excludePatterns
+            bind:maxFileSizeMb
+            disabled={!filesystemEnabled} />
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            filesystemEnabled = originalFilesystemEnabled
+            basePath = originalBasePath
+            fileExtensions = [...originalFileExtensions]
+            excludePatterns = [...originalExcludePatterns]
+            maxFileSizeMb = originalMaxFileSizeMb
+            formErrors = []
+        }} />
 </form>

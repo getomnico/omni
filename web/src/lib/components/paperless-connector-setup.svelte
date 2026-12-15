@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import paperlessLogo from '$lib/images/icons/paperless.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType, ServiceProvider, SourceType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -100,66 +99,62 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-lg">
-        <Dialog.Header>
-            <Dialog.Title>Connect Paperless-ngx</Dialog.Title>
-            <Dialog.Description>
-                Index documents and their OCR content from your paperless-ngx instance. Credentials
-                are stored encrypted and never leave the server.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add Paperless-ngx"
+    logo={paperlessLogo}
+    description="Indexes documents and their OCR content from your paperless-ngx instance. Credentials are stored encrypted."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Connect your instance">
         <div class="space-y-4">
-            <div class="space-y-1.5">
-                <Label for="paperless-name">Source name</Label>
-                <Input
-                    id="paperless-name"
-                    bind:value={sourceName}
-                    placeholder="e.g. Home Documents"
-                    disabled={isSubmitting} />
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="paperless-url">Paperless-ngx URL</Label>
-                <Input
-                    id="paperless-url"
-                    bind:value={baseUrl}
-                    placeholder="https://paperless.example.com"
-                    disabled={isSubmitting}
-                    required />
-                <p class="text-muted-foreground text-xs">
-                    The base URL of your paperless-ngx instance (without trailing slash).
-                </p>
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="paperless-key">API key</Label>
+            <Field label="Source name" id="paperless-name">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="paperless-name"
+                        bind:value={sourceName}
+                        placeholder="e.g. Home documents"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Paperless-ngx URL"
+                id="paperless-url"
+                help="The base URL of your instance, without a trailing slash.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="paperless-url"
+                        bind:value={baseUrl}
+                        placeholder="https://paperless.example.com"
+                        disabled={isSubmitting}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+    <Section title="2. Paste credentials">
+        <Field
+            label="API key"
+            id="paperless-key"
+            help="Generate an API token in paperless-ngx under Settings, API.">
+            {#snippet children({ describedBy, invalid })}
                 <Input
                     id="paperless-key"
                     type="password"
                     bind:value={apiKey}
                     placeholder="Your paperless-ngx API token"
-                    autocomplete="current-password"
+                    autocomplete="off"
                     disabled={isSubmitting}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid}
                     required />
-                <p class="text-muted-foreground text-xs">
-                    Generate an API token in paperless-ngx under <em>Settings → API</em>.
-                </p>
-            </div>
-        </div>
-
-        <Dialog.Footer>
-            <Button
-                variant="outline"
-                onclick={handleCancel}
-                disabled={isSubmitting}
-                class="cursor-pointer">
-                Cancel
-            </Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting…' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+            {/snippet}
+        </Field>
+    </Section>
+</ConnectorSheet>

@@ -2,11 +2,8 @@
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import { AlertCircle, Loader2, Mail, X } from '@lucide/svelte'
+    import { Chip, Field, InlineAlert, SaveBar, Section, SettingRows } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { onMount } from 'svelte'
     import { beforeNavigate } from '$app/navigation'
     import type { PageProps } from './$types'
@@ -145,22 +142,10 @@
 <svelte:head>
     <title>Configure IMAP - {data.source.name}</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as err}
-                    <li>{err}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) return async () => {}
         isSubmitting = true
@@ -177,113 +162,95 @@
             isSubmitting = false
         }
     }}>
-    <Card.Root>
-        <!-- ── Header ──────────────────────────────────────────── -->
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <Mail class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index emails from an IMAP-compatible mailbox
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content class="space-y-6">
-            <!-- ── Connection ──────────────────────────────────── -->
-            <div class="space-y-4">
-                <h3 class="text-sm font-semibold">Connection</h3>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+    </Section>
 
-                <div class="grid grid-cols-3 gap-3">
-                    <div class="col-span-2 space-y-1.5">
-                        <Label for="host">IMAP server</Label>
-                        <Input
-                            id="host"
-                            name="host"
-                            bind:value={host}
-                            placeholder="imap.example.com"
-                            required />
-                    </div>
-                    <div class="space-y-1.5">
-                        <Label for="port">Port</Label>
-                        <Input
-                            id="port"
-                            name="port"
-                            type="number"
-                            bind:value={port}
-                            min={1}
-                            max={65535} />
-                    </div>
-                </div>
+    <Section title="Connection" description="Omni connects over TLS, usually on port 993.">
+        <div class="grid grid-cols-3 gap-3">
+            <Field label="IMAP server" id="host" class="col-span-2">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="host"
+                        name="host"
+                        bind:value={host}
+                        placeholder="imap.example.com"
+                        aria-describedby={describedBy}
+                        required />
+                {/snippet}
+            </Field>
+            <Field label="Port" id="port">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="port"
+                        name="port"
+                        type="number"
+                        bind:value={port}
+                        min={1}
+                        max={65535}
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
 
-                <p class="text-muted-foreground text-xs">
-                    Omni connects over TLS, usually on port 993.
-                </p>
-            </div>
-
-            <!-- ── Credentials ─────────────────────────────────── -->
-            <div class="space-y-4 border-t pt-4">
-                <h3 class="text-sm font-semibold">Credentials</h3>
-
-                <div class="space-y-1.5">
-                    <Label for="username">Username / Email</Label>
+    <Section
+        title="Credentials"
+        description="Leave the password blank to keep the saved one. Fill it in to replace it.">
+        <div class="space-y-4">
+            <Field label="Username or email" id="username">
+                {#snippet children({ describedBy })}
                     <Input
                         id="username"
                         name="username"
                         bind:value={username}
                         placeholder="you@example.com"
                         autocomplete="username"
+                        aria-describedby={describedBy}
                         required />
-                </div>
-
-                <div class="space-y-1.5">
-                    <Label for="password">
-                        Password
-                        <span class="text-muted-foreground ml-1 font-normal">
-                            (leave blank to keep current)
-                        </span>
-                    </Label>
+                {/snippet}
+            </Field>
+            <Field
+                label="Password"
+                id="password"
+                help="Use an app-specific password if two-factor authentication is enabled on your account.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="password"
                         name="password"
                         type="password"
                         bind:value={password}
                         placeholder="Enter a new password to update"
-                        autocomplete="new-password" />
-                    <p class="text-muted-foreground text-xs">
-                        Use an app-specific password if two-factor authentication is enabled on your
-                        account.
-                    </p>
-                </div>
-            </div>
+                        autocomplete="new-password"
+                        aria-describedby={describedBy} />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
 
-            <!-- ── Folder filters ──────────────────────────────── -->
-            <div class="space-y-4 border-t pt-4">
-                <h3 class="text-sm font-semibold">Folder Filters</h3>
-
-                <!-- Allowlist -->
-                <div class="space-y-2">
-                    <Label class="text-sm">Only sync these folders</Label>
-                    <p class="text-muted-foreground text-xs">
-                        Leave empty to sync all folders. If set, only listed folders are indexed.
-                    </p>
+    <Section title="Folders">
+        <div class="space-y-6">
+            <Field
+                label="Only sync these folders"
+                id="folder-allowlist"
+                help="Leave empty to sync all folders. If set, only listed folders are indexed.">
+                {#snippet children({ describedBy })}
                     <div class="flex gap-2">
                         <Input
+                            id="folder-allowlist"
                             bind:value={allowlistInput}
                             placeholder="e.g. INBOX"
                             class="flex-1"
+                            aria-describedby={describedBy}
                             onkeydown={(e) => {
                                 if (e.key === 'Enter') {
                                     e.preventDefault()
@@ -298,37 +265,33 @@
                             Add
                         </Button>
                     </div>
-                    {#if folderAllowlist.length > 0}
-                        <div class="flex flex-wrap gap-2">
-                            {#each folderAllowlist as folder}
-                                <input type="hidden" name="folderAllowlist" value={folder} />
-                                <div
-                                    class="bg-secondary text-secondary-foreground inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium">
-                                    <span>{folder}</span>
-                                    <button
-                                        type="button"
-                                        onclick={() => removeAllowlistFolder(folder)}
-                                        class="hover:bg-secondary-foreground/20 ml-1 rounded-full p-0.5"
-                                        aria-label="Remove {folder}">
-                                        <X class="h-3 w-3" />
-                                    </button>
-                                </div>
-                            {/each}
-                        </div>
-                    {/if}
+                {/snippet}
+            </Field>
+            {#if folderAllowlist.length > 0}
+                <div class="flex flex-wrap gap-2">
+                    {#each folderAllowlist as folder}
+                        <input type="hidden" name="folderAllowlist" value={folder} />
+                        <Chip
+                            onRemove={() => removeAllowlistFolder(folder)}
+                            removeLabel="Remove {folder}">
+                            {folder}
+                        </Chip>
+                    {/each}
                 </div>
+            {/if}
 
-                <!-- Denylist -->
-                <div class="space-y-2 border-t pt-2">
-                    <Label class="text-sm">Never sync these folders</Label>
-                    <p class="text-muted-foreground text-xs">
-                        Denylist takes priority over the allowlist.
-                    </p>
+            <Field
+                label="Never sync these folders"
+                id="folder-denylist"
+                help="The denylist takes priority over the allowlist.">
+                {#snippet children({ describedBy })}
                     <div class="flex gap-2">
                         <Input
+                            id="folder-denylist"
                             bind:value={denylistInput}
                             placeholder="e.g. Spam, Trash"
                             class="flex-1"
+                            aria-describedby={describedBy}
                             onkeydown={(e) => {
                                 if (e.key === 'Enter') {
                                     e.preventDefault()
@@ -343,54 +306,53 @@
                             Add
                         </Button>
                     </div>
-                    {#if folderDenylist.length > 0}
-                        <div class="flex flex-wrap gap-2">
-                            {#each folderDenylist as folder}
-                                <input type="hidden" name="folderDenylist" value={folder} />
-                                <div
-                                    class="bg-secondary text-secondary-foreground inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium">
-                                    <span>{folder}</span>
-                                    <button
-                                        type="button"
-                                        onclick={() => removeDenylistFolder(folder)}
-                                        class="hover:bg-secondary-foreground/20 ml-1 rounded-full p-0.5"
-                                        aria-label="Remove {folder}">
-                                        <X class="h-3 w-3" />
-                                    </button>
-                                </div>
-                            {/each}
-                        </div>
-                    {/if}
+                {/snippet}
+            </Field>
+            {#if folderDenylist.length > 0}
+                <div class="flex flex-wrap gap-2">
+                    {#each folderDenylist as folder}
+                        <input type="hidden" name="folderDenylist" value={folder} />
+                        <Chip
+                            onRemove={() => removeDenylistFolder(folder)}
+                            removeLabel="Remove {folder}">
+                            {folder}
+                        </Chip>
+                    {/each}
                 </div>
-            </div>
+            {/if}
+        </div>
+    </Section>
 
-            <!-- ── Message size limit ──────────────────────────── -->
-            <div class="space-y-2 border-t pt-4">
-                <h3 class="text-sm font-semibold">Message Size Limit</h3>
-                <Label for="maxMessageSizeMb">Skip messages larger than (MB)</Label>
+    <Section title="Limits">
+        <Field
+            label="Skip messages larger than (MB)"
+            id="maxMessageSizeMb"
+            help="Set to 0 for no limit. Useful to skip large attachments.">
+            {#snippet children({ describedBy })}
                 <Input
                     id="maxMessageSizeMb"
                     name="maxMessageSizeMb"
                     type="number"
                     bind:value={maxMessageSizeMb}
                     min={0}
-                    class="w-40" />
-                <p class="text-muted-foreground text-xs">
-                    Set to 0 for no limit. Useful to skip large attachments.
-                </p>
-            </div>
-        </Card.Content>
+                    class="w-40"
+                    aria-describedby={describedBy} />
+            {/snippet}
+        </Field>
+    </Section>
 
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = origEnabled
+            host = origHost
+            port = origPort
+            username = origUsername
+            password = ''
+            folderAllowlist = [...origAllowlist]
+            folderDenylist = [...origDenylist]
+            maxMessageSizeMb = origMaxSizeMb
+            formErrors = []
+        }} />
 </form>

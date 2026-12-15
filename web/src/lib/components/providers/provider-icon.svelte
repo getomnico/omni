@@ -8,6 +8,7 @@
     import awsIcon from '$lib/images/icons/aws.svg'
     import jinaIcon from '$lib/images/icons/jina.svg'
     import cohereIcon from '$lib/images/icons/cohere.svg'
+    import { SourceLogo } from '$lib/components/app'
 
     let { providerType, label }: { providerType: string; label: string } = $props()
 
@@ -27,14 +28,14 @@
     let icon = $derived(icons[providerType] ?? null)
 </script>
 
-<div class="flex w-10 shrink-0 justify-center pt-0.5">
-    {#if icon}
-        <img src={icon} alt={label} class="h-8 w-8 rounded-md object-contain" />
-    {:else if providerType === 'local'}
-        <Server class="text-muted-foreground h-7 w-7" />
-    {:else}
-        <span class="text-muted-foreground text-2xl font-semibold" aria-hidden="true">
-            {label.charAt(0).toUpperCase()}
-        </span>
-    {/if}
-</div>
+{#if icon}
+    <SourceLogo src={icon} alt={label} size={5} class="rounded-sm" />
+{:else if providerType === 'local'}
+    <Server class="text-muted-foreground size-5" aria-hidden="true" />
+{:else}
+    <span
+        class="bg-accent text-muted-foreground flex size-5 items-center justify-center rounded-sm text-xs font-semibold"
+        aria-hidden="true">
+        {label.charAt(0).toUpperCase()}
+    </span>
+{/if}
