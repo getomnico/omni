@@ -2,6 +2,7 @@ import { redirect } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { LayoutServerLoad } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
+import { setupRedirect } from '$lib/server/setup'
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {
     if (!locals.user) {
@@ -11,6 +12,9 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
     if (!locals.user.isActive) {
         throw redirect(302, '/login?error=account-inactive')
     }
+
+    const setupTarget = await setupRedirect({ user: locals.user, logger: locals.logger })
+    if (setupTarget) throw redirect(302, setupTarget)
 
     depends('app:recent_chats')
     const recentChatsLimit = 20

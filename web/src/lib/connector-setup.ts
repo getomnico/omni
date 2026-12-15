@@ -216,3 +216,48 @@ export function individualConnectBlock(params: {
     }
     return null
 }
+
+const CONNECTOR_DISPLAY_ORDER: string[] = [
+    // Productivity suites
+    'google',
+    'google_ads',
+    'microsoft',
+    'atlassian',
+    // Communication
+    'slack',
+    'gmail',
+    'imap',
+    // Knowledge & docs
+    'notion',
+    'confluence',
+    // Project management
+    'linear',
+    'jira',
+    'clickup',
+    // Dev tools
+    'github',
+    // CRM & sales
+    'hubspot',
+    'salesforce',
+    'snowflake',
+    // Customer support
+    'zendesk',
+    // Meetings
+    'fireflies',
+    // HRIS
+    'darwinbox',
+    // Other
+    'nextcloud',
+    'web',
+    'filesystem',
+    'paperless_ngx',
+]
+
+/// Orders connectors the way the admin integrations page lists them.
+export function compareConnectorsForDisplay(a: { id: string }, b: { id: string }): number {
+    const rank = (id: string) => {
+        const index = CONNECTOR_DISPLAY_ORDER.indexOf(id)
+        return index === -1 ? CONNECTOR_DISPLAY_ORDER.length : index
+    }
+    return rank(a.id) - rank(b.id) || a.id.localeCompare(b.id)
+}

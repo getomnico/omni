@@ -21,9 +21,6 @@
     import slackLogo from '$lib/images/icons/slack.svg'
     import atlassianLogo from '$lib/images/icons/atlassian.svg'
     import hubspotLogo from '$lib/images/icons/hubspot.svg'
-    import salesforceLogo from '$lib/images/icons/salesforce.svg'
-    import snowflakeLogo from '$lib/images/icons/snowflake.svg'
-    import zendeskLogo from '$lib/images/icons/zendesk.svg'
     import firefliesLogo from '$lib/images/icons/fireflies.svg'
     import microsoftLogo from '$lib/images/icons/microsoft.svg'
     import clickupLogo from '$lib/images/icons/clickup.svg'
@@ -32,10 +29,9 @@
     import githubLogo from '$lib/images/icons/github.svg'
     import windshiftLogo from '$lib/images/icons/windshift.png'
     import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
-    import paperlessLogo from '$lib/images/icons/paperless.svg'
-    import imapLogo from '$lib/images/icons/imap.svg'
     import { copyTextToClipboard } from '$lib/utils'
     import { getSourceIconPath } from '$lib/utils/icons'
+    import { connectorFallbackIcon, connectorIcon } from '$lib/connectors/icons'
     import { isSyncDisabledSource } from '$lib/utils/sources'
     import {
         AlertTriangle,
@@ -47,30 +43,10 @@
         HardDrive,
         KeyRound,
         Mail,
-        Plug,
     } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
-    import GoogleWorkspaceSetup from '$lib/components/google-workspace-setup.svelte'
     import McpTabContent from '$lib/components/mcp-tab-content.svelte'
-    import GoogleAdsConnectorSetup from '$lib/components/google-ads-connector-setup.svelte'
-    import AtlassianConnectorSetup from '$lib/components/atlassian-connector-setup.svelte'
-    import SlackConnectorSetup from '$lib/components/slack-connector-setup.svelte'
-    import HubspotConnectorSetup from '$lib/components/hubspot-connector-setup.svelte'
-    import SalesforceConnectorSetup from '$lib/components/salesforce-connector-setup.svelte'
-    import SnowflakeConnectorSetup from '$lib/components/snowflake-connector-setup.svelte'
-    import FirefliesConnectorSetup from '$lib/components/fireflies-connector-setup.svelte'
-    import ImapConnectorSetup from '$lib/components/imap-connector-setup.svelte'
-    import MicrosoftConnectorSetup from '$lib/components/microsoft-connector-setup.svelte'
-    import WebConnectorSetupDialog from '$lib/components/web-connector-setup-dialog.svelte'
-    import FilesystemConnectorSetupDialog from '$lib/components/filesystem-connector-setup-dialog.svelte'
-    import ClickupConnectorSetup from '$lib/components/clickup-connector-setup.svelte'
-    import NotionConnectorSetup from '$lib/components/notion-connector-setup.svelte'
-    import LinearConnectorSetup from '$lib/components/linear-connector-setup.svelte'
-    import GithubConnectorSetup from '$lib/components/github-connector-setup.svelte'
-    import PaperlessConnectorSetup from '$lib/components/paperless-connector-setup.svelte'
-    import ZendeskConnectorSetup from '$lib/components/zendesk-connector-setup.svelte'
-    import NextcloudConnectorSetup from '$lib/components/nextcloud-connector-setup.svelte'
-    import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
+    import OrgConnectorSetup from '$lib/components/connectors/org-connector-setup.svelte'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
@@ -230,27 +206,6 @@
         }
     }
 
-    const integrationIcons: Record<string, string> = {
-        google: googleLogo,
-        google_ads: googleAdsLogo,
-        darwinbox: darwinboxLogo,
-        slack: slackLogo,
-        atlassian: atlassianLogo,
-        hubspot: hubspotLogo,
-        salesforce: salesforceLogo,
-        snowflake: snowflakeLogo,
-        zendesk: zendeskLogo,
-        fireflies: firefliesLogo,
-        microsoft: microsoftLogo,
-        clickup: clickupLogo,
-        notion: notionLogo,
-        linear: linearLogo,
-        github: githubLogo,
-        nextcloud: nextcloudLogo,
-        paperless_ngx: paperlessLogo,
-        imap: imapLogo,
-    }
-
     const oauthProviderIcons: Record<string, string> = {
         atlassian: atlassianLogo,
         clickup: clickupLogo,
@@ -265,18 +220,6 @@
         notion: notionLogo,
         darwinbox: darwinboxLogo,
         slack: slackLogo,
-    }
-
-    const connectorFallbackIcons: Record<string, typeof Plug> = {
-        web: Globe,
-        filesystem: HardDrive,
-        imap: Mail,
-        paperless_ngx: HardDrive,
-        nextcloud: Cloud,
-    }
-
-    function getIntegrationIcon(integrationId: string): string | null {
-        return integrationIcons[integrationId] ?? null
     }
 
     function normalizeStatus(status: string | null | undefined) {
@@ -629,8 +572,8 @@
                                 <ConnectorListItem
                                     name={card.name}
                                     description={card.description}
-                                    icon={getIntegrationIcon(card.id)}
-                                    fallbackIcon={connectorFallbackIcons[card.id] ?? Plug}
+                                    icon={connectorIcon(card.id)}
+                                    fallbackIcon={connectorFallbackIcon(card.id)}
                                     disabled={!card.org.available}
                                     title={card.org.available ? undefined : card.org.reason}
                                     onclick={() => setUpOrg(card)} />
@@ -745,107 +688,11 @@
     </div>
 </div>
 
-{#if data.googleDwdEnabled}
-    <GoogleWorkspaceSetup
-        open={activeSetup === 'google'}
-        onSuccess={handleSetupSuccess}
-        onCancel={closeSetup} />
-{/if}
-
-<GoogleAdsConnectorSetup
-    open={activeSetup === 'google_ads'}
-    oauthConfigured={googleAdsOAuthConfigured}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<AtlassianConnectorSetup
-    open={activeSetup === 'atlassian'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<SlackConnectorSetup
-    open={activeSetup === 'slack'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<WebConnectorSetupDialog
-    open={activeSetup === 'web'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<FilesystemConnectorSetupDialog
-    open={activeSetup === 'filesystem'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<HubspotConnectorSetup
-    open={activeSetup === 'hubspot'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<SalesforceConnectorSetup
-    open={activeSetup === 'salesforce'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<SnowflakeConnectorSetup
-    open={activeSetup === 'snowflake'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<FirefliesConnectorSetup
-    open={activeSetup === 'fireflies'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<ImapConnectorSetup
-    open={activeSetup === 'imap'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<MicrosoftConnectorSetup
-    open={activeSetup === 'microsoft'}
+<OrgConnectorSetup
+    active={activeSetup}
+    googleDwdEnabled={data.googleDwdEnabled}
+    {googleAdsOAuthConfigured}
     oauthRedirectUri={data.oauthRedirectUri}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<ClickupConnectorSetup
-    open={activeSetup === 'clickup'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<NotionConnectorSetup
-    open={activeSetup === 'notion'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<LinearConnectorSetup
-    open={activeSetup === 'linear'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<GithubConnectorSetup
-    open={activeSetup === 'github'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<PaperlessConnectorSetup
-    open={activeSetup === 'paperless_ngx'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<NextcloudConnectorSetup
-    open={activeSetup === 'nextcloud'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<ZendeskConnectorSetup
-    open={activeSetup === 'zendesk'}
-    onSuccess={handleSetupSuccess}
-    onCancel={closeSetup} />
-
-<DarwinboxConnectorSetup
-    open={activeSetup === 'darwinbox'}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
 

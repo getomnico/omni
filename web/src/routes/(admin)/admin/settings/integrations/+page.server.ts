@@ -15,46 +15,10 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import type { SyncRun } from '$lib/server/db/schema'
 import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
-import type { ConnectorSetupInfo } from '$lib/connector-setup'
+import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
-
-const CONNECTOR_DISPLAY_ORDER: string[] = [
-    // Productivity suites
-    'google',
-    'google_ads',
-    'microsoft',
-    'atlassian',
-    // Communication
-    'slack',
-    'gmail',
-    'imap',
-    // Knowledge & docs
-    'notion',
-    'confluence',
-    // Project management
-    'linear',
-    'jira',
-    'clickup',
-    // Dev tools
-    'github',
-    // CRM & sales
-    'hubspot',
-    'salesforce',
-    'snowflake',
-    // Customer support
-    'zendesk',
-    // Meetings
-    'fireflies',
-    // HRIS
-    'darwinbox',
-    // Other
-    'nextcloud',
-    'web',
-    'filesystem',
-    'paperless_ngx',
-]
 
 interface ConnectorInfo {
     source_type: string
@@ -300,13 +264,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             availableIntegrations = Array.from(integrationMap.values())
                 // Windshift is a personal OAuth source. Users connect it on the personal Integrations page.
                 .filter((integration) => integration.id !== 'windshift')
-                .sort((a, b) => {
-                    const idxA = CONNECTOR_DISPLAY_ORDER.indexOf(a.id)
-                    const idxB = CONNECTOR_DISPLAY_ORDER.indexOf(b.id)
-                    const orderA = idxA === -1 ? CONNECTOR_DISPLAY_ORDER.length : idxA
-                    const orderB = idxB === -1 ? CONNECTOR_DISPLAY_ORDER.length : idxB
-                    return orderA !== orderB ? orderA - orderB : a.id.localeCompare(b.id)
-                })
+                .sort(compareConnectorsForDisplay)
         }
     } catch (error) {
         locals.logger.error('Failed to fetch connector manager data', error)

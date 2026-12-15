@@ -7,6 +7,8 @@
         description?: string
         icon: string | null
         fallbackIcon: Component<{ class?: string }>
+        /** For black logos that would disappear on a dark background. */
+        invertOnDark?: boolean
         /** Without a handler the row is informational and has no add button. */
         onclick?: () => void
         disabled?: boolean
@@ -18,6 +20,7 @@
         description,
         icon,
         fallbackIcon: Fallback,
+        invertOnDark = false,
         onclick,
         disabled,
         title,
@@ -25,10 +28,12 @@
 </script>
 
 {#snippet content()}
-    <span
-        class="bg-card flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border p-2">
+    <span class="bg-card flex size-10.5 shrink-0 items-center justify-center rounded-xl border p-2">
         {#if icon}
-            <img src={icon} alt="" class="h-full w-full object-contain" />
+            <img
+                src={icon}
+                alt=""
+                class="h-full w-full object-contain {invertOnDark ? 'dark:invert' : ''}" />
         {:else}
             <Fallback class="text-muted-foreground h-full w-full" />
         {/if}
