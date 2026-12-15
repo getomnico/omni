@@ -8,6 +8,7 @@ import { recordUserActivity } from '$lib/server/userActivity.js'
 import { Logger } from '$lib/server/logger.js'
 import { initTelemetry, withServerSpan, getRequestId } from '$lib/server/telemetry.js'
 import { serverExtensions } from '$lib/server/extensions/registry'
+import { handleCredentialPages, redactedPath } from '$lib/server/redact.js'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
@@ -109,7 +110,7 @@ const logRequest = async ({ event, resolve }: Parameters<Handle>[0]) => {
 
     logger.info('Request started', {
         method: event.request.method,
-        url: event.url.pathname + event.url.search,
+        url: redactedPath(event.url),
         userAgent: event.request.headers.get('user-agent'),
         ip: event.getClientAddress(),
         userId: event.locals.user?.id,
@@ -122,7 +123,7 @@ const logRequest = async ({ event, resolve }: Parameters<Handle>[0]) => {
 
     logger.info('Request completed', {
         method: event.request.method,
-        url: event.url.pathname + event.url.search,
+        url: redactedPath(event.url),
         status: response.status,
         duration,
         userId: event.locals.user?.id,
@@ -135,13 +136,19 @@ const extensionHandles = serverExtensions.flatMap((extension) =>
     extension.handle ? [extension.handle] : [],
 )
 
-export const handle = sequence(handleLogging, handleAuth, handlePasswordChange, ...extensionHandles)
+export const handle = sequence(
+    handleLogging,
+    handleCredentialPages,
+    handleAuth,
+    handlePasswordChange,
+    ...extensionHandles,
+)
 
 export const handleError: HandleServerError = ({ error, event }) => {
     const logger = event.locals.logger || new Logger('error')
 
     logger.error('Unhandled server error', error as Error, {
-        url: event.url.pathname + event.url.search,
+        url: redactedPath(event.url),
         method: event.request.method,
         userId: event.locals.user?.id,
         requestId: event.locals.requestId,
