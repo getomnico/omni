@@ -775,7 +775,7 @@
                         }}>
                         <Select.Trigger
                             size="sm"
-                            class="omni-composer-model hover:bg-accent text-muted-foreground h-8 max-w-60 min-w-0 cursor-pointer overflow-hidden border-none bg-transparent text-sm shadow-none"
+                            class="omni-composer-model hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground text-muted-foreground h-8 max-w-60 min-w-0 cursor-pointer overflow-hidden border-none bg-transparent text-sm shadow-none"
                             title={selectedModelName ?? 'Select model'}
                             onclick={(e) => e.stopPropagation()}>
                             <span class="truncate">
@@ -785,10 +785,10 @@
                         <Select.Content class="max-h-96 w-3xs" align="end">
                             {#if autoAvailable}
                                 <Select.Item
-                                    class="cursor-pointer"
+                                    class="h-auto cursor-pointer py-1.5"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
-                                    <div class="flex flex-col">
+                                    <div class="flex flex-col gap-0.5">
                                         <span>Auto</span>
                                         <span class="text-muted-foreground text-xs">
                                             Picks a model for each chat

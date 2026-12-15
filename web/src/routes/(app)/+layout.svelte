@@ -518,7 +518,7 @@
             class="artifact-pane-group min-h-0 min-w-0 flex-1">
             <ResizablePane class="relative flex min-w-0 flex-col">
                 {#if isChatPage}
-                    <header class="bg-background sticky top-0 z-50 shrink-0">
+                    <header class="bg-background sticky top-0 z-40 shrink-0">
                         <div
                             class="flex h-14 w-full items-center justify-between gap-4 px-3 sm:px-6">
                             <div class="flex min-w-0 flex-1 items-center gap-2">
