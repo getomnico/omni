@@ -619,7 +619,7 @@
             onblur={handleBlur}
             onpaste={handlePaste}
             class={cn(
-                'before:text-faint-foreground/70 relative min-h-6 cursor-text overflow-y-auto text-base leading-6 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 focus:outline-none',
+                'before:text-faint-foreground relative max-h-60 min-h-12 cursor-text overflow-y-auto px-1 pt-1 text-base leading-6 before:pointer-events-none before:absolute before:inset-x-1 before:top-1 focus:outline-none',
                 value.trim() || mentionedDocs.length > 0
                     ? "before:content-['']"
                     : 'before:content-[attr(data-placeholder)]',
