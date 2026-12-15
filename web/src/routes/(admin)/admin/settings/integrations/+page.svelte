@@ -605,7 +605,7 @@
                                         </code>
                                     </div>
                                 {:else}
-                                    <Badge variant="outline">Not configured</Badge>
+                                    <Badge>Not configured</Badge>
                                 {/if}
                             </CardContent>
                             <CardFooter>
@@ -686,9 +686,9 @@
                                     </div>
                                     <div>
                                         {#if provider.configured}
-                                            <Badge variant="secondary">Configured</Badge>
+                                            <Badge>Configured</Badge>
                                         {:else}
-                                            <Badge variant="outline">Not configured</Badge>
+                                            <Badge>Not configured</Badge>
                                         {/if}
                                     </div>
                                     <div class="text-muted-foreground">

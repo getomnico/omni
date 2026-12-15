@@ -332,11 +332,11 @@
             write-only and are never shown here.</Card.Description
         ></Card.Header>
     <Card.Content>
-        {#if data.actionAuth.authorized}<Badge variant="secondary"
+        {#if data.actionAuth.authorized}<Badge
                 >Authorized{data.actionAuth.principalEmail
                     ? ` as ${data.actionAuth.principalEmail}`
                     : ''}</Badge
-            >{:else}<Badge variant="outline">Not authorized for your account</Badge>{/if}
+            >{:else}<Badge>Not authorized for your account</Badge>{/if}
         {#if data.actionAuth.grantedScopes.length}<p class="text-muted-foreground mt-2 text-sm">
                 Scopes: {data.actionAuth.grantedScopes.join(', ')}
             </p>{/if}

@@ -391,7 +391,7 @@
                         onclick={() => openEdit(agent)}>
                         <div class="flex items-center gap-2">
                             <h3 class="font-medium">{agent.name}</h3>
-                            <Badge variant={agent.isEnabled ? 'default' : 'secondary'}>
+                            <Badge>
                                 {agent.isEnabled ? 'Active' : 'Paused'}
                             </Badge>
                         </div>

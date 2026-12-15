@@ -70,9 +70,9 @@
                                 <div class="flex items-center gap-2">
                                     <h3 class="font-medium">{agent.name}</h3>
                                     {#if agent.agentType === 'org'}
-                                        <Badge variant="outline">Org</Badge>
+                                        <Badge>Org</Badge>
                                     {/if}
-                                    <Badge variant={agent.isEnabled ? 'default' : 'secondary'}>
+                                    <Badge>
                                         {agent.isEnabled ? 'Active' : 'Paused'}
                                     </Badge>
                                 </div>

@@ -560,8 +560,7 @@
                                                         </div>
                                                     </div>
                                                     {#if user.isAdmin}
-                                                        <Badge variant="secondary" class="text-xs"
-                                                            >Admin</Badge>
+                                                        <Badge class="text-xs">Admin</Badge>
                                                     {/if}
                                                 </button>
                                             {/each}

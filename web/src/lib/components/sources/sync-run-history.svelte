@@ -79,7 +79,7 @@
                                                 </span>
                                             </td>
                                             <td class="py-2 pr-4">
-                                                <Badge variant="outline" class="capitalize">
+                                                <Badge class="capitalize">
                                                     {run.syncType}
                                                 </Badge>
                                             </td>

@@ -118,19 +118,6 @@
         if (!date) return '—'
         return formatDateTime(date, data.user.configuration)
     }
-
-    function statusColor(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-        switch (status) {
-            case 'completed':
-                return 'default'
-            case 'running':
-                return 'secondary'
-            case 'failed':
-                return 'destructive'
-            default:
-                return 'outline'
-        }
-    }
 </script>
 
 <div class="mx-auto max-w-4xl p-6">
@@ -141,7 +128,7 @@
     <div class="mb-6">
         <div class="flex items-center gap-3">
             <h1 class="text-2xl font-bold">Run Details</h1>
-            <Badge variant={statusColor(data.run.status)}>{data.run.status}</Badge>
+            <Badge>{data.run.status}</Badge>
         </div>
         <div class="text-muted-foreground mt-2 space-y-1 text-sm">
             <p>Started: {formatDate(data.run.startedAt)}</p>

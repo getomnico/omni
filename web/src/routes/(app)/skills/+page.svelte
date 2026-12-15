@@ -399,12 +399,12 @@
                                     <div class="flex items-center gap-2">
                                         <h3 class="font-medium">{skill.name}</h3>
                                         {#if skill.visibility === 'public'}
-                                            <Badge variant="outline">
+                                            <Badge>
                                                 <Globe class="mr-1 h-3 w-3" />
                                                 Public
                                             </Badge>
                                         {:else}
-                                            <Badge variant="secondary">
+                                            <Badge>
                                                 <Lock class="mr-1 h-3 w-3" />
                                                 Private
                                             </Badge>
@@ -474,11 +474,11 @@
                                 <div class="min-w-0 flex-1">
                                     <div class="flex items-center gap-2">
                                         <h3 class="font-medium">{skill.name}</h3>
-                                        <Badge variant="outline">
+                                        <Badge>
                                             <Globe class="mr-1 h-3 w-3" />
                                             Public
                                         </Badge>
-                                        <Badge variant="secondary">Shared</Badge>
+                                        <Badge>Shared</Badge>
                                     </div>
                                     <p class="text-muted-foreground mt-1 line-clamp-2 text-sm">
                                         {skill.description}

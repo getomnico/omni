@@ -333,7 +333,7 @@
                                     {project.chatCount === 1 ? 'chat' : 'chats'}
                                 </span>
                                 {#if project.isArchived}
-                                    <Badge variant="outline">Archived</Badge>
+                                    <Badge>Archived</Badge>
                                 {/if}
                                 <span class="text-muted-foreground">
                                     Updated {formatDateTime(
