@@ -574,6 +574,7 @@
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
         const fromHeight = shellRef.offsetHeight
 
+        let textOverride: string | null = null
         closeMention()
         onPopoverChange?.(false)
         inputMode = newMode
@@ -587,15 +588,22 @@
             const joined = original.replace(/\s*\n\s*/g, ' ').trim()
             if (joined !== original) {
                 joinedDraft = { original, joined }
-                inputRef.innerText = joined
+                textOverride = joined
             }
         } else if (joinedDraft) {
-            if (inputRef.innerText === joinedDraft.joined) inputRef.innerText = joinedDraft.original
+            if (inputRef.innerText === joinedDraft.joined) textOverride = joinedDraft.original
             joinedDraft = null
         }
         inputRef.scrollTop = 0
         inputRef.scrollLeft = 0
-        syncValueFromDom()
+        if (textOverride === null) {
+            syncValueFromDom()
+        } else {
+            // The value-to-DOM effect writes the text into the editor.
+            value = textOverride
+            scanMentionedDocs()
+            onInput(value)
+        }
 
         await tick()
 
