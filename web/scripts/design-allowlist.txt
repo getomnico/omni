@@ -2,11 +2,6 @@
 # `node scripts/check-design.mjs --update-allowlist`. Delete lines as pages are
 # migrated; never add new ones by hand.
 src/lib/components/agent-message.svelte:arbitrary-value
-src/lib/components/ai-answer.svelte:arbitrary-value
-src/lib/components/ai-answer.svelte:button-cursor
-src/lib/components/ai-answer.svelte:dark-variant
-src/lib/components/ai-answer.svelte:palette-class
-src/lib/components/ai-answer.svelte:transition-all
 src/lib/components/ai-response.svelte:arbitrary-value
 src/lib/components/ai-response.svelte:button-cursor
 src/lib/components/ai-response.svelte:palette-class
@@ -186,10 +181,6 @@ src/routes/(app)/+page.svelte:bold
 src/routes/(app)/+page.svelte:native-dialog
 src/routes/(app)/+page.svelte:page-h1
 src/routes/(app)/+page.svelte:page-max-width
-src/routes/(app)/agents/+page.svelte:bold
-src/routes/(app)/agents/+page.svelte:dashed-border
-src/routes/(app)/agents/+page.svelte:page-h1
-src/routes/(app)/agents/+page.svelte:page-max-width
 src/routes/(app)/agents/[agentId]/+page.svelte:bold
 src/routes/(app)/agents/[agentId]/+page.svelte:page-h1
 src/routes/(app)/agents/[agentId]/+page.svelte:page-max-width
@@ -212,8 +203,6 @@ src/routes/(app)/projects/[projectId]/+page.svelte:black-white
 src/routes/(app)/projects/[projectId]/+page.svelte:dashed-border
 src/routes/(app)/projects/[projectId]/+page.svelte:page-h1
 src/routes/(app)/projects/[projectId]/+page.svelte:page-max-width
-src/routes/(app)/search/+page.svelte:dark-variant
-src/routes/(app)/search/+page.svelte:palette-class
 src/routes/(public)/auth/magic-link-sent/+page.svelte:bold
 src/routes/(public)/auth/magic-link-sent/+page.svelte:dark-variant
 src/routes/(public)/auth/magic-link-sent/+page.svelte:palette-class

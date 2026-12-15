@@ -317,21 +317,17 @@
                 {/snippet}
             </Field>
             <Field label="Description" id="project-description" optional>
-                {#snippet children()}
-                    <Input
-                        id="project-description"
-                        bind:value={newDescription}
-                        placeholder="What is this project about?" />
-                {/snippet}
+                <Input
+                    id="project-description"
+                    bind:value={newDescription}
+                    placeholder="What is this project about?" />
             </Field>
             <Field label="Instructions" id="project-instructions" optional>
-                {#snippet children()}
-                    <Textarea
-                        id="project-instructions"
-                        bind:value={newInstructions}
-                        placeholder="Standing instructions applied to every chat in this project"
-                        rows={4} />
-                {/snippet}
+                <Textarea
+                    id="project-instructions"
+                    bind:value={newInstructions}
+                    placeholder="Standing instructions applied to every chat in this project"
+                    rows={4} />
             </Field>
         </div>
         <Dialog.Footer>
@@ -348,23 +344,17 @@
         </Dialog.Header>
         <div class="flex flex-col gap-4">
             <Field label="Name" id="edit-project-name">
-                {#snippet children()}
-                    <Input id="edit-project-name" bind:value={editName} />
-                {/snippet}
+                <Input id="edit-project-name" bind:value={editName} />
             </Field>
             <Field label="Description" id="edit-project-description" optional>
-                {#snippet children()}
-                    <Input id="edit-project-description" bind:value={editDescription} />
-                {/snippet}
+                <Input id="edit-project-description" bind:value={editDescription} />
             </Field>
             <Field label="Instructions" id="edit-project-instructions" optional>
-                {#snippet children()}
-                    <Textarea
-                        id="edit-project-instructions"
-                        bind:value={editInstructions}
-                        placeholder="Standing instructions applied to every chat in this project"
-                        rows={4} />
-                {/snippet}
+                <Textarea
+                    id="edit-project-instructions"
+                    bind:value={editInstructions}
+                    placeholder="Standing instructions applied to every chat in this project"
+                    rows={4} />
             </Field>
         </div>
         <Dialog.Footer>

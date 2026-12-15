@@ -161,6 +161,7 @@
         {/if}
         <span class="truncate">{location}</span>
     </div>
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- external document link -->
     <a
         href={result.document.url || '#'}
         target="_blank"
@@ -168,8 +169,10 @@
         class="text-foreground focus-visible:ring-ring mt-1 block rounded-sm text-base font-medium outline-none hover:underline focus-visible:ring-2">
         {result.document.title}
     </a>
+    <!-- eslint-enable svelte/no-navigation-without-resolve -->
     {#if snippet}
         <p class="highlight-content text-muted-foreground mt-1 line-clamp-2 text-sm">
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -- markdown of searcher highlights, as before -->
             {@html snippet}
         </p>
     {:else if result.content}
