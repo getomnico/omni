@@ -51,8 +51,13 @@
         return usage.cache_hit_rate === null ? '–' : percent.format(usage.cache_hit_rate)
     }
 
+    let rangeValue = $derived(String(days))
+
     function selectRange(value: string) {
-        if (!value) return
+        if (!value) {
+            rangeValue = String(days)
+            return
+        }
         // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved base plus a query string
         void goto(`${resolve('/settings/usage')}?days=${value}`)
     }
@@ -129,7 +134,7 @@
             </p>
             <ToggleGroup.Root
                 type="single"
-                value={String(days)}
+                value={rangeValue}
                 onValueChange={selectRange}
                 aria-label="Range"
                 class="border-input inline-flex h-8 gap-0.5 rounded-md border p-0.5">
@@ -202,7 +207,11 @@
                     <div
                         class="text-faint-foreground mt-2 flex justify-between text-xs tabular-nums">
                         <span>{shortDate.format(day(summary.start))}</span>
-                        <span>Peak {compact.format(peak)} on {shortDate.format(day(peakDay))}</span>
+                        <span>
+                            Peak {compact.format(peak)}{peakDay
+                                ? ` on ${shortDate.format(day(peakDay))}`
+                                : ''}
+                        </span>
                         <span>{shortDate.format(day(summary.end))}</span>
                     </div>
                 </div>

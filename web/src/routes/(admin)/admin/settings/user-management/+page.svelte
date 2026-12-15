@@ -98,6 +98,11 @@
         })
     })
 
+    $effect(() => {
+        const last = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1)
+        if (pageIndex > last) pageIndex = last
+    })
+
     const pageRows = $derived(sorted.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE))
 
     const pagination = $derived(
@@ -351,11 +356,11 @@
                         <Button variant="outline" size="sm" href="?">Clear search</Button>
                     {/snippet}
                 </EmptyState>
-            {:else}
+            {:else if roleFilter !== 'all'}
                 <EmptyState
                     size="inline"
                     icon={Users}
-                    title="No users with this role"
+                    title={`No ${filterLabels[roleFilter].toLowerCase()}`}
                     description="Choose another role to see more people." />
             {/if}
         {/snippet}
@@ -365,6 +370,7 @@
 <ConfirmDialog
     bind:open={showDeleteDialog}
     destructive
+    typeToConfirm={deleteTarget?.email}
     title={`Delete user "${deleteTarget?.email ?? ''}"?`}
     description="Their account and sign-in access are removed. This cannot be undone."
     confirmLabel="Delete user"

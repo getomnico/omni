@@ -34,7 +34,6 @@
     import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
     import paperlessLogo from '$lib/images/icons/paperless.svg'
     import imapLogo from '$lib/images/icons/imap.svg'
-    import { copyTextToClipboard } from '$lib/utils'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { isSyncDisabledSource } from '$lib/utils/sources'
     import {
@@ -42,7 +41,6 @@
         Check,
         ChevronDown,
         Cloud,
-        Copy,
         Globe,
         HardDrive,
         Mail,
