@@ -103,7 +103,7 @@
             <Textarea
                 id="skill-instructions"
                 bind:value={instructions}
-                class="field-sizing-content min-h-64 font-mono"
+                class="field-sizing-content min-h-64 resize-none font-mono"
                 placeholder="Describe the task, what tools to use, and how to format the response."
                 aria-describedby={describedBy}
                 aria-invalid={invalid}

@@ -106,6 +106,11 @@
         void goto(`${resolve('/search')}${url.search}`)
     }
 
+    function clearSearch() {
+        inputQuery = ''
+        void goto(resolve('/search'))
+    }
+
     function runSearch(event: SubmitEvent) {
         event.preventDefault()
         const query = inputQuery.trim()
@@ -252,6 +257,8 @@
                         <Button variant="link" onclick={() => selectSource(null)}>
                             Clear filter
                         </Button>
+                    {:else}
+                        <Button variant="link" onclick={clearSearch}>Clear search</Button>
                     {/if}
                 {/snippet}
             </EmptyState>

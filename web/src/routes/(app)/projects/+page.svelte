@@ -28,7 +28,7 @@
     import { resolve } from '$app/paths'
     import { toast } from 'svelte-sonner'
     import { page } from '$app/state'
-    import { formatDate } from '$lib/utils/datetime'
+    import { formatRelativeDate } from '$lib/utils/datetime'
     import type { PageData } from './$types.js'
     import type { Project } from '$lib/server/db/schema.js'
 
@@ -171,7 +171,7 @@
 
     function projectMeta(project: Project & { chatCount: number }): string {
         const chats = `${project.chatCount} ${project.chatCount === 1 ? 'chat' : 'chats'}`
-        return `${chats} · Updated ${formatDate(project.updatedAt, data.user.configuration?.timezone)}`
+        return `${chats} · Updated ${formatRelativeDate(project.updatedAt, data.user.configuration?.timezone)}`
     }
 </script>
 
@@ -210,9 +210,10 @@
         <EmptyState
             icon={Folder}
             title="Give your work a home"
-            description="Bring related chats, instructions, and key documents together in your first project.">
+            description="Bring related chats, instructions and key documents together in your first project.">
             {#snippet action()}
-                <Button onclick={() => (showNewForm = true)}><Plus /> New project</Button>
+                <Button variant="outline" onclick={() => (showNewForm = true)}
+                    ><Plus /> New project</Button>
             {/snippet}
         </EmptyState>
     {:else}

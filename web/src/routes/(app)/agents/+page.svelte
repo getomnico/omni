@@ -52,7 +52,7 @@
             title="Automate your routine work"
             description="Agents run on a schedule, for tasks like daily summaries, monitoring or reports.">
             {#snippet action()}
-                <Button href="/agents/new"><Plus /> New agent</Button>
+                <Button variant="outline" href="/agents/new"><Plus /> New agent</Button>
             {/snippet}
         </EmptyState>
     {:else}

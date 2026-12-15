@@ -16,7 +16,7 @@
     import { resolve } from '$app/paths'
     import { goto, invalidateAll } from '$app/navigation'
     import { toast } from 'svelte-sonner'
-    import { formatDate } from '$lib/utils/datetime'
+    import { formatRelativeDate } from '$lib/utils/datetime'
     import type { PageData } from './$types.js'
     import type { Skill } from '$lib/server/db/schema.js'
 
@@ -65,7 +65,7 @@
 
     function mineMeta(skill: Skill): string {
         const visibility = skill.visibility === 'public' ? 'Public' : 'Private'
-        return `${visibility} · ${skill.description} · Updated ${formatDate(skill.updatedAt, data.user.configuration)}`
+        return `${visibility} · ${skill.description} · Updated ${formatRelativeDate(skill.updatedAt, data.user.configuration)}`
     }
 
     async function handleClone(skillId: string) {
@@ -122,7 +122,7 @@
             title="Teach Omni how you work"
             description="Skills are reusable instructions for tasks you repeat, like weekly reports or ticket triage.">
             {#snippet action()}
-                <Button href={resolve('/skills/new')}><Plus /> New skill</Button>
+                <Button variant="outline" href={resolve('/skills/new')}><Plus /> New skill</Button>
             {/snippet}
         </EmptyState>
     {:else}
@@ -153,7 +153,7 @@
                     {#each publicSkills as skill (skill.id)}
                         <ListRow
                             title={skill.name}
-                            meta={`${skill.description} · Updated ${formatDate(skill.updatedAt, data.user.configuration)}`}>
+                            meta={`${skill.description} · Updated ${formatRelativeDate(skill.updatedAt, data.user.configuration)}`}>
                             {#snippet icon()}
                                 <BookOpen class="text-muted-foreground size-5" />
                             {/snippet}

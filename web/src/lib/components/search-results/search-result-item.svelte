@@ -111,7 +111,9 @@
     // Per-source facts, joined into the last meta line as plain text.
     let metaLine = $derived.by(() => {
         const parts: string[] = []
-        if (metadata?.author) parts.push(metadata.author)
+        if (metadata?.author && !/^[\w-]*:?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(metadata.author)) {
+            parts.push(metadata.author)
+        }
         if (sourceType === SourceType.GMAIL) {
             const people = (extra?.participants ?? []).filter((p) => !/no-?reply/i.test(p))
             if (people.length > 0) parts.push(people.slice(0, 3).join(', '))
