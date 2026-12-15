@@ -6,13 +6,20 @@
     import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import { themeStore } from '$lib/themes/store.svelte'
+    import { Chip, SourceLogo } from '$lib/components/app'
+    import { greetingFor } from '$lib/home-suggestions'
+    import { getSourceIconPath } from '$lib/utils/icons'
     import type { MentionedDocument } from '$lib/types/message'
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
+    import { cn } from '$lib/utils'
     import { toast } from 'svelte-sonner'
     import SetupReminder from '$lib/components/setup/setup-reminder.svelte'
 
     let { data }: PageProps = $props()
+
+    // The visitor's local hour is only known in the browser.
+    let greeting = $state<string | null>(null)
+    const firstName = $derived(data.fullName?.trim().split(/\s+/)[0] ?? null)
 
     let searchQuery = $state('')
     let mentionedDocs = $state<MentionedDocument[]>([])
@@ -44,6 +51,7 @@
     })
 
     onMount(() => {
+        greeting = greetingFor(new Date().getHours())
         const handler = (e: BeforeUnloadEvent) => {
             if (hasUnsubmittedUploads) e.preventDefault()
         }
@@ -197,95 +205,93 @@
     <title>Omni - Enterprise Search</title>
 </svelte:head>
 
-<div class="container mx-auto px-4">
-    <!-- Centered Search Section -->
-    <div class="flex min-h-[60vh] flex-col items-center justify-center">
-        <div class="mb-6 flex items-center gap-2 text-center">
-            <img
-                src={themeStore.current.omniLogoLight}
-                alt="Omni logo"
-                class="omni-logo-light h-8 w-8 rounded-lg" />
-            <img
-                src={themeStore.current.omniLogoDark}
-                alt="Omni logo"
-                class="omni-logo-dark h-8 w-8 rounded-lg" />
-            <h1 class="text-foreground text-3xl font-bold">omni</h1>
-        </div>
-
-        {#snippet uploadChips()}
-            {#if pendingUploads.length > 0 && inputMode === 'chat'}
-                <div class="flex flex-wrap gap-2">
-                    {#each pendingUploads as up (up.id)}
-                        <UploadChip
-                            filename={up.filename}
-                            uploading={up.uploading}
-                            onRemove={() => removePendingUpload(up.id)} />
-                    {/each}
-                </div>
-            {/if}
-        {/snippet}
-
-        <!-- Search Box -->
-        <div class="w-full max-w-2xl">
-            <input
-                bind:this={uploadInputEl}
-                type="file"
-                multiple
-                class="hidden"
-                onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
-            <UserInput
-                bind:value={searchQuery}
-                bind:inputMode
-                bind:mentionedDocs
-                onSubmit={submitQuery}
-                onInput={(v) => (searchQuery = v)}
-                onAttachClick={() => uploadInputEl?.click()}
-                onFilesDropped={(files) => handleFilesSelected(files)}
-                attachments={uploadChips}
-                modeSelectorEnabled={true}
-                placeholders={{
-                    search: 'Search for anything...',
-                    chat: 'Ask anything...',
-                }}
-                isLoading={isSearching}
-                canSubmit={inputMode === 'search'
-                    ? searchQuery.trim().length > 0
-                    : !isSearching &&
-                      !pendingUploads.some((u) => u.uploading) &&
-                      (searchQuery.trim().length > 0 ||
-                          mentionedDocs.length > 0 ||
-                          pendingUploads.filter((u) => !u.uploading).length > 0)}
-                {popoverItems}
-                showPopover={popoverOpen}
-                onPopoverChange={(open) => (popoverOpen = open)}
-                maxWidth="max-w-2xl"
-                {models}
-                autoAvailable={data.autoAvailable}
-                {selectedModelId}
-                onModelChange={(id) => {
-                    selectedModelId = id
-                    setPreferredModelId(id)
-                }} />
-        </div>
-
-        {#if data.setupSteps}
-            <SetupReminder steps={data.setupSteps} />
-        {/if}
-
-        <!-- Suggested Questions -->
-        {#if data.suggestedQuestions && data.suggestedQuestions.length > 0}
-            <div class="mt-8 w-full max-w-2xl">
-                <div class="flex flex-col items-start gap-2">
-                    <p class="text-muted-foreground text-xs font-medium uppercase">Try asking</p>
-                    {#each data.suggestedQuestions as suggestion}
-                        <button
-                            class="hover:border-primary/20 hover:bg-muted border-border bg-background text-foreground w-full cursor-pointer rounded-full border px-4 py-2 text-left text-xs transition-colors"
-                            onclick={() => selectSuggestion(suggestion.question)}>
-                            {suggestion.question}
-                        </button>
-                    {/each}
-                </div>
+<div class="flex min-h-full flex-col items-center justify-center pb-14">
+    {#snippet uploadChips()}
+        {#if pendingUploads.length > 0 && inputMode === 'chat'}
+            <div class="flex flex-wrap gap-2">
+                {#each pendingUploads as up (up.id)}
+                    <UploadChip
+                        filename={up.filename}
+                        uploading={up.uploading}
+                        onRemove={() => removePendingUpload(up.id)} />
+                {/each}
             </div>
         {/if}
+    {/snippet}
+
+    <h1
+        class={cn(
+            'text-foreground mb-8 text-center text-3xl font-semibold tracking-tight',
+            greeting === null && 'invisible',
+        )}>
+        {greeting ?? 'Welcome'}{firstName ? `, ${firstName}` : ''}
+    </h1>
+
+    <div class="w-full max-w-3xl px-6">
+        <input
+            bind:this={uploadInputEl}
+            type="file"
+            multiple
+            class="hidden"
+            onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
+        <UserInput
+            bind:value={searchQuery}
+            bind:inputMode
+            bind:mentionedDocs
+            onSubmit={submitQuery}
+            onInput={(v) => (searchQuery = v)}
+            onAttachClick={() => uploadInputEl?.click()}
+            onFilesDropped={(files) => handleFilesSelected(files)}
+            attachments={uploadChips}
+            modeSelectorEnabled={true}
+            placeholders={{
+                search: 'Search for anything',
+                chat: 'Ask anything',
+            }}
+            isLoading={isSearching}
+            canSubmit={inputMode === 'search'
+                ? searchQuery.trim().length > 0
+                : !isSearching &&
+                  !pendingUploads.some((u) => u.uploading) &&
+                  (searchQuery.trim().length > 0 ||
+                      mentionedDocs.length > 0 ||
+                      pendingUploads.filter((u) => !u.uploading).length > 0)}
+            {popoverItems}
+            showPopover={popoverOpen}
+            onPopoverChange={(open) => (popoverOpen = open)}
+            maxWidth="max-w-none"
+            {models}
+            autoAvailable={data.autoAvailable}
+            {selectedModelId}
+            onModelChange={(id) => {
+                selectedModelId = id
+                setPreferredModelId(id)
+            }} />
     </div>
+
+    {#if data.setupSteps}
+        <SetupReminder steps={data.setupSteps} />
+    {/if}
+
+    {#if data.suggestions.length > 0}
+        <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+            {#each data.suggestions as suggestion (suggestion.sourceType)}
+                {@const logo = getSourceIconPath(suggestion.sourceType)}
+                <Chip onclick={() => selectSuggestion(suggestion.prompt)}>
+                    {#snippet icon()}
+                        {#if logo}<SourceLogo src={logo} size={4} />{/if}
+                    {/snippet}
+                    {suggestion.prompt}
+                </Chip>
+            {/each}
+        </div>
+    {:else if data.suggestedQuestions.length > 0}
+        <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+            {#each data.suggestedQuestions as suggestion (suggestion.document_id)}
+                <Chip onclick={() => selectSuggestion(suggestion.question)}>
+                    {suggestion.question}
+                </Chip>
+            {/each}
+        </div>
+    {/if}
 </div>

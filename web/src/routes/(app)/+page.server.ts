@@ -1,13 +1,15 @@
 import type { PageServerLoad } from './$types.js'
 import { db } from '$lib/server/db/index.js'
-import { sources, documents } from '$lib/server/db/schema.js'
+import { sources, documents, user as userTable } from '$lib/server/db/schema.js'
 import { eq, sql } from 'drizzle-orm'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
-import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 import { unfinishedSetup } from '$lib/server/setup'
+import { sourcesRepository } from '$lib/server/repositories/sources'
+import { buildHomeSuggestions } from '$lib/home-suggestions'
+import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
     // Get connected sources count
@@ -90,7 +92,19 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         ? await unfinishedSetup({ user: locals.user, logger: locals.logger })
         : null
 
+    const visibleSources = locals.user?.id
+        ? await sourcesRepository.getVisibleActiveForUser(locals.user.id)
+        : []
+
+    const [profile] = locals.user?.id
+        ? await db
+              .select({ fullName: userTable.fullName })
+              .from(userTable)
+              .where(eq(userTable.id, locals.user.id))
+        : []
+
     return {
+        fullName: profile?.fullName ?? null,
         setupSteps,
         user: locals.user!,
         stats: {
@@ -99,6 +113,11 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         },
         recentSearches,
         suggestedQuestions,
+        suggestions: buildHomeSuggestions(
+            visibleSources
+                .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+                .map((source) => source.sourceType),
+        ),
         models,
         autoAvailable: isAutoAvailable(aiModels),
     }

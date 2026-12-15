@@ -127,6 +127,7 @@
     )
     let streamingPartition = $derived(partitionStreamingWork(workItems, isStreaming || isPaused))
     let duration = $derived(formatDuration(startedAt, completedAt))
+    let failedSteps = $derived(toolBlocks.filter(isToolCallFailed).length)
 
     function hasVisibleResponse(block: (typeof finalResponseBlocks)[number]): boolean {
         if (block.type === 'tool') return true
@@ -171,7 +172,7 @@
 </script>
 
 {#snippet workTimeline(items: ToolCallDisplayItem[])}
-    <div class="space-y-2">
+    <div class="space-y-1">
         {#each items as item (workItemKey(item))}
             {#if item.type === 'text'}
                 <div class="min-w-0 overflow-x-auto [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1">
@@ -267,10 +268,14 @@
             <Accordion.Item value="work" class="border-0 [&>h3]:m-0">
                 <Accordion.Trigger
                     class="text-muted-foreground hover:text-foreground inline-flex !h-8 !w-fit max-w-full flex-none cursor-pointer !items-center justify-start !gap-1.5 border-0 px-0 !py-1.5 text-sm font-normal whitespace-nowrap hover:no-underline">
-                    Worked for {duration}
+                    Worked for {duration}{failedSteps > 0
+                        ? ` · ${failedSteps} ${failedSteps === 1 ? 'step' : 'steps'} failed`
+                        : ''}
                 </Accordion.Trigger>
                 <Accordion.Content class="border-0 px-0">
-                    <div>{@render workTimeline(workItems)}</div>
+                    <div class="border-border mt-1 ml-2 border-l pl-4">
+                        {@render workTimeline(workItems)}
+                    </div>
                 </Accordion.Content>
             </Accordion.Item>
         </Accordion.Root>

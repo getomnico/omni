@@ -302,7 +302,7 @@
                     : ''}">
                 <div class="flex min-w-0 flex-1 items-center gap-2">
                     {#if isSearch && toolName === 'web_search'}
-                        <Globe class="h-4 w-4 shrink-0" />
+                        <Globe class="size-4 shrink-0" />
                     {:else if isSearch && resultSources.length > 0}
                         <div class="flex shrink-0 items-center gap-1">
                             {#each resultSources as source (source)}
@@ -312,7 +312,7 @@
                                         src={sourceIcon}
                                         alt={getSourceDisplayName(source as SourceType) || source}
                                         title={getSourceDisplayName(source as SourceType) || source}
-                                        class="!m-0 h-4 w-4 shrink-0" />
+                                        class="!m-0 size-4 shrink-0" />
                                 {/if}
                             {/each}
                         </div>
@@ -320,50 +320,50 @@
                         <img
                             src={themeStore.current.omniLogoLight}
                             alt="Omni"
-                            class="omni-logo-light !m-0 h-4 w-4 shrink-0 rounded-sm" />
+                            class="omni-logo-light !m-0 size-4 shrink-0 rounded-sm" />
                         <img
                             src={themeStore.current.omniLogoDark}
                             alt="Omni"
-                            class="omni-logo-dark !m-0 h-4 w-4 shrink-0 rounded-sm" />
+                            class="omni-logo-dark !m-0 size-4 shrink-0 rounded-sm" />
                     {:else if isSearch}
-                        <Search class="h-4 w-4 shrink-0" />
+                        <Search class="size-4 shrink-0" />
                     {:else if toolName === 'search_chats'}
-                        <Search class="h-4 w-4 shrink-0" />
+                        <Search class="size-4 shrink-0" />
                     {:else if toolName === 'run_python'}
-                        <FileCode class="h-4 w-4 shrink-0 text-blue-600" />
+                        <FileCode class="size-4 shrink-0" />
                     {:else if toolName === 'run_bash'}
-                        <Terminal class="h-4 w-4 shrink-0 text-green-600" />
+                        <Terminal class="size-4 shrink-0" />
                     {:else if toolName === 'read_document'}
-                        <TextSearch class="h-4 w-4 shrink-0" />
+                        <TextSearch class="size-4 shrink-0" />
                     {:else if toolName === 'read_chat'}
-                        <BookOpen class="h-4 w-4 shrink-0" />
+                        <BookOpen class="size-4 shrink-0" />
                     {:else if toolName === 'search_people'}
-                        <Users class="h-4 w-4 shrink-0 text-blue-600" />
+                        <Users class="size-4 shrink-0" />
                     {:else if toolName === 'write_file'}
-                        <Pencil class="h-4 w-4 shrink-0 text-amber-600" />
+                        <Pencil class="size-4 shrink-0" />
                     {:else if toolName === 'edit_file'}
-                        <FilePen class="h-4 w-4 shrink-0 text-amber-600" />
+                        <FilePen class="size-4 shrink-0" />
                     {:else if toolName === 'present_artifact'}
-                        <Image class="h-4 w-4 shrink-0 text-violet-600" />
+                        <Image class="size-4 shrink-0" />
                     {:else if isSkillTool}
-                        <BookOpen class="h-4 w-4 shrink-0 text-indigo-600" />
+                        <BookOpen class="size-4 shrink-0" />
                     {:else if toolName === 'send_email'}
-                        <Mail class="h-4 w-4 shrink-0 text-rose-600" />
+                        <Mail class="size-4 shrink-0" />
                     {:else if toolName === 'tool_search'}
-                        <PackageSearch class="h-4 w-4 shrink-0 text-purple-600" />
+                        <PackageSearch class="size-4 shrink-0" />
                     {:else if isMetaTool}
-                        <ToolCase class="h-4 w-4 shrink-0 text-purple-600" />
+                        <ToolCase class="size-4 shrink-0" />
                     {:else if isConnectorAction}
                         {#if connectorIconPath}
                             <img
                                 src={connectorIconPath}
                                 alt={connectorSourceType}
-                                class="!m-0 h-4 w-4 shrink-0" />
+                                class="!m-0 size-4 shrink-0" />
                         {:else}
-                            <Play class="h-4 w-4 shrink-0 text-purple-600" />
+                            <Play class="size-4 shrink-0" />
                         {/if}
                     {:else}
-                        <FileText class="h-4 w-4 shrink-0" />
+                        <FileText class="size-4 shrink-0" />
                     {/if}
                     <span class="min-w-0 truncate text-left">{summary}</span>
                     {#if isSearch && resultCount > 0}
@@ -387,16 +387,16 @@
                                     </div>
                                 {/if}
                                 <pre
-                                    class="bg-muted/50 max-h-64 overflow-auto rounded-md p-3 text-xs leading-relaxed"><code
+                                    class="bg-muted max-h-64 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed"><code
                                         >{scriptText(message) ??
                                             'Missing script input.'}</code></pre>
                                 {#if message.actionResult}
                                     <pre
                                         class={cn(
-                                            'text-foreground max-h-48 overflow-auto rounded-md p-3 text-xs leading-relaxed whitespace-pre-wrap',
+                                            'text-foreground max-h-48 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap',
                                             isToolCallFailed(message)
-                                                ? 'bg-destructive/10 text-destructive'
-                                                : 'bg-muted/50',
+                                                ? 'bg-danger text-danger-foreground'
+                                                : 'bg-muted',
                                         )}>{message.actionResult.text}</pre>
                                 {/if}
                             </div>
@@ -427,24 +427,24 @@
                                                     target="_blank"
                                                     rel="external noopener noreferrer"
                                                     title={result.title}
-                                                    class="bg-muted/50 hover:bg-muted text-muted-foreground inline-flex max-w-56 items-center gap-1 rounded-full px-2 py-1 text-xs no-underline transition-colors">
+                                                    class="bg-muted hover:bg-accent text-muted-foreground inline-flex h-5 max-w-56 items-center gap-1 rounded-sm px-1.5 text-xs no-underline transition-colors">
                                                     {#if resultIcon}
                                                         <img
                                                             src={resultIcon}
                                                             alt=""
-                                                            class="!m-0 h-3.5 w-3.5 shrink-0 rounded-full" />
+                                                            class="!m-0 size-3.5 shrink-0 rounded-full" />
                                                     {/if}
                                                     <span class="truncate">{resultLabel}</span>
                                                 </a>
                                             {:else}
                                                 <span
                                                     title={result.title}
-                                                    class="bg-muted/50 text-muted-foreground inline-flex max-w-56 items-center gap-1 rounded-full px-2 py-1 text-xs">
+                                                    class="bg-muted text-muted-foreground inline-flex h-5 max-w-56 items-center gap-1 rounded-sm px-1.5 text-xs">
                                                     {#if resultIcon}
                                                         <img
                                                             src={resultIcon}
                                                             alt=""
-                                                            class="!m-0 h-3.5 w-3.5 shrink-0 rounded-full" />
+                                                            class="!m-0 size-3.5 shrink-0 rounded-full" />
                                                     {/if}
                                                     <span class="truncate">{resultLabel}</span>
                                                 </span>
@@ -452,13 +452,13 @@
                                         {/each}
                                         {#if results.length > visibleResults.length}
                                             <span
-                                                class="bg-muted/50 text-muted-foreground inline-flex items-center rounded-full px-2 py-1 text-xs">
+                                                class="bg-muted text-muted-foreground inline-flex h-5 items-center rounded-sm px-1.5 text-xs">
                                                 and {results.length - visibleResults.length} more
                                             </span>
                                         {/if}
                                     </div>
                                 {:else if isToolCallFailed(message)}
-                                    <div class="text-destructive text-xs">
+                                    <div class="text-danger-foreground text-xs">
                                         {message.actionResult?.text ?? 'Search failed.'}
                                     </div>
                                 {:else if isToolCallComplete(message)}
@@ -480,13 +480,13 @@
                                 {#if message.actionResult}
                                     <pre
                                         class={cn(
-                                            'text-foreground max-h-48 overflow-auto rounded-md p-3 text-xs leading-relaxed whitespace-pre-wrap',
+                                            'text-foreground max-h-48 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap',
                                             isToolCallFailed(message)
-                                                ? 'bg-destructive/10 text-destructive'
-                                                : 'bg-muted/50',
+                                                ? 'bg-danger text-danger-foreground'
+                                                : 'bg-muted',
                                         )}>{message.actionResult.text}</pre>
                                 {:else if isToolCallFailed(message)}
-                                    <div class="text-destructive text-xs">
+                                    <div class="text-danger-foreground text-xs">
                                         People search failed.
                                     </div>
                                 {:else if isToolCallComplete(message)}
@@ -508,10 +508,10 @@
                                 {#if message.actionResult}
                                     <pre
                                         class={cn(
-                                            'text-foreground max-h-48 overflow-auto rounded-md p-3 text-xs leading-relaxed whitespace-pre-wrap',
+                                            'text-foreground max-h-48 overflow-auto rounded-lg p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap',
                                             isToolCallFailed(message)
-                                                ? 'bg-destructive/10 text-destructive'
-                                                : 'bg-muted/50',
+                                                ? 'bg-danger text-danger-foreground'
+                                                : 'bg-muted',
                                         )}>{message.actionResult.text}</pre>
                                 {/if}
                                 {#if message.approval}

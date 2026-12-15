@@ -6,6 +6,7 @@ import { ProjectRepository } from '$lib/server/db/projects.js'
 import { SourcesRepository } from '$lib/server/repositories/sources.js'
 import { serverExtensions } from '$lib/server/extensions/registry.js'
 import { loadChatPageExtensionData } from '$lib/server/extensions/chat-page.js'
+import { chatDisplayTitle } from '$lib/utils/chat-title.js'
 import { error } from '@sveltejs/kit'
 import type { ChatMessage } from '$lib/server/db/schema.js'
 
@@ -161,9 +162,12 @@ export const load = async ({ params, locals, fetch, depends }) => {
     const pendingOAuth = activeOAuth.find((approval) => approval.status === 'pending') ?? null
     const approvedOAuth = activeOAuth.find((approval) => approval.status === 'approved') ?? null
 
+    const firstUserText =
+        messages.find((message) => message.message.role === 'user')?.contentText ?? null
+
     return {
         user: locals.user!,
-        chat,
+        chat: { ...chat, title: chatDisplayTitle(chat.title, firstUserText) },
         messages,
         modelDisplayName,
         agent,

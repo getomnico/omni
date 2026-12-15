@@ -2,6 +2,7 @@
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { getIconFromSearchResult } from '$lib/utils/icons'
     import { FileText, Globe } from '@lucide/svelte'
+    import CitationChip from './app/citation-chip.svelte'
 
     type Props = {
         href: string | null
@@ -28,9 +29,6 @@
     }: Props = $props()
 
     // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
-    const citationChipClass =
-        'text-muted-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-ring/50 ml-0.5 inline-flex h-5 max-w-40 cursor-pointer items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-transparent px-1.5 py-0 text-xs font-medium no-underline outline-none transition-colors focus-visible:ring-[3px]'
-
     function sanitizeCitedText(text: string) {
         // Remove markdown formatting
         let sanitized = text
@@ -92,56 +90,16 @@
             </div>
         </div>
     </HoverCard.Content>
-    <!-- Inline chip with icon, truncated title, and existing hover card.
-         The chip replaces the numeric marker while preserving punctuation adjacency.
-         For HTTP(S) sources, renders as an anchor with target=_blank.
-         For non-navigable sources, renders as a button with type=button. -->
-    {@const isNavigable =
-        href !== null && (href.startsWith('http://') || href.startsWith('https://'))}
     <HoverCard.Trigger {title}>
         {#snippet child({ props })}
-            {#if isNavigable}
-                <a
-                    {...props}
-                    role={undefined}
-                    {href}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    class={citationChipClass}>
-                    {#if iconHint && getIconFromSearchResult(iconHint)}
-                        <img
-                            src={getIconFromSearchResult(iconHint)}
-                            alt=""
-                            class="!m-0 h-3 w-3 flex-shrink-0" />
-                    {:else if sourceName === 'Web'}
-                        <Globe class="text-muted-foreground h-3 w-3 flex-shrink-0" />
-                    {:else}
-                        <FileText class="text-muted-foreground h-3 w-3 flex-shrink-0" />
-                    {/if}
-                    <span class="truncate">{title}</span>
-                </a>
-            {:else}
-                <button
-                    {...props}
-                    type="button"
-                    class={citationChipClass}
-                    onclick={(event: MouseEvent) => {
-                        if (typeof props.onclick === 'function') props.onclick(event)
-                        onActivate?.()
-                    }}>
-                    {#if iconHint && getIconFromSearchResult(iconHint)}
-                        <img
-                            src={getIconFromSearchResult(iconHint)}
-                            alt=""
-                            class="!m-0 h-3 w-3 flex-shrink-0" />
-                    {:else if sourceName === 'Web'}
-                        <Globe class="text-muted-foreground h-3 w-3 flex-shrink-0" />
-                    {:else}
-                        <FileText class="text-muted-foreground h-3 w-3 flex-shrink-0" />
-                    {/if}
-                    <span class="truncate">{title}</span>
-                </button>
-            {/if}
+            <CitationChip
+                {...props}
+                {href}
+                {title}
+                {sourceName}
+                {iconHint}
+                {onActivate}
+                class="ml-0.5" />
         {/snippet}
     </HoverCard.Trigger>
 </HoverCard.Root>

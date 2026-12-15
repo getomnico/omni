@@ -26,19 +26,12 @@ src/lib/components/oauth-integrations/oauth-required-card.svelte:arbitrary-value
 src/lib/components/oauth-integrations/oauth-required-card.svelte:shadow-xs
 src/lib/components/providers/provider-catalog.svelte:native-dialog
 src/lib/components/question-card.svelte:dark-variant
-src/lib/components/reflink-hover-card.svelte:arbitrary-value
-src/lib/components/reflink-hover-card.svelte:button-cursor
-src/lib/components/reflink-hover-card.svelte:dark-variant
 src/lib/components/tool-approval-card.svelte:arbitrary-value
 src/lib/components/tool-approval-card.svelte:shadow-xs
-src/lib/components/tool-message.svelte:palette-class
 src/lib/components/ui/calendar/calendar-month-select.svelte:native-select
 src/lib/components/ui/calendar/calendar-year-select.svelte:native-select
 src/lib/components/ui/chart/chart-tooltip.svelte:dashed-border
-src/lib/components/user-input.svelte:arbitrary-value
 src/lib/components/user-input.svelte:button-cursor
-src/lib/components/user-input.svelte:dashed-border
-src/lib/components/user-input.svelte:palette-class
 src/lib/components/web-connector-form.svelte:button-cursor
 src/lib/components/widgets/widget-chart.svelte:arbitrary-value
 src/lib/components/widgets/widget-elements.svelte:dark-variant
@@ -88,7 +81,6 @@ src/routes/(admin)/admin/settings/integrations/slack/[sourceId]/+page.svelte:nat
 src/routes/(admin)/admin/settings/integrations/snowflake/[sourceId]/+page.svelte:native-dialog
 src/routes/(admin)/admin/settings/integrations/web/[sourceId]/+page.svelte:native-dialog
 src/routes/(admin)/admin/settings/integrations/zendesk/[sourceId]/+page.svelte:native-dialog
-src/routes/(app)/+page.svelte:bold
 src/routes/(app)/+page.svelte:native-dialog
 src/routes/(app)/+page.svelte:page-h1
 src/routes/(app)/+page.svelte:page-max-width
