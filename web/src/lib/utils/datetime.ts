@@ -38,24 +38,6 @@ export function formatDate(value: DateInput, timeZone?: TimeZoneInput): string {
     }).format(date)
 }
 
-/** "2 h ago", "Yesterday", "3 days ago" within a week, an absolute date after that. */
-export function formatRelativeDate(
-    value: DateInput,
-    timeZone?: TimeZoneInput,
-    now: Date = new Date(),
-): string {
-    const date = toDate(value)
-    if (!date) return '-'
-    const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000)
-    if (minutes < 0 || minutes >= 7 * 24 * 60) return formatDate(date, timeZone)
-    if (minutes < 1) return 'just now'
-    if (minutes < 60) return `${minutes} min ago`
-    const hours = Math.floor(minutes / 60)
-    if (hours < 24) return `${hours} h ago`
-    const days = Math.floor(hours / 24)
-    return days === 1 ? 'yesterday' : `${days} days ago`
-}
-
 export function formatDateTime(value: DateInput, timeZone?: TimeZoneInput): string {
     const date = toDate(value)
     if (!date) return '-'
