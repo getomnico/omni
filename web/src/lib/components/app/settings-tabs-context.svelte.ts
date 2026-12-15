@@ -9,12 +9,17 @@ const KEY = Symbol('settings-tabs')
  * tabs above the page instead.
  */
 export class SettingsTabsState {
-    tabs = $state<SettingsTab[]>([])
+    constructor(private readonly source: () => SettingsTab[]) {}
+
     claimed = $state(false)
+
+    get tabs(): SettingsTab[] {
+        return this.source()
+    }
 }
 
-export function provideSettingsTabs(): SettingsTabsState {
-    const state = new SettingsTabsState()
+export function provideSettingsTabs(source: () => SettingsTab[]): SettingsTabsState {
+    const state = new SettingsTabsState(source)
     setContext(KEY, state)
     return state
 }

@@ -2,6 +2,7 @@
     import type { Snippet } from 'svelte'
     import { ArrowLeft } from '@lucide/svelte'
     import { cn } from '$lib/utils'
+    import { onDestroy } from 'svelte'
     import SettingsTabs from './settings-tabs.svelte'
     import { useSettingsTabs } from './settings-tabs-context.svelte'
 
@@ -32,15 +33,14 @@
     }: Props = $props()
 
     const sectionTabs = useSettingsTabs()
-    const ownsSectionTabs = $derived(sectionTabs !== undefined && !titleHidden && !tabs)
-    $effect(() => {
-        if (sectionTabs && ownsSectionTabs) {
-            sectionTabs.claimed = true
-            return () => {
-                sectionTabs.claimed = false
-            }
-        }
-    })
+    // Claimed during init, not in an effect, so server-rendered markup already has the tabs
+    // under the title instead of in the shell's fallback strip.
+    if (sectionTabs && !titleHidden && !tabs) {
+        sectionTabs.claimed = true
+        onDestroy(() => {
+            sectionTabs.claimed = false
+        })
+    }
 </script>
 
 {#if titleHidden}

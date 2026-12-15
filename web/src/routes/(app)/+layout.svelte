@@ -99,7 +99,6 @@
     let headerTitleValue = $state('')
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
-    let sidebarContentRef: HTMLDivElement | null = $state(null)
     let paletteOpen = $state(false)
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
@@ -328,10 +327,7 @@
         {recentChats}
         isAdmin={data.user.role === 'admin'}
         timeZone={data.user.configuration.timezone} />
-    <AppSidebar
-        email={data.user.email}
-        isAdmin={data.user.role === 'admin'}
-        bind:contentRef={sidebarContentRef}>
+    <AppSidebar email={data.user.email} isAdmin={data.user.role === 'admin'}>
         {#snippet header()}
             <a href="/" class="flex items-center gap-2">
                 <img
@@ -540,7 +536,7 @@
                     <SidebarMenuAction
                         {...props}
                         showOnHover
-                        class="top-1 cursor-pointer"
+                        class="cursor-pointer"
                         aria-label="Chat actions">
                         <MoreHorizontal />
                     </SidebarMenuAction>

@@ -166,7 +166,6 @@
         return ownsQueryTabs ? !page.url.searchParams.get('tab') : isWithin(page.url.pathname, tab)
     }
 
-    const sectionTabs = provideSettingsTabs()
     const tabs = $derived<SettingsTab[]>(
         activeTabs.map((tab) => ({
             label: tab.tabLabel ?? tab.label,
@@ -175,9 +174,7 @@
         })),
     )
 
-    $effect(() => {
-        sectionTabs.tabs = tabs
-    })
+    const sectionTabs = provideSettingsTabs(() => tabs)
 </script>
 
 <Sidebar.Provider>

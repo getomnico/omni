@@ -15,18 +15,9 @@
         isAdmin: boolean
         header: Snippet
         children: Snippet
-        contentRef?: HTMLDivElement | null
-        onContentScroll?: () => void
     }
 
-    let {
-        email,
-        isAdmin,
-        header,
-        children,
-        contentRef = $bindable(null),
-        onContentScroll,
-    }: Props = $props()
+    let { email, isAdmin, header, children }: Props = $props()
 </script>
 
 <Sidebar collapsible="offcanvas" variant="sidebar">
@@ -43,7 +34,7 @@
             <Tooltip.Content>Collapse sidebar</Tooltip.Content>
         </Tooltip.Root>
     </SidebarHeader>
-    <SidebarContent bind:ref={contentRef} onscroll={onContentScroll} class="gap-0 px-2">
+    <SidebarContent class="gap-0 px-2">
         {@render children()}
     </SidebarContent>
     <SidebarFooter class="p-2">

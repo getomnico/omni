@@ -13,7 +13,11 @@ function zonedDayStart(date: Date, timeZone: string | null | undefined): number 
         month: 'numeric',
         day: 'numeric',
     }).formatToParts(date)
-    const part = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+    const part = (type: string) => {
+        const value = parts.find((p) => p.type === type)?.value
+        if (value === undefined) throw new Error(`Missing ${type} in formatted date`)
+        return Number(value)
+    }
     return Date.UTC(part('year'), part('month') - 1, part('day'))
 }
 

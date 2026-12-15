@@ -45,8 +45,9 @@
     let projects = $state<ProjectItem[]>([])
     let skills = $state<SkillItem[]>([])
     let loading = $state(false)
-    let failed = $state(false)
-    let searchTimeout: ReturnType<typeof setTimeout> | null = null
+    let catalogFailed = $state(false)
+    let searchFailed = $state(false)
+    const failed = $derived(catalogFailed || searchFailed)
     let controller: AbortController | null = null
 
     const trimmed = $derived(query.trim())
@@ -85,12 +86,12 @@
     )
 
     function reset() {
-        if (searchTimeout) clearTimeout(searchTimeout)
         controller?.abort()
         query = ''
         chatHits = []
         loading = false
-        failed = false
+        catalogFailed = false
+        searchFailed = false
     }
 
     async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -107,8 +108,9 @@
             ])
             projects = p.projects
             skills = s.skills
+            catalogFailed = false
         } catch {
-            failed = true
+            catalogFailed = true
         }
     }
 
@@ -116,7 +118,7 @@
         controller?.abort()
         controller = new AbortController()
         loading = true
-        failed = false
+        searchFailed = false
         try {
             chatHits = await fetchJson<ChatHit[]>(
                 `/api/chat/search?q=${encodeURIComponent(current)}`,
@@ -125,13 +127,14 @@
             loading = false
         } catch (error) {
             if (error instanceof DOMException && error.name === 'AbortError') return
-            failed = true
+            searchFailed = true
             loading = false
         }
     }
 
     function retry() {
-        failed = false
+        catalogFailed = false
+        searchFailed = false
         loadCatalog()
         if (trimmed) searchChats(trimmed)
     }
@@ -146,14 +149,17 @@
 
     $effect(() => {
         const current = trimmed
-        if (searchTimeout) clearTimeout(searchTimeout)
         if (!open || !current) {
+            controller?.abort()
             chatHits = []
             loading = false
             return
         }
-        loading = true
-        searchTimeout = setTimeout(() => searchChats(current), 200)
+        const timeout = setTimeout(() => searchChats(current), 200)
+        return () => {
+            clearTimeout(timeout)
+            controller?.abort()
+        }
     })
 
     async function go(href: string) {
@@ -162,9 +168,14 @@
     }
 
     function toggleOnShortcut(event: KeyboardEvent) {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!(event.metaKey || event.ctrlKey)) return
+        const key = event.key.toLowerCase()
+        if (key === 'k') {
             event.preventDefault()
             open = !open
+        } else if (key === 'o' && event.shiftKey) {
+            event.preventDefault()
+            go('/')
         }
     }
 </script>
@@ -203,7 +214,7 @@
             </Command.Group>
         {/if}
 
-        {#if loading}
+        {#if loading && !searchFailed}
             <Delayed>
                 <div class="flex flex-col gap-1 p-1" role="status" aria-label="Loading">
                     {#each [0, 1, 2] as i (i)}
@@ -252,7 +263,7 @@
         {/if}
 
         {#if trimmed}
-            {#if !loading && !hasMatches}
+            {#if !loading && !failed && !hasMatches}
                 <div class="text-muted-foreground py-6 text-center text-sm">No matches</div>
             {/if}
             <Command.Item
