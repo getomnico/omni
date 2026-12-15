@@ -36,7 +36,7 @@
                 class="hover:bg-sidebar-accent focus-visible:ring-sidebar-ring flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-hidden transition-colors duration-150 focus-visible:ring-2"
                 {...props}>
                 <Avatar.Root class="size-7">
-                    <Avatar.Fallback class="bg-primary text-primary-foreground text-xs"
+                    <Avatar.Fallback class="bg-accent text-accent-foreground text-xs"
                         >{email.slice(0, 2).toLocaleUpperCase()}</Avatar.Fallback>
                 </Avatar.Root>
                 <div class="flex min-w-0 flex-1 flex-col">
