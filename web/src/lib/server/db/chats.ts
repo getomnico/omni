@@ -99,13 +99,14 @@ type ChatSearchSqlRow = ChatSummary & {
     snippetHeadline: string | null
 }
 
-// Truncated in SQL so a long first message doesn't bloat every chat list.
+// Truncated in SQL so a long first message doesn't bloat every chat list. Written with plain
+// names because drizzle drops the table qualifier from columns inside a selected expression.
 const firstUserTextColumn = sql<string | null>`(
-    SELECT left(${chatMessages.contentText}, 200)
-    FROM ${chatMessages}
-    WHERE ${chatMessages.chatId} = ${chats.id}
-      AND ${chatMessages.message}->>'role' = 'user'
-    ORDER BY ${chatMessages.messageSeqNum} ASC
+    SELECT left(cm.content_text, 200)
+    FROM chat_messages cm
+    WHERE cm.chat_id = "chats"."id"
+      AND cm.message->>'role' = 'user'
+    ORDER BY cm.message_seq_num ASC
     LIMIT 1
 )`
 
