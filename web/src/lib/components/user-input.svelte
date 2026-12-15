@@ -3,7 +3,7 @@
     import * as Popover from '$lib/components/ui/popover'
     import * as Select from '$lib/components/ui/select'
     import { ArrowRight, ArrowUp, Loader2, Square, Search, FileText, Plus } from '@lucide/svelte'
-    import { tick } from 'svelte'
+    import { onDestroy, tick } from 'svelte'
     import { cn } from '$lib/utils'
     import type { Component, Snippet } from 'svelte'
     import * as Tooltip from '$lib/components/ui/tooltip'
@@ -104,9 +104,12 @@
         return !!e.dataTransfer?.types?.includes('Files')
     }
 
+    // Search has nowhere to put attachments; swallow the drop so the browser
+    // does not navigate to the file.
     function handleDragEnter(e: DragEvent) {
         if (!onFilesDropped || !isFileDrag(e)) return
         e.preventDefault()
+        if (inputMode === 'search') return
         dragDepth++
         isDragging = true
     }
@@ -114,7 +117,7 @@
     function handleDragOver(e: DragEvent) {
         if (!onFilesDropped || !isFileDrag(e)) return
         e.preventDefault()
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+        if (e.dataTransfer) e.dataTransfer.dropEffect = inputMode === 'search' ? 'none' : 'copy'
     }
 
     function handleDragLeave(e: DragEvent) {
@@ -129,6 +132,7 @@
         e.preventDefault()
         dragDepth = 0
         isDragging = false
+        if (inputMode === 'search') return
         if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
             onFilesDropped(e.dataTransfer.files)
         }
@@ -145,6 +149,10 @@
         }
         if (!onFilesDropped) return
         const files = filesFromClipboardData(e.clipboardData)
+        if (inputMode === 'search') {
+            if (files.length > 0) e.preventDefault()
+            return
+        }
         if (files.length > 0) {
             e.preventDefault()
             onFilesDropped(files)
@@ -187,14 +195,22 @@
         inputRef?.focus()
     }
 
+    export function focusAtEnd() {
+        inputRef?.focus()
+        placeCaretAtEnd()
+    }
+
     let inputRef: HTMLDivElement
-    let shellRef: HTMLDivElement
+    let shellRef: HTMLDivElement | null = null
     // True while the shell height tween runs; the recent-searches popover waits for it.
     let morphing = $state(false)
     let morphFallback: ReturnType<typeof setTimeout> | undefined
     // Set when a multi-line chat draft is joined for search, so returning to chat
     // without editing brings the line breaks back.
     let joinedDraft: { original: string; joined: string } | null = null
+    let draftEdited = false
+
+    onDestroy(() => clearTimeout(morphFallback))
     let popoverContainer: HTMLDivElement | undefined = $state()
     let placeholder = $derived(placeholders[inputMode])
 
@@ -509,6 +525,7 @@
 
     function handleInputChange() {
         if (inputRef) {
+            draftEdited = true
             value = textWithoutMentionChips()
             onInput(value)
             scanMentionedDocs()
@@ -559,10 +576,21 @@
 
     function endMorph() {
         clearTimeout(morphFallback)
+        if (!shellRef) return
+        shellRef.style.transition = ''
         shellRef.style.height = ''
         shellRef.style.minHeight = ''
         morphing = false
-        if (inputMode === 'search' && document.activeElement === inputRef) handleFocus()
+        if (inputMode === 'search' && !value.trim() && document.activeElement === inputRef) {
+            handleFocus()
+        }
+    }
+
+    function focusEditorFromShell(event: MouseEvent) {
+        const target = event.target as HTMLElement
+        if (target.closest('button, a, [role=combobox], [contenteditable=true]')) return
+        event.preventDefault()
+        inputRef.focus()
     }
 
     function handleShellTransitionEnd(event: TransitionEvent) {
@@ -570,7 +598,7 @@
     }
 
     export async function changeMode(newMode: InputMode, options: { focus: boolean }) {
-        if (newMode === inputMode) return
+        if (newMode === inputMode || !shellRef) return
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
         const fromHeight = shellRef.offsetHeight
 
@@ -588,10 +616,11 @@
             const joined = original.replace(/\s*\n\s*/g, ' ').trim()
             if (joined !== original) {
                 joinedDraft = { original, joined }
+                draftEdited = false
                 textOverride = joined
             }
         } else if (joinedDraft) {
-            if (inputRef.innerText === joinedDraft.joined) textOverride = joinedDraft.original
+            if (!draftEdited) textOverride = joinedDraft.original
             joinedDraft = null
         }
         inputRef.scrollTop = 0
@@ -606,13 +635,16 @@
         }
 
         await tick()
+        if (!shellRef || !inputRef) return
 
         if (options.focus) {
             inputRef.focus()
             placeCaretAtEnd()
         }
 
-        // Drop any styles left by an interrupted tween before measuring the target.
+        // Drop any styles left by an interrupted tween before measuring the
+        // target; without transitions off, offsetHeight would return a mid-tween value.
+        shellRef.style.transition = 'none'
         shellRef.style.height = ''
         shellRef.style.minHeight = ''
         const toHeight = shellRef.offsetHeight
@@ -621,9 +653,6 @@
             return
         }
         morphing = true
-        // Pin the old height without animating, otherwise the mode's own height
-        // class would first tween toward it.
-        shellRef.style.transition = 'none'
         shellRef.style.minHeight = '0'
         shellRef.style.height = `${fromHeight}px`
         void shellRef.offsetHeight
@@ -650,10 +679,9 @@
             effectiveShowPopover && effectivePopoverItems.length > 0 && 'rounded-b-none',
             isDragging && 'border-primary bg-muted/50',
         )}
-        onclick={() => inputRef.focus()}
+        onmousedown={focusEditorFromShell}
         onkeydown={handleKeyPress}
-        role="button"
-        tabindex="0">
+        role="presentation">
         {#if isDragging}
             <div
                 class="bg-card/90 text-muted-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl text-sm font-medium">
@@ -697,7 +725,7 @@
                 )}
                 contenteditable="true"
                 role="textbox"
-                aria-label={ariaLabel}
+                aria-label={ariaLabel ?? placeholder}
                 aria-multiline={inputMode === 'chat'}>
             </div>
         </div>
@@ -827,12 +855,12 @@
                     {:else}
                         <ArrowUp
                             class={cn(
-                                'ease-standard absolute size-4 transition-opacity duration-200',
+                                'ease-standard absolute size-4 transition-opacity duration-150',
                                 inputMode === 'search' && 'opacity-0',
                             )} />
                         <ArrowRight
                             class={cn(
-                                'ease-standard absolute size-4 transition-opacity duration-200',
+                                'ease-standard absolute size-4 transition-opacity duration-150',
                                 inputMode === 'chat' && 'opacity-0',
                             )} />
                     {/if}

@@ -135,21 +135,23 @@
 <PageContainer>
     <PageHeader title="Search" titleHidden />
 
-    <InputModeSwitch
-        value="search"
-        class="mb-2"
-        onChange={(mode) => {
-            if (mode === 'chat') switchToChat()
-        }} />
-    <UserInput
-        bind:value={inputQuery}
-        inputMode="search"
-        ariaLabel="Search everything"
-        placeholders={{ search: 'Search for anything', chat: 'Ask anything' }}
-        onSubmit={runSearch}
-        onInput={(v) => (inputQuery = v)}
-        canSubmit={inputQuery.trim().length > 0}
-        maxWidth="max-w-none" />
+    <div role="search">
+        <InputModeSwitch
+            value="search"
+            class="mb-2"
+            onChange={(mode) => {
+                if (mode === 'chat') switchToChat()
+            }} />
+        <UserInput
+            bind:value={inputQuery}
+            inputMode="search"
+            ariaLabel="Search everything"
+            placeholders={{ search: 'Search for anything', chat: 'Ask anything' }}
+            onSubmit={runSearch}
+            onInput={(v) => (inputQuery = v)}
+            canSubmit={inputQuery.trim().length > 0}
+            maxWidth="max-w-none" />
+    </div>
 
     {#if navigating.to?.url.pathname === resolve('/search') && navigating.to.url.searchParams.get('q')}
         <ListSkeleton class="mt-6" />

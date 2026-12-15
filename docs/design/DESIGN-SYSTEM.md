@@ -36,24 +36,24 @@ Token names stay shadcn-compatible so `web/src/lib/components/ui/*` keeps workin
 
 #### Roles
 
-| Role                | Token                                                                     | Tailwind                             | Use                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Background          | `--background`                                                            | `bg-background`                      | Page canvas, chat column                                                                                                                    |
-| Sidebar             | `--sidebar`                                                               | `bg-sidebar`                         | App and settings sidebar. One step darker than the canvas in both themes                                                                    |
-| Surface             | `--card`                                                                  | `bg-card`                            | Cards in grids, stat tiles, composer, table container                                                                                       |
-| Raised              | `--popover`                                                               | `bg-popover`                         | Menus, popovers, tooltips (inverted, see 4.13), dialogs, sheets, toasts                                                                     |
-| Subtle fill         | `--muted`                                                                 | `bg-muted`                           | User message bubble, inline code, citation chips, read-only inputs, tool output, the EmptyState icon tile, row hover at 50% (`bg-muted/50`) |
-| Hover fill          | `--accent`                                                                | `bg-accent`                          | Ghost and outline button hover, selected rows, selected Chip and segmented item, Avatar and unit tile fill, skeletons, neutral StatusBadge  |
-| Border              | `--border`                                                                | `border-border`                      | Dividers, card and table outlines                                                                                                           |
-| Control border      | `--input`                                                                 | `border-input`                       | Inputs, selects, outline buttons, switch track (off)                                                                                        |
-| Text primary        | `--foreground`                                                            | `text-foreground`                    | Titles, body, row titles                                                                                                                    |
-| Text secondary      | `--muted-foreground`                                                      | `text-muted-foreground`              | Descriptions, meta lines, table headers, inactive tabs, decorative icons                                                                    |
-| Text muted          | `--faint-foreground` **new**                                              | `text-faint-foreground`              | Placeholders, timestamps, disabled text, keyboard hints. Never for anything the user must read to proceed                                   |
-| Primary             | `--primary` / `--primary-foreground`                                      | `bg-primary`                         | The one primary button per view                                                                                                             |
-| Accent              | `--link` **new**                                                          | `text-link`                          | Links, citations, selected-tab underline. The send button uses `--primary`, not this                                                        |
-| Focus               | `--ring`                                                                  | `ring-ring`                          | Focus rings only                                                                                                                            |
-| Destructive (solid) | `--destructive` / `--destructive-foreground`                              | `bg-destructive`                     | Confirm button inside a destructive ConfirmDialog only                                                                                      |
-| Status tones        | `--info`, `--warning`, `--danger` **new**, `--success` plus `-foreground` | `bg-warning text-warning-foreground` | Tinted background plus text. Used only by StatusBadge, InlineAlert and Toast icons                                                          |
+| Role | Token | Tailwind | Use |
+|---|---|---|---|
+| Background | `--background` | `bg-background` | Page canvas, chat column |
+| Sidebar | `--sidebar` | `bg-sidebar` | App and settings sidebar. One step darker than the canvas in both themes |
+| Surface | `--card` | `bg-card` | Cards in grids, stat tiles, composer, table container |
+| Raised | `--popover` | `bg-popover` | Menus, popovers, tooltips (inverted, see 4.13), dialogs, sheets, toasts |
+| Subtle fill | `--muted` | `bg-muted` | User message bubble, inline code, citation chips, read-only inputs, tool output, the EmptyState icon tile, row hover at 50% (`bg-muted/50`) |
+| Hover fill | `--accent` | `bg-accent` | Ghost and outline button hover, selected rows, selected Chip and segmented item, Avatar and unit tile fill, skeletons, neutral StatusBadge |
+| Border | `--border` | `border-border` | Dividers, card and table outlines |
+| Control border | `--input` | `border-input` | Inputs, selects, outline buttons, switch track (off) |
+| Text primary | `--foreground` | `text-foreground` | Titles, body, row titles |
+| Text secondary | `--muted-foreground` | `text-muted-foreground` | Descriptions, meta lines, table headers, inactive tabs, decorative icons |
+| Text muted | `--faint-foreground` **new** | `text-faint-foreground` | Placeholders, timestamps, disabled text, keyboard hints. Never for anything the user must read to proceed |
+| Primary | `--primary` / `--primary-foreground` | `bg-primary` | The one primary button per view |
+| Accent | `--link` **new** | `text-link` | Links, citations, selected-tab underline. The send button uses `--primary`, not this |
+| Focus | `--ring` | `ring-ring` | Focus rings only |
+| Destructive (solid) | `--destructive` / `--destructive-foreground` | `bg-destructive` | Confirm button inside a destructive ConfirmDialog only |
+| Status tones | `--info`, `--warning`, `--danger` **new**, `--success` plus `-foreground` | `bg-warning text-warning-foreground` | Tinted background plus text. Used only by StatusBadge, InlineAlert and Toast icons |
 
 #### Light theme (`:root`)
 
@@ -61,61 +61,57 @@ Warm neutrals on one hue. This replaces the current mix of cream surfaces with s
 
 ```css
 :root {
-  --radius: 0.625rem;
+    --radius: 0.625rem;
 
-  --background: #faf9f7;
-  --foreground: #1f1e1c; /* 15.8:1 on background */
-  --sidebar: #f4f3f0;
-  --card: #ffffff;
-  --card-foreground: #1f1e1c;
-  --popover: #ffffff;
-  --popover-foreground: #1f1e1c;
+    --background: #faf9f7;
+    --foreground: #1f1e1c;            /* 15.8:1 on background */
+    --sidebar: #f4f3f0;
+    --card: #ffffff;
+    --card-foreground: #1f1e1c;
+    --popover: #ffffff;
+    --popover-foreground: #1f1e1c;
 
-  --muted: #f1efeb;
-  --muted-foreground: #57544e; /* 7.2:1 */
-  --faint-foreground: #6e6a62; /* 4.7:1 on --muted, higher on background */
-  --accent: #ebe9e4;
-  --accent-foreground: #1f1e1c;
-  --secondary: #f1efeb;
-  --secondary-foreground: #1f1e1c;
+    --muted: #f1efeb;
+    --muted-foreground: #57544e;      /* 7.2:1 */
+    --faint-foreground: #6e6a62;      /* 4.7:1 on --muted, higher on background */
+    --accent: #ebe9e4;
+    --accent-foreground: #1f1e1c;
+    --secondary: #f1efeb;
+    --secondary-foreground: #1f1e1c;
 
-  --border: #e5e2dc;
-  --input: #d6d2ca;
-  --ring: #2f7de0;
+    --border: #e5e2dc;
+    --input: #d6d2ca;
+    --ring: #2f7de0;
 
-  --primary: #1f1e1c; /* ink */
-  --primary-foreground: #faf9f7;
-  --link: #0b63ce; /* 5.4:1 */
+    --primary: #1f1e1c;               /* ink */
+    --primary-foreground: #faf9f7;
+    --link: #0b63ce;                  /* 5.4:1 */
 
-  --destructive: #c93c37; /* white text 5.0:1 */
-  --destructive-foreground: #ffffff;
+    --destructive: #c93c37;           /* white text 5.0:1 */
+    --destructive-foreground: #ffffff;
 
-  --info: #e8f1fd;
-  --info-foreground: #0b56b3; /* 6.2:1 */
-  --warning: #fbf1dc;
-  --warning-foreground: #7a5000; /* 6.3:1 */
-  --danger: #fdecea;
-  --danger-foreground: #b3261e; /* 5.7:1 */
-  --success: #e6f4e8;
-  --success-foreground: #1f6f37; /* 5.5:1 */
+    --info: #e8f1fd;      --info-foreground: #0b56b3;       /* 6.2:1 */
+    --warning: #fbf1dc;   --warning-foreground: #7a5000;    /* 6.3:1 */
+    --danger: #fdecea;    --danger-foreground: #b3261e;     /* 5.7:1 */
+    --success: #e6f4e8;   --success-foreground: #1f6f37;    /* 5.5:1 */
 
-  --chart-1: #2f7de0; /* blue   */
-  --chart-2: #1a9c8f; /* teal   */
-  --chart-3: #c98a1b; /* amber  */
-  --chart-4: #8b62d9; /* purple */
-  --chart-5: #d9534a; /* coral  */
+    --chart-1: #2f7de0;   /* blue   */
+    --chart-2: #1a9c8f;   /* teal   */
+    --chart-3: #c98a1b;   /* amber  */
+    --chart-4: #8b62d9;   /* purple */
+    --chart-5: #d9534a;   /* coral  */
 
-  --sidebar-foreground: #1f1e1c;
-  --sidebar-accent: #e8e6e0;
-  --sidebar-accent-foreground: #1f1e1c;
-  --sidebar-border: #e5e2dc;
-  --sidebar-primary: #1f1e1c;
-  --sidebar-primary-foreground: #faf9f7;
-  --sidebar-ring: #2f7de0;
+    --sidebar-foreground: #1f1e1c;
+    --sidebar-accent: #e8e6e0;
+    --sidebar-accent-foreground: #1f1e1c;
+    --sidebar-border: #e5e2dc;
+    --sidebar-primary: #1f1e1c;
+    --sidebar-primary-foreground: #faf9f7;
+    --sidebar-ring: #2f7de0;
 
-  --chat-queued-message: var(--muted);
-  --omni-brand: #1f1e1c;
-  --omni-brand-foreground: #faf9f7;
+    --chat-queued-message: var(--muted);
+    --omni-brand: #1f1e1c;
+    --omni-brand-foreground: #faf9f7;
 }
 ```
 
@@ -124,60 +120,56 @@ Warm neutrals on one hue. This replaces the current mix of cream surfaces with s
 GitHub dimmed. Canvas, sidebar and blue are GitHub's own values; this tightens the current block rather than replacing it.
 
 ```css
-:root[data-theme="dark"] {
-  --background: #22272e;
-  --foreground: #cdd9e5; /* 10.5:1 */
-  --sidebar: #1c2128;
-  --card: #2d333b;
-  --card-foreground: #cdd9e5;
-  --popover: #2d333b;
-  --popover-foreground: #cdd9e5;
+:root[data-theme='dark'] {
+    --background: #22272e;
+    --foreground: #cdd9e5;            /* 10.5:1 */
+    --sidebar: #1c2128;
+    --card: #2d333b;
+    --card-foreground: #cdd9e5;
+    --popover: #2d333b;
+    --popover-foreground: #cdd9e5;
 
-  --muted: #2d333b;
-  --muted-foreground: #adbac7; /* 7.6:1 */
-  --faint-foreground: #909dab; /* 5.4:1 on background, 4.6:1 on card */
-  --accent: #373e47;
-  --accent-foreground: #cdd9e5;
-  --secondary: #373e47;
-  --secondary-foreground: #cdd9e5;
+    --muted: #2d333b;
+    --muted-foreground: #adbac7;      /* 7.6:1 */
+    --faint-foreground: #909dab;      /* 5.4:1 on background, 4.6:1 on card */
+    --accent: #373e47;
+    --accent-foreground: #cdd9e5;
+    --secondary: #373e47;
+    --secondary-foreground: #cdd9e5;
 
-  --border: #373e47;
-  --input: #444c56;
-  --ring: #539bf5;
+    --border: #373e47;
+    --input: #444c56;
+    --ring: #539bf5;
 
-  --primary: #316dca; /* white text 5.0:1. Replaces oklch(0.688 0.118 242), which was about 2.8:1 */
-  --primary-foreground: #ffffff;
-  --link: #6cb6ff;
+    --primary: #316dca;               /* white text 5.0:1. Replaces oklch(0.688 0.118 242), which was about 2.8:1 */
+    --primary-foreground: #ffffff;
+    --link: #6cb6ff;
 
-  --destructive: #c93c37;
-  --destructive-foreground: #ffffff;
+    --destructive: #c93c37;
+    --destructive-foreground: #ffffff;
 
-  --info: #253549;
-  --info-foreground: #6cb6ff; /* 5.8:1 */
-  --warning: #3a3122;
-  --warning-foreground: #daaa3f; /* 6.0:1 */
-  --danger: #422b2d;
-  --danger-foreground: #f47067; /* 4.6:1 */
-  --success: #253a2c;
-  --success-foreground: #6bc46d; /* 5.7:1 */
+    --info: #253549;      --info-foreground: #6cb6ff;       /* 5.8:1 */
+    --warning: #3a3122;   --warning-foreground: #daaa3f;    /* 6.0:1 */
+    --danger: #422b2d;    --danger-foreground: #f47067;     /* 4.6:1 */
+    --success: #253a2c;   --success-foreground: #6bc46d;    /* 5.7:1 */
 
-  --chart-1: #539bf5; /* same hue order as light */
-  --chart-2: #39c5bb;
-  --chart-3: #daaa3f;
-  --chart-4: #b083f0;
-  --chart-5: #f47067;
+    --chart-1: #539bf5;   /* same hue order as light */
+    --chart-2: #39c5bb;
+    --chart-3: #daaa3f;
+    --chart-4: #b083f0;
+    --chart-5: #f47067;
 
-  --sidebar-foreground: #cdd9e5;
-  --sidebar-accent: #2d333b;
-  --sidebar-accent-foreground: #cdd9e5;
-  --sidebar-border: #373e47;
-  --sidebar-primary: #316dca;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-ring: #539bf5;
+    --sidebar-foreground: #cdd9e5;
+    --sidebar-accent: #2d333b;
+    --sidebar-accent-foreground: #cdd9e5;
+    --sidebar-border: #373e47;
+    --sidebar-primary: #316dca;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-ring: #539bf5;
 
-  --chat-queued-message: var(--muted);
-  --omni-brand: #cdd9e5;
-  --omni-brand-foreground: #1c2128;
+    --chat-queued-message: var(--muted);
+    --omni-brand: #cdd9e5;
+    --omni-brand-foreground: #1c2128;
 }
 ```
 
@@ -200,21 +192,21 @@ Family: `Inter Variable` (already loaded through `@fontsource-variable/inter`), 
 
 Weights: 400 (`font-normal`), 500 (`font-medium`), 600 (`font-semibold`). `font-bold` and `font-extrabold` are banned.
 
-| Role                     | Classes                                                                          | Size / line-height | Where                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------- |
-| Hero                     | `text-3xl font-semibold tracking-tight`                                          | 30 / 36            | Home greeting only                                                                |
-| Page title               | `text-2xl font-semibold tracking-tight`                                          | 24 / 32            | PageHeader `h1`, once per page                                                    |
-| Stat value               | `text-2xl font-semibold tracking-tight tabular-nums`                             | 24 / 32            | The number in a stat tile (4.19). Not a heading                                   |
-| Dialog title             | `text-lg font-semibold`                                                          | 18 / 28            | Dialog, Sheet, AuthShell title, capped headings in chat prose                     |
-| Section title            | `text-base font-semibold`                                                        | 16 / 24            | Section `h2`                                                                      |
-| Row title, label, button | `text-sm font-medium`                                                            | 14 / 20            | ListRow title, form labels, buttons, tabs, nav items                              |
-| Body                     | `text-sm`                                                                        | 14 / 20            | Everything in settings and admin                                                  |
-| Description              | `text-sm text-muted-foreground`                                                  | 14 / 20            | Under titles, help text under fields                                              |
-| Meta                     | `text-xs text-muted-foreground`                                                  | 12 / 16            | Row meta lines, table headers (`font-medium`), badges (`font-medium`), timestamps |
-| Chat prose               | `text-base leading-7`                                                            | 16 / 28            | Assistant and user message text. `strong` is `font-semibold`                      |
-| Composer input           | `text-base leading-6`                                                            | 16 / 24            | The Composer textarea                                                             |
-| Result title             | `text-base font-medium`                                                          | 16 / 24            | Search result title (4.18)                                                        |
-| Code                     | `font-mono text-sm` (inline in chat: `text-[0.875em]` via the prose config only) | 14 / 20            | Code blocks, IDs, env var names, redirect URIs                                    |
+| Role | Classes | Size / line-height | Where |
+|---|---|---|---|
+| Hero | `text-3xl font-semibold tracking-tight` | 30 / 36 | Home greeting only |
+| Page title | `text-2xl font-semibold tracking-tight` | 24 / 32 | PageHeader `h1`, once per page |
+| Stat value | `text-2xl font-semibold tracking-tight tabular-nums` | 24 / 32 | The number in a stat tile (4.19). Not a heading |
+| Dialog title | `text-lg font-semibold` | 18 / 28 | Dialog, Sheet, AuthShell title, capped headings in chat prose |
+| Section title | `text-base font-semibold` | 16 / 24 | Section `h2` |
+| Row title, label, button | `text-sm font-medium` | 14 / 20 | ListRow title, form labels, buttons, tabs, nav items |
+| Body | `text-sm` | 14 / 20 | Everything in settings and admin |
+| Description | `text-sm text-muted-foreground` | 14 / 20 | Under titles, help text under fields |
+| Meta | `text-xs text-muted-foreground` | 12 / 16 | Row meta lines, table headers (`font-medium`), badges (`font-medium`), timestamps |
+| Chat prose | `text-base leading-7` | 16 / 28 | Assistant and user message text. `strong` is `font-semibold` |
+| Composer input | `text-base leading-6` | 16 / 24 | The Composer textarea |
+| Result title | `text-base font-medium` | 16 / 24 | Search result title (4.18) |
+| Code | `font-mono text-sm` (inline in chat: `text-[0.875em]` via the prose config only) | 14 / 20 | Code blocks, IDs, env var names, redirect URIs |
 
 Rules:
 
@@ -233,37 +225,37 @@ Two qualifications, and no others:
 - **`py-2.5` on the user message bubble** (4.15) is the single use of step 2.5. It makes a one-line bubble 48px tall (10 + 28 + 10), the same height as the Composer's text row. Step 2.5 is used nowhere else.
 - **Padding that reserves room for a fixed-size element takes that element's size step.** `pl-9` on an input with a leading icon, `pr-10` on the Details block under its copy button, `pb-14` on the Home column to balance the TopBar above it. These follow the size scale (`size-9`, `size-10`, `h-14`); they are not spacing choices and do not widen the list above.
 
-| Context                                      | Value                                                        |
-| -------------------------------------------- | ------------------------------------------------------------ |
-| Page padding                                 | `px-6 py-8` (`px-4 py-6` below `md`)                         |
-| PageHeader to content                        | `mt-6`                                                       |
-| Between sections                             | `space-y-10` on a page, `space-y-8` inside a Sheet           |
-| Section title to section body                | `mt-4`                                                       |
-| Between form fields                          | `space-y-4`                                                  |
-| Label to control                             | `gap-1.5`; control to help text `mt-1.5`                     |
-| Icon to label inside a button or row         | `gap-2`; ListRow icon to text `gap-3`                        |
-| Trailing controls of a ListRow or SettingRow | `gap-2`                                                      |
-| Cards in a grid                              | `gap-4`                                                      |
-| Chips in a row                               | `gap-2`; citation chips `gap-1.5`                            |
-| Dialog padding                               | `p-6`, header/body/footer `gap-4`; Sheet body `p-6`          |
-| Card padding                                 | `p-4` (stat tile), `p-6` (provider card)                     |
-| Chat turn gap                                | `space-y-8`; blocks within one assistant message `space-y-4` |
+| Context | Value |
+|---|---|
+| Page padding | `px-6 py-8` (`px-4 py-6` below `md`) |
+| PageHeader to content | `mt-6` |
+| Between sections | `space-y-10` on a page, `space-y-8` inside a Sheet |
+| Section title to section body | `mt-4` |
+| Between form fields | `space-y-4` |
+| Label to control | `gap-1.5`; control to help text `mt-1.5` |
+| Icon to label inside a button or row | `gap-2`; ListRow icon to text `gap-3` |
+| Trailing controls of a ListRow or SettingRow | `gap-2` |
+| Cards in a grid | `gap-4` |
+| Chips in a row | `gap-2`; citation chips `gap-1.5` |
+| Dialog padding | `p-6`, header/body/footer `gap-4`; Sheet body `p-6` |
+| Card padding | `p-4` (stat tile), `p-6` (provider card) |
+| Chat turn gap | `space-y-8`; blocks within one assistant message `space-y-4` |
 
 Density (heights):
 
-| Element                                                            | Height                                    |
-| ------------------------------------------------------------------ | ----------------------------------------- |
-| Sidebar item                                                       | `h-8`                                     |
-| Control, default (button, input, select trigger)                   | `h-9`                                     |
-| Control, small (inside rows, tables, toolbars)                     | `h-8`                                     |
-| Control, large (AuthShell and the search page field only)          | `h-10`                                    |
-| Tabs bar                                                           | `h-10`                                    |
-| Table header row                                                   | `h-10`                                    |
-| Table body row                                                     | `h-12`                                    |
-| ListRow                                                            | `min-h-14` with `py-3`                    |
-| TopBar (chat pages), sidebar head, Sheet header, split-pane header | `h-14`                                    |
-| Segmented control                                                  | `h-9`; `h-8` in the Composer and toolbars |
-| Badge                                                              | `h-5`                                     |
+| Element | Height |
+|---|---|
+| Sidebar item | `h-8` |
+| Control, default (button, input, select trigger) | `h-9` |
+| Control, small (inside rows, tables, toolbars) | `h-8` |
+| Control, large (AuthShell and the search page field only) | `h-10` |
+| Tabs bar | `h-10` |
+| Table header row | `h-10` |
+| Table body row | `h-12` |
+| ListRow | `min-h-14` with `py-3` |
+| TopBar (chat pages), sidebar head, Sheet header, split-pane header | `h-14` |
+| Segmented control | `h-9`; `h-8` in the Composer and toolbars |
+| Badge | `h-5` |
 
 Hit targets: any clickable thing is at least `size-8`. Icon-only buttons are `size-8` in rows and `size-9` in headers.
 
@@ -271,14 +263,14 @@ Hit targets: any clickable thing is at least `size-8`. Icon-only buttons are `si
 
 `--radius` stays `0.625rem`.
 
-| Class          | Value | Use                                                                                                                                  |
-| -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `rounded-sm`   | 6px   | Badge, StatusBadge, citation chips, inline code, checkboxes, segmented items, the sidebar row menu button, chart bar tops            |
-| `rounded-md`   | 8px   | Buttons, inputs, selects, Chips, the segmented control, menu items, sidebar items, tooltips, skeletons, unit tiles                   |
-| `rounded-lg`   | 10px  | Menus, popovers, toasts, table container, InlineAlert, code blocks, tool output, save bar, queued message, org chart frame and nodes |
-| `rounded-xl`   | 14px  | Cards, dialogs, user message bubble, approval card, inline widgets, empty-state icon tile                                            |
-| `rounded-2xl`  | 16px  | Composer only                                                                                                                        |
-| `rounded-full` |       | Avatars, the Switch and the scroll-to-bottom button only                                                                             |
+| Class | Value | Use |
+|---|---|---|
+| `rounded-sm` | 6px | Badge, StatusBadge, citation chips, inline code, checkboxes, segmented items, the sidebar row menu button, chart bar tops |
+| `rounded-md` | 8px | Buttons, inputs, selects, Chips, the segmented control, menu items, sidebar items, tooltips, skeletons, unit tiles |
+| `rounded-lg` | 10px | Menus, popovers, toasts, table container, InlineAlert, code blocks, tool output, save bar, queued message, org chart frame and nodes |
+| `rounded-xl` | 14px | Cards, dialogs, user message bubble, approval card, inline widgets, empty-state icon tile |
+| `rounded-2xl` | 16px | Composer only |
+| `rounded-full` | | Avatars, the Switch and the scroll-to-bottom button only |
 
 Badges are not pills. A pill reads as a button; a 6px-radius tag reads as a label.
 
@@ -286,12 +278,12 @@ Badges are not pills. A pill reads as a button; a 6px-radius tag reads as a labe
 
 Flat by default. Three levels:
 
-| Level | What                             | Treatment                                                                                                                            |
-| ----- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 0     | Page, sections, lists, tables    | No shadow. Separation by `border-border` dividers and space                                                                          |
-| 1     | Cards, composer, sticky save bar | `border border-border bg-card`. Composer and save bar add `shadow-sm`                                                                |
-| 2     | Menus, popovers, toasts          | `border border-border bg-popover shadow-md`                                                                                          |
-| 3     | Dialogs, sheets                  | `border border-border bg-popover shadow-lg` over a `bg-black/50` overlay. A Sheet has the border on its inner edge only (`border-l`) |
+| Level | What | Treatment |
+|---|---|---|
+| 0 | Page, sections, lists, tables | No shadow. Separation by `border-border` dividers and space |
+| 1 | Cards, composer, sticky save bar | `border border-border bg-card`. Composer and save bar add `shadow-sm` |
+| 2 | Menus, popovers, toasts | `border border-border bg-popover shadow-md` |
+| 3 | Dialogs, sheets | `border border-border bg-popover shadow-lg` over a `bg-black/50` overlay. A Sheet has the border on its inner edge only (`border-l`) |
 
 - `shadow-xs` is removed from buttons and inputs. Controls are flat.
 - In dark, shadows barely read, so every floating layer must also have its border. Never rely on shadow alone.
@@ -311,17 +303,17 @@ Flat by default. Three levels:
 
 Three durations, one easing. Add to `@theme`: `--ease-standard: cubic-bezier(0.2, 0, 0, 1)`, giving the `ease-standard` utility.
 
-| Use                                   | Classes                                                                                                                                      |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hover, colour, opacity                | `transition-colors duration-150 ease-standard`                                                                                               |
-| Press (buttons)                       | Colour change only, no scale                                                                                                                 |
-| Menus, popovers, tooltips             | fade plus `zoom-in-95`, `duration-100` (tw-animate-css classes already in `ui/`)                                                             |
-| Dialogs                               | overlay fade `duration-150`; content fade plus `zoom-in-95` `duration-150`                                                                   |
-| Sheets, sidebar collapse              | slide `duration-200`                                                                                                                         |
-| Disclosure (tool-call group, Details) | height `duration-200`                                                                                                                        |
-| Composer morph (Chat to Search)       | height `duration-200 ease-standard`, toolbar `transition-[opacity,visibility] duration-100`, send button `transition-transform duration-200` |
-| Streaming text                        | each new block fades in over `duration-150`; no per-character effects                                                                        |
-| Skeleton                              | `animate-pulse`                                                                                                                              |
+| Use | Classes |
+|---|---|
+| Hover, colour, opacity | `transition-colors duration-150 ease-standard` |
+| Press (buttons) | Colour change only, no scale |
+| Menus, popovers, tooltips | fade plus `zoom-in-95`, `duration-100` (tw-animate-css classes already in `ui/`) |
+| Dialogs | overlay fade `duration-150`; content fade plus `zoom-in-95` `duration-150` |
+| Sheets, sidebar collapse | slide `duration-200` |
+| Disclosure (tool-call group, Details) | height `duration-200` |
+| Composer morph (Chat to Search) | height `duration-200 ease-standard`, toolbar `transition-[opacity,visibility] duration-100`, send button `transition-transform duration-200` |
+| Streaming text | each new block fades in over `duration-150`; no per-character effects |
+| Skeleton | `animate-pulse` |
 
 Rules: nothing animates longer than 200ms. Nothing animates on page load except skeletons. `transition-all` is banned; name the property. Add a global `@media (prefers-reduced-motion: reduce)` rule in `app.css` that sets animation and transition durations to `0.01ms`.
 
@@ -391,11 +383,11 @@ Group labels are `px-3 mt-4 mb-1 text-xs font-medium text-faint-foreground`. A l
 
 Settings mode: same shell. The logo row is replaced by a back link: `ArrowLeft size-4` plus "Settings" in `text-sm font-semibold`, `gap-2`, `aria-label="Back to Omni"`, linking to the last app page. The body is three groups, each under a group label:
 
-| Group      | Items, in order                                                          | Shown to                                           |
-| ---------- | ------------------------------------------------------------------------ | -------------------------------------------------- |
-| Personal   | Profile, Connections, Usage                                              | Everyone                                           |
-| Admin      | Users, Sources, AI providers, Authentication, Email, Document conversion | Admins                                             |
-| Enterprise | Organization, Directory sync                                             | Admins, when the enterprise extension is installed |
+| Group | Items, in order | Shown to |
+|---|---|---|
+| Personal | Profile, Connections, Usage | Everyone |
+| Admin | Users, Sources, AI providers, Authentication, Email, Document conversion | Admins |
+| Enterprise | Organization, Directory sync | Admins, when the enterprise extension is installed |
 
 - Extension entries always go in the "Enterprise" group. An extension never adds items to "Personal" or "Admin" and never adds a group of its own. The group is hidden when it is empty.
 - The existing Memory pages (personal and admin) are not in the mockups. Until that is decided they stay as one item in each of their groups, after Connections and after Document conversion.
@@ -409,10 +401,10 @@ A chat with no generated title shows the first user message, truncated. "Untitle
 
 `mx-auto w-full px-6 py-8`, with exactly two widths:
 
-| `width`  | Class                | Use                                                       |
-| -------- | -------------------- | --------------------------------------------------------- |
-| `narrow` | `max-w-3xl` (768px)  | Forms, settings sections, profile, source detail, reading |
-| `wide`   | `max-w-5xl` (1024px) | Lists, tables, card grids, usage                          |
+| `width` | Class | Use |
+|---|---|---|
+| `narrow` | `max-w-3xl` (768px) | Forms, settings sections, profile, source detail, reading |
+| `wide` | `max-w-5xl` (1024px) | Lists, tables, card grids, usage |
 
 A `fill` prop adds `h-full flex flex-col` for the one page whose content fills the remaining height (the org chart).
 
@@ -505,35 +497,33 @@ File: `ui/button/button.svelte` (edit in place).
 
 Base: `inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors duration-150` plus the focus ring from 2.6. Icons `size-4`.
 
-| Variant                       | Classes                                                              | Use                                                                                                                                                                                                 |
-| ----------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` (primary)           | `bg-primary text-primary-foreground hover:bg-primary/90`             | The single main action of a view or dialog                                                                                                                                                          |
-| `outline` (secondary)         | `border border-input bg-transparent hover:bg-accent`                 | Every other labelled action                                                                                                                                                                         |
-| `ghost`                       | `hover:bg-accent`                                                    | Icon buttons, toolbar actions, low-emphasis row actions. Add `text-muted-foreground` where the button is chrome, not an action on content: the sidebar collapse toggle, the Composer's model picker |
-| `destructive`                 | `bg-destructive text-destructive-foreground hover:bg-destructive/90` | Confirm button inside a destructive ConfirmDialog. Nowhere else                                                                                                                                     |
-| `destructive-outline` **new** | `border border-input text-danger-foreground hover:bg-danger`         | The trigger of a destructive action (Danger zone, row menus use the menu item style instead)                                                                                                        |
-| `link`                        | `text-link underline-offset-4 hover:underline h-auto p-0`            | Inline text actions                                                                                                                                                                                 |
+| Variant | Classes | Use |
+|---|---|---|
+| `default` (primary) | `bg-primary text-primary-foreground hover:bg-primary/90` | The single main action of a view or dialog |
+| `outline` (secondary) | `border border-input bg-transparent hover:bg-accent` | Every other labelled action |
+| `ghost` | `hover:bg-accent` | Icon buttons, toolbar actions, low-emphasis row actions. Add `text-muted-foreground` where the button is chrome, not an action on content: the sidebar collapse toggle, the Composer's model picker |
+| `destructive` | `bg-destructive text-destructive-foreground hover:bg-destructive/90` | Confirm button inside a destructive ConfirmDialog. Nowhere else |
+| `destructive-outline` **new** | `border border-input text-danger-foreground hover:bg-danger` | The trigger of a destructive action (Danger zone, row menus use the menu item style instead) |
+| `link` | `text-link underline-offset-4 hover:underline h-auto p-0` | Inline text actions |
 
 `secondary` is removed; use `outline`.
 
-| Size      | Classes     | Use                           |
-| --------- | ----------- | ----------------------------- |
-| `default` | `h-9 px-4`  | Page and dialog actions       |
-| `sm`      | `h-8 px-3`  | Inside rows, tables, toolbars |
-| `lg`      | `h-10 px-4` | AuthShell only                |
-| `icon`    | `size-9`    | Header icon actions           |
-| `icon-sm` | `size-8`    | Row and toolbar icon actions  |
+| Size | Classes | Use |
+|---|---|---|
+| `default` | `h-9 px-4` | Page and dialog actions |
+| `sm` | `h-8 px-3` | Inside rows, tables, toolbars |
+| `lg` | `h-10 px-4` | AuthShell only |
+| `icon` | `size-9` | Header icon actions |
+| `icon-sm` | `size-8` | Row and toolbar icon actions |
 
 States: hover as above; focus ring; disabled `opacity-50 pointer-events-none`; loading replaces the leading icon with `LoaderCircle animate-spin`, keeps the label, sets `aria-busy` and `disabled`. Width must not change while loading.
 
 Do:
-
 - One primary per view. In a list where every row has an action, row actions are `ghost` or `outline sm`.
 - Sentence case, verb first, 1 to 3 words: "Add source", "New project", "Save changes".
 - Every `<button>` and button-like element has `cursor-pointer` (it is in the base class; raw `<button>` elements must add it).
 
 Don't:
-
 - No solid destructive button resting on a page.
 - No split buttons in rows. A second action goes in the row menu.
 - No bare text acting as a button ("Settings" on the sources list).
@@ -566,11 +556,11 @@ Don't: no help text in `text-xs`. No placeholder-only fields. No disabled Save b
 
 **Dialog** sizes (the only three):
 
-| Size | Class          | Use                                 |
-| ---- | -------------- | ----------------------------------- |
-| `sm` | `sm:max-w-md`  | Confirmations, single-field prompts |
-| `md` | `sm:max-w-lg`  | Forms up to 5 fields                |
-| `lg` | `sm:max-w-2xl` | Longer forms, pickers               |
+| Size | Class | Use |
+|---|---|---|
+| `sm` | `sm:max-w-md` | Confirmations, single-field prompts |
+| `md` | `sm:max-w-lg` | Forms up to 5 fields |
+| `lg` | `sm:max-w-2xl` | Longer forms, pickers |
 
 Anatomy: `rounded-xl border bg-popover p-6 shadow-lg`; header (title `text-lg font-semibold`, description `text-sm text-muted-foreground mt-1`), body `space-y-4`, footer `flex justify-end gap-2`. Footer order is always Cancel (`outline`) then primary. The primary label repeats the trigger: "New project" opens "New project" with "Create project"; "Add user" opens "Add user" with "Add user".
 
@@ -655,12 +645,12 @@ Props: `tone: 'neutral' | 'info' | 'warning' | 'danger'`, `label`, `icon?`, `too
 
 Anatomy: `inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap`, optional leading icon `size-3`. No border. No dot.
 
-| Tone    | Classes                              | Default icon                      | Examples                                                                 |
-| ------- | ------------------------------------ | --------------------------------- | ------------------------------------------------------------------------ |
-| neutral | `bg-accent text-muted-foreground`    | none                              | Paused, Current, Pending, Revoked, Invited, No Omni account, Deactivated |
-| info    | `bg-info text-info-foreground`       | `LoaderCircle` (spinning) or none | Syncing, Indexing, Discovering                                           |
-| warning | `bg-warning text-warning-foreground` | `TriangleAlert`                   | Needs reconnect, Partially synced, Expires in 3 days                     |
-| danger  | `bg-danger text-danger-foreground`   | `TriangleAlert`                   | Sync failed, Can't connect, Suspended                                    |
+| Tone | Classes | Default icon | Examples |
+|---|---|---|---|
+| neutral | `bg-accent text-muted-foreground` | none | Paused, Current, Pending, Revoked, Invited, No Omni account, Deactivated |
+| info | `bg-info text-info-foreground` | `LoaderCircle` (spinning) or none | Syncing, Indexing, Discovering |
+| warning | `bg-warning text-warning-foreground` | `TriangleAlert` | Needs reconnect, Partially synced, Expires in 3 days |
+| danger | `bg-danger text-danger-foreground` | `TriangleAlert` | Sync failed, Can't connect, Suspended |
 
 Rules:
 
@@ -691,11 +681,11 @@ File: `app/empty-state.svelte`. Props: `icon`, `title`, `description`, `action` 
 
 Three kinds, with different copy:
 
-| Kind                           | Title                                     | Action                                                                       |
-| ------------------------------ | ----------------------------------------- | ---------------------------------------------------------------------------- |
-| First use                      | What this is for: "Give your work a home" | Create button                                                                |
-| No results                     | "No results for "quarterly plan""         | "Clear search" link                                                          |
-| No permission / not configured | "No embedding provider connected"         | Admin: "Connect provider". Member: no button, "Ask an admin to set this up." |
+| Kind | Title | Action |
+|---|---|---|
+| First use | What this is for: "Give your work a home" | Create button |
+| No results | "No results for "quarterly plan"" | "Clear search" link |
+| No permission / not configured | "No embedding provider connected" | Admin: "Connect provider". Member: no button, "Ask an admin to set this up." |
 
 ### 4.10 Skeleton and loading
 
@@ -734,14 +724,14 @@ Anatomy: `flex gap-3 rounded-lg p-4 bg-{tone} text-sm`; icon `size-4 text-{tone}
 
 Error states by scope:
 
-| Scope                               | Pattern                                                                                                                                                     |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Field                               | `text-sm text-danger-foreground` below the control, `aria-invalid` on the control                                                                           |
-| Form submit                         | InlineAlert `danger` at the top of the form or dialog body; fields keep their values                                                                        |
-| Section or page data failed to load | InlineAlert `danger` in place of the content, with "Retry"                                                                                                  |
-| Row (a source failing)              | StatusBadge `danger` on the row; full InlineAlert on the detail page                                                                                        |
-| Chat turn                           | Error turn (4.15)                                                                                                                                           |
-| Whole page (404, 403, 500)          | `app/error-page.svelte`: centred like EmptyState `page`, title "Page not found" / "You don't have access" / "Something went wrong", one button back to Home |
+| Scope | Pattern |
+|---|---|
+| Field | `text-sm text-danger-foreground` below the control, `aria-invalid` on the control |
+| Form submit | InlineAlert `danger` at the top of the form or dialog body; fields keep their values |
+| Section or page data failed to load | InlineAlert `danger` in place of the content, with "Retry" |
+| Row (a source failing) | StatusBadge `danger` on the row; full InlineAlert on the detail page |
+| Chat turn | Error turn (4.15) |
+| Whole page (404, 403, 500) | `app/error-page.svelte`: centred like EmptyState `page`, title "Page not found" / "You don't have access" / "Something went wrong", one button back to Home |
 
 Rules: the title is a plain sentence about what failed ("Couldn't reach GitHub"). The description says what to do. Raw payloads, stack traces and status codes only ever appear under "Details". Never print a Python dict or JSON in the main message.
 
@@ -823,8 +813,8 @@ Anatomy: `rounded-2xl border border-input bg-card shadow-sm focus-within:border-
 - Bottom row `h-8 mt-auto flex items-center gap-1 pr-10`. Left: the Attach button, a `size-8 rounded-full bg-muted` circle 8px from the left and bottom edges. Right: model picker as a `ghost sm` button in `text-muted-foreground` with `ChevronDown` ("Auto" or the model name).
 - Send is absolutely positioned `absolute right-2 bottom-2`, so it rides the bottom edge while the shell changes height: `size-8 rounded-md bg-primary text-primary-foreground`, `ArrowUp` icon. Disabled (`opacity-40`) when empty. While streaming it becomes Stop (`Square` icon, same size, `bg-foreground text-background`).
 - Mode switch: on Home and the Search page only, never in a chat or a project composer. A `radiogroup` ("Input mode") above the composer: two `h-8 rounded-md px-3 text-sm font-medium` buttons, "Chat" (`MessageCircle`) and "Search" (`Search`), `mb-3` and centred on Home, `mb-2` and left-aligned on the Search page. Selected is `bg-accent text-foreground`; arrow keys move between them. The choice persists as `inputMode`. Ctrl/Cmd+K stays with the command palette.
-- Search bar state: the same shell morphs to a single line, `h-12`, still `rounded-2xl`. A `size-4 text-muted-foreground` `Search` icon leads, the placeholder is "Search for anything", the text never wraps, and Send shows `ArrowRight` with `aria-label="Search"`. Attach, the model picker, upload chips and the @-mention popover are hidden with `opacity-0 invisible inert` (never unmounted, so nothing pops). Enter submits. Multi-line text is joined into one line, and the line breaks come back if the user returns to chat without editing. Pending uploads stay and reappear in chat. The recent-searches popover opens only after the morph ends. With reduced motion the swap is instant.
-- Home keeps the composer in a `min-h-28` slot so the greeting and the switch do not move when the bar shrinks; the suggestion Chips follow with a `-translate-y-16` transform.
+- Search bar state: the same shell morphs to a single line, `h-12`, still `rounded-2xl`. A `size-4 text-muted-foreground` `Search` icon leads, the placeholder is "Search for anything", the text never wraps, and Send shows `ArrowRight` with `aria-label="Search"`. Attach, the model picker, upload chips and the @-mention popover are hidden with `opacity-0 invisible inert` (never unmounted, so nothing pops). Enter submits. Multi-line text is joined into one line, and the line breaks come back if the user returns to chat without editing. Pending uploads stay and reappear in chat; file drops and pastes are ignored in search. The recent-searches popover opens only after the morph ends. With reduced motion the swap is instant.
+- Home keeps the composer in a `min-h-28` slot so the greeting and the switch do not move when the bar shrinks; the setup reminder and suggestion Chips follow with a `-translate-y-16` transform.
 - The model picker is present in every chat Composer instance.
 - Placeholder: "Ask anything" on Home, "Reply..." in a chat.
 - Keys: `Enter` sends, `Shift+Enter` newline, `Esc` stops generation, `/` focuses the Composer from anywhere.
@@ -985,15 +975,15 @@ Charts, tables and model-generated widgets rendered inside an assistant message.
 
 All use 3.8. Each has one `h1`, one sentence, and at most one form.
 
-| Page                    | Title                         | Description                                                               | Body                                                                                                | Footer                             |
-| ----------------------- | ----------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Sign up                 | "Create your account"         | "Use your work email."                                                    | Fields Email, Password (help: "At least 8 characters."), Confirm password; primary "Create account" | "Already have an account? Sign in" |
-| First-run sign up       | "Create the admin account"    | "This account sets up Omni for your organization."                        | Same fields; primary "Create account"                                                               | none                               |
-| Request a sign-in link  | "Sign in with email"          | "Omni emails you a link that signs you in."                               | Field Email; primary "Email me a link"                                                              | "Use a password instead"           |
-| Link sent               | "Check your email"            | "Omni sent a sign-in link to alex@example.com. It expires in 15 minutes." | `outline lg` "Send again" (disabled with a countdown for 60s)                                       | "Use a different email"            |
-| Link expired or invalid | "This link has expired"       | "Sign-in links work once and expire after 15 minutes."                    | primary "Email me a new link"                                                                       | "Back to sign in"                  |
-| Pending                 | "You're waiting for approval" | "An admin needs to approve your account before you can use Omni."         | `outline lg` "Sign out"                                                                             | none                               |
-| Suspended               | "Your account is suspended"   | "Ask an admin to restore your access."                                    | `outline lg` "Sign out"                                                                             | none                               |
+| Page | Title | Description | Body | Footer |
+|---|---|---|---|---|
+| Sign up | "Create your account" | "Use your work email." | Fields Email, Password (help: "At least 8 characters."), Confirm password; primary "Create account" | "Already have an account? Sign in" |
+| First-run sign up | "Create the admin account" | "This account sets up Omni for your organization." | Same fields; primary "Create account" | none |
+| Request a sign-in link | "Sign in with email" | "Omni emails you a link that signs you in." | Field Email; primary "Email me a link" | "Use a password instead" |
+| Link sent | "Check your email" | "Omni sent a sign-in link to alex@example.com. It expires in 15 minutes." | `outline lg` "Send again" (disabled with a countdown for 60s) | "Use a different email" |
+| Link expired or invalid | "This link has expired" | "Sign-in links work once and expire after 15 minutes." | primary "Email me a new link" | "Back to sign in" |
+| Pending | "You're waiting for approval" | "An admin needs to approve your account before you can use Omni." | `outline lg` "Sign out" | none |
+| Suspended | "Your account is suspended" | "Ask an admin to restore your access." | `outline lg` "Sign out" | none |
 
 - **States**: field errors below the field; a failed submit is an InlineAlert `danger` between the description and the form, with the fields keeping their values; the button shows its loading state. Single sign-on buttons ("Sign in with Google") are `outline lg` full width above the form, separated from it by `space-y-4`, with no "or" divider rule.
 - **Copy**: "sign-in link", never "magic link". No tagline under the logo.
@@ -1014,40 +1004,40 @@ A page, not a dialog. PageContainer `narrow`.
 
 One word per concept. The left column is the only term allowed in UI text.
 
-| Term                             | Meaning                                                                                                                 | Replaces                                                                                     |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| **Source**                       | An app an admin has connected so its data is indexed or its actions are available to everyone ("Slack", "Google Drive") | "Integration", "Organization Integrations", "Connector" (as a UI noun), "Data source", "App" |
-| **Connection**                   | A user's own account link to an app ("your Google account")                                                             | Personal "Integrations", "Your connections / Apps you can connect" mix                       |
-| **Connector**                    | The software that talks to an app. Developer and docs term only; appears in UI only inside error Details and logs       |                                                                                              |
-| **OAuth app**                    | Client credentials an admin registers so users can create Connections                                                   | "OAuth client", "OAuth Apps"                                                                 |
-| **MCP server**                   | A remote tool server added as a Source                                                                                  | "MCP source", "MCP" alone as a noun                                                          |
-| **AI providers**                 | The settings section. Tabs: "Models", "Embeddings", "Web search"                                                        | "LLM Providers", "Embedding Providers", "Web Providers" as page titles                       |
-| **Model**                        | A specific model from a provider                                                                                        | "LLM" in UI text                                                                             |
-| **User**                         | Someone with an Omni account. Settings section "Users". The two roles are "Admin" and "Member"                          | "Member" as a word for a user (tab label), "User" as a role name, "Account"                  |
-| **Person / People**              | A directory record (enterprise). May or may not be a User                                                               |                                                                                              |
-| **Unit**                         | An org unit from the directory                                                                                          | "Team", "Department", "Group"                                                                |
-| **Chat**                         | A conversation with Omni                                                                                                | "Conversation", "Thread", "Session"                                                          |
-| **Project**                      | A workspace grouping chats and files                                                                                    |                                                                                              |
-| **Skill**                        | A reusable instruction set. Page title "Skills"                                                                         | "Skill Library"                                                                              |
-| **Sync**                         | Pulling data from a Source. Verb and noun                                                                               | "Index" as a user-facing verb, "Refresh", "Crawl"                                            |
-| **Document**                     | Any indexed item when the specific type is unknown. Use the source's own noun when known ("17 tasks", "7 threads")      | "Record", "Item"                                                                             |
-| **Usage**                        | The personal usage page                                                                                                 | "My Usage"                                                                                   |
-| **Settings**                     | The whole settings area. A source's own page is its detail page, reached by clicking the row                            | "Settings" as a row action label, "Configuration"                                            |
-| **Sign in / Sign out / Sign up** |                                                                                                                         | "Log in", "Login", "Logout"                                                                  |
-| **Sign-in link**                 | The emailed link that signs a user in                                                                                   | "Magic link"                                                                                 |
+| Term | Meaning | Replaces |
+|---|---|---|
+| **Source** | An app an admin has connected so its data is indexed or its actions are available to everyone ("Slack", "Google Drive") | "Integration", "Organization Integrations", "Connector" (as a UI noun), "Data source", "App" |
+| **Connection** | A user's own account link to an app ("your Google account") | Personal "Integrations", "Your connections / Apps you can connect" mix |
+| **Connector** | The software that talks to an app. Developer and docs term only; appears in UI only inside error Details and logs | |
+| **OAuth app** | Client credentials an admin registers so users can create Connections | "OAuth client", "OAuth Apps" |
+| **MCP server** | A remote tool server added as a Source | "MCP source", "MCP" alone as a noun |
+| **AI providers** | The settings section. Tabs: "Models", "Embeddings", "Web search" | "LLM Providers", "Embedding Providers", "Web Providers" as page titles |
+| **Model** | A specific model from a provider | "LLM" in UI text |
+| **User** | Someone with an Omni account. Settings section "Users". The two roles are "Admin" and "Member" | "Member" as a word for a user (tab label), "User" as a role name, "Account" |
+| **Person / People** | A directory record (enterprise). May or may not be a User | |
+| **Unit** | An org unit from the directory | "Team", "Department", "Group" |
+| **Chat** | A conversation with Omni | "Conversation", "Thread", "Session" |
+| **Project** | A workspace grouping chats and files | |
+| **Skill** | A reusable instruction set. Page title "Skills" | "Skill Library" |
+| **Sync** | Pulling data from a Source. Verb and noun | "Index" as a user-facing verb, "Refresh", "Crawl" |
+| **Document** | Any indexed item when the specific type is unknown. Use the source's own noun when known ("17 tasks", "7 threads") | "Record", "Item" |
+| **Usage** | The personal usage page | "My Usage" |
+| **Settings** | The whole settings area. A source's own page is its detail page, reached by clicking the row | "Settings" as a row action label, "Configuration" |
+| **Sign in / Sign out / Sign up** | | "Log in", "Login", "Logout" |
+| **Sign-in link** | The emailed link that signs a user in | "Magic link" |
 
 Verbs:
 
-| Verb                         | Use for                                                                                                                                                                                                                                                         |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Add**                      | Bringing an existing thing into Omni for everyone: "Add source", "Add user", "Add MCP server", "Add OAuth app", "Add model". On a source catalog row the button is just "Add". A source is always added, never "connected", as a button label                   |
-| **New** / **Create**         | Making a thing that did not exist: trigger "New project", confirm "Create project"                                                                                                                                                                              |
+| Verb | Use for |
+|---|---|
+| **Add** | Bringing an existing thing into Omni for everyone: "Add source", "Add user", "Add MCP server", "Add OAuth app", "Add model". On a source catalog row the button is just "Add". A source is always added, never "connected", as a button label |
+| **New** / **Create** | Making a thing that did not exist: trigger "New project", confirm "Create project" |
 | **Connect** / **Disconnect** | A user's own Connection, an AI or web search or document conversion provider, the directory. "Connect provider", "Disconnect directory". Not used on buttons for sources. "Connected" stays available as an adjective ("Connected sources", "Google connected") |
-| **Delete**                   | Permanently destroys the object and its data                                                                                                                                                                                                                    |
-| **Remove**                   | Takes something out of a set without destroying it ("Remove from project")                                                                                                                                                                                      |
-| **Revoke**                   | Invalidates a credential or push source. State label "Revoked"                                                                                                                                                                                                  |
-| **Pause** / **Resume**       | Stops and restarts syncing. State label "Paused". Replaces "Disable/Enable" for sources                                                                                                                                                                         |
-| **Save changes**             | The one label for form saves. Not "Save Configuration", "Save interval", "Update"                                                                                                                                                                               |
+| **Delete** | Permanently destroys the object and its data |
+| **Remove** | Takes something out of a set without destroying it ("Remove from project") |
+| **Revoke** | Invalidates a credential or push source. State label "Revoked" |
+| **Pause** / **Resume** | Stops and restarts syncing. State label "Paused". Replaces "Disable/Enable" for sources |
+| **Save changes** | The one label for form saves. Not "Save Configuration", "Save interval", "Update" |
 
 State labels (StatusBadge): Syncing, Indexing, Paused, Sync failed, Needs reconnect, Can't connect, Pending, Invited, Suspended, Revoked, Current, Partial, Failed, No Omni account, Deactivated. "Enabled", "Active", "Healthy", "Configured", "Unhealthy", "Unavailable", "Inactive" are retired.
 
@@ -1078,20 +1068,20 @@ State labels (StatusBadge): Syncing, Indexing, Paused, Sync failed, Needs reconn
 
 Every data view implements all four states; reviewers check for them.
 
-| State            | Pattern                                     | Copy shape                                                       |
-| ---------------- | ------------------------------------------- | ---------------------------------------------------------------- |
-| Loading          | Skeleton matching the layout, after 150ms   | none                                                             |
-| Empty, first use | EmptyState `page`                           | Title: the benefit. Description: one sentence. One create button |
-| Empty, filtered  | EmptyState `inline`                         | "No results for "x"" plus "Clear search"                         |
-| Error            | InlineAlert `danger` with Retry and Details | Title: what failed. Description: what to do                      |
+| State | Pattern | Copy shape |
+|---|---|---|
+| Loading | Skeleton matching the layout, after 150ms | none |
+| Empty, first use | EmptyState `page` | Title: the benefit. Description: one sentence. One create button |
+| Empty, filtered | EmptyState `inline` | "No results for "x"" plus "Clear search" |
+| Error | InlineAlert `danger` with Retry and Details | Title: what failed. Description: what to do |
 
 Error copy formula: **what happened** + **why, if known** + **what to do**. "Couldn't sync GitHub. The access token has expired. Reconnect to resume syncing." Never blame the user, never show a code as the message, never say only "Something went wrong" when the cause is known.
 
 ### 5.5 Forms and validation
 
 - **Two save models, never mixed within a Section.**
-  - _Immediate_: Switches, Selects and segmented controls in SettingRows save on change and confirm with a "Saved" Toast. A Section of such rows may say so once in its description ("Changes save as you make them."). On failure the control reverts and an error Toast with "Retry" appears.
-  - _Explicit_: text fields and multi-field forms. On a page, a sticky save bar appears only when the form is dirty: `sticky bottom-4 rounded-lg border bg-popover shadow-sm px-4 py-3`, "Unsaved changes" left, "Discard" (`ghost`) and "Save changes" (`default`) right. In a Dialog or Sheet, the footer buttons do this job. No per-section Save buttons and no permanently visible disabled Save.
+  - *Immediate*: Switches, Selects and segmented controls in SettingRows save on change and confirm with a "Saved" Toast. A Section of such rows may say so once in its description ("Changes save as you make them."). On failure the control reverts and an error Toast with "Retry" appears.
+  - *Explicit*: text fields and multi-field forms. On a page, a sticky save bar appears only when the form is dirty: `sticky bottom-4 rounded-lg border bg-popover shadow-sm px-4 py-3`, "Unsaved changes" left, "Discard" (`ghost`) and "Save changes" (`default`) right. In a Dialog or Sheet, the footer buttons do this job. No per-section Save buttons and no permanently visible disabled Save.
 - **Validation timing**: validate a field on blur and on submit, never on each keystroke. After an error is shown, re-validate on change so it clears as soon as it is fixed.
 - **Messages**: below the field, state the rule and the fix: "Enter a URL starting with https://". Not "Invalid input".
 - **On submit failure**: focus the first invalid field; server errors go in an InlineAlert at the top of the form; all entered values are kept.
@@ -1117,53 +1107,53 @@ Error copy formula: **what happened** + **why, if known** + **what to do**. "Cou
 
 ### 6.1 Tokens: `web/src/app.css`
 
-| Change                                    | Detail                                                                                                                                                                     |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Replace `:root` values                    | With the light block in 2.1                                                                                                                                                |
-| Delete `.dark { ... }` values             | Lines 52 to 92 (legacy navy). Keep the logo-swap rules that key off `.dark`                                                                                                |
-| Replace `:root[data-theme='dark']` values | With the dark block in 2.1                                                                                                                                                 |
-| Add tokens                                | `--faint-foreground`, `--link`, `--info`, `--info-foreground`, `--danger`, `--danger-foreground` in both themes                                                            |
-| Add to `@theme inline`                    | `--color-faint-foreground`, `--color-link`, `--color-info`, `--color-info-foreground`, `--color-danger`, `--color-danger-foreground`, `--font-mono`, `--ease-standard`     |
-| Add to `@layer base`                      | `prefers-reduced-motion` rule; `button, [role='button'] { cursor: pointer }` as a safety net; prose overrides: `.prose code::before, .prose code::after { content: none }` |
-| Keep                                      | `--radius: 0.625rem`, radius mapping, Inter import, `@custom-variant dark`                                                                                                 |
+| Change | Detail |
+|---|---|
+| Replace `:root` values | With the light block in 2.1 |
+| Delete `.dark { ... }` values | Lines 52 to 92 (legacy navy). Keep the logo-swap rules that key off `.dark` |
+| Replace `:root[data-theme='dark']` values | With the dark block in 2.1 |
+| Add tokens | `--faint-foreground`, `--link`, `--info`, `--info-foreground`, `--danger`, `--danger-foreground` in both themes |
+| Add to `@theme inline` | `--color-faint-foreground`, `--color-link`, `--color-info`, `--color-info-foreground`, `--color-danger`, `--color-danger-foreground`, `--font-mono`, `--ease-standard` |
+| Add to `@layer base` | `prefers-reduced-motion` rule; `button, [role='button'] { cursor: pointer }` as a safety net; prose overrides: `.prose code::before, .prose code::after { content: none }` |
+| Keep | `--radius: 0.625rem`, radius mapping, Inter import, `@custom-variant dark` |
 
 `web/components.json` keeps `baseColor: slate`; it only affects newly generated primitives, whose colours come from these tokens anyway.
 
 ### 6.2 Primitives to edit: `web/src/lib/components/ui/`
 
-| File                          | Change                                                                                                                                                                                                               |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ------------------------------------------------ |
-| `button/button.svelte`        | Remove `shadow-xs`; `transition-all` to `transition-colors duration-150`; `ring-[3px]` to the 2.6 ring; drop `dark:` overrides; remove `secondary`; add `destructive-outline`; `lg` to `h-10 px-4`; remove `icon-lg` |
-| `badge/index.ts`              | Single variant per 4.8; `rounded-full` to `rounded-sm`; `font-semibold` to `font-medium`                                                                                                                             |
-| `input`, `textarea`, `select` | Remove `shadow-xs`; focus per 2.6; `placeholder:text-faint-foreground`; drop `dark:bg-input/30`                                                                                                                      |
-| `dialog`, `alert-dialog`      | `rounded-xl`, `bg-popover`, size prop `sm                                                                                                                                                                            | md  | lg`, fixed header and footer with scrolling body |
-| `sheet`                       | `sm:max-w-xl`, `border-l`, header/body/footer structure, footer start slot                                                                                                                                           |
-| `toggle-group`                | Segmented control style per 4.2                                                                                                                                                                                      |
-| `skeleton`                    | `bg-accent`                                                                                                                                                                                                          |
-| `switch`, `checkbox`          | Thumb, track and checked colours per 4.2; drop `shadow-xs`                                                                                                                                                           |
-| `command`                     | Dialog wrapper, input row and item styles per 4c.1                                                                                                                                                                   |
-| `resizable`                   | Handle colours per 3.7                                                                                                                                                                                               |
-| `chart`                       | Axis, gridline and series colours per 4.19                                                                                                                                                                           |
-| `table`                       | Header and row heights and cell classes per 4.5                                                                                                                                                                      |
-| `tabs`                        | Add the underline `line` style used by SettingsTabs                                                                                                                                                                  |
-| `tooltip`                     | Inverted style, 400ms delay                                                                                                                                                                                          |
-| `dropdown-menu`               | Item height, radius, destructive item style                                                                                                                                                                          |
-| `sonner`                      | Position bottom-right, popover styling, 4s default                                                                                                                                                                   |
-| `avatar`                      | Neutral fallback on `bg-accent`                                                                                                                                                                                      |
-| `card`                        | `rounded-xl`, no shadow                                                                                                                                                                                              |
-| `sidebar/*`                   | Flush variant only for both shells; item `h-8`; hover `bg-sidebar-accent/60`, active `bg-sidebar-accent`                                                                                                             |
+| File | Change |
+|---|---|
+| `button/button.svelte` | Remove `shadow-xs`; `transition-all` to `transition-colors duration-150`; `ring-[3px]` to the 2.6 ring; drop `dark:` overrides; remove `secondary`; add `destructive-outline`; `lg` to `h-10 px-4`; remove `icon-lg` |
+| `badge/index.ts` | Single variant per 4.8; `rounded-full` to `rounded-sm`; `font-semibold` to `font-medium` |
+| `input`, `textarea`, `select` | Remove `shadow-xs`; focus per 2.6; `placeholder:text-faint-foreground`; drop `dark:bg-input/30` |
+| `dialog`, `alert-dialog` | `rounded-xl`, `bg-popover`, size prop `sm | md | lg`, fixed header and footer with scrolling body |
+| `sheet` | `sm:max-w-xl`, `border-l`, header/body/footer structure, footer start slot |
+| `toggle-group` | Segmented control style per 4.2 |
+| `skeleton` | `bg-accent` |
+| `switch`, `checkbox` | Thumb, track and checked colours per 4.2; drop `shadow-xs` |
+| `command` | Dialog wrapper, input row and item styles per 4c.1 |
+| `resizable` | Handle colours per 3.7 |
+| `chart` | Axis, gridline and series colours per 4.19 |
+| `table` | Header and row heights and cell classes per 4.5 |
+| `tabs` | Add the underline `line` style used by SettingsTabs |
+| `tooltip` | Inverted style, 400ms delay |
+| `dropdown-menu` | Item height, radius, destructive item style |
+| `sonner` | Position bottom-right, popover styling, 4s default |
+| `avatar` | Neutral fallback on `bg-accent` |
+| `card` | `rounded-xl`, no shadow |
+| `sidebar/*` | Flush variant only for both shells; item `h-8`; hover `bg-sidebar-accent/60`, active `bg-sidebar-accent` |
 
 ### 6.3 New components: `web/src/lib/components/app/`
 
-| Group                    | Files                                                                                                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shell and layout         | `top-bar.svelte` (chat pages only), `page-container.svelte`, `page-header.svelte`, `settings-tabs.svelte`, `section.svelte`, `setting-row.svelte`, `description-list.svelte`, `split-pane.svelte`, `auth-shell.svelte`, `error-page.svelte` |
-| Lists and tables         | `list.svelte`, `list-row.svelte`, `data-table.svelte`, `stat-tile.svelte`                                                                                                                                                                   |
-| Forms                    | `field.svelte`, `copy-field.svelte`, `save-bar.svelte`, `confirm-dialog.svelte`                                                                                                                                                             |
-| Status and feedback      | `status-badge.svelte`, `inline-alert.svelte`, `empty-state.svelte`, `skeletons/{list,table,prose}-skeleton.svelte`                                                                                                                          |
-| Tokens you click or cite | `chip.svelte`, `citation-chip.svelte`                                                                                                                                                                                                       |
-| Identity                 | `unit-tile.svelte`, `source-logo.svelte` (picks the dark file or `currentColor`, 7.4)                                                                                                                                                       |
-| Chat                     | `composer.svelte`, `command-palette.svelte`                                                                                                                                                                                                 |
+| Group | Files |
+|---|---|
+| Shell and layout | `top-bar.svelte` (chat pages only), `page-container.svelte`, `page-header.svelte`, `settings-tabs.svelte`, `section.svelte`, `setting-row.svelte`, `description-list.svelte`, `split-pane.svelte`, `auth-shell.svelte`, `error-page.svelte` |
+| Lists and tables | `list.svelte`, `list-row.svelte`, `data-table.svelte`, `stat-tile.svelte` |
+| Forms | `field.svelte`, `copy-field.svelte`, `save-bar.svelte`, `confirm-dialog.svelte` |
+| Status and feedback | `status-badge.svelte`, `inline-alert.svelte`, `empty-state.svelte`, `skeletons/{list,table,prose}-skeleton.svelte` |
+| Tokens you click or cite | `chip.svelte`, `citation-chip.svelte` |
+| Identity | `unit-tile.svelte`, `source-logo.svelte` (picks the dark file or `currentColor`, 7.4) |
+| Chat | `composer.svelte`, `command-palette.svelte` |
 
 The segmented control is not an `app/` component; it is `ui/toggle-group` restyled (6.2). The provider card stays in `components/providers/` and is built on `ui/card`.
 
@@ -1173,47 +1163,47 @@ The enterprise repo imports these from `$lib/components/app` and adds no layout 
 
 ### 6.4 Existing files to migrate
 
-| File                                                                                      | Change                                                                                                                                                                                                                                                                                                      |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `components/settings-shell.svelte`                                                        | Flush sidebar treatment, "Settings" back row, groups "Personal", "Admin" and "Enterprise" per 3.2, tabs moved out of the shell into PageHeader via SettingsTabs; labels per glossary ("Connections", "Usage", "OAuth apps", "Document conversion"); an extension point that only adds items to "Enterprise" |
-| `routes/(app)/+layout.svelte` and sidebar                                                 | Order and groups per 3.2, no "Recents" label; first-message title fallback; theme toggle into `sidebar-user-menu.svelte`; TopBar rendered on chat routes only, with the collapsed-sidebar toggle per 3.1; "Search" opens the command palette                                                                |
-| `components/user-input.svelte`, `project-chat-input.svelte`                               | Merge into `app/composer.svelte`                                                                                                                                                                                                                                                                            |
-| `components/tool-calls-group.svelte`, `tool-message.svelte`, `tool-approval-card.svelte`  | Restyle per 4.16                                                                                                                                                                                                                                                                                            |
-| `components/markdown-message.svelte`, `ai-response.svelte`, `agent-message.svelte`        | Prose, code, citation chips, sources row, footer, error turn per 4.15; inline widgets per 4c.3                                                                                                                                                                                                              |
-| `components/search-results/search-result-item.svelte`, `routes/(app)/search/+page.svelte` | Per 4.18, with the `sr-only` title; AI answer per 4c.2; remove all palette classes                                                                                                                                                                                                                          |
-| `components/sources/source-sync-health.svelte`                                            | Becomes a StatusBadge mapping; healthy returns nothing                                                                                                                                                                                                                                                      |
-| `components/mcp-tab-content.svelte`, `providers/provider-catalog.svelte`                  | ListRow lists                                                                                                                                                                                                                                                                                               |
-| `components/*-connector-setup.svelte`, `*-setup-dialog.svelte`                            | Sheet with numbered Sections, Field, CopyField                                                                                                                                                                                                                                                              |
-| `routes/(admin)/admin/settings/*` and `routes/(settings)/settings/*`                      | PageContainer + PageHeader + Section on every page; delete `admin/settings/mcp`                                                                                                                                                                                                                             |
-| `admin/settings/llm`, `embeddings`, `web-search`                                          | One PageHeader "AI providers" with SettingsTabs linking the three routes (4c.6, 4c.7)                                                                                                                                                                                                                       |
-| `admin/settings/integrations`                                                             | Tabs "Sources", "OAuth apps", "MCP servers" (4.6, 4c.4, 4c.5); catalog buttons read "Add"                                                                                                                                                                                                                   |
-| `settings/integrations`, `admin/settings/email`, `admin/settings/document-conversion`     | Per 4c.8                                                                                                                                                                                                                                                                                                    |
-| `routes/(app)/skills`                                                                     | "New skill" links to the new `/skills/new` page (4c.10) in place of the dialog                                                                                                                                                                                                                              |
-| `lib/utils/icons.ts` and logo assets                                                      | Dark files for two-tone logos, `currentColor` for single-colour ones, served through `app/source-logo.svelte` (7.4)                                                                                                                                                                                         |
-| `routes/(public)/*`, `routes/pending`, `routes/suspended`, `(app)/change-password`        | AuthShell with the copy in 4c.9; change password becomes a Profile dialog                                                                                                                                                                                                                                   |
-| 27 files calling `confirm()`                                                              | ConfirmDialog                                                                                                                                                                                                                                                                                               |
+| File | Change |
+|---|---|
+| `components/settings-shell.svelte` | Flush sidebar treatment, "Settings" back row, groups "Personal", "Admin" and "Enterprise" per 3.2, tabs moved out of the shell into PageHeader via SettingsTabs; labels per glossary ("Connections", "Usage", "OAuth apps", "Document conversion"); an extension point that only adds items to "Enterprise" |
+| `routes/(app)/+layout.svelte` and sidebar | Order and groups per 3.2, no "Recents" label; first-message title fallback; theme toggle into `sidebar-user-menu.svelte`; TopBar rendered on chat routes only, with the collapsed-sidebar toggle per 3.1; "Search" opens the command palette |
+| `components/user-input.svelte`, `project-chat-input.svelte` | Merge into `app/composer.svelte` |
+| `components/tool-calls-group.svelte`, `tool-message.svelte`, `tool-approval-card.svelte` | Restyle per 4.16 |
+| `components/markdown-message.svelte`, `ai-response.svelte`, `agent-message.svelte` | Prose, code, citation chips, sources row, footer, error turn per 4.15; inline widgets per 4c.3 |
+| `components/search-results/search-result-item.svelte`, `routes/(app)/search/+page.svelte` | Per 4.18, with the `sr-only` title; AI answer per 4c.2; remove all palette classes |
+| `components/sources/source-sync-health.svelte` | Becomes a StatusBadge mapping; healthy returns nothing |
+| `components/mcp-tab-content.svelte`, `providers/provider-catalog.svelte` | ListRow lists |
+| `components/*-connector-setup.svelte`, `*-setup-dialog.svelte` | Sheet with numbered Sections, Field, CopyField |
+| `routes/(admin)/admin/settings/*` and `routes/(settings)/settings/*` | PageContainer + PageHeader + Section on every page; delete `admin/settings/mcp` |
+| `admin/settings/llm`, `embeddings`, `web-search` | One PageHeader "AI providers" with SettingsTabs linking the three routes (4c.6, 4c.7) |
+| `admin/settings/integrations` | Tabs "Sources", "OAuth apps", "MCP servers" (4.6, 4c.4, 4c.5); catalog buttons read "Add" |
+| `settings/integrations`, `admin/settings/email`, `admin/settings/document-conversion` | Per 4c.8 |
+| `routes/(app)/skills` | "New skill" links to the new `/skills/new` page (4c.10) in place of the dialog |
+| `lib/utils/icons.ts` and logo assets | Dark files for two-tone logos, `currentColor` for single-colour ones, served through `app/source-logo.svelte` (7.4) |
+| `routes/(public)/*`, `routes/pending`, `routes/suspended`, `(app)/change-password` | AuthShell with the copy in 4c.9; change password becomes a Profile dialog |
+| 27 files calling `confirm()` | ConfirmDialog |
 
 ### 6.5 Enforcement
 
 Add `web/scripts/check-design.sh`, run it from the `lint` script in `web/package.json` (`prettier --check . && eslint . && ./scripts/check-design.sh`) so it runs wherever lint runs in CI. Each rule is a grep over `src/**/*.svelte` (and `.ts` where noted) that must return nothing. Suggested patterns:
 
-| Rule                           | Pattern (ripgrep)                                                                                                                                                                                                                                          | Scope                                                                                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| No palette classes             | `\b(text\|bg\|border\|ring\|fill\|stroke\|from\|to\|via\|divide\|outline\|decoration)-(slate\|gray\|zinc\|neutral\|stone\|red\|orange\|amber\|yellow\|lime\|green\|emerald\|teal\|cyan\|sky\|blue\|indigo\|violet\|purple\|fuchsia\|pink\|rose)-\d{2,3}\b` | all `.svelte`, `.ts`                                                                                                |
-| No bare black/white fills      | `\b(text\|bg\|border)-(white\|black)\b(?!/)`                                                                                                                                                                                                               | outside `ui/`                                                                                                       |
-| No arbitrary px/rem/hex values | `-\[[^\]]*(px\|rem\|#[0-9a-fA-F]{3,8})[^\]]*\]`                                                                                                                                                                                                            | outside `ui/`                                                                                                       |
-| No hex or rgb in markup        | `(style=\|class=)[^>]*(#[0-9a-fA-F]{3,8}\b\|rgb\()`                                                                                                                                                                                                        | all `.svelte`                                                                                                       |
-| No `dark:` in feature code     | `\bdark:`                                                                                                                                                                                                                                                  | outside `ui/`                                                                                                       |
-| No bold                        | `\bfont-(bold\|extrabold\|black)\b`                                                                                                                                                                                                                        | all                                                                                                                 |
-| No control shadows             | `\bshadow-xs\b`                                                                                                                                                                                                                                            | all                                                                                                                 |
-| No `transition-all`            | `\btransition-all\b`                                                                                                                                                                                                                                       | all                                                                                                                 |
-| No native confirm/alert        | `\b(window\.)?(confirm\|alert)\(`                                                                                                                                                                                                                          | `.svelte`, `.ts`                                                                                                    |
-| No native select               | `<select\b`                                                                                                                                                                                                                                                | all `.svelte`                                                                                                       |
-| No page-local h1               | `<h1\b`                                                                                                                                                                                                                                                    | everything except `app/page-header.svelte`, `app/auth-shell.svelte`, `app/error-page.svelte` and markdown rendering |
-| No page-local max-width        | `\bmax-w-(xl\|2xl\|3xl\|4xl\|5xl\|6xl\|7xl\|screen-\w+)\b`                                                                                                                                                                                                 | `src/routes/**`                                                                                                     |
-| No dashed borders              | `\bborder-dashed\b`                                                                                                                                                                                                                                        | all                                                                                                                 |
-| No status dots                 | `(size\|h\|w)-(1\.5\|2\|2\.5)\b[^"']*rounded-full[^"']*bg-`                                                                                                                                                                                                | all (heuristic; review catches the rest)                                                                            |
-| Buttons have cursor-pointer    | `<button\b(?![^>]*cursor-pointer)` multiline                                                                                                                                                                                                               | outside `ui/`                                                                                                       |
+| Rule | Pattern (ripgrep) | Scope |
+|---|---|---|
+| No palette classes | `\b(text\|bg\|border\|ring\|fill\|stroke\|from\|to\|via\|divide\|outline\|decoration)-(slate\|gray\|zinc\|neutral\|stone\|red\|orange\|amber\|yellow\|lime\|green\|emerald\|teal\|cyan\|sky\|blue\|indigo\|violet\|purple\|fuchsia\|pink\|rose)-\d{2,3}\b` | all `.svelte`, `.ts` |
+| No bare black/white fills | `\b(text\|bg\|border)-(white\|black)\b(?!/)` | outside `ui/` |
+| No arbitrary px/rem/hex values | `-\[[^\]]*(px\|rem\|#[0-9a-fA-F]{3,8})[^\]]*\]` | outside `ui/` |
+| No hex or rgb in markup | `(style=\|class=)[^>]*(#[0-9a-fA-F]{3,8}\b\|rgb\()` | all `.svelte` |
+| No `dark:` in feature code | `\bdark:` | outside `ui/` |
+| No bold | `\bfont-(bold\|extrabold\|black)\b` | all |
+| No control shadows | `\bshadow-xs\b` | all |
+| No `transition-all` | `\btransition-all\b` | all |
+| No native confirm/alert | `\b(window\.)?(confirm\|alert)\(` | `.svelte`, `.ts` |
+| No native select | `<select\b` | all `.svelte` |
+| No page-local h1 | `<h1\b` | everything except `app/page-header.svelte`, `app/auth-shell.svelte`, `app/error-page.svelte` and markdown rendering |
+| No page-local max-width | `\bmax-w-(xl\|2xl\|3xl\|4xl\|5xl\|6xl\|7xl\|screen-\w+)\b` | `src/routes/**` |
+| No dashed borders | `\bborder-dashed\b` | all |
+| No status dots | `(size\|h\|w)-(1\.5\|2\|2\.5)\b[^"']*rounded-full[^"']*bg-` | all (heuristic; review catches the rest) |
+| Buttons have cursor-pointer | `<button\b(?![^>]*cursor-pointer)` multiline | outside `ui/` |
 
 Rollout: commit the script with a baseline allowlist file (`web/scripts/design-allowlist.txt`, one `path:rule` per line) generated from current violations, so CI is green on day one and only new violations fail. Each migration PR deletes its lines from the allowlist. The allowlist must be empty at the end of the pass, then the mechanism is removed.
 

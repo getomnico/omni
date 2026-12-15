@@ -1,8 +1,9 @@
 <script lang="ts">
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { goto } from '$app/navigation'
+    import { onMount, tick } from 'svelte'
+    import { goto, replaceState } from '$app/navigation'
+    import { resolve } from '$app/paths'
     import { page } from '$app/state'
     import { newChatModelFields } from '$lib/model-selection'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
@@ -45,6 +46,11 @@
 
     onMount(() => {
         greeting = greetingFor(new Date().getHours())
+        if (page.url.searchParams.has('q')) {
+            // The search page hands its query over in the URL; keep it out of history.
+            replaceState(resolve('/'), page.state)
+            void tick().then(() => userInputRef.focusAtEnd())
+        }
         const handler = (e: BeforeUnloadEvent) => {
             if (hasUnsubmittedUploads) e.preventDefault()
         }
@@ -107,7 +113,7 @@
     async function submitQuery() {
         const trimmed = searchQuery.trim()
         const readyAttachments = homeUploads.items.filter((u) => !u.uploading)
-        if (homeUploads.items.some((u) => u.uploading)) return
+        if (inputMode === 'chat' && homeUploads.items.some((u) => u.uploading)) return
         if (
             inputMode === 'chat' &&
             !trimmed &&
@@ -280,37 +286,35 @@
         </div>
     </div>
 
-    {#if data.setupSteps}
-        <SetupReminder steps={data.setupSteps} />
-    {/if}
+    <div
+        class={cn(
+            'ease-standard flex w-full flex-col items-center transition-transform duration-200',
+            inputMode === 'search' && '-translate-y-16',
+        )}>
+        {#if data.setupSteps}
+            <SetupReminder steps={data.setupSteps} />
+        {/if}
 
-    {#if data.suggestions.length > 0}
-        <div
-            class={cn(
-                'ease-standard mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6 transition-transform duration-200',
-                inputMode === 'search' && '-translate-y-16',
-            )}>
-            {#each data.suggestions as suggestion (suggestion.sourceType)}
-                {@const logo = getSourceIconPath(suggestion.sourceType)}
-                <Chip onclick={() => selectSuggestion(suggestion.prompt)}>
-                    {#snippet icon()}
-                        {#if logo}<SourceLogo src={logo} size={4} />{/if}
-                    {/snippet}
-                    {suggestion.prompt}
-                </Chip>
-            {/each}
-        </div>
-    {:else if data.suggestedQuestions.length > 0}
-        <div
-            class={cn(
-                'ease-standard mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6 transition-transform duration-200',
-                inputMode === 'search' && '-translate-y-16',
-            )}>
-            {#each data.suggestedQuestions as suggestion (suggestion.document_id)}
-                <Chip onclick={() => selectSuggestion(suggestion.question)}>
-                    {suggestion.question}
-                </Chip>
-            {/each}
-        </div>
-    {/if}
+        {#if data.suggestions.length > 0}
+            <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+                {#each data.suggestions as suggestion (suggestion.sourceType)}
+                    {@const logo = getSourceIconPath(suggestion.sourceType)}
+                    <Chip onclick={() => selectSuggestion(suggestion.prompt)}>
+                        {#snippet icon()}
+                            {#if logo}<SourceLogo src={logo} size={4} />{/if}
+                        {/snippet}
+                        {suggestion.prompt}
+                    </Chip>
+                {/each}
+            </div>
+        {:else if data.suggestedQuestions.length > 0}
+            <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+                {#each data.suggestedQuestions as suggestion (suggestion.document_id)}
+                    <Chip onclick={() => selectSuggestion(suggestion.question)}>
+                        {suggestion.question}
+                    </Chip>
+                {/each}
+            </div>
+        {/if}
+    </div>
 </div>
