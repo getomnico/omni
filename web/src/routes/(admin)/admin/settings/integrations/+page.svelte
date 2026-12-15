@@ -102,11 +102,19 @@
         const tab = page.url.searchParams.get('tab')
         return tab === 'oauth' || tab === 'mcp' ? tab : 'sources'
     })
-    const sourceTabs: SettingsTab[] = [
-        { label: 'Sources', href: '/admin/settings/integrations' },
-        { label: 'OAuth apps', href: '/admin/settings/integrations?tab=oauth' },
-        { label: 'MCP servers', href: '/admin/settings/integrations?tab=mcp' },
-    ]
+    const sourceTabs: SettingsTab[] = $derived([
+        { label: 'Sources', href: '/admin/settings/integrations', active: activeTab === 'sources' },
+        {
+            label: 'OAuth apps',
+            href: '/admin/settings/integrations?tab=oauth',
+            active: activeTab === 'oauth',
+        },
+        {
+            label: 'MCP servers',
+            href: '/admin/settings/integrations?tab=mcp',
+            active: activeTab === 'mcp',
+        },
+    ])
 
     const oauthColumns: DataTableColumn[] = [
         { key: 'app', label: 'App' },
