@@ -345,7 +345,8 @@ impl Shell {
                 .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
                 .min_inner_size(480.0, 400.0)
                 .visible(false)
-                .disable_drag_drop_handler();
+                .disable_drag_drop_handler()
+                .enable_clipboard_access();
 
         if let Some(origin) = origin.clone() {
             let script = BRIDGE_SCRIPT

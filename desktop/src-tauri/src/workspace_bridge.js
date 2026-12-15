@@ -51,6 +51,50 @@
         true,
     );
 
+    // WebKitGTK hands a pasted image to the page as an empty clipboard, and never inserts pasted
+    // text into an editable element. The async clipboard API still reads the image, so that paste
+    // is replayed with the image attached as a file; text the page leaves alone is inserted here.
+    const PASTE_SEEN = '__omniPasteSeen';
+    document.addEventListener(
+        'paste',
+        (event) => {
+            const data = event.clipboardData;
+            if (!event.isTrusted || data === null || data.files.length > 0 || event[PASTE_SEEN]) return;
+            event[PASTE_SEEN] = true;
+            if (data.getData('text/plain') !== '' || data.getData('text/html') !== '') return;
+            if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') return;
+            const target = event.target;
+            event.preventDefault();
+            navigator.clipboard
+                .read()
+                .then(async (items) => {
+                    const transfer = new DataTransfer();
+                    for (const item of items) {
+                        const type = item.types.find((t) => t.startsWith('image/'));
+                        if (type === undefined) continue;
+                        const blob = await item.getType(type);
+                        const ext = type.slice('image/'.length).replace(/[^a-z0-9]/gi, '') || 'png';
+                        transfer.items.add(new File([blob], `pasted-image.${ext}`, { type }));
+                    }
+                    if (transfer.files.length === 0) return;
+                    target.dispatchEvent(
+                        new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
+                    );
+                })
+                .catch(() => {});
+        },
+        true,
+    );
+    window.addEventListener('paste', (event) => {
+        const target = event.target;
+        if (!event.isTrusted || event.defaultPrevented || event.clipboardData === null) return;
+        if (!(target instanceof HTMLElement) || !target.isContentEditable) return;
+        const text = event.clipboardData.getData('text/plain');
+        if (text === '') return;
+        event.preventDefault();
+        document.execCommand('insertText', false, text);
+    });
+
     async function devices() {
         const response = await fetch('/api/local-folders', { credentials: 'same-origin', cache: 'no-store' });
         if (!response.ok) throw new Error(`Couldn't list folders (${response.status})`);
