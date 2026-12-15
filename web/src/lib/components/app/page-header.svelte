@@ -2,6 +2,9 @@
     import type { Snippet } from 'svelte'
     import { ArrowLeft } from '@lucide/svelte'
     import { cn } from '$lib/utils'
+    import { onDestroy } from 'svelte'
+    import SettingsTabs from './settings-tabs.svelte'
+    import { useSettingsTabs } from './settings-tabs-context.svelte'
 
     interface Props {
         title: string
@@ -28,6 +31,16 @@
         tabs,
         class: className,
     }: Props = $props()
+
+    const sectionTabs = useSettingsTabs()
+    // Claimed during init, not in an effect, so server-rendered markup already has the tabs
+    // under the title instead of in the shell's fallback strip.
+    if (sectionTabs && !titleHidden && !tabs) {
+        sectionTabs.claimed = true
+        onDestroy(() => {
+            sectionTabs.claimed = false
+        })
+    }
 </script>
 
 {#if titleHidden}
@@ -75,6 +88,8 @@
             <div class="mt-6">
                 {@render tabs()}
             </div>
+        {:else if sectionTabs && sectionTabs.tabs.length}
+            <SettingsTabs tabs={sectionTabs.tabs} label="Section" class="mt-6" />
         {/if}
     </header>
 {/if}
