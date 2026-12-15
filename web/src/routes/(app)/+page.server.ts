@@ -5,14 +5,9 @@ import { eq, sql } from 'drizzle-orm'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
-import { listActiveProviders, listAllActiveModels } from '$lib/server/db/model-providers'
+import { listAllActiveModels } from '$lib/server/db/model-providers'
+import { unfinishedSetup } from '$lib/server/setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
-import { getEntraAuthConfig, getOktaAuthConfig } from '$lib/server/db/auth-providers'
-import { chatRepository } from '$lib/server/db/chats.js'
-import { loadOktaOAuthService } from '$lib/server/oauth/okta'
-import { loadEntraOAuthService } from '$lib/server/oauth/entra'
-import type { SetupChecklist } from '$lib/components/first-run-checklist.svelte'
-import { supportsDataSync } from '$lib/types'
 import { buildHomeSuggestions } from '$lib/home-suggestions'
 import { fetchAIModels, isAutoAvailable, modelRouting } from '$lib/server/ai-models'
 
@@ -93,33 +88,9 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         routing: modelRouting(aiModels, m.id),
     }))
 
-    let setupChecklist: SetupChecklist | null = null
-    if (locals.user?.role === 'admin') {
-        const [providers, orgSources, ssoAvailable] = await Promise.all([
-            listActiveProviders(),
-            sourcesRepository.getOrgWide(),
-            Promise.all([loadOktaOAuthService(), loadEntraOAuthService()]).then((services) =>
-                services.some((service: unknown) => service !== null),
-            ),
-        ])
-        // Community builds have no SSO, so their last step is trying Omni out.
-        const finalStep: SetupChecklist['finalStep'] = ssoAvailable
-            ? {
-                  kind: 'sign_in',
-                  done: (await Promise.all([getOktaAuthConfig(), getEntraAuthConfig()])).some(
-                      (config) => config?.enabled === true,
-                  ),
-              }
-            : {
-                  kind: 'first_question',
-                  done: (await chatRepository.getByUserId(locals.user.id, { limit: 1 })).length > 0,
-              }
-        setupChecklist = {
-            modelProvider: providers.length > 0,
-            connector: orgSources.some((source) => supportsDataSync(source.integrationType)),
-            finalStep,
-        }
-    }
+    const setupSteps = locals.user
+        ? await unfinishedSetup({ user: locals.user, logger: locals.logger })
+        : null
 
     const visibleSources = locals.user?.id
         ? await sourcesRepository.getVisibleActiveForUser(locals.user.id)
@@ -134,7 +105,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
     return {
         fullName: profile?.fullName ?? null,
-        setupChecklist,
+        setupSteps,
         user: locals.user!,
         stats: {
             connectedSources: connectedSourcesCount,

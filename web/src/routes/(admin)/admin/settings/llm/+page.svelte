@@ -41,39 +41,24 @@
     import { MODEL_TIERS, MODEL_TIER_LABELS, type ModelTier } from '$lib/model-selection'
     import { postFormAction } from '$lib/utils/form-action'
     import type { PageData } from './$types'
-    import anthropicIcon from '$lib/images/icons/anthropic.svg'
-    import openaiIcon from '$lib/images/icons/openai.svg'
-    import awsIcon from '$lib/images/icons/aws.svg'
-    import geminiIcon from '$lib/images/icons/gemini.svg'
-    import azureIcon from '$lib/images/icons/azure.svg'
-    import googleIcon from '$lib/images/icons/google.svg'
     import deepseekIcon from '$lib/images/icons/deepseek.svg'
+    import LlmProviderDialog from '$lib/components/providers/llm-provider-dialog.svelte'
+    import {
+        LLM_PROVIDER_META,
+        LLM_PROVIDER_TYPES,
+        MULTI_INSTANCE_LLM_PROVIDER_TYPES,
+        emptyLlmProviderForm,
+        type LlmProviderFormState,
+        type LlmProviderType,
+    } from '$lib/llm-providers'
 
     let { data }: { data: PageData } = $props()
 
-    type ProviderType =
-        | 'openai_compatible'
-        | 'anthropic'
-        | 'bedrock'
-        | 'openai'
-        | 'gemini'
-        | 'azure_foundry'
-        | 'vertex_ai'
+    type ProviderType = LlmProviderType
     type ModelRole = 'default' | 'secondary' | 'unassigned'
     type Provider = (typeof data.providers)[number]
     type Model = Provider['models'][number]
     type ConnectionFailure = Awaited<typeof data.connectionErrors>[string]
-
-    interface ProviderFormState {
-        id?: string
-        name: string
-        providerType: ProviderType
-        apiKey: string
-        apiUrl: string
-        regionName: string
-        projectId: string
-        visionMode: string
-    }
 
     interface ModelFormState {
         providerId: string
@@ -85,68 +70,12 @@
         tier: ModelTier | null
     }
 
-    interface ProviderMeta {
-        label: string
-        description: string
-        icon: string | null
-    }
-
     /** What the models sheet shows: the list, or a form that replaces it. */
     type SheetView = 'list' | 'add' | 'edit'
 
-    const providerMeta: Record<ProviderType, ProviderMeta> = {
-        anthropic: {
-            label: 'Anthropic Claude',
-            description: 'Claude models via the Anthropic API',
-            icon: anthropicIcon,
-        },
-        openai: {
-            label: 'OpenAI',
-            description: 'GPT and o-series models via the OpenAI API',
-            icon: openaiIcon,
-        },
-        bedrock: {
-            label: 'AWS Bedrock',
-            description: 'Access models through AWS Bedrock with IAM auth',
-            icon: awsIcon,
-        },
-        openai_compatible: {
-            label: 'OpenAI compatible',
-            description: 'Use Ollama, vLLM, or another OpenAI-compatible API.',
-            icon: null,
-        },
-        gemini: {
-            label: 'Google Gemini',
-            description: 'Gemini models via the Google AI API',
-            icon: geminiIcon,
-        },
-        azure_foundry: {
-            label: 'Azure AI Foundry',
-            description: 'OpenAI and Claude models via Azure AI Foundry',
-            icon: azureIcon,
-        },
-        vertex_ai: {
-            label: 'Google Cloud Vertex AI',
-            description: 'Claude and Gemini models via Google Cloud Vertex AI',
-            icon: googleIcon,
-        },
-    }
-
-    const providerTypes: ProviderType[] = [
-        'openai_compatible',
-        'anthropic',
-        'openai',
-        'gemini',
-        'azure_foundry',
-        'bedrock',
-        'vertex_ai',
-    ]
-    const multiInstanceTypes: ProviderType[] = ['openai_compatible']
-    const visionModeOptions = [
-        { value: 'auto', label: 'Auto-detect' },
-        { value: 'on', label: 'Always allow image input' },
-        { value: 'off', label: 'Never allow image input' },
-    ]
+    const providerMeta = LLM_PROVIDER_META
+    const providerTypes = LLM_PROVIDER_TYPES
+    const multiInstanceTypes = MULTI_INSTANCE_LLM_PROVIDER_TYPES
     const roleOptions: { value: ModelRole; label: string; hint: string }[] = [
         { value: 'default', label: 'Default', hint: 'Chat and agent responses' },
         { value: 'secondary', label: 'Secondary', hint: 'Quick, lightweight tasks' },
@@ -158,15 +87,6 @@
     ]
     const NONE = '__none__'
 
-    const emptyProviderForm: ProviderFormState = {
-        name: '',
-        providerType: 'anthropic',
-        apiKey: '',
-        apiUrl: '',
-        regionName: '',
-        projectId: '',
-        visionMode: 'auto',
-    }
     const emptyModelForm: ModelFormState = {
         providerId: '',
         modelId: '',
@@ -179,10 +99,8 @@
     let providerPickerOpen = $state(false)
     let connectionOpen = $state(false)
     let editMode = $state(false)
-    let formState = $state<ProviderFormState>({ ...emptyProviderForm })
-    let isSubmitting = $state(false)
+    let formState = $state<LlmProviderFormState>(emptyLlmProviderForm('anthropic'))
     let editingHasApiKey = $state(false)
-    let connectionError = $state<{ message: string; detail: string | null } | null>(null)
 
     let sheetProviderId = $state<string | null>(null)
     let sheetView = $state<SheetView>('list')
@@ -376,8 +294,7 @@
         providerPickerOpen = false
         editMode = false
         editingHasApiKey = false
-        connectionError = null
-        formState = { ...emptyProviderForm, providerType: type, name: providerMeta[type].label }
+        formState = emptyLlmProviderForm(type)
         connectionOpen = true
     }
 
@@ -385,7 +302,6 @@
         providerPickerOpen = false
         editMode = true
         editingHasApiKey = provider.hasApiKey
-        connectionError = null
         const config = provider.config as Record<string, unknown>
         formState = {
             id: provider.id,
@@ -486,39 +402,6 @@
             isEditSaving = false
         }
     }
-
-    function setConnectionError(resultData: unknown, fallback: string) {
-        const result = resultData as
-            | {
-                  error?: string
-                  provider?: string | null
-                  statusCode?: number | null
-                  model?: string | null
-              }
-            | undefined
-        const details = [
-            result?.provider,
-            result?.model,
-            result?.statusCode ? `HTTP ${result.statusCode}` : null,
-        ].filter((part): part is string => typeof part === 'string')
-        connectionError = {
-            message: result?.error ?? fallback,
-            detail: details.length > 0 ? details.join(' · ') : null,
-        }
-    }
-
-    const showApiKey = (type: ProviderType) =>
-        type === 'anthropic' ||
-        type === 'openai' ||
-        type === 'gemini' ||
-        type === 'openai_compatible' ||
-        type === 'azure_foundry'
-    const showApiUrl = (type: ProviderType) =>
-        type === 'openai_compatible' || type === 'azure_foundry'
-    const apiKeyOptional = (type: ProviderType) =>
-        type === 'openai_compatible' || type === 'azure_foundry'
-    const showRegion = (type: ProviderType) => type === 'bedrock' || type === 'vertex_ai'
-    const showProjectId = (type: ProviderType) => type === 'vertex_ai'
 </script>
 
 <svelte:head>
@@ -757,203 +640,11 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<!-- Provider connection -->
-<Sheet.Root bind:open={connectionOpen}>
-    <Sheet.Content>
-        <form
-            id="llm-provider-form"
-            method="POST"
-            action={editMode ? '?/edit' : '?/add'}
-            class="flex min-h-0 flex-1 flex-col"
-            use:enhance={() => {
-                isSubmitting = true
-                connectionError = null
-                return async ({ result, update }) => {
-                    isSubmitting = false
-                    if (result.type === 'success') {
-                        await update()
-                        connectionOpen = false
-                        toast.success(
-                            typeof result.data?.message === 'string'
-                                ? result.data.message
-                                : 'Saved',
-                        )
-                    } else if (result.type === 'failure')
-                        setConnectionError(result.data, 'Connection failed')
-                    else setConnectionError(null, 'Connection failed')
-                }
-            }}>
-            {#if editMode}<input type="hidden" name="id" value={formState.id} />{/if}
-            <input type="hidden" name="providerType" value={formState.providerType} />
-            <Sheet.Header>
-                <Sheet.Title class="flex items-center gap-3 text-lg font-semibold">
-                    {@render logo(providerMeta[formState.providerType].icon, 5)}
-                    {editMode ? 'Edit' : 'Connect'}
-                    {providerMeta[formState.providerType].label}
-                </Sheet.Title>
-            </Sheet.Header>
-            <Sheet.Body>
-                {#if connectionError}
-                    <InlineAlert
-                        tone="danger"
-                        title="Couldn't connect"
-                        description={connectionError.message}
-                        details={connectionError.detail ?? undefined} />
-                {/if}
-                {#if formState.providerType === 'azure_foundry'}
-                    <InlineAlert
-                        tone="info"
-                        title="Authentication"
-                        description="Uses the API key when provided. Otherwise Azure Managed Identity is used, so the VM or container needs a managed identity with the Cognitive Services User role." />
-                {:else if formState.providerType === 'vertex_ai'}
-                    <InlineAlert
-                        tone="info"
-                        title="Authentication"
-                        description="Uses Application Default Credentials. Make sure the service account has Vertex AI permissions." />
-                {:else if formState.providerType === 'bedrock'}
-                    <InlineAlert
-                        tone="info"
-                        title="Authentication"
-                        description="Make sure your application has IAM permissions to invoke Bedrock models." />
-                {/if}
-                <div class="space-y-4">
-                    <Field label="Display name" id="provider-name">
-                        {#snippet children({ describedBy })}
-                            <Input
-                                id="provider-name"
-                                name="name"
-                                aria-describedby={describedBy}
-                                bind:value={formState.name}
-                                placeholder="Production Claude"
-                                required />
-                        {/snippet}
-                    </Field>
-                    {#if showApiKey(formState.providerType)}
-                        <Field
-                            label="API key"
-                            id="provider-api-key"
-                            optional={apiKeyOptional(formState.providerType)}
-                            help={editingHasApiKey && editMode
-                                ? 'Leave empty to keep the saved key.'
-                                : undefined}>
-                            {#snippet children({ describedBy })}
-                                <Input
-                                    id="provider-api-key"
-                                    name="apiKey"
-                                    type="password"
-                                    autocomplete="off"
-                                    aria-describedby={describedBy}
-                                    bind:value={formState.apiKey}
-                                    oninput={() => (connectionError = null)}
-                                    placeholder={editingHasApiKey && editMode
-                                        ? '••••••••'
-                                        : formState.providerType === 'anthropic'
-                                          ? 'sk-ant-...'
-                                          : 'sk-...'}
-                                    required={!editMode &&
-                                        !apiKeyOptional(formState.providerType)} />
-                            {/snippet}
-                        </Field>
-                    {/if}
-                    {#if showApiUrl(formState.providerType)}
-                        <Field
-                            label={formState.providerType === 'azure_foundry'
-                                ? 'Endpoint URL'
-                                : 'Base URL'}
-                            id="provider-api-url"
-                            help={formState.providerType === 'openai_compatible'
-                                ? 'Running the bundled local-inference stack? Use http://llama-cpp:8000.'
-                                : undefined}>
-                            {#snippet children({ describedBy })}
-                                <Input
-                                    id="provider-api-url"
-                                    name="apiUrl"
-                                    aria-describedby={describedBy}
-                                    bind:value={formState.apiUrl}
-                                    oninput={() => (connectionError = null)}
-                                    placeholder={formState.providerType === 'azure_foundry'
-                                        ? 'https://<project>.services.ai.azure.com'
-                                        : 'https://openrouter.ai/api/v1'}
-                                    required />
-                            {/snippet}
-                        </Field>
-                    {/if}
-                    {#if formState.providerType === 'openai_compatible' || formState.providerType === 'azure_foundry'}
-                        <Field
-                            label="Image input"
-                            id="provider-vision"
-                            help="Applies to every model on this connection.">
-                            {#snippet children()}
-                                <input
-                                    type="hidden"
-                                    name="visionMode"
-                                    value={formState.visionMode} />
-                                <Select.Root type="single" bind:value={formState.visionMode}>
-                                    <Select.Trigger id="provider-vision" class="w-full">
-                                        {visionModeOptions.find(
-                                            (option) => option.value === formState.visionMode,
-                                        )?.label ?? 'Auto-detect'}
-                                    </Select.Trigger>
-                                    <Select.Content>
-                                        {#each visionModeOptions as option (option.value)}
-                                            <Select.Item value={option.value}>
-                                                {option.label}
-                                            </Select.Item>
-                                        {/each}
-                                    </Select.Content>
-                                </Select.Root>
-                            {/snippet}
-                        </Field>
-                    {/if}
-                    {#if showRegion(formState.providerType)}
-                        <Field
-                            label={formState.providerType === 'vertex_ai'
-                                ? 'GCP region'
-                                : 'AWS region'}
-                            id="provider-region"
-                            optional={formState.providerType !== 'vertex_ai'}
-                            help={formState.providerType === 'bedrock'
-                                ? 'Detected automatically when empty.'
-                                : undefined}>
-                            {#snippet children({ describedBy })}
-                                <Input
-                                    id="provider-region"
-                                    name="regionName"
-                                    aria-describedby={describedBy}
-                                    bind:value={formState.regionName}
-                                    oninput={() => (connectionError = null)}
-                                    placeholder={formState.providerType === 'vertex_ai'
-                                        ? 'us-central1'
-                                        : 'us-east-1'}
-                                    required={formState.providerType === 'vertex_ai'} />
-                            {/snippet}
-                        </Field>
-                    {/if}
-                    {#if showProjectId(formState.providerType)}
-                        <Field label="GCP project ID" id="provider-project">
-                            {#snippet children({ describedBy })}
-                                <Input
-                                    id="provider-project"
-                                    name="projectId"
-                                    aria-describedby={describedBy}
-                                    bind:value={formState.projectId}
-                                    oninput={() => (connectionError = null)}
-                                    placeholder="my-gcp-project"
-                                    required />
-                            {/snippet}
-                        </Field>
-                    {/if}
-                </div>
-            </Sheet.Body>
-            <Sheet.Footer>
-                <Button variant="outline" onclick={() => (connectionOpen = false)}>Cancel</Button>
-                <Button type="submit" loading={isSubmitting}>
-                    {editMode ? 'Save changes' : 'Connect'}
-                </Button>
-            </Sheet.Footer>
-        </form>
-    </Sheet.Content>
-</Sheet.Root>
+<LlmProviderDialog
+    bind:open={connectionOpen}
+    initial={formState}
+    {editMode}
+    hasApiKey={editingHasApiKey} />
 
 <!-- Models of one provider, plus the add and edit forms -->
 <Sheet.Root

@@ -1,4 +1,5 @@
 import type { Component } from 'svelte'
+import type { SetupStepProps } from '$lib/setup/types'
 
 export interface AdminNavItem {
     /** Unique within the nav. An item with a core item's id replaces it. */
@@ -46,4 +47,6 @@ export interface OmniExtension {
     id: string
     adminNav?: AdminNavItem[]
     slots?: OmniExtensionSlots
+    /** Components for the setup steps this extension's server part defines, by step id. */
+    setupSteps?: Record<string, Component<SetupStepProps>>
 }

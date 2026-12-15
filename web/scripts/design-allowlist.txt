@@ -18,8 +18,6 @@ src/lib/components/delegate-row.svelte:arbitrary-value
 src/lib/components/delegate-row.svelte:dark-variant
 src/lib/components/delegate-row.svelte:palette-class
 src/lib/components/filesystem-connector-form.svelte:button-cursor
-src/lib/components/first-run-checklist.svelte:arbitrary-value
-src/lib/components/first-run-checklist.svelte:shadow-xs
 src/lib/components/google-drive-folder-selector.svelte:arbitrary-value
 src/lib/components/google-drive-folder-selector.svelte:button-cursor
 src/lib/components/google-drive-folder-selector.svelte:dark-variant

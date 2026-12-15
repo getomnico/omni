@@ -13,7 +13,7 @@
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import { cn } from '$lib/utils'
     import { toast } from 'svelte-sonner'
-    import FirstRunChecklist from '$lib/components/first-run-checklist.svelte'
+    import SetupReminder from '$lib/components/setup/setup-reminder.svelte'
 
     let { data }: PageProps = $props()
 
@@ -37,7 +37,6 @@
     }
     let pendingUploads = $state<PendingUpload[]>([])
     let uploadInputEl: HTMLInputElement | undefined = $state()
-    let userInputEl: UserInput | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
 
@@ -236,7 +235,6 @@
             class="hidden"
             onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
         <UserInput
-            bind:this={userInputEl}
             bind:value={searchQuery}
             bind:inputMode
             bind:mentionedDocs
@@ -271,8 +269,8 @@
             }} />
     </div>
 
-    {#if data.setupChecklist}
-        <FirstRunChecklist checklist={data.setupChecklist} onAsk={() => userInputEl?.focus()} />
+    {#if data.setupSteps}
+        <SetupReminder steps={data.setupSteps} />
     {/if}
 
     {#if data.suggestions.length > 0}
