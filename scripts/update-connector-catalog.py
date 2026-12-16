@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Rewrite services/connector-manager/catalog.json from running connectors.
+
+Start the dev stack with every built-in connector enabled, then run:
+
+    python3 scripts/update-connector-catalog.py [connector-manager URL]
+
+The URL defaults to http://localhost:3004. Each connector's setup fields come
+from its live manifest. Sync intervals aren't in manifests, so existing ones
+are kept and a new source type gets one hour. Connectors that aren't running
+keep their current entry, so a partial stack never drops one.
+"""
+
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+CATALOG = (
+    Path(__file__).resolve().parent.parent / "services/connector-manager/catalog.json"
+)
+DEFAULT_INTERVAL_SECONDS = 3600
+BASE_URL_PLACEHOLDER = "{base_url}"
+
+
+def main() -> None:
+    manager_url = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:3004"
+    with urllib.request.urlopen(f"{manager_url}/connectors") as response:
+        live_entries = json.load(response)
+
+    current = {
+        entry["connector_id"]: entry for entry in json.loads(CATALOG.read_text())
+    }
+    intervals = {
+        source_type["slug"]: source_type["default_sync_interval_seconds"]
+        for entry in current.values()
+        for source_type in entry["source_types"]
+    }
+
+    live: dict[str, dict] = {}
+    for entry in live_entries:
+        manifest = entry["manifest"]
+        if manifest["integration_type"] != "connector":
+            continue
+        aliases = {
+            item["source_type"]: item["aliases"]
+            for item in manifest["source_type_aliases"]
+        }
+        connector = {
+            "connector_id": manifest["connector_id"],
+            "display_name": manifest["display_name"],
+            "description": manifest["description"],
+            "source_types": [
+                {
+                    "slug": slug,
+                    "aliases": aliases.get(slug, []),
+                    "default_sync_interval_seconds": intervals.get(
+                        slug, DEFAULT_INTERVAL_SECONDS
+                    ),
+                }
+                for slug in manifest["source_types"]
+            ],
+        }
+        if manifest["access_modes"]:
+            connector["access_modes"] = manifest["access_modes"]
+        previous_oauth = current.get(manifest["connector_id"], {}).get("oauth")
+        if previous_oauth and BASE_URL_PLACEHOLDER in json.dumps(previous_oauth):
+            # Endpoints built from an address the admin saves (Windshift) stay
+            # templated; the live manifest only shows this deployment's address.
+            connector["oauth"] = previous_oauth
+        elif manifest["oauth"]:
+            connector["oauth"] = manifest["oauth"]
+        live[connector["connector_id"]] = connector
+
+    merged = {**current, **live}
+    missing = sorted(set(current) - set(live))
+    CATALOG.write_text(
+        json.dumps(
+            [merged[key] for key in sorted(merged)], indent=2, ensure_ascii=False
+        )
+        + "\n"
+    )
+    print(f"Wrote {len(merged)} connectors to {CATALOG}")
+    if missing:
+        print(f"Not running, kept as they were: {', '.join(missing)}")
+
+
+if __name__ == "__main__":
+    main()

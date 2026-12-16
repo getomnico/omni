@@ -11,10 +11,12 @@ export type SetupOffer = { available: true } | { available: false; reason: strin
 
 export interface ConnectorManifestEntry {
     source_type: string
+    /// False when the connector's container isn't running yet.
+    running?: boolean
     manifest?: {
         connector_id?: string
         display_name?: string
-        description?: string
+        description?: string | null
         source_types?: string[]
         access_modes?: AccessMode[]
         oauth?: {
@@ -36,6 +38,7 @@ export interface ConnectorSetupInfo {
     oauthProvider: string | null
     /// Scopes the OAuth app must allow for individual connections.
     oauthScopes: string[]
+    running: boolean
     org: SetupOffer
     individual: SetupOffer
 }
@@ -117,6 +120,7 @@ export function describeConnector(
         personalSourceTypes,
         oauthProvider: first.manifest?.oauth?.provider ?? null,
         oauthScopes,
+        running: entries.every((entry) => entry.running !== false),
         org,
         individual,
     }

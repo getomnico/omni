@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::catalog::{CatalogEntry, catalog_entries};
 use crate::connector_client::{ClientError, ConnectorClient};
 use crate::models::{
     ActionRequest, ConnectorInfo, ConnectorManifest, ExecuteActionRequest, ExecutePromptRequest,
@@ -25,7 +26,8 @@ use serde_json::{Value, json};
 use crate::credential_service::{CredentialService, CredentialServiceError};
 use shared::clients::docling::{DoclingClient, DoclingError};
 use shared::db::repositories::{
-    ConfigurationRepository, SyncRunRepository, person::SOURCE_MUTATION_LOCK_NAMESPACE,
+    ConfigurationRepository, ConnectorRegistryRepository, SyncRunRepository,
+    person::SOURCE_MUTATION_LOCK_NAMESPACE,
 };
 use shared::models::{
     ActionCredentialScope, ActionMode, ActionOrigin, ConnectorSourceCapabilities,
@@ -435,6 +437,19 @@ pub async fn list_connectors(
 ) -> Result<Json<Vec<ConnectorInfo>>, ApiError> {
     let manifests = get_registered_manifests(&state.redis_client).await;
     Ok(Json(connector_infos_from_manifests(&manifests)))
+}
+
+/// Every pull connector, running or not, with what setup needs. See
+/// `catalog::catalog_entries`.
+pub async fn list_connector_catalog(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<CatalogEntry>>, ApiError> {
+    let live = get_registered_manifests(&state.redis_client).await;
+    let registered = ConnectorRegistryRepository::new(state.db_pool.pool().clone())
+        .list_pull_connectors()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list connectors: {e}")))?;
+    Ok(Json(catalog_entries(&live, &registered)))
 }
 
 fn connector_infos_from_manifests(manifests: &[ConnectorManifest]) -> Vec<ConnectorInfo> {

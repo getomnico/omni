@@ -4,6 +4,7 @@ import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import { listDeliveryModes } from '$lib/server/db/connectors'
+import { fetchConnectorCatalog, type ConnectorCatalogEntry } from '$lib/server/connector-catalog'
 import {
     callbackUrl,
     clientConfigProviderForSource,
@@ -20,21 +21,12 @@ import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import type { PageServerLoad } from './$types'
 
-interface ConnectorInfo {
+interface LiveConnectorInfo {
     source_type: string
-    url: string
-    healthy?: boolean
     manifest?: {
-        connector_id?: string
-        display_name?: string
-        description?: string
         integration_type?: string
-        source_types?: string[]
         actions?: unknown[]
         resources?: unknown[]
-        oauth?: OAuthManifestConfig | null
-        extra_schema?: unknown
-        access_modes?: AccessMode[]
     }
 }
 
@@ -47,7 +39,7 @@ export interface OAuthIntegrationProvider {
     registrationRequiresInitialAccessToken: boolean
 }
 
-function providerDisplayName(provider: string, connectors: ConnectorInfo[]): string {
+function providerDisplayName(provider: string, connectors: ConnectorCatalogEntry[]): string {
     const connector = connectors.find((c) => c.manifest?.oauth?.provider === provider)
     if (connector?.manifest?.display_name) return connector.manifest.display_name
     return provider
@@ -106,6 +98,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         name: string
         description: string
         connected: boolean
+        running: boolean
     }[] = []
     let oauthProviders: OAuthIntegrationProvider[] = []
     const sourceHealth = new Map<string, 'healthy' | 'unhealthy'>()
@@ -120,13 +113,19 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     let windshiftRegistered = false
     let windshiftManifestBaseUrl: string | null = null
 
-    let connectors: ConnectorInfo[] = []
+    let connectors: ConnectorCatalogEntry[] = []
+    let liveConnectors: LiveConnectorInfo[] = []
 
     try {
-        const [connectorsResponse, sourcesResponse] = await Promise.all([
+        const [catalog, liveConnectorsResponse, sourcesResponse] = await Promise.all([
+            fetchConnectorCatalog(),
             fetch(`${config.services.connectorManagerUrl}/connectors`),
             fetch(`${config.services.connectorManagerUrl}/sources`),
         ])
+        connectors = catalog
+        if (liveConnectorsResponse.ok) {
+            liveConnectors = await liveConnectorsResponse.json()
+        }
 
         if (sourcesResponse.ok) {
             const overviews = (await sourcesResponse.json()) as ConnectorManagerSourceOverview[]
@@ -139,133 +138,131 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             }
         }
 
-        if (connectorsResponse.ok) {
-            connectors = await connectorsResponse.json()
+        // Group by connector_id to build integration list
+        const integrationMap = new Map<
+            string,
+            {
+                id: string
+                name: string
+                description: string
+                connected: boolean
+                running: boolean
+            }
+        >()
+        const sourceTypesByOAuthProvider = new Map<string, Set<string>>()
+        const oauthManifestByProvider = new Map<string, OAuthManifestConfig>()
 
-            // Group by connector_id to build integration list
-            const integrationMap = new Map<
-                string,
-                {
-                    id: string
-                    name: string
-                    description: string
-                    connected: boolean
-                }
-            >()
-            const sourceTypesByOAuthProvider = new Map<string, Set<string>>()
-            const oauthManifestByProvider = new Map<string, OAuthManifestConfig>()
-
-            for (const connector of connectors) {
-                if (connector.source_type === 'windshift') {
-                    windshiftRegistered = true
-                    const oauth = connector.manifest?.oauth
-                    if (oauth?.auth_endpoint) {
-                        windshiftManifestBaseUrl = oauthServiceBaseUrl(oauth.auth_endpoint)
-                    }
-                }
-                if (connector.manifest?.integration_type === IntegrationType.REMOTE_MCP) continue
-                const connectorId = connector.manifest?.connector_id ?? connector.source_type
-                if (!integrationMap.has(connectorId)) {
-                    integrationMap.set(connectorId, {
-                        id: connectorId,
-                        name: connector.manifest?.display_name ?? connectorId,
-                        description: connector.manifest?.description ?? '',
-                        connected: false,
-                    })
-                }
-                const integration = integrationMap.get(connectorId)!
-                if (connectedSources.some((s) => s.sourceType === connector.source_type)) {
-                    integration.connected = true
-                }
-
+        for (const connector of connectors) {
+            if (connector.source_type === 'windshift') {
+                windshiftRegistered = true
                 const oauth = connector.manifest?.oauth
-                if (oauth?.provider) {
-                    oauthManifestByProvider.set(oauth.provider, oauth)
-                    const sourceTypes = connector.manifest?.source_types?.length
-                        ? connector.manifest.source_types
-                        : [connector.source_type]
-
-                    if (!sourceTypesByOAuthProvider.has(oauth.provider)) {
-                        sourceTypesByOAuthProvider.set(oauth.provider, new Set())
-                    }
-                    const set = sourceTypesByOAuthProvider.get(oauth.provider)!
-                    for (const sourceType of sourceTypes) {
-                        if (oauth.scopes[sourceType]) set.add(sourceType)
-                    }
-                    if (set.size === 0) {
-                        for (const sourceType of sourceTypes) set.add(sourceType)
-                    }
+                if (oauth?.auth_endpoint) {
+                    windshiftManifestBaseUrl = oauthServiceBaseUrl(oauth.auth_endpoint)
                 }
             }
-
-            oauthProviders = Array.from(sourceTypesByOAuthProvider.keys())
-                .filter((provider) => {
-                    const manifest = oauthManifestByProvider.get(provider)
-                    return (
-                        !provider.startsWith('remote_mcp:') &&
-                        !manifest?.client_config_provider_template &&
-                        !isAutoManagedOAuthProvider(manifest)
-                    )
+            if (connector.manifest?.integration_type === IntegrationType.REMOTE_MCP) continue
+            const connectorId = connector.manifest?.connector_id ?? connector.source_type
+            if (!integrationMap.has(connectorId)) {
+                integrationMap.set(connectorId, {
+                    id: connectorId,
+                    name: connector.manifest?.display_name ?? connectorId,
+                    description: connector.manifest.description ?? '',
+                    connected: false,
+                    running: connector.running,
                 })
-                .map((provider) => {
-                    const saved = savedOAuthConfigByProvider.get(provider)
-                    const manifest = oauthManifestByProvider.get(provider)
-                    const tokenEndpointAuthMethod = tokenEndpointAuthMethodForConfig(
-                        saved?.config,
-                        manifest,
-                    )
-                    return {
-                        provider,
-                        displayName: providerDisplayName(provider, connectors),
-                        configured: isClientConfigComplete(saved?.config, tokenEndpointAuthMethod),
-                        updatedAt: saved?.updatedAt ?? null,
-                        config: saved?.config ?? {},
-                        registrationRequiresInitialAccessToken:
-                            manifest?.registration_requires_initial_access_token === true,
-                    }
-                })
-
-            for (const [manifestProvider, manifest] of oauthManifestByProvider) {
-                const sourceTypes = sourceTypesByOAuthProvider.get(manifestProvider) ?? new Set()
-                if (!manifest.client_config_provider_template) continue
-                for (const source of connectedSources) {
-                    if (!sourceTypes.has(source.sourceType)) continue
-                    const provider = clientConfigProviderForSource(manifest, source.id)
-                    const saved = savedOAuthConfigByProvider.get(provider)
-                    const tokenEndpointAuthMethod = tokenEndpointAuthMethodForConfig(
-                        saved?.config,
-                        manifest,
-                    )
-                    // A source whose client is auto-registered via dynamic
-                    // client registration needs no admin attention; hide the
-                    // row unless an action is still pending (e.g. supplying
-                    // the required registration token for a DCR provider).
-                    const dcrManaged = saved?.config.oauth_dynamic_client_registration === 'true'
-                    const registrationTokenPending =
-                        manifest.registration_requires_initial_access_token === true &&
-                        !saved?.config.oauth_registration_initial_access_token
-                    if (dcrManaged && !registrationTokenPending) continue
-                    oauthProviders.push({
-                        provider,
-                        displayName: `${providerDisplayName(manifestProvider, connectors)} — ${source.name}`,
-                        configured:
-                            dcrManaged ||
-                            isClientConfigComplete(saved?.config, tokenEndpointAuthMethod),
-                        updatedAt: saved?.updatedAt ?? null,
-                        config: saved?.config ?? {},
-                        registrationRequiresInitialAccessToken:
-                            manifest.registration_requires_initial_access_token === true,
-                    })
-                }
+            }
+            const integration = integrationMap.get(connectorId)!
+            if (connectedSources.some((s) => s.sourceType === connector.source_type)) {
+                integration.connected = true
             }
 
-            oauthProviders.sort((a, b) => a.displayName.localeCompare(b.displayName))
+            const oauth = connector.manifest?.oauth
+            if (oauth?.provider) {
+                oauthManifestByProvider.set(oauth.provider, oauth)
+                const sourceTypes = connector.manifest?.source_types?.length
+                    ? connector.manifest.source_types
+                    : [connector.source_type]
 
-            availableIntegrations = Array.from(integrationMap.values())
-                // Windshift is a personal OAuth source. Users connect it on the personal Integrations page.
-                .filter((integration) => integration.id !== 'windshift')
-                .sort(compareConnectorsForDisplay)
+                if (!sourceTypesByOAuthProvider.has(oauth.provider)) {
+                    sourceTypesByOAuthProvider.set(oauth.provider, new Set())
+                }
+                const set = sourceTypesByOAuthProvider.get(oauth.provider)!
+                for (const sourceType of sourceTypes) {
+                    if (oauth.scopes[sourceType]) set.add(sourceType)
+                }
+                if (set.size === 0) {
+                    for (const sourceType of sourceTypes) set.add(sourceType)
+                }
+            }
         }
+
+        oauthProviders = Array.from(sourceTypesByOAuthProvider.keys())
+            .filter((provider) => {
+                const manifest = oauthManifestByProvider.get(provider)
+                return (
+                    !provider.startsWith('remote_mcp:') &&
+                    !manifest?.client_config_provider_template &&
+                    !isAutoManagedOAuthProvider(manifest)
+                )
+            })
+            .map((provider) => {
+                const saved = savedOAuthConfigByProvider.get(provider)
+                const manifest = oauthManifestByProvider.get(provider)
+                const tokenEndpointAuthMethod = tokenEndpointAuthMethodForConfig(
+                    saved?.config,
+                    manifest,
+                )
+                return {
+                    provider,
+                    displayName: providerDisplayName(provider, connectors),
+                    configured: isClientConfigComplete(saved?.config, tokenEndpointAuthMethod),
+                    updatedAt: saved?.updatedAt ?? null,
+                    config: saved?.config ?? {},
+                    registrationRequiresInitialAccessToken:
+                        manifest?.registration_requires_initial_access_token === true,
+                }
+            })
+
+        for (const [manifestProvider, manifest] of oauthManifestByProvider) {
+            const sourceTypes = sourceTypesByOAuthProvider.get(manifestProvider) ?? new Set()
+            if (!manifest.client_config_provider_template) continue
+            for (const source of connectedSources) {
+                if (!sourceTypes.has(source.sourceType)) continue
+                const provider = clientConfigProviderForSource(manifest, source.id)
+                const saved = savedOAuthConfigByProvider.get(provider)
+                const tokenEndpointAuthMethod = tokenEndpointAuthMethodForConfig(
+                    saved?.config,
+                    manifest,
+                )
+                // A source whose client is auto-registered via dynamic
+                // client registration needs no admin attention; hide the
+                // row unless an action is still pending (e.g. supplying
+                // the required registration token for a DCR provider).
+                const dcrManaged = saved?.config.oauth_dynamic_client_registration === 'true'
+                const registrationTokenPending =
+                    manifest.registration_requires_initial_access_token === true &&
+                    !saved?.config.oauth_registration_initial_access_token
+                if (dcrManaged && !registrationTokenPending) continue
+                oauthProviders.push({
+                    provider,
+                    displayName: `${providerDisplayName(manifestProvider, connectors)} — ${source.name}`,
+                    configured:
+                        dcrManaged ||
+                        isClientConfigComplete(saved?.config, tokenEndpointAuthMethod),
+                    updatedAt: saved?.updatedAt ?? null,
+                    config: saved?.config ?? {},
+                    registrationRequiresInitialAccessToken:
+                        manifest.registration_requires_initial_access_token === true,
+                })
+            }
+        }
+
+        oauthProviders.sort((a, b) => a.displayName.localeCompare(b.displayName))
+
+        availableIntegrations = Array.from(integrationMap.values())
+            // Windshift is a personal OAuth source. Users connect it on the personal Integrations page.
+            .filter((integration) => integration.id !== 'windshift')
+            .sort(compareConnectorsForDisplay)
     } catch (error) {
         locals.logger.error('Failed to fetch connector manager data', error)
     }
@@ -296,7 +293,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             mcpTab.sources = await sourceResponse.json()
         }
 
-        for (const c of connectors) {
+        for (const c of liveConnectors) {
             if (c.manifest?.integration_type === IntegrationType.REMOTE_MCP) {
                 mcpTab.manifestBySourceType[c.source_type] = {
                     toolCount: c.manifest.actions?.length ?? 0,

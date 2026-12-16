@@ -24,6 +24,13 @@ export interface AppConfig {
     app: {
         publicUrl: string
     }
+    connectors: {
+        /// Connector ids this deployment doesn't offer, from HIDDEN_CONNECTORS.
+        hidden: string[]
+        /// Whether Google domain-wide delegation is on, from GOOGLE_DWD_ENABLED.
+        /// Read here so setup is right before the Google connector runs.
+        googleDwdEnabled: boolean
+    }
 }
 
 function getRequiredEnv(key: string): string {
@@ -50,6 +57,21 @@ function validateUrl(url: string, name: string): string {
         logger.fatal(`Invalid URL for ${name}`, undefined, { name, url })
         process.exit(1)
     }
+}
+
+function parseBooleanEnv(key: string, defaultValue: boolean): boolean {
+    const value = (env[key] ?? '').trim().toLowerCase()
+    if (value === '') return defaultValue
+    if (value === 'true' || value === '1') return true
+    if (value === 'false' || value === '0') return false
+    throw new Error(`Invalid boolean in ${key}: '${env[key]}'`)
+}
+
+function parseListEnv(key: string): string[] {
+    return (env[key] ?? '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
 }
 
 function validatePositiveNumber(value: string, name: string): number {
@@ -102,6 +124,7 @@ function loadConfig(): AppConfig {
                 durationDays: 7,
             },
             app: { publicUrl: 'http://placeholder' },
+            connectors: { hidden: [], googleDwdEnabled: true },
         }
     }
 
@@ -157,6 +180,10 @@ function loadConfig(): AppConfig {
         },
         app: {
             publicUrl: publicAppUrl,
+        },
+        connectors: {
+            hidden: parseListEnv('HIDDEN_CONNECTORS'),
+            googleDwdEnabled: parseBooleanEnv('GOOGLE_DWD_ENABLED', true),
         },
     }
 }

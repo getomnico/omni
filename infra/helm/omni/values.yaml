@@ -373,7 +373,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -388,7 +388,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -408,7 +408,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -423,7 +423,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -437,7 +437,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -451,7 +451,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -465,7 +465,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -480,7 +480,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -494,7 +494,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -508,7 +508,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -522,7 +522,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -536,7 +536,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -550,7 +550,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -564,7 +564,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -578,7 +578,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -594,7 +594,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 1Gi
@@ -608,7 +608,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 512Mi
@@ -622,7 +622,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -636,7 +636,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -650,7 +650,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -665,7 +665,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
