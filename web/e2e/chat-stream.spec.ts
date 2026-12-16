@@ -124,8 +124,8 @@ function assistantSearchToolEvents(index: number, toolUseId: string, query: stri
     ]
 }
 
-function searchToolResult(toolUseId: string): string {
-    return sseMessage({
+function searchToolResultBlock(toolUseId: string) {
+    return {
         type: 'tool_result',
         tool_use_id: toolUseId,
         content: [
@@ -138,7 +138,11 @@ function searchToolResult(toolUseId: string): string {
             },
         ],
         is_error: false,
-    })
+    }
+}
+
+function searchToolResult(toolUseId: string): string {
+    return sseMessage(searchToolResultBlock(toolUseId))
 }
 
 function finalAssistantTextSse(text: string): string {
@@ -213,6 +217,103 @@ function longAgentRunSse(gapMs = 8000): string {
         ...agentRoundSse(6, '', 'round six query', gapMs),
         finalAssistantTextSse('Synthetic final answer after six rounds.'),
         'event: end_of_stream\ndata: {}\n\n',
+    ].join('')
+}
+
+function thinkingBlockEvents(index: number): string[] {
+    return [
+        sseMessage({
+            type: 'content_block_start',
+            index,
+            content_block: { type: 'thinking', thinking: '', signature: '' },
+        }),
+        sseMessage({
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'thinking_delta', thinking: 'Deciding which searches to run next.' },
+        }),
+        sseMessage({
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'signature_delta', signature: 'synthetic-signature' },
+        }),
+        sseMessage({ type: 'content_block_stop', index }),
+    ]
+}
+
+function searchToolUseEvents(index: number, toolUseId: string, query: string): string[] {
+    const input = JSON.stringify({ query, limit: 10 })
+    const split = Math.floor(input.length / 2)
+    return [
+        sseMessage({
+            type: 'content_block_start',
+            index,
+            content_block: { type: 'tool_use', id: toolUseId, name: 'search', input: {} },
+        }),
+        sseMessage({
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'input_json_delta', partial_json: input.slice(0, split) },
+        }),
+        sseMessage({
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'input_json_delta', partial_json: input.slice(split) },
+        }),
+        sseMessage({ type: 'content_block_stop', index }),
+    ]
+}
+
+function messageStopEvents(stopReason: 'tool_use' | 'end_turn'): string[] {
+    return [
+        sseMessage({
+            type: 'message_delta',
+            delta: { stop_reason: stopReason, stop_sequence: null },
+            usage: { output_tokens: 1 },
+        }),
+        sseMessage({ type: 'message_stop' }),
+    ]
+}
+
+/**
+ * A model round shaped like extended-thinking output: the thinking block takes
+ * provider index 0, so the two search calls stream at indexes 1 and 2. omni-ai
+ * forwards tool results with the persisted tool-result row id attached.
+ */
+function thinkingSearchRoundSse(round: number): string[] {
+    const toolResultMessageId = ulid()
+    const toolUseIds = [`toolu_thinking_${round}_a`, `toolu_thinking_${round}_b`]
+    return [
+        assistantStart(),
+        ...thinkingBlockEvents(0),
+        ...searchToolUseEvents(1, toolUseIds[0], `round ${round} first query`),
+        ...searchToolUseEvents(2, toolUseIds[1], `round ${round} second query`),
+        ...messageStopEvents('tool_use'),
+        ...toolUseIds.map((toolUseId) =>
+            sseMessage({ ...searchToolResultBlock(toolUseId), message_id: toolResultMessageId }),
+        ),
+    ]
+}
+
+function thinkingAgentRunSse(finalAnswer: string): string {
+    return [
+        ...thinkingSearchRoundSse(1),
+        ...thinkingSearchRoundSse(2),
+        assistantStart(),
+        ...thinkingBlockEvents(0),
+        sseMessage({
+            type: 'content_block_start',
+            index: 1,
+            content_block: { type: 'text', text: '' },
+        }),
+        sseMessage({
+            type: 'content_block_delta',
+            index: 1,
+            delta: { type: 'text_delta', text: finalAnswer },
+        }),
+        sseMessage({ type: 'content_block_stop', index: 1 }),
+        ...messageStopEvents('end_turn'),
+        `event: end_of_stream\ndata: ${JSON.stringify({ reason: 'completed' })}\n\n`,
     ].join('')
 }
 
@@ -619,6 +720,59 @@ async function authenticate(page: Page, seeded: SeededChat): Promise<void> {
             expires: Math.floor(Date.now() / 1000) + 60 * 10,
         },
     ])
+}
+
+/** Matches the chat's stream endpoint whatever resume offset its query carries. */
+function chatStreamUrl(chatId: string): (url: URL) => boolean {
+    return (url) => url.pathname === `/api/chat/${chatId}/stream`
+}
+
+const sseResponseHeaders = {
+    'content-type': 'text/event-stream',
+    'cache-control': 'no-cache',
+    connection: 'keep-alive',
+}
+
+async function fulfillStreamStatus(
+    page: Page,
+    chatId: string,
+    status: { running: boolean; pendingSteering?: boolean },
+): Promise<void> {
+    await page.route(`**/api/chat/${chatId}/stream/status`, async (route) => {
+        await route.fulfill({
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                active: status.running,
+                running: status.running,
+                resumable: status.running,
+                pendingApproval: false,
+                pendingOAuth: false,
+                pendingSteering: status.pendingSteering ?? false,
+            }),
+        })
+    })
+}
+
+async function insertAssistantMessage(
+    chatId: string,
+    messageId: string,
+    parentId: string,
+    text: string,
+): Promise<void> {
+    const sql = postgres(dbConfig)
+    await sql`
+        INSERT INTO chat_messages (id, chat_id, parent_id, message_seq_num, message, content_text)
+        VALUES (
+            ${messageId},
+            ${chatId},
+            ${parentId},
+            2,
+            ${sql.json({ role: 'assistant', content: [{ type: 'text', text }] })},
+            ${text}
+        )
+    `
+    await sql.end()
 }
 
 async function selectReplayFixture(page: Page, fixtureName: string): Promise<void> {
@@ -1084,6 +1238,40 @@ test('long agent runs fold older steps and show a waiting indicator between roun
         await expect(workedButton).toBeVisible({ timeout: 20_000 })
         await expect(page.getByRole('button', { name: /previous steps/ })).toHaveCount(0)
         await expect(page.getByTestId('thinking-indicator')).toHaveCount(0)
+    } finally {
+        await unlink(fixturePath).catch(() => undefined)
+        await cleanupChat(seeded)
+    }
+})
+
+test('thinking blocks ahead of streamed tool calls keep the run rendering to its final answer', async ({
+    page,
+}) => {
+    let seeded: SeededChat | null = null
+    const fixtureName = `thinking-agent-run-${ulid()}.sse`
+    const fixturePath = new URL(`./fixtures/${fixtureName}`, import.meta.url)
+    const finalAnswer = 'Synthetic answer after two thinking rounds.'
+    const pageErrors: Error[] = []
+    page.on('pageerror', (pageError) => pageErrors.push(pageError))
+
+    try {
+        seeded = await seedChat()
+        await authenticate(page, seeded)
+        await selectReplayFixture(page, fixtureName)
+        await writeFile(fixturePath, thinkingAgentRunSse(finalAnswer))
+
+        await page.goto(`/chat/${seeded.chatId}`)
+        await page.getByRole('main').getByRole('textbox').fill('Search with extended thinking')
+        await page.keyboard.press('Enter')
+
+        await expect(page.getByText(finalAnswer)).toBeVisible({ timeout: 20_000 })
+        const workedButton = page.getByRole('button', { name: /Worked for/ }).last()
+        await expect(workedButton).toBeVisible()
+        await workedButton.click()
+
+        await expect(page.getByRole('button', { name: /Ran 4 searches/ })).toBeVisible()
+        await expect(page.getByText(/missing query/i)).toHaveCount(0)
+        expect(pageErrors).toEqual([])
     } finally {
         await unlink(fixturePath).catch(() => undefined)
         await cleanupChat(seeded)
@@ -1641,6 +1829,161 @@ data: {}
     }
 })
 
+test('chat resumes the run from its start when a connection drops before any event id', async ({
+    page,
+}) => {
+    let seeded: SeededChat | null = null
+    try {
+        seeded = await seedChat()
+        const chatId = seeded.chatId
+        await authenticate(page, seeded)
+        await fulfillStreamStatus(page, chatId, { running: false })
+        await page.route(`**/api/chat/${chatId}/messages`, async (route) => {
+            await route.fulfill({
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ messageId: ulid() }),
+            })
+        })
+
+        const streamQueries: string[] = []
+        await page.route(chatStreamUrl(chatId), async (route) => {
+            streamQueries.push(new URL(route.request().url()).search)
+            if (streamQueries.length === 1) {
+                // The run started, but only an id-less heartbeat arrived before the drop.
+                await route.fulfill({
+                    status: 200,
+                    headers: sseResponseHeaders,
+                    body: 'event: heartbeat\ndata: {}\n\n',
+                })
+                return
+            }
+            await route.fulfill({
+                status: 200,
+                headers: sseResponseHeaders,
+                body: `${finalAssistantTextSse('Replayed from the start of the run.')}event: end_of_stream\ndata: {}\n\n`,
+            })
+        })
+
+        await page.goto(`/chat/${chatId}`)
+        await page.getByRole('main').getByRole('textbox').fill('Start a run that drops early')
+        await page.keyboard.press('Enter')
+
+        await expect(page.getByText('Replayed from the start of the run.')).toBeVisible({
+            timeout: 10_000,
+        })
+        expect(streamQueries).toEqual(['', '?last_event_id=0'])
+    } finally {
+        await cleanupChat(seeded)
+    }
+})
+
+test('chat shows the saved answer when a dropped run can no longer be resumed', async ({
+    page,
+}) => {
+    let seeded: SeededChat | null = null
+    try {
+        seeded = await seedChat()
+        const chatId = seeded.chatId
+        const userMessageId = seeded.userMessageId
+        const assistantMessageId = ulid()
+        const partialText = 'Partial answer before the connection dropped.'
+        const savedText = 'Complete answer saved while the browser was away.'
+        await authenticate(page, seeded)
+        await fulfillStreamStatus(page, chatId, { running: true })
+
+        const streamQueries: string[] = []
+        await page.route(chatStreamUrl(chatId), async (route) => {
+            streamQueries.push(new URL(route.request().url()).search)
+            if (streamQueries.length === 1) {
+                await route.fulfill({
+                    status: 200,
+                    headers: sseResponseHeaders,
+                    body: [
+                        `id: 1-0\n${sseMessage({
+                            type: 'message_start',
+                            message: {
+                                id: assistantMessageId,
+                                type: 'message',
+                                role: 'assistant',
+                                content: [],
+                                model: 'playwright-model',
+                                stop_reason: null,
+                                stop_sequence: null,
+                                usage: { input_tokens: 1, output_tokens: 1 },
+                            },
+                        })}`,
+                        `id: 1-1\n${sseMessage({
+                            type: 'content_block_start',
+                            index: 0,
+                            content_block: { type: 'text', text: '' },
+                        })}`,
+                        `id: 1-2\n${sseMessage({
+                            type: 'content_block_delta',
+                            index: 0,
+                            delta: { type: 'text_delta', text: partialText },
+                        })}`,
+                    ].join(''),
+                })
+                return
+            }
+            // The run finished and its buffer expired before the browser came back.
+            await insertAssistantMessage(chatId, assistantMessageId, userMessageId, savedText)
+            await route.fulfill({
+                status: 200,
+                headers: sseResponseHeaders,
+                body: 'event: not_resumable\ndata: \n\n',
+            })
+        })
+
+        await page.goto(`/chat/${chatId}`)
+
+        await expect(page.getByText(savedText)).toBeVisible({ timeout: 15_000 })
+        await expect(page.getByText(partialText)).toHaveCount(0)
+        await expect(page.locator('button[aria-label="Stop response"]')).toHaveCount(0)
+        expect(streamQueries).toEqual(['?last_event_id=0', '?last_event_id=1-2'])
+    } finally {
+        await cleanupChat(seeded)
+    }
+})
+
+test('chat shows the saved answer instead of an error when the run had already finished', async ({
+    page,
+}) => {
+    let seeded: SeededChat | null = null
+    try {
+        seeded = await seedChat()
+        const chatId = seeded.chatId
+        const userMessageId = seeded.userMessageId
+        const savedText = 'Answer a queued follow-up run already saved.'
+        await authenticate(page, seeded)
+        // A queued follow-up looks pending, so the page asks omni-ai to answer;
+        // by then the run has consumed it and saved its reply.
+        await fulfillStreamStatus(page, chatId, { running: false, pendingSteering: true })
+
+        await page.route(chatStreamUrl(chatId), async (route) => {
+            await insertAssistantMessage(chatId, ulid(), userMessageId, savedText)
+            await route.fulfill({
+                status: 200,
+                headers: sseResponseHeaders,
+                body: `event: end_of_stream\ndata: ${JSON.stringify({
+                    reason: 'no_new_message',
+                    message: 'No new user message to process.',
+                })}\n\n`,
+            })
+        })
+
+        await page.goto(`/chat/${chatId}`)
+
+        await expect(page.getByText(savedText)).toBeVisible({ timeout: 10_000 })
+        await expect(page.getByText('Failed to generate response. Please try again.')).toHaveCount(
+            0,
+        )
+    } finally {
+        await cleanupChat(seeded)
+    }
+})
+
 test('chat inserts failed tool result before a user reply after interrupted tool call', async ({
     page,
 }) => {
@@ -1677,18 +2020,27 @@ test('chat inserts failed tool result before a user reply after interrupted tool
         await page.goto(`/chat/${seeded.chatId}`)
         await page.getByRole('main').getByRole('textbox').fill('Please continue after failure')
         await page.keyboard.press('Enter')
-        await expect(page.getByText('Please continue after failure')).toBeVisible()
-
+        // The composer still holds the text until the send succeeds, so the
+        // rows are awaited rather than the text.
+        const chatId = seeded.chatId
         const sql = postgres(dbConfig)
-        const rows = await sql<InterruptedToolRepairRow[]>`
-            SELECT id, parent_id, message_seq_num, message
-            FROM chat_messages
-            WHERE chat_id = ${seeded.chatId}
-            ORDER BY message_seq_num
-        `
-        await sql.end()
+        let rows: InterruptedToolRepairRow[] = []
+        try {
+            await expect
+                .poll(async () => {
+                    rows = await sql<InterruptedToolRepairRow[]>`
+                        SELECT id, parent_id, message_seq_num, message
+                        FROM chat_messages
+                        WHERE chat_id = ${chatId}
+                        ORDER BY message_seq_num
+                    `
+                    return rows.length
+                })
+                .toBe(4)
+        } finally {
+            await sql.end()
+        }
 
-        expect(rows).toHaveLength(4)
         const repairMessage = rows[2]
         const followUpMessage = rows[3]
         const repairPayload = repairMessage.message as InterruptedToolResultMessage
@@ -2027,7 +2379,7 @@ test('chat reconnects instead of sending a new message while a response is activ
             })
         })
 
-        await page.route(`**/api/chat/${seeded.chatId}/stream`, async (route) => {
+        await page.route(chatStreamUrl(seeded.chatId), async (route) => {
             await route.fulfill({
                 status: 200,
                 headers: {
