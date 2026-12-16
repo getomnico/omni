@@ -1,5 +1,7 @@
 import { chatRepository, chatMessageRepository } from '$lib/server/db/chats.js'
-import { getModel } from '$lib/server/db/model-providers.js'
+import { getModel, listAllActiveModels } from '$lib/server/db/model-providers.js'
+import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
+import { AUTO_MODEL_ID, imageSupportFor, type ImageSupport } from '$lib/model-selection.js'
 import { getAgent } from '$lib/server/db/agents.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
 import { ProjectRepository } from '$lib/server/db/projects.js'
@@ -57,23 +59,25 @@ function collectUploadIds(messages: ChatMessage[]): Set<string> {
     return ids
 }
 
-async function resolveUploadFilenames(
+async function resolveUploads(
     ids: Iterable<string>,
     fetch: typeof globalThis.fetch,
-): Promise<Record<string, string>> {
-    const result: Record<string, string> = {}
+): Promise<{ filenames: Record<string, string>; contentTypes: Record<string, string> }> {
+    const filenames: Record<string, string> = {}
+    const contentTypes: Record<string, string> = {}
     const lookups = Array.from(ids).map(async (id) => {
         try {
             const resp = await fetch(`/api/uploads/${id}`)
             if (!resp.ok) return
-            const upload = (await resp.json()) as { filename: string }
-            result[id] = upload.filename
+            const upload = (await resp.json()) as { filename: string; contentType: string }
+            filenames[id] = upload.filename
+            contentTypes[id] = upload.contentType
         } catch {
             // Swallow — unresolved IDs fall back client-side.
         }
     })
     await Promise.all(lookups)
-    return result
+    return { filenames, contentTypes }
 }
 
 export const load = async ({ params, locals, fetch, depends }) => {
@@ -113,6 +117,13 @@ export const load = async ({ params, locals, fetch, depends }) => {
         { chatId: chat.id, userId: locals.user.id, messageIds: messages.map((m) => m.id) },
         locals.logger,
     )
+    const imageSupportPromise = resolveImageSupport(chat.modelId, chat.agentId).catch(
+        (err: unknown) => {
+            // Unknown support lets images through; the AI service still checks them.
+            locals.logger.warn('Failed to resolve image support for chat', err)
+            return null
+        },
+    )
 
     let modelDisplayName: string | null = null
     if (chat.modelId) {
@@ -123,7 +134,10 @@ export const load = async ({ params, locals, fetch, depends }) => {
     }
 
     const uploadIds = collectUploadIds(messages)
-    const uploadFilenames = await resolveUploadFilenames(uploadIds, fetch)
+    const { filenames: uploadFilenames, contentTypes: uploadContentTypes } = await resolveUploads(
+        uploadIds,
+        fetch,
+    )
     const projects = await new ProjectRepository().getByUserId(locals.user.id)
     const activePathMessages = await chatMessageRepository.getActivePath(chat.id)
     const activePathToolCallIds = collectActiveUnansweredToolCallIds(activePathMessages)
@@ -170,12 +184,34 @@ export const load = async ({ params, locals, fetch, depends }) => {
         chat: { ...chat, title: chatDisplayTitle(chat.title, firstUserText) },
         messages,
         modelDisplayName,
+        imageSupport: await imageSupportPromise,
         agent,
         uploadFilenames,
+        uploadContentTypes,
         pendingApprovals,
         pendingOAuth,
         approvedOAuth,
         projects,
         extensions: await extensionsPromise,
     }
+}
+
+/**
+ * Whether the composer may attach images: the chat's model reads them, or the
+ * chat has no model yet and Auto will route its first message to one that does.
+ */
+async function resolveImageSupport(
+    modelId: string | null,
+    agentId: string | null,
+): Promise<ImageSupport> {
+    if (agentId !== null) return null
+    const aiModels = await fetchAIModels()
+    if (modelId !== null) return aiModels.get(modelId)?.supportsVision ?? null
+    const models = (await listAllActiveModels()).map((m) => ({
+        id: m.id,
+        displayName: m.displayName,
+        routing: modelRouting(aiModels, m.id),
+        supportsVision: aiModels.get(m.id)?.supportsVision ?? null,
+    }))
+    return imageSupportFor(models, AUTO_MODEL_ID)
 }

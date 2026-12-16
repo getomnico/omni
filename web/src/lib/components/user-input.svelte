@@ -27,6 +27,8 @@
         displayName: string
         providerType: string
         isDefault: boolean
+        supportsVision?: boolean | null
+        routing?: { routingTier: string | null } | null
     }
 
     interface UserInputProps {
@@ -677,7 +679,7 @@
         data-mode={inputMode}
         ontransitionend={handleShellTransitionEnd}
         class={cn(
-            'omni-composer-shell bg-card border-input focus-within:border-ring ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0',
+            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0',
             isDragging && 'border-primary bg-muted/50',
         )}
         onmousedown={focusEditorFromShell}
@@ -690,7 +692,7 @@
             </div>
         {/if}
         {#if attachments}
-            <div class={cn('px-2.5 pt-1 empty:hidden', inputMode === 'search' && 'hidden')}>
+            <div class={cn('pb-1 empty:hidden', inputMode === 'search' && 'hidden')}>
                 {@render attachments()}
             </div>
         {/if}

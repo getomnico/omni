@@ -84,6 +84,13 @@
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
+    import {
+        chatImageHint,
+        isModelImage,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
     import { InlineAlert } from '$lib/components/app'
     import { describeChatError } from '$lib/utils/chat-provider-error'
     import type { Attachment } from 'svelte/attachments'
@@ -109,6 +116,7 @@
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+    let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
     const subagents = new SubagentRunsState()
 
     // An Auto chat has no model until its first run, which announces it on the stream.
@@ -153,6 +161,7 @@
         clearReconnectState()
         artifactPaneState.unbind()
         subagents.dispose()
+        pendingUploads.forEach(revokePreview)
     })
 
     afterNavigate(() => {
@@ -183,6 +192,7 @@
             activeStreamingMessageId = null
             editingMessageId = null
             uploadFilenames = { ...data.uploadFilenames }
+            uploadContentTypes = { ...data.uploadContentTypes }
             pendingApproval = pendingApprovalFromData()
             oauthEventByToolCallId = {}
             oauthBlockerActive = data.pendingOAuth !== null
@@ -209,6 +219,7 @@
         contentType: string
         sizeBytes: number
         uploading: boolean
+        previewUrl?: string
     }
     type UploadResponse = {
         id: string
@@ -222,13 +233,19 @@
 
     async function handleFilesSelected(files: FileList | File[] | null) {
         if (!files) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            data.imageSupport,
+            chatImageHint(modelLabel),
+        )
+        for (const file of accepted) {
             const placeholder: PendingUpload = {
                 id: crypto.randomUUID(),
                 filename: file.name,
                 contentType: file.type,
                 sizeBytes: file.size,
                 uploading: true,
+                previewUrl: previewUrlFor(file),
             }
             pendingUploads.push(placeholder)
             try {
@@ -245,10 +262,12 @@
                         contentType: data.content_type || file.type,
                         sizeBytes: data.size_bytes,
                         uploading: false,
+                        previewUrl: placeholder.previewUrl,
                     }
                 }
             } catch (err) {
                 console.error(err)
+                revokePreview(placeholder)
                 pendingUploads = pendingUploads.filter((u) => u.id !== placeholder.id)
                 toast.error(`Failed to upload ${file.name}`, {
                     classes: { title: 'break-all' },
@@ -259,6 +278,8 @@
     }
 
     function removePendingUpload(id: string) {
+        const removed = pendingUploads.find((u) => u.id === id)
+        if (removed) revokePreview(removed)
         pendingUploads = pendingUploads.filter((u) => u.id !== id)
     }
     let chatContainerRef: HTMLDivElement
@@ -1884,6 +1905,8 @@
                 reconnectAttempts = 0
                 const { displayName } = modelSelectedEvent.parse(JSON.parse(event.data))
                 streamedModel = { chatId, displayName }
+                // The routed model decides whether follow-up images can be attached.
+                void invalidate(`app:chat:${chatId}`)
             })
 
             eventSource.addEventListener('title', () => {
@@ -2458,6 +2481,15 @@
         if (fromComposer && pendingUploads.some((u) => u.uploading)) {
             return false
         }
+        if (
+            data.imageSupport === false &&
+            readyAttachments.some((u) => isModelImage(u.contentType))
+        ) {
+            toast.error("Can't send images to this model", {
+                description: chatImageHint(modelLabel),
+            })
+            return false
+        }
         const submitMentionedDocs = fromComposer ? [...mentionedDocs] : []
         if (!userMsg && readyAttachments.length === 0 && submitMentionedDocs.length === 0) {
             return false
@@ -2525,6 +2557,7 @@
             if (fromComposer) {
                 userMessage = ''
                 mentionedDocs = []
+                pendingUploads.forEach(revokePreview)
                 pendingUploads = []
             }
             isSending = false
@@ -2550,10 +2583,11 @@
         if (hasRichBlocks) {
             for (const up of pendingUploads) {
                 uploadFilenames[up.id] = up.filename
+                uploadContentTypes[up.id] = up.contentType
             }
             const uploadBlocks: UserMessageBlock[] = attachmentIds.map((id) => {
                 const up = pendingUploads.find((u) => u.id === id)
-                const isImage = !!up?.contentType.startsWith('image/')
+                const isImage = isModelImage(up?.contentType)
                 return {
                     type: isImage ? 'image' : 'document',
                     source: { type: 'omni_upload', upload_id: id },
@@ -2584,6 +2618,7 @@
         if (fromComposer) {
             userMessage = ''
             mentionedDocs = []
+            pendingUploads.forEach(revokePreview)
             pendingUploads = []
         }
         isSending = false
@@ -2797,9 +2832,15 @@
                 </div>
             {/if}
             {#if uploads.length > 0}
-                <div class="mb-2 flex flex-wrap justify-end gap-1">
+                <div class="mb-2 flex flex-wrap items-center justify-end gap-2">
                     {#each uploads as up (up.uploadId)}
-                        <UploadChip filename={uploadFilenames[up.uploadId]} />
+                        {@const isImage = isModelImage(uploadContentTypes[up.uploadId])}
+                        <UploadChip
+                            filename={uploadFilenames[up.uploadId]}
+                            previewUrl={isImage
+                                ? `/api/uploads/${encodeURIComponent(up.uploadId)}/content`
+                                : undefined}
+                            expandable={isImage} />
                     {/each}
                 </div>
             {/if}
@@ -3270,11 +3311,12 @@
                         onDetach={() => chatFolder.detach(data.chat.id)} />
                 {/if}
                 {#if pendingUploads.length > 0}
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                         {#each pendingUploads as up (up.id)}
                             <UploadChip
                                 filename={up.filename}
                                 uploading={up.uploading}
+                                previewUrl={up.previewUrl}
                                 onRemove={() => removePendingUpload(up.id)} />
                         {/each}
                     </div>
