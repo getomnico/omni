@@ -504,6 +504,7 @@ async fn stdio_adapter_applies_tool_policy() {
         McpAdapter::new(McpServer::Stdio(stdio_server())).with_tool_policy(McpToolPolicy {
             hidden_tools: names(&["add"]),
             mode_overrides: HashMap::from([("greet".to_string(), ActionMode::Write)]),
+            tool_source_types: HashMap::from([("greet".to_string(), vec!["jira".to_string()])]),
             ..Default::default()
         });
     let actions = adapter
@@ -513,4 +514,11 @@ async fn stdio_adapter_applies_tool_policy() {
     assert!(actions.iter().all(|action| action.name != "add"));
     let greet = actions.iter().find(|a| a.name == "greet").unwrap();
     assert_eq!(greet.mode, ActionMode::Write);
+    assert_eq!(greet.source_types, vec!["jira".to_string()]);
+    assert!(
+        actions
+            .iter()
+            .filter(|a| a.name != "greet")
+            .all(|a| a.source_types.is_empty())
+    );
 }
