@@ -4,7 +4,7 @@ import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import { listDeliveryModes } from '$lib/server/db/connectors'
-import { fetchConnectorCatalog, type ConnectorCatalogEntry } from '$lib/server/connector-catalog'
+import { listOfferedConnectors, type ConnectorCatalogEntry } from '$lib/server/connector-catalog'
 import {
     callbackUrl,
     clientConfigProviderForSource,
@@ -40,8 +40,8 @@ export interface OAuthIntegrationProvider {
 }
 
 function providerDisplayName(provider: string, connectors: ConnectorCatalogEntry[]): string {
-    const connector = connectors.find((c) => c.manifest?.oauth?.provider === provider)
-    if (connector?.manifest?.display_name) return connector.manifest.display_name
+    const connector = connectors.find((c) => c.manifest.oauth?.provider === provider)
+    if (connector) return connector.manifest.display_name
     return provider
         .split(/[_-]/)
         .map((part) => (part ? `${part[0].toUpperCase()}${part.slice(1)}` : part))
@@ -96,7 +96,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     let availableIntegrations: {
         id: string
         name: string
-        description: string
+        description: string | null
         connected: boolean
         running: boolean
     }[] = []
@@ -118,7 +118,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
     try {
         const [catalog, liveConnectorsResponse, sourcesResponse] = await Promise.all([
-            fetchConnectorCatalog(),
+            listOfferedConnectors(),
             fetch(`${config.services.connectorManagerUrl}/connectors`),
             fetch(`${config.services.connectorManagerUrl}/sources`),
         ])
@@ -144,7 +144,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             {
                 id: string
                 name: string
-                description: string
+                description: string | null
                 connected: boolean
                 running: boolean
             }
@@ -155,18 +155,18 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         for (const connector of connectors) {
             if (connector.source_type === 'windshift') {
                 windshiftRegistered = true
-                const oauth = connector.manifest?.oauth
+                const oauth = connector.manifest.oauth
                 if (oauth?.auth_endpoint) {
                     windshiftManifestBaseUrl = oauthServiceBaseUrl(oauth.auth_endpoint)
                 }
             }
-            if (connector.manifest?.integration_type === IntegrationType.REMOTE_MCP) continue
-            const connectorId = connector.manifest?.connector_id ?? connector.source_type
+            if (connector.manifest.integration_type === IntegrationType.REMOTE_MCP) continue
+            const connectorId = connector.manifest.connector_id
             if (!integrationMap.has(connectorId)) {
                 integrationMap.set(connectorId, {
                     id: connectorId,
-                    name: connector.manifest?.display_name ?? connectorId,
-                    description: connector.manifest.description ?? '',
+                    name: connector.manifest.display_name,
+                    description: connector.manifest.description,
                     connected: false,
                     running: connector.running,
                 })
@@ -176,12 +176,10 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
                 integration.connected = true
             }
 
-            const oauth = connector.manifest?.oauth
+            const oauth = connector.manifest.oauth
             if (oauth?.provider) {
                 oauthManifestByProvider.set(oauth.provider, oauth)
-                const sourceTypes = connector.manifest?.source_types?.length
-                    ? connector.manifest.source_types
-                    : [connector.source_type]
+                const sourceTypes = connector.manifest.source_types
 
                 if (!sourceTypesByOAuthProvider.has(oauth.provider)) {
                     sourceTypesByOAuthProvider.set(oauth.provider, new Set())

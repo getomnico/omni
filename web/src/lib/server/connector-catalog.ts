@@ -28,6 +28,17 @@ export interface ConnectorSetupManifest {
 /// fills it in itself; for a stopped one we fill it from the saved config.
 const BASE_URL_PLACEHOLDER = '{base_url}'
 
+/// The connectors admins and members may set up: the catalog without the
+/// ones this deployment hides. OAuth and other lookups for existing sources
+/// use `fetchConnectorCatalog`, so hiding a connector never breaks a source
+/// that already uses it.
+export async function listOfferedConnectors(): Promise<ConnectorCatalogEntry[]> {
+    const hidden = new Set(getConfig().connectors.hidden)
+    return (await fetchConnectorCatalog()).filter(
+        (entry) => !hidden.has(entry.manifest.connector_id),
+    )
+}
+
 export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> {
     const { services, connectors } = getConfig()
     const response = await fetch(`${services.connectorManagerUrl}/connectors/catalog`)
@@ -35,17 +46,15 @@ export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> 
         throw new Error(`Connector manager returned ${response.status} for the connector catalog`)
     }
     const entries = (await response.json()) as ConnectorCatalogEntry[]
-    const hidden = new Set(connectors.hidden)
-    const visible = entries.filter((entry) => !hidden.has(entry.manifest.connector_id))
 
     const baseUrls = new Map<string, string | null>()
-    for (const entry of visible) {
+    for (const entry of entries) {
         const id = entry.manifest.connector_id
         if (entry.running || !needsBaseUrl(entry.manifest.oauth) || baseUrls.has(id)) continue
         baseUrls.set(id, await savedBaseUrl(id))
     }
 
-    return visible.map((entry) =>
+    return entries.map((entry) =>
         entry.running ? entry : stoppedEntry(entry, baseUrls, connectors.googleDwdEnabled),
     )
 }

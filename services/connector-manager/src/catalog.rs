@@ -187,6 +187,8 @@ pub fn warn_on_catalog_drift(manifest: &ConnectorManifest) {
     let mut live = ConnectorSetupManifest::from(manifest);
     // Descriptions are free text; only the fields setup depends on must match.
     live.description = from_catalog.description.clone();
+    // Access modes follow deployment settings such as GOOGLE_DWD_ENABLED.
+    live.access_modes = from_catalog.access_modes.clone();
     // Templated endpoints are filled from the address the admin saved, so the
     // live manifest's concrete URLs never match them.
     if from_catalog

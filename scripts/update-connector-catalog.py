@@ -3,16 +3,19 @@
 
 Start the dev stack with every built-in connector enabled, then run:
 
-    python3 scripts/update-connector-catalog.py [connector-manager URL]
+    python3 scripts/update-connector-catalog.py [--url URL] [--add CONNECTOR_ID ...]
 
-The URL defaults to http://localhost:3004. Each connector's setup fields come
-from its live manifest. Sync intervals aren't in manifests, so existing ones
+The URL defaults to http://localhost:3004. Only connectors already in the
+catalog are refreshed, so a local external connector never ships as built-in;
+pass --add to bring in a new built-in. Each connector's setup fields come from
+its live manifest. Access modes depend on deployment settings such as
+GOOGLE_DWD_ENABLED, so an existing entry keeps its own. Sync intervals aren't in manifests, so existing ones
 are kept and a new source type gets one hour. Connectors that aren't running
 keep their current entry, so a partial stack never drops one.
 """
 
+import argparse
 import json
-import sys
 import urllib.request
 from pathlib import Path
 
@@ -24,8 +27,11 @@ BASE_URL_PLACEHOLDER = "{base_url}"
 
 
 def main() -> None:
-    manager_url = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:3004"
-    with urllib.request.urlopen(f"{manager_url}/connectors") as response:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default="http://localhost:3004")
+    parser.add_argument("--add", action="append", default=[], metavar="CONNECTOR_ID")
+    args = parser.parse_args()
+    with urllib.request.urlopen(f"{args.url}/connectors") as response:
         live_entries = json.load(response)
 
     current = {
@@ -41,6 +47,9 @@ def main() -> None:
     for entry in live_entries:
         manifest = entry["manifest"]
         if manifest["integration_type"] != "connector":
+            continue
+        connector_id = manifest["connector_id"]
+        if connector_id not in current and connector_id not in args.add:
             continue
         aliases = {
             item["source_type"]: item["aliases"]
@@ -61,9 +70,11 @@ def main() -> None:
                 for slug in manifest["source_types"]
             ],
         }
-        if manifest["access_modes"]:
-            connector["access_modes"] = manifest["access_modes"]
-        previous_oauth = current.get(manifest["connector_id"], {}).get("oauth")
+        previous = current.get(connector_id, {})
+        access_modes = previous.get("access_modes", manifest["access_modes"])
+        if access_modes:
+            connector["access_modes"] = access_modes
+        previous_oauth = previous.get("oauth")
         if previous_oauth and BASE_URL_PLACEHOLDER in json.dumps(previous_oauth):
             # Endpoints built from an address the admin saves (Windshift) stay
             # templated; the live manifest only shows this deployment's address.

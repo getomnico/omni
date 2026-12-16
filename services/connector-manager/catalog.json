@@ -622,7 +622,9 @@
     "source_types": [
       {
         "slug": "snowflake",
-        "aliases": [],
+        "aliases": [
+          "sfdata"
+        ],
         "default_sync_interval_seconds": 21600
       }
     ],

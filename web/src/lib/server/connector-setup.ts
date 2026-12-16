@@ -1,4 +1,4 @@
-import { fetchConnectorCatalog } from '$lib/server/connector-catalog'
+import { listOfferedConnectors } from '$lib/server/connector-catalog'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import {
     isAutoManagedOAuthProvider,
@@ -14,7 +14,7 @@ export interface ConnectorCatalog {
 }
 
 export async function loadConnectorCatalog(): Promise<ConnectorCatalog> {
-    const entries = await fetchConnectorCatalog()
+    const entries = await listOfferedConnectors()
 
     const savedConfigs = new Map(
         (await getAllConnectorConfigsPublic()).map((row) => [row.provider, row.config]),
