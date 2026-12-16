@@ -1,6 +1,6 @@
 <script lang="ts">
     import { page } from '$app/state'
-    import { KeyRound } from '@lucide/svelte'
+    import { KeyRound, ShieldCheck } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
@@ -211,6 +211,19 @@
         }
     }
 
+    async function toggleTwoFactorRequired(required: boolean) {
+        switching = 'two-factor'
+        const outcome = await postFormAction('updateTwoFactorRequirement', {
+            required: String(required),
+        })
+        switching = null
+        if (outcome.ok) toast.success('Saved')
+        else {
+            toast.error(outcome.error)
+            switchRevision++
+        }
+    }
+
     async function togglePassword(enabled: boolean) {
         switching = 'password'
         const outcome = await postFormAction('updatePassword', { enabled: String(enabled) })
@@ -230,50 +243,75 @@
 <PageContainer width="narrow">
     <PageHeader title="Authentication" description="How people sign in to Omni." />
 
-    <Section title="Sign-in methods" description="Changes apply the next time someone signs in.">
-        <SettingRows>
-            <SettingRow label="Password" description="Sign in with an email and password.">
-                {#snippet icon()}
-                    <KeyRound class="text-muted-foreground size-4" aria-hidden="true" />
-                {/snippet}
-                {#key switchRevision}
-                    <Switch
-                        checked={data.passwordAuthEnabled}
-                        disabled={switching === 'password'}
-                        aria-label="Password sign-in"
-                        onCheckedChange={togglePassword} />
-                {/key}
-            </SettingRow>
-            {#each providers as provider (provider.key)}
-                {@const configured = isConfigured(provider)}
-                <SettingRow
-                    label={provider.name}
-                    description={configured
-                        ? provider.description
-                        : `${provider.description} Needs an OAuth client ID and secret.`}>
+    <div class="space-y-10">
+        <Section
+            title="Sign-in methods"
+            description="Changes apply the next time someone signs in.">
+            <SettingRows>
+                <SettingRow label="Password" description="Sign in with an email and password.">
                     {#snippet icon()}
-                        <SourceLogo src={provider.icon} size={4} />
+                        <KeyRound class="text-muted-foreground size-4" aria-hidden="true" />
                     {/snippet}
-                    {#if configured}
-                        <Button variant="outline" size="sm" onclick={() => edit(provider)}>
-                            Edit
-                        </Button>
-                        {#key switchRevision}
-                            <Switch
-                                checked={provider.enabled}
-                                disabled={switching === provider.key}
-                                aria-label={`${provider.name} sign-in`}
-                                onCheckedChange={(checked) => toggle(provider, checked)} />
-                        {/key}
-                    {:else}
-                        <Button variant="outline" size="sm" onclick={() => edit(provider)}>
-                            Set up
-                        </Button>
-                    {/if}
+                    {#key switchRevision}
+                        <Switch
+                            checked={data.passwordAuthEnabled}
+                            disabled={switching === 'password'}
+                            aria-label="Password sign-in"
+                            onCheckedChange={togglePassword} />
+                    {/key}
                 </SettingRow>
-            {/each}
-        </SettingRows>
-    </Section>
+                {#each providers as provider (provider.key)}
+                    {@const configured = isConfigured(provider)}
+                    <SettingRow
+                        label={provider.name}
+                        description={configured
+                            ? provider.description
+                            : `${provider.description} Needs an OAuth client ID and secret.`}>
+                        {#snippet icon()}
+                            <SourceLogo src={provider.icon} size={4} />
+                        {/snippet}
+                        {#if configured}
+                            <Button variant="outline" size="sm" onclick={() => edit(provider)}>
+                                Edit
+                            </Button>
+                            {#key switchRevision}
+                                <Switch
+                                    checked={provider.enabled}
+                                    disabled={switching === provider.key}
+                                    aria-label={`${provider.name} sign-in`}
+                                    onCheckedChange={(checked) => toggle(provider, checked)} />
+                            {/key}
+                        {:else}
+                            <Button variant="outline" size="sm" onclick={() => edit(provider)}>
+                                Set up
+                            </Button>
+                        {/if}
+                    </SettingRow>
+                {/each}
+            </SettingRows>
+        </Section>
+
+        <Section
+            title="Two-step verification"
+            description="Google, Okta and Microsoft sign-ins rely on the identity provider's own MFA.">
+            <SettingRows>
+                <SettingRow
+                    label="Require two-step verification"
+                    description="People who sign in with a password or email link must add an authenticator app or a passkey before they can use Omni.">
+                    {#snippet icon()}
+                        <ShieldCheck class="text-muted-foreground size-4" aria-hidden="true" />
+                    {/snippet}
+                    {#key switchRevision}
+                        <Switch
+                            checked={data.twoFactorRequired}
+                            disabled={switching === 'two-factor'}
+                            aria-label="Require two-step verification"
+                            onCheckedChange={toggleTwoFactorRequired} />
+                    {/key}
+                </SettingRow>
+            </SettingRows>
+        </Section>
+    </div>
 </PageContainer>
 
 <Sheet.Root

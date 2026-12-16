@@ -3,7 +3,7 @@ import type { RequestEvent } from '@sveltejs/kit'
 import { app } from '$lib/server/config'
 import { OAuthStateManager } from '$lib/server/oauth/state'
 import { AccountLinkingService } from '$lib/server/oauth/accountLinking'
-import { createSession, generateSessionToken, setSessionTokenCookie } from '$lib/server/auth'
+import { startSession } from '$lib/server/auth'
 import { logger } from '$lib/server/logger'
 import {
     anonymousActor,
@@ -40,7 +40,7 @@ export async function handleSsoCallback(
     event: RequestEvent,
     options: SsoCallbackOptions,
 ): Promise<never> {
-    const { url, cookies } = event
+    const { url } = event
     const { provider, loadConfig, loadService, createService, callbackPath } = options
 
     const code = url.searchParams.get('code')
@@ -105,9 +105,7 @@ export async function handleSsoCallback(
                 requestInfo(event),
             )
 
-        const token = generateSessionToken()
-        const session = await createSession(token, user.id)
-        setSessionTokenCookie(cookies, token, session.expiresAt)
+        await startSession(event, user.id, provider, false)
 
         const actor = userActor(user)
         emitEvent('auth.login', {

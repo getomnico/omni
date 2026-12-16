@@ -7,6 +7,8 @@ import { hashPassword, generateSecurePassword } from '$lib/server/password-utils
 import { userRepository } from '$lib/server/db/users'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
+import { twoFactorRepository } from '$lib/server/db/two-factor'
+import { resetTwoFactor } from '$lib/server/two-factor'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -31,7 +33,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         usersQuery = usersQuery.where(or(like(table.user.email, `%${searchQuery}%`)))
     }
 
-    const users = await usersQuery.orderBy(table.user.createdAt)
+    const [rows, withSecondFactor] = await Promise.all([
+        usersQuery.orderBy(table.user.createdAt),
+        twoFactorRepository.listUserIdsWithSecondFactor(),
+    ])
+    const users = rows.map((row) => ({ ...row, twoFactor: withSecondFactor.has(row.id) }))
 
     return {
         users,
@@ -40,6 +46,24 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 }
 
 export const actions: Actions = {
+    resetTwoFactor: async ({ request, locals }) => {
+        const { user: currentUser } = requireAdmin(locals)
+        const userId = (await request.formData()).get('userId')
+        if (typeof userId !== 'string' || !userId) {
+            return fail(400, { error: 'User ID is required' })
+        }
+        if (userId === currentUser.id) {
+            return fail(400, {
+                error: 'Manage your own two-step verification in Security settings',
+            })
+        }
+        if (!(await userRepository.findById(userId))) {
+            return fail(404, { error: 'User not found' })
+        }
+        await resetTwoFactor(userId)
+        return { success: true, action: 'resetTwoFactor' }
+    },
+
     createUser: async (event) => {
         const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)

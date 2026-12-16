@@ -8,14 +8,10 @@
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import * as Command from '$lib/components/ui/command/index.js'
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Input } from '$lib/components/ui/input'
     import * as Popover from '$lib/components/ui/popover/index.js'
     import * as Select from '$lib/components/ui/select/index.js'
     import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
     import {
-        Field,
-        InlineAlert,
         PageContainer,
         PageHeader,
         Section,
@@ -82,22 +78,6 @@
         { value: 'system', label: 'System', icon: Monitor },
     ]
 
-    let passwordOpen = $state(false)
-    let passwordSaving = $state(false)
-    let passwordError = $state<string | null>(null)
-    let currentPassword = $state('')
-    let newPassword = $state('')
-    let confirmPassword = $state('')
-
-    $effect(() => {
-        if (!passwordOpen) {
-            passwordError = null
-            currentPassword = ''
-            newPassword = ''
-            confirmPassword = ''
-        }
-    })
-
     function pickTimezone(option: string) {
         timezone = option
         timezoneOpen = false
@@ -139,13 +119,11 @@
                 <SettingRow label="Role">
                     <span class="text-sm capitalize">{data.user.role}</span>
                 </SettingRow>
-                {#if data.canChangePassword}
-                    <SettingRow label="Password">
-                        <Button variant="outline" size="sm" onclick={() => (passwordOpen = true)}>
-                            Change password
-                        </Button>
-                    </SettingRow>
-                {/if}
+                <SettingRow label="Password and sign-in">
+                    <Button variant="outline" size="sm" href="/settings/security">
+                        Security settings
+                    </Button>
+                </SettingRow>
             </SettingRows>
         </Section>
 
@@ -293,80 +271,3 @@
         </Section>
     </div>
 </PageContainer>
-
-<Dialog.Root bind:open={passwordOpen}>
-    <Dialog.Content size="md">
-        <Dialog.Header>
-            <Dialog.Title>Change password</Dialog.Title>
-            <Dialog.Description>Use at least 8 characters.</Dialog.Description>
-        </Dialog.Header>
-        <form
-            id="change-password-form"
-            method="POST"
-            action="/change-password"
-            class="space-y-4"
-            use:enhance={() => {
-                passwordSaving = true
-                passwordError = null
-                return async ({ result }) => {
-                    passwordSaving = false
-                    if (result.type === 'success') {
-                        passwordOpen = false
-                        toast.success('Password changed')
-                    } else if (result.type === 'failure') {
-                        const error = result.data?.error
-                        passwordError =
-                            typeof error === 'string' ? error : "Couldn't change the password"
-                    } else {
-                        passwordError = "Couldn't change the password"
-                    }
-                }
-            }}>
-            {#if passwordError}
-                <InlineAlert tone="danger" title={passwordError} />
-            {/if}
-            <Field label="Current password" id="currentPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="currentPassword"
-                        name="currentPassword"
-                        type="password"
-                        autocomplete="current-password"
-                        aria-describedby={describedBy}
-                        bind:value={currentPassword}
-                        required />
-                {/snippet}
-            </Field>
-            <Field label="New password" id="newPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="newPassword"
-                        name="newPassword"
-                        type="password"
-                        autocomplete="new-password"
-                        aria-describedby={describedBy}
-                        bind:value={newPassword}
-                        required />
-                {/snippet}
-            </Field>
-            <Field label="Confirm new password" id="confirmPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="confirmPassword"
-                        name="confirmPassword"
-                        type="password"
-                        autocomplete="new-password"
-                        aria-describedby={describedBy}
-                        bind:value={confirmPassword}
-                        required />
-                {/snippet}
-            </Field>
-        </form>
-        <Dialog.Footer>
-            <Button variant="outline" onclick={() => (passwordOpen = false)}>Cancel</Button>
-            <Button type="submit" form="change-password-form" loading={passwordSaving}>
-                Change password
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
