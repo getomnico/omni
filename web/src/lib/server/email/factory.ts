@@ -16,6 +16,8 @@ export async function getEmailProvider(): Promise<EmailProvider | null> {
 
     const dbProvider = await getCurrentProvider()
 
+    // A provider connected in the admin UI always wins. The environment is only a bootstrap
+    // default for when none is connected (see AGENTS.md, "Email").
     const envConfig = dbProvider ? null : getEnvEmailConfig()
     const config = dbProvider
         ? ({

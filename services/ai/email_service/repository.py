@@ -72,7 +72,12 @@ def _parse_config(provider_type: str, config: dict) -> EmailProviderConfig:
 
 
 def get_env_email_config() -> Optional[SMTPConfig]:
-    """The default sender from EMAIL_SMTP_* and EMAIL_FROM, used when no provider is connected."""
+    """The bootstrap default sender from EMAIL_SMTP_* and EMAIL_FROM.
+
+    Not the main way to configure email: admins connect providers in the UI, and a connected
+    provider always wins. This only applies when none is connected, so a deployment (such as
+    Omni Cloud) can send email before any admin has set anything up. See AGENTS.md, "Email".
+    """
     host = os.environ.get("EMAIL_SMTP_HOST")
     from_email = os.environ.get("EMAIL_FROM")
     if not host or not from_email:
@@ -109,6 +114,7 @@ async def get_current_email_provider(
     )
 
     if not row:
+        # No provider connected in the admin UI: use the bootstrap default, if one is set.
         return get_env_email_config()
 
     config = row["config"]

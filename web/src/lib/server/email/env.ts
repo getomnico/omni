@@ -2,6 +2,11 @@ import { env } from '$env/dynamic/private'
 import type { SMTPEmailProviderConfig } from '../db/email-providers'
 
 /**
+ * The bootstrap default email sender, set in the environment. This is NOT the main way to
+ * configure email. Admins connect providers in Settings > Email (the email_providers table),
+ * and a connected provider always replaces this. It exists so a deployment, such as Omni
+ * Cloud, can send email before any admin has set anything up. See AGENTS.md, "Email".
+ *
  * The default email sender, set in the environment. It is used only when the
  * admin hasn't connected a provider, so a deployment can send sign-in links and
  * invitations from the first start.
