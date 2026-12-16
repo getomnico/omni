@@ -11,6 +11,7 @@ const base = {
     documentCount: null,
     noun: 'threads',
     connectorStopped: false,
+    startsOnDemand: true,
     createdAt: new Date('2026-12-15T11:00:00Z'),
     now,
 }
@@ -66,7 +67,7 @@ describe('sourceRowState', () => {
         })
         expect(state).toMatchObject({
             badge: { tone: 'info', label: 'Starting' },
-            connectorNotRunning: false,
+            connectorWait: 'starting',
         })
     })
 
@@ -74,8 +75,18 @@ describe('sourceRowState', () => {
         const state = sourceRowState({ ...base, connectorStopped: true })
         expect(state).toMatchObject({
             badge: { tone: 'warning', label: 'Not running' },
-            connectorNotRunning: true,
+            connectorWait: 'not_running',
         })
+    })
+
+    it('says the connector is not running at once when nothing starts it', () => {
+        const state = sourceRowState({
+            ...base,
+            connectorStopped: true,
+            startsOnDemand: false,
+            createdAt: new Date('2026-12-15T11:59:00Z'),
+        })
+        expect(state.connectorWait).toBe('not_running')
     })
 
     it('keeps the sync state of a source that synced before its connector stopped', () => {

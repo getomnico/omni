@@ -6,6 +6,7 @@
 //! plane) reads which connectors have sources from the tenant database. Self
 //! hosted installs leave the URL unset, and the admin enables the connector.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
@@ -18,7 +19,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ConnectorDemand {
     url: Option<String>,
     client: reqwest::Client,
-    last_sent: DashMap<String, Instant>,
+    last_sent: Arc<DashMap<String, Instant>>,
 }
 
 impl ConnectorDemand {
@@ -29,7 +30,7 @@ impl ConnectorDemand {
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("reqwest client with a timeout always builds"),
-            last_sent: DashMap::new(),
+            last_sent: Arc::new(DashMap::new()),
         }
     }
 
@@ -45,16 +46,17 @@ impl ConnectorDemand {
         }
         info!("Requesting a connector for {source_type} from {url}");
         let client = self.client.clone();
+        let last_sent = self.last_sent.clone();
         let source_type = source_type.to_string();
         tokio::spawn(async move {
-            match client.post(&url).send().await {
-                Ok(response) if response.status().is_success() => {}
-                Ok(response) => warn!(
-                    "Connector request for {source_type} returned {}",
-                    response.status()
-                ),
-                Err(error) => warn!("Connector request for {source_type} failed: {error}"),
-            }
+            let failure = match client.post(&url).send().await {
+                Ok(response) if response.status().is_success() => return,
+                Ok(response) => format!("returned {}", response.status()),
+                Err(error) => format!("failed: {error}"),
+            };
+            warn!("Connector request for {source_type} {failure}");
+            // Let the next scheduler tick retry instead of waiting out the window.
+            last_sent.remove(&source_type);
         });
     }
 
@@ -78,7 +80,6 @@ impl ConnectorDemand {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::{Router, routing::post};

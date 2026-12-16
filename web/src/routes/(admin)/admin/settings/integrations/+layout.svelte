@@ -21,7 +21,7 @@
     import { MoreHorizontal } from '@lucide/svelte'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { getSourceNoun, isSyncDisabledSource } from '$lib/utils/sources'
-    import { sourceRowState } from '$lib/utils/source-status'
+    import { ENABLE_CONNECTORS_DOCS_URL, sourceRowState } from '$lib/utils/source-status'
     import type { SourceType } from '$lib/types'
     import type { LayoutData } from './$types.js'
 
@@ -60,7 +60,10 @@
                   sync: latestRun ?? null,
                   documentCount: data.documentCount,
                   noun: getSourceNoun(data.source.sourceType as SourceType),
-                  connectorStopped: data.connectorStopped,
+                  connectorStopped:
+                      data.connectorRunState?.stoppedSourceTypes.includes(data.source.sourceType) ??
+                      false,
+                  startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
                   createdAt: data.source.createdAt,
               })
             : undefined,
@@ -126,7 +129,7 @@
                 {/if}
             {/snippet}
             {#snippet actions()}
-                {#if !isSyncDisabled && data.source?.isActive}
+                {#if !isSyncDisabled && data.source?.isActive && !headerState?.connectorWait}
                     <Button variant="outline" loading={syncing} onclick={() => syncNow()}
                         >Sync now</Button>
                     <DropdownMenu.Root>
@@ -152,6 +155,20 @@
         </PageHeader>
 
         <div class="space-y-10">
+            {#if headerState?.connectorWait === 'not_running'}
+                <InlineAlert
+                    tone="warning"
+                    title="The connector for this source isn't running"
+                    description="This source syncs once the connector starts. An admin can enable it in the deployment.">
+                    {#snippet link()}
+                        <a
+                            href={ENABLE_CONNECTORS_DOCS_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="underline underline-offset-4">How to enable connectors</a>
+                    {/snippet}
+                </InlineAlert>
+            {/if}
             {#if !isSyncDisabled && data.health === 'unhealthy'}
                 <InlineAlert
                     tone="danger"

@@ -276,9 +276,11 @@
                                 sync,
                                 documentCount: documentCounts[source.id] ?? null,
                                 noun,
-                                connectorStopped: data.stoppedSourceTypes.includes(
-                                    source.sourceType,
-                                ),
+                                connectorStopped:
+                                    data.connectorRunState?.stoppedSourceTypes.includes(
+                                        source.sourceType,
+                                    ) ?? false,
+                                startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
                                 createdAt: source.createdAt,
                             })}
                             {@const dwdUnavailable =
@@ -286,7 +288,11 @@
                                 usesDomainWideDelegation(source.sourceType)}
                             {@const badge = dwdUnavailable ? DWD_UNAVAILABLE_BADGE : state.badge}
                             {@const canConfigure = !isPushed && !dwdUnavailable}
-                            {@const canSync = source.isActive && !isSyncDisabled && !isPushed}
+                            {@const canSync =
+                                source.isActive &&
+                                !isSyncDisabled &&
+                                !isPushed &&
+                                !state.connectorWait}
                             <ListRow
                                 title={source.name}
                                 meta={state.meta}
@@ -310,7 +316,7 @@
                                     {/if}
                                 {/snippet}
                                 {#snippet trailing()}
-                                    {#if state.connectorNotRunning}
+                                    {#if state.connectorWait === 'not_running'}
                                         <a
                                             href={ENABLE_CONNECTORS_DOCS_URL}
                                             target="_blank"
