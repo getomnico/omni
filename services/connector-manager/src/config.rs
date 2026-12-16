@@ -16,6 +16,7 @@ pub struct ConnectorManagerConfig {
     pub sync_backoff_base_seconds: i64,
     pub sync_backoff_max_seconds: i64,
     pub sync_max_consecutive_failures: i32,
+    pub connector_demand_url: Option<String>,
 }
 
 impl ConnectorManagerConfig {
@@ -75,6 +76,11 @@ impl ConnectorManagerConfig {
             .parse::<i32>()
             .unwrap_or(10);
 
+        let connector_demand_url = env::var("CONNECTOR_DEMAND_URL")
+            .ok()
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.is_empty());
+
         Self {
             database,
             redis,
@@ -88,6 +94,7 @@ impl ConnectorManagerConfig {
             sync_backoff_base_seconds,
             sync_backoff_max_seconds,
             sync_max_consecutive_failures,
+            connector_demand_url,
         }
     }
 }

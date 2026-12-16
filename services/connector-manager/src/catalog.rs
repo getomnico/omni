@@ -70,6 +70,15 @@ pub struct ConnectorSetupManifest {
     pub oauth: Option<JsonValue>,
 }
 
+/// The `/connectors/catalog` response.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConnectorCatalog {
+    /// Whether this deployment starts a stopped connector when a source needs
+    /// it (`CONNECTOR_DEMAND_URL` is set). Otherwise an admin enables it.
+    pub starts_on_demand: bool,
+    pub connectors: Vec<CatalogEntry>,
+}
+
 /// One source type of a connector, in the same per-type shape as `/connectors`.
 #[derive(Debug, Clone, Serialize)]
 pub struct CatalogEntry {

@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::catalog::{CatalogEntry, catalog_entries};
+use crate::catalog::{ConnectorCatalog, catalog_entries};
 use crate::connector_client::{ClientError, ConnectorClient};
 use crate::models::{
     ActionRequest, ConnectorInfo, ConnectorManifest, ExecuteActionRequest, ExecutePromptRequest,
@@ -443,13 +443,16 @@ pub async fn list_connectors(
 /// `catalog::catalog_entries`.
 pub async fn list_connector_catalog(
     State(state): State<AppState>,
-) -> Result<Json<Vec<CatalogEntry>>, ApiError> {
+) -> Result<Json<ConnectorCatalog>, ApiError> {
     let live = get_registered_manifests(&state.redis_client).await;
     let registered = ConnectorRegistryRepository::new(state.db_pool.pool().clone())
         .list_pull_connectors()
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to list connectors: {e}")))?;
-    Ok(Json(catalog_entries(&live, &registered)))
+    Ok(Json(ConnectorCatalog {
+        starts_on_demand: state.config.connector_demand_url.is_some(),
+        connectors: catalog_entries(&live, &registered),
+    }))
 }
 
 fn connector_infos_from_manifests(manifests: &[ConnectorManifest]) -> Vec<ConnectorInfo> {
@@ -1987,14 +1990,14 @@ pub async fn oauth_credential_ready(
         })));
     }
 
-    let connector_url = get_connector_url_for_source(&state.redis_client, &source.source_type)
-        .await
-        .ok_or_else(|| {
-            ApiError::NotFound(format!(
-                "Connector not registered for type: {:?}",
-                source.source_type
-            ))
-        })?;
+    let Some(connector_url) =
+        get_connector_url_for_source(&state.redis_client, &source.source_type).await
+    else {
+        // The connector reads the stored credential once it starts: its
+        // registration recovers the MCP catalog and the first sync follows.
+        state.sync_manager.request_connector(&source.source_type);
+        return Ok(Json(json!({"status": "waiting_for_connector"})));
+    };
 
     if source.source_type == "snowflake" {
         let client = ConnectorClient::new();
