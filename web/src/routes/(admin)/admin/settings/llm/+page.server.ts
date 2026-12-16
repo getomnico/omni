@@ -43,6 +43,34 @@ async function reloadAIProviders() {
     }
 }
 
+const MANAGED_PROVIDER_ERROR = "This provider is set by your deployment and can't be changed here"
+
+export interface TokenAllowanceUsage {
+    allowance: number
+    used: number
+    resetsAt: string
+}
+
+/** This month's usage of each provider that has a monthly token allowance, keyed by provider id. */
+async function fetchTokenAllowances(): Promise<Record<string, TokenAllowanceUsage>> {
+    try {
+        const resp = await fetch(`${env.AI_SERVICE_URL}/admin/token-allowances`, {
+            signal: AbortSignal.timeout(5000),
+        })
+        if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
+        const rows = (await resp.json()) as ({ providerId: string } & TokenAllowanceUsage)[]
+        return Object.fromEntries(
+            rows.map(({ providerId, allowance, used, resetsAt }) => [
+                providerId,
+                { allowance, used, resetsAt },
+            ]),
+        )
+    } catch (err) {
+        logger.warn('Could not load token allowances', { err })
+        return {}
+    }
+}
+
 function stripSecrets(config: Record<string, unknown>): Record<string, unknown> {
     return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'apiKey'))
 }
@@ -162,8 +190,11 @@ async function fetchProviderModels(
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
 
-    const providers = await listActiveProviders()
-    const aiModels = await fetchAIModels()
+    const [providers, aiModels, allowances] = await Promise.all([
+        listActiveProviders(),
+        fetchAIModels(),
+        fetchTokenAllowances(),
+    ])
 
     const providersWithModels = await Promise.all(
         providers.map(async (p) => {
@@ -174,6 +205,8 @@ export const load: PageServerLoad = async ({ locals }) => {
                 providerType: p.providerType,
                 config: stripSecrets(p.config as Record<string, unknown>),
                 hasApiKey: !!(p.config as Record<string, unknown>).apiKey,
+                managed: p.managed,
+                tokenAllowance: allowances[p.id] ?? null,
                 models: providerModels.map((m) => ({
                     id: m.id,
                     modelId: m.modelId,
@@ -242,6 +275,7 @@ export const actions: Actions = {
 
         const existing = await getProvider(id)
         if (!existing) return fail(404, { error: 'Provider not found' })
+        if (existing.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         const name = (formData.get('name') as string)?.trim()
         const providerType = existing.providerType as ModelProviderType
@@ -276,6 +310,8 @@ export const actions: Actions = {
         const formData = await request.formData()
         const id = formData.get('id') as string
         if (!id) return fail(400, { error: 'Provider ID is required' })
+        const existing = await getProvider(id)
+        if (existing?.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
             await deleteProvider(id)
@@ -479,6 +515,8 @@ export const actions: Actions = {
         if (id) {
             const existing = await getProvider(id)
             if (!existing) return fail(404, { error: 'Provider not found' })
+            // The stored key would go to whatever URL the form names.
+            if (existing.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
             if (!config.apiKey) {
                 config.apiKey = (existing.config as ModelProviderConfig).apiKey ?? null
             }

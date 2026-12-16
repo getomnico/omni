@@ -1,4 +1,4 @@
-import type { Handle, HandleServerError } from '@sveltejs/kit'
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit'
 import { sequence } from '@sveltejs/kit/hooks'
 import { redirect } from '@sveltejs/kit'
 import * as auth from '$lib/server/auth.js'
@@ -8,9 +8,16 @@ import { recordUserActivity } from '$lib/server/userActivity.js'
 import { Logger } from '$lib/server/logger.js'
 import { initTelemetry, withServerSpan, getRequestId } from '$lib/server/telemetry.js'
 import { serverExtensions } from '$lib/server/extensions/registry'
+import { building } from '$app/environment'
+import { db } from '$lib/server/db'
+import { startManagedProviderSync } from '$lib/server/managed-providers'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
+
+export const init: ServerInit = () => {
+    if (!building) startManagedProviderSync(db, process.env)
+}
 
 const handleAuth: Handle = async ({ event, resolve }) => {
     // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)

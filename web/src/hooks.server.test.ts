@@ -28,6 +28,14 @@ vi.mock('@sveltejs/kit/hooks', () => ({
         },
 }))
 vi.mock('$lib/server/extensions/registry', () => ({ serverExtensions: extensions }))
+vi.mock('$app/environment', () => ({
+    building: false,
+    dev: false,
+    browser: false,
+    version: 'test',
+}))
+vi.mock('$lib/server/db', () => ({ db: {} }))
+vi.mock('$lib/server/managed-providers', () => ({ startManagedProviderSync: vi.fn() }))
 vi.mock('$lib/server/telemetry.js', () => ({
     initTelemetry: vi.fn(),
     withServerSpan: (_event: unknown, handle: () => Promise<Response>) => handle(),

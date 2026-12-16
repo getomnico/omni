@@ -7,7 +7,9 @@ import time
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from config import USAGE_TIMEZONE
 from db import ModelsRepository
+from db.token_allowance import TokenAllowanceRepository
 from providers import LLMProvider, ProviderError, ProviderType, create_llm_provider
 from providers.anthropic import AnthropicProvider
 from providers.azure_foundry import AzureFoundryProvider
@@ -18,6 +20,7 @@ from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
 from routing import ModelTier, load_tier_list
 from services.providers import load_models
+from services.token_allowance import next_month_start, token_allowance_gate
 
 router = APIRouter(tags=["model-providers"])
 logger = logging.getLogger(__name__)
@@ -83,6 +86,7 @@ async def reload_providers(request: Request):
     just clears the cache to force a fresh fetch next time.
     """
     request.app.state.provider_cache.clear()
+    token_allowance_gate.clear()
     logger.info("Provider cache cleared via admin reload")
     return {"status": "ok"}
 
@@ -426,3 +430,25 @@ async def test_model_provider(
             status_code=_error_status_code(e),
             model=None,
         )
+
+
+class TokenAllowanceUsage(BaseModel):
+    providerId: str
+    allowance: int
+    used: int
+    resetsAt: datetime.datetime
+
+
+@router.get("/admin/token-allowances", response_model=list[TokenAllowanceUsage])
+async def list_token_allowances() -> list[TokenAllowanceUsage]:
+    """This month's token usage of every provider that has a monthly allowance."""
+    resets_at = next_month_start(datetime.datetime.now(datetime.UTC), USAGE_TIMEZONE)
+    return [
+        TokenAllowanceUsage(
+            providerId=a.provider_id,
+            allowance=a.allowance,
+            used=a.used,
+            resetsAt=resets_at,
+        )
+        for a in await TokenAllowanceRepository().list_limited(USAGE_TIMEZONE)
+    ]

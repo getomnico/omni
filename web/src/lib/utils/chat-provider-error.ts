@@ -1,10 +1,13 @@
 export interface ChatErrorInfo {
     kind?: string | null
-    usageDenied?: { reason: string } | null
+    usageDenied?: { reason: string; scope?: string } | null
     provider?: string | null
     model?: string | null
     statusCode?: number | null
 }
+
+/** The usage-denial scope core uses when a provider's monthly token allowance is used up. */
+export const TOKEN_ALLOWANCE_SCOPE = 'monthly_token_allowance'
 
 export interface ChatErrorDisplay {
     title: string
@@ -35,10 +38,23 @@ function matches(message: string, ...needles: string[]): boolean {
  * Turns a model-provider failure into a title and cause a person can act on.
  * The raw message is kept as `details`.
  */
-export function describeChatError(message: string, info: ChatErrorInfo = {}): ChatErrorDisplay {
+export function describeChatError(
+    message: string,
+    info: ChatErrorInfo = {},
+    opts: { isAdmin?: boolean } = {},
+): ChatErrorDisplay {
     const details = message.startsWith(FAILED_PREFIX)
         ? message.slice(FAILED_PREFIX.length).trim()
         : message
+    if (info.usageDenied?.scope === TOKEN_ALLOWANCE_SCOPE) {
+        return {
+            title: info.usageDenied.reason,
+            description: opts.isAdmin
+                ? 'Add your own API key in AI providers to keep chatting, or wait for the allowance to reset.'
+                : 'Ask an admin to add an API key in AI providers, or wait for the allowance to reset.',
+            details: null,
+        }
+    }
     if (info.usageDenied) {
         return { title: info.usageDenied.reason, description: null, details }
     }

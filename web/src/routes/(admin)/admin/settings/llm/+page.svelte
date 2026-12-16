@@ -140,7 +140,9 @@
     const secondaryEntry = $derived(allModels.find(({ model }) => model.isSecondary))
     const connectedSingletons = $derived(
         data.providers.filter(
-            (provider) => !multiInstanceTypes.includes(provider.providerType as ProviderType),
+            (provider) =>
+                !provider.managed &&
+                !multiInstanceTypes.includes(provider.providerType as ProviderType),
         ),
     )
     const configuredSingletonTypes = $derived(
@@ -251,6 +253,21 @@
             default:
                 return providerMeta[provider.providerType as ProviderType].description
         }
+    }
+    const tokenCount = new Intl.NumberFormat(undefined, {
+        notation: 'compact',
+        maximumFractionDigits: 1,
+    })
+    function allowanceSummary(provider: Provider): string | null {
+        const usage = provider.tokenAllowance
+        if (!usage) return null
+        const resets = new Date(usage.resetsAt).toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+        })
+        if (usage.used >= usage.allowance)
+            return `Monthly allowance of ${tokenCount.format(usage.allowance)} tokens used. Resets ${resets}.`
+        return `${tokenCount.format(usage.used)} of ${tokenCount.format(usage.allowance)} tokens used this month. Resets ${resets}.`
     }
     function cardDescription(provider: Provider): string {
         const type = provider.providerType as ProviderType
@@ -461,12 +478,14 @@
                             description={connectionFailureReason(failure)}
                             details={failure.detail}>
                             {#snippet action()}
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onclick={() => openEdit(provider)}>
-                                    Edit connection
-                                </Button>
+                                {#if !provider.managed}
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onclick={() => openEdit(provider)}>
+                                        Edit connection
+                                    </Button>
+                                {/if}
                             {/snippet}
                         </InlineAlert>
                     {/each}
@@ -523,6 +542,12 @@
                                     <div class="flex items-center gap-2">
                                         <span class="truncate text-sm font-medium"
                                             >{provider.name}</span>
+                                        {#if provider.managed}
+                                            <StatusBadge
+                                                tone="neutral"
+                                                label="Included"
+                                                tooltip="Set up with your deployment. Connect your own provider to use other models." />
+                                        {/if}
                                         {#if failure}
                                             <StatusBadge
                                                 tone="danger"
@@ -531,38 +556,47 @@
                                         {/if}
                                     </div>
                                     <p class="text-muted-foreground truncate text-sm">
-                                        {cardDescription(provider)}
+                                        {provider.managed
+                                            ? 'Included with your deployment'
+                                            : cardDescription(provider)}
                                     </p>
+                                    {#if allowanceSummary(provider)}
+                                        <p class="text-muted-foreground text-sm">
+                                            {allowanceSummary(provider)}
+                                        </p>
+                                    {/if}
                                 </div>
-                                <DropdownMenu.Root>
-                                    <DropdownMenu.Trigger>
-                                        {#snippet child({ props })}
-                                            <Button
-                                                {...props}
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                aria-label={`Actions for ${provider.name}`}>
-                                                <MoreHorizontal />
-                                            </Button>
-                                        {/snippet}
-                                    </DropdownMenu.Trigger>
-                                    <DropdownMenu.Content align="end">
-                                        <DropdownMenu.Item onclick={() => openEdit(provider)}>
-                                            <Pencil />
-                                            Edit connection
-                                        </DropdownMenu.Item>
-                                        <DropdownMenu.Separator />
-                                        <DropdownMenu.Item
-                                            variant="destructive"
-                                            onclick={() => {
-                                                disconnectTarget = provider
-                                                disconnectOpen = true
-                                            }}>
-                                            <Unplug />
-                                            Disconnect
-                                        </DropdownMenu.Item>
-                                    </DropdownMenu.Content>
-                                </DropdownMenu.Root>
+                                {#if !provider.managed}
+                                    <DropdownMenu.Root>
+                                        <DropdownMenu.Trigger>
+                                            {#snippet child({ props })}
+                                                <Button
+                                                    {...props}
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    aria-label={`Actions for ${provider.name}`}>
+                                                    <MoreHorizontal />
+                                                </Button>
+                                            {/snippet}
+                                        </DropdownMenu.Trigger>
+                                        <DropdownMenu.Content align="end">
+                                            <DropdownMenu.Item onclick={() => openEdit(provider)}>
+                                                <Pencil />
+                                                Edit connection
+                                            </DropdownMenu.Item>
+                                            <DropdownMenu.Separator />
+                                            <DropdownMenu.Item
+                                                variant="destructive"
+                                                onclick={() => {
+                                                    disconnectTarget = provider
+                                                    disconnectOpen = true
+                                                }}>
+                                                <Unplug />
+                                                Disconnect
+                                            </DropdownMenu.Item>
+                                        </DropdownMenu.Content>
+                                    </DropdownMenu.Root>
+                                {/if}
                             </div>
                             <div class="mt-4 flex items-center justify-between">
                                 <Button variant="link" onclick={() => openModels(provider)}>

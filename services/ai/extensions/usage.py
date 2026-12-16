@@ -53,10 +53,25 @@ async def _check_gate(
 
 
 async def enforce_usage_gates(ctx: UsageContext) -> None:
-    """Run every extension's usage gate before a model call.
+    """Run core's token allowance check, then every extension's usage gate,
+    before a model call.
 
-    Raises ``UsageDeniedError`` with the first denial, in extension load order.
+    Raises ``UsageDeniedError`` with the first denial: the allowance first,
+    then extensions in load order.
     """
+    # Imported here: services.usage imports this package.
+    from services.token_allowance import ALLOWANCE_SCOPE, token_allowance_gate
+
+    exceeded = await token_allowance_gate.check(ctx.model_id)
+    if exceeded is not None:
+        raise UsageDeniedError(
+            Deny(
+                reason=exceeded.reason,
+                scope=ALLOWANCE_SCOPE,
+                resets_at=exceeded.resets_at,
+            )
+        )
+
     gated = [
         (extension, extension.gate)
         for extension in active_extensions()
