@@ -178,20 +178,31 @@ describe('syncManagedProviders', () => {
         ])
     })
 
-    it('does not bring back a model an admin deleted', async () => {
+    it('keeps exactly the listed models, and moves the default when its model goes', async () => {
         await syncManagedProviders(db, ENV)
-        await db
-            .update(schema.models)
-            .set({ isDeleted: true })
-            .where(eq(schema.models.modelId, 'vendor/second-model'))
+        await syncManagedProviders(db, {
+            ...ENV,
+            MANAGED_LLM_API_URL: 'https://other.example.com/v1',
+            MANAGED_LLM_MODELS: 'other/model-a|Model A, vendor/second-model',
+            MANAGED_EMBEDDING_PROVIDER_TYPE: 'openai_compatible',
+        })
 
-        await syncManagedProviders(db, ENV)
-
-        const [row] = await db
+        const provider = await managedLLM()
+        expect(decryptConfig(provider.config)).toMatchObject({
+            apiUrl: 'https://other.example.com/v1',
+            visionMode: 'auto',
+        })
+        const rows = await db
             .select()
             .from(schema.models)
-            .where(eq(schema.models.modelId, 'vendor/second-model'))
-        expect(row.isDeleted).toBe(true)
+            .where(eq(schema.models.modelProviderId, provider.id))
+        const live = rows.filter((m) => !m.isDeleted)
+        expect(live.map((m) => m.modelId).sort()).toEqual(['other/model-a', 'vendor/second-model'])
+        const old = rows.find((m) => m.modelId === 'vendor/fast-model')
+        expect(old).toMatchObject({ isDeleted: true, isDefault: false })
+        expect(live.find((m) => m.modelId === 'other/model-a')?.isDefault).toBe(true)
+        expect(live.find((m) => m.modelId === 'vendor/second-model')?.isSecondary).toBe(true)
+        expect((await managedEmbedding()).providerType).toBe('openai_compatible')
     })
 
     it('deletes the providers and clears their keys when the variables go, and restores them when they return', async () => {
@@ -200,23 +211,28 @@ describe('syncManagedProviders', () => {
 
         const removed = await managedLLM()
         expect(removed.isDeleted).toBe(true)
-        expect(decryptConfig(removed.config)).toEqual({})
+        expect(decryptConfig(removed.config)).not.toHaveProperty('apiKey')
         const removedEmbedding = await managedEmbedding()
         expect(removedEmbedding).toMatchObject({ isDeleted: true, isCurrent: false })
-        expect(decryptConfig(removedEmbedding.config)).toEqual({})
+        expect(decryptConfig(removedEmbedding.config)).not.toHaveProperty('apiKey')
 
         await syncManagedProviders(db, ENV)
 
         const back = await managedLLM()
         expect(back.id).toBe(removed.id)
         expect(back.isDeleted).toBe(false)
-        expect(decryptConfig(back.config)).toMatchObject({ apiKey: 'key-1' })
+        expect(decryptConfig(back.config)).toMatchObject({ apiKey: 'key-1', visionMode: 'auto' })
         const models = await db
             .select()
             .from(schema.models)
             .where(eq(schema.models.modelProviderId, back.id))
         expect(models.every((m) => !m.isDeleted)).toBe(true)
         expect(models.find((m) => m.modelId === 'vendor/fast-model')?.isDefault).toBe(true)
-        expect(await managedEmbedding()).toMatchObject({ isDeleted: false, isCurrent: true })
+        const embeddingBack = await managedEmbedding()
+        expect(embeddingBack).toMatchObject({ isDeleted: false, isCurrent: true })
+        expect(decryptConfig(embeddingBack.config)).toMatchObject({
+            apiKey: 'key-1',
+            model: 'vendor/embedder',
+        })
     })
 })

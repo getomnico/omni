@@ -604,13 +604,15 @@
                                         ? 'No models yet'
                                         : `View ${modelNoun(provider.models.length)}`}
                                 </Button>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onclick={() => openAddModel(provider, true)}>
-                                    <Plus />
-                                    Add model
-                                </Button>
+                                {#if !provider.managed}
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onclick={() => openAddModel(provider, true)}>
+                                        <Plus />
+                                        Add model
+                                    </Button>
+                                {/if}
                             </div>
                         </Card.Root>
                     {/each}
@@ -703,13 +705,15 @@
                 <Sheet.Body>
                     <Section title="Models" description={modelNoun(sheetProvider.models.length)}>
                         {#snippet action()}
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onclick={() => openAddModel(sheetProvider, false)}>
-                                <Plus />
-                                Add model
-                            </Button>
+                            {#if !sheetProvider?.managed}
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onclick={() => openAddModel(sheetProvider, false)}>
+                                    <Plus />
+                                    Add model
+                                </Button>
+                            {/if}
                         {/snippet}
                         {#if sheetProvider.models.length === 0}
                             <EmptyState
@@ -768,16 +772,18 @@
                                                             Clear role
                                                         </DropdownMenu.Item>
                                                     {/if}
-                                                    <DropdownMenu.Separator />
-                                                    <DropdownMenu.Item
-                                                        variant="destructive"
-                                                        onclick={() => {
-                                                            removeModelTarget = model
-                                                            removeModelOpen = true
-                                                        }}>
-                                                        <Trash2 />
-                                                        Remove model
-                                                    </DropdownMenu.Item>
+                                                    {#if !sheetProvider.managed}
+                                                        <DropdownMenu.Separator />
+                                                        <DropdownMenu.Item
+                                                            variant="destructive"
+                                                            onclick={() => {
+                                                                removeModelTarget = model
+                                                                removeModelOpen = true
+                                                            }}>
+                                                            <Trash2 />
+                                                            Remove model
+                                                        </DropdownMenu.Item>
+                                                    {/if}
                                                 </DropdownMenu.Content>
                                             </DropdownMenu.Root>
                                         {/snippet}

@@ -160,6 +160,16 @@ async def test_gate_fails_open_when_the_database_errors():
     assert await TokenAllowanceGate(Broken(), TZ).check(str(ULID())) is None
 
 
+@pytest.mark.asyncio
+async def test_is_limited_only_for_a_provider_with_an_allowance(db_pool):
+    async with db_pool.acquire() as conn:
+        _, (limited_model,) = await _seed_provider(conn, 1000)
+        _, (free_model,) = await _seed_provider(conn, None)
+    gate = TokenAllowanceGate(TokenAllowanceRepository(db_pool), TZ)
+    assert await gate.is_limited(limited_model)
+    assert not await gate.is_limited(free_model)
+
+
 def test_next_month_start_follows_the_time_zone():
     now = datetime(2026, 12, 31, 20, 0, tzinfo=UTC)
     assert next_month_start(now, "UTC") == datetime(2027, 1, 1, tzinfo=UTC)

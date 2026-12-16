@@ -10,11 +10,12 @@
  *   already has those. A new embedding provider becomes current if there is
  *   none.
  * - On later starts, its name, URL, API key and token allowance follow the
- *   environment, and models added to the list are added. Model roles and
- *   models removed from the list are left to admins. The embedding model is
- *   fixed once created, because changing it means re-indexing.
+ *   environment, and its models are exactly the listed ones. A default or
+ *   secondary role that no model holds goes to the first or second listed
+ *   model; other roles are left to admins. The embedding model is fixed once
+ *   created, because changing it means re-indexing.
  * - When the variables are removed, the provider is deleted and its key
- *   cleared. If they come back, it comes back.
+ *   cleared, so nothing can use it. If they come back, it comes back.
  *
  * Admins can't edit or delete a managed provider, so its key can't be sent
  * elsewhere. They add their own providers and pick other defaults instead.
@@ -132,6 +133,13 @@ export function managedEmbeddingProviderFromEnv(env: Env): ManagedEmbeddingProvi
     }
 }
 
+/** A stored config without its API key, kept when a provider is removed. */
+function withoutKey(config: unknown): Record<string, unknown> {
+    const rest = { ...decryptConfig(config) }
+    delete rest.apiKey
+    return rest
+}
+
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 async function hasRole(
@@ -166,7 +174,11 @@ async function syncLLMProvider(tx: Tx, wanted: ManagedLLMProvider | null): Promi
                 .where(eq(models.modelProviderId, existing.id))
             await tx
                 .update(modelProviders)
-                .set({ isDeleted: true, config: encryptConfig({}), updatedAt: new Date() })
+                .set({
+                    isDeleted: true,
+                    config: encryptConfig(withoutKey(existing.config)),
+                    updatedAt: new Date(),
+                })
                 .where(eq(modelProviders.id, existing.id))
             logger.info('Removed the managed model provider', { providerId: existing.id })
         }
@@ -207,6 +219,7 @@ async function syncLLMProvider(tx: Tx, wanted: ManagedLLMProvider | null): Promi
                     name: wanted.name,
                     providerType: wanted.providerType,
                     config: encryptConfig({
+                        visionMode: 'auto',
                         ...current,
                         apiKey: wanted.apiKey,
                         apiUrl: wanted.apiUrl,
@@ -217,60 +230,59 @@ async function syncLLMProvider(tx: Tx, wanted: ManagedLLMProvider | null): Promi
                 .where(eq(modelProviders.id, providerId))
             logger.info('Updated the managed model provider', { providerId })
         }
-        if (existing.isDeleted) {
-            // Back after its variables were removed: bring back the listed
-            // models, and their roles if nothing else holds them.
-            let needsDefault = !(await hasRole(tx, models.isDefault))
-            let needsSecondary = !(await hasRole(tx, models.isSecondary))
-            for (const [position, model] of wanted.models.entries()) {
-                const isDefault = needsDefault && position === 0
-                const isSecondary = !isDefault && needsSecondary && position === 1
-                if (isDefault) needsDefault = false
-                if (isSecondary) needsSecondary = false
-                await tx
-                    .update(models)
-                    .set({ isDeleted: false, isDefault, isSecondary, updatedAt: new Date() })
-                    .where(
-                        and(
-                            eq(models.modelProviderId, providerId),
-                            eq(models.modelId, model.modelId),
-                        ),
-                    )
-            }
-        }
     }
 
-    // Models an admin deleted stay deleted, so look at every row.
-    const known = new Set(
-        (
-            await tx
-                .select({ modelId: models.modelId })
-                .from(models)
-                .where(eq(models.modelProviderId, providerId))
-        ).map((m) => m.modelId),
-    )
-    const missing = wanted.models.filter((m) => !known.has(m.modelId))
-    if (missing.length === 0) return
+    // The provider's models are exactly the listed ones: the deployment may
+    // switch providers or models, and an old model id would fail on the new
+    // endpoint. Listed models are added or brought back; others are removed.
+    const rows = await tx
+        .select({ id: models.id, modelId: models.modelId, isDeleted: models.isDeleted })
+        .from(models)
+        .where(eq(models.modelProviderId, providerId))
+    const listed = new Set(wanted.models.map((m) => m.modelId))
+    const stale = rows.filter((r) => !r.isDeleted && !listed.has(r.modelId))
+    for (const row of stale) {
+        await tx
+            .update(models)
+            .set({ isDeleted: true, isDefault: false, isSecondary: false, updatedAt: new Date() })
+            .where(eq(models.id, row.id))
+    }
 
     let needsDefault = !(await hasRole(tx, models.isDefault))
     let needsSecondary = !(await hasRole(tx, models.isSecondary))
-
-    for (const model of missing) {
-        const position = wanted.models.indexOf(model)
+    let changedModels = stale.length
+    for (const [position, model] of wanted.models.entries()) {
+        const row = rows.find((r) => r.modelId === model.modelId)
         const isDefault = needsDefault && position === 0
         const isSecondary = !isDefault && needsSecondary && position === 1
         if (isDefault) needsDefault = false
         if (isSecondary) needsSecondary = false
-        await tx.insert(models).values({
-            id: ulid(),
-            modelProviderId: providerId,
-            modelId: model.modelId,
-            displayName: model.displayName,
-            isDefault,
-            isSecondary,
-        })
+        if (!row) {
+            await tx.insert(models).values({
+                id: ulid(),
+                modelProviderId: providerId,
+                modelId: model.modelId,
+                displayName: model.displayName,
+                isDefault,
+                isSecondary,
+            })
+            changedModels++
+        } else if (row.isDeleted || isDefault || isSecondary) {
+            await tx
+                .update(models)
+                .set({
+                    isDeleted: false,
+                    ...(isDefault ? { isDefault } : {}),
+                    ...(isSecondary ? { isSecondary } : {}),
+                    updatedAt: new Date(),
+                })
+                .where(eq(models.id, row.id))
+            changedModels++
+        }
     }
-    logger.info('Added managed models', { providerId, count: missing.length })
+    if (changedModels > 0) {
+        logger.info('Synced the managed models', { providerId, changed: changedModels })
+    }
 }
 
 function embeddingConfig(wanted: ManagedEmbeddingProvider): Record<string, unknown> {
@@ -301,7 +313,7 @@ async function syncEmbeddingProvider(
                 .set({
                     isDeleted: true,
                     isCurrent: false,
-                    config: encryptConfig({}),
+                    config: encryptConfig(withoutKey(existing.config)),
                     updatedAt: new Date(),
                 })
                 .where(eq(embeddingProviders.id, existing.id))
@@ -346,6 +358,7 @@ async function syncEmbeddingProvider(
     if (
         existing.isDeleted ||
         existing.name !== wanted.name ||
+        existing.providerType !== wanted.providerType ||
         stored.apiUrl !== next.apiUrl ||
         stored.apiKey !== next.apiKey
     ) {
@@ -353,6 +366,7 @@ async function syncEmbeddingProvider(
             .update(embeddingProviders)
             .set({
                 name: wanted.name,
+                providerType: wanted.providerType,
                 config: encryptConfig(next),
                 // Back after its variables were removed: current again if nothing else is.
                 ...(existing.isDeleted ? { isDeleted: false, isCurrent: !current } : {}),

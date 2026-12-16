@@ -4,6 +4,7 @@ import { requireAdmin } from '$lib/server/authHelpers'
 import {
     listActiveProviders,
     getProvider,
+    getModel,
     createProvider,
     updateProvider,
     deleteProvider,
@@ -347,6 +348,10 @@ export const actions: Actions = {
         if (!displayName) return fail(400, { error: 'Display name is required' })
         const tier = z.enum(MODEL_TIERS).nullable().safeParse(formData.get('tier'))
         if (!tier.success) return fail(400, { error: 'Invalid model tier' })
+        // A managed provider's models come from the deployment, and its
+        // allowance counts tokens, not cost.
+        if ((await getProvider(providerId))?.managed)
+            return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
             await createModel({
@@ -371,6 +376,9 @@ export const actions: Actions = {
         const formData = await request.formData()
         const id = formData.get('id') as string
         if (!id) return fail(400, { error: 'Model ID is required' })
+        const model = await getModel(id)
+        if (model && (await getProvider(model.modelProviderId))?.managed)
+            return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
             await deleteModel(id)
