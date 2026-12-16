@@ -56,6 +56,12 @@ Why one container per connector? To allow developers full control over packaging
 3. If an embedding provider is configured, omni-ai's batch processor writes embeddings for semantic search
 4. omni-web calls omni-searcher for index queries; the agent harness (omni-ai) gives LLM agents tools for search, file download, and bash/python execution, then loops until it answers
 
+## Email
+
+The admin UI (Settings > Email, the `email_providers` table) is the way to configure email. `EMAIL_SMTP_*`, `EMAIL_FROM` and `EMAIL_DAILY_LIMIT` are not a second way to do it. They define a bootstrap default sender, for a deployment that has to send email before any admin has connected a provider. The operator of a hosted install can use it so new users get a sign-in link or password reset on day one. Any provider connected in the UI replaces it, and the daily limit applies to it alone. Don't add other settings to this env path. New provider types and options belong in the UI.
+
+The fallback is read in `web/src/lib/server/email/env.ts` and `services/ai/email_service/repository.py` (`get_env_email_config`).
+
 ## Core Principles
 
 Some core development principles that should be kept in mind when developing Omni:
