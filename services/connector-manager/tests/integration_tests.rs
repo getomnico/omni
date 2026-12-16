@@ -2637,6 +2637,7 @@ async fn register_push_connector(pool: &sqlx::PgPool) {
         .register(&ConnectorRegistration {
             id: PUSHED_SOURCE_TYPE.to_string(),
             display_name: "Test push".to_string(),
+            description: None,
             origin: Some(ConnectorOrigin::Enterprise),
             delivery_mode: DeliveryMode::Push,
             source_types: vec![SourceTypeRegistration {
