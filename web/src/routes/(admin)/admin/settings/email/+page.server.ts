@@ -14,6 +14,7 @@ import {
     type EmailProviderType,
 } from '$lib/server/db/email-providers'
 import { getEmailProvider, resetEmailProvider } from '$lib/server/email/factory'
+import { getEnvEmailConfig } from '$lib/server/email/env'
 import { ResendEmailProvider } from '$lib/server/email/providers/resend'
 import { SMTPEmailProvider } from '$lib/server/email/providers/smtp'
 import { ACSEmailProvider } from '$lib/server/email/providers/acs'
@@ -28,8 +29,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 
     const providers = await listActiveProviders()
 
+    const envConfig = getEnvEmailConfig()
+
     return {
         adminEmail: locals.user?.email ?? null,
+        envDefault: envConfig ? { host: envConfig.host, fromEmail: envConfig.fromEmail } : null,
         providers: providers.map((p) => {
             const config = p.config as Record<string, unknown>
             return {

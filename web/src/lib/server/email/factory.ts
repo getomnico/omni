@@ -3,6 +3,7 @@ import { ResendEmailProvider } from './providers/resend'
 import { SMTPEmailProvider } from './providers/smtp'
 import { ACSEmailProvider } from './providers/acs'
 import { getCurrentProvider, type EmailProviderConfig } from '../db/email-providers'
+import { getEnvEmailConfig } from './env'
 
 let emailProvider: EmailProvider | null = null
 let providerLoaded = false
@@ -14,15 +15,17 @@ export async function getEmailProvider(): Promise<EmailProvider | null> {
 
     const dbProvider = await getCurrentProvider()
 
-    if (!dbProvider) {
+    const config = dbProvider
+        ? ({
+              ...(dbProvider.config as Record<string, unknown>),
+              type: dbProvider.providerType,
+          } as EmailProviderConfig)
+        : getEnvEmailConfig()
+
+    if (!config) {
         providerLoaded = true
         return null
     }
-
-    const config = {
-        ...(dbProvider.config as Record<string, unknown>),
-        type: dbProvider.providerType,
-    } as EmailProviderConfig
 
     switch (config.type) {
         case 'acs':
