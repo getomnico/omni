@@ -11,7 +11,7 @@ Omni works across the tools your company already uses. It gathers relevant conte
 
 </div>
 
-![Omni Demo](.github/assets/omni_3.avif)
+![Omni Demo](https://getomni.co/assets/omni_4.avif)
 
 ---
 
