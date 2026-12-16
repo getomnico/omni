@@ -84,20 +84,71 @@ fn spider_cloud_from_env() -> Option<SpiderCloudConfig> {
     Some(cloud)
 }
 
+/// Operator-set limits that override a source's own crawl settings, so a
+/// hosted plan can bound what users configure.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CrawlCaps {
+    pub force_robots_txt: bool,
+    pub max_pages: Option<usize>,
+    pub max_depth: Option<usize>,
+}
+
+static CRAWL_CAPS: std::sync::OnceLock<CrawlCaps> = std::sync::OnceLock::new();
+
+fn crawl_caps() -> CrawlCaps {
+    *CRAWL_CAPS.get_or_init(|| CrawlCaps {
+        force_robots_txt: env_flag("WEB_CONNECTOR_FORCE_ROBOTS_TXT"),
+        max_pages: env_cap("WEB_CONNECTOR_MAX_PAGES_CAP"),
+        max_depth: env_cap("WEB_CONNECTOR_MAX_DEPTH_CAP"),
+    })
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+/// A cap that is unset, empty or not a positive integer is ignored.
+fn env_cap(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()?
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
 impl WebSourceConfig {
+    /// The robots.txt, page and depth settings a crawl will use, after caps.
+    /// A `max_pages` of 0 means unlimited, so a page cap replaces it.
+    pub fn effective_limits(&self, caps: CrawlCaps) -> (bool, usize, usize) {
+        let respect_robots = self.respect_robots_txt || caps.force_robots_txt;
+        let max_pages = match caps.max_pages {
+            Some(cap) if self.max_pages == 0 => cap,
+            Some(cap) => self.max_pages.min(cap),
+            None => self.max_pages,
+        };
+        let max_depth = caps
+            .max_depth
+            .map_or(self.max_depth, |cap| self.max_depth.min(cap));
+        (respect_robots, max_pages, max_depth)
+    }
+
     pub fn from_json(config: &serde_json::Value) -> Result<Self> {
         serde_json::from_value(config.clone()).context("Failed to parse web source configuration")
     }
 
     pub fn build_spider_website(&self) -> Result<Website> {
         let mut website = Website::new(&self.root_url);
+        let (respect_robots, max_pages, max_depth) = self.effective_limits(crawl_caps());
 
         website
-            .with_respect_robots_txt(self.respect_robots_txt)
+            .with_respect_robots_txt(respect_robots)
             .with_subdomains(self.include_subdomains)
-            .with_depth(self.max_depth)
+            .with_depth(max_depth)
             // Spider treats a limit of 0 as unlimited, matching `max_pages: 0`.
-            .with_limit(self.max_pages.min(u32::MAX as usize) as u32)
+            .with_limit(max_pages.min(u32::MAX as usize) as u32)
             .with_delay(300);
 
         if let Some(user_agent) = &self.user_agent {
@@ -184,6 +235,33 @@ mod tests {
     }
 
     #[test]
+    fn test_caps_override_source_settings() {
+        let config = WebSourceConfig {
+            root_url: "https://example.com".to_string(),
+            max_depth: 8,
+            max_pages: 0,
+            respect_robots_txt: false,
+            user_agent: None,
+            blacklist_patterns: vec![],
+            include_subdomains: false,
+        };
+        let caps = CrawlCaps {
+            force_robots_txt: true,
+            max_pages: Some(100),
+            max_depth: Some(3),
+        };
+        assert_eq!(config.effective_limits(caps), (true, 100, 3));
+        assert_eq!(config.effective_limits(CrawlCaps::default()), (false, 0, 8));
+
+        let small = WebSourceConfig {
+            max_pages: 20,
+            max_depth: 2,
+            ..config
+        };
+        assert_eq!(small.effective_limits(caps), (true, 20, 2));
+    }
+
+    #[test]
     fn test_max_pages_is_applied_as_crawl_limit() {
         let config = WebSourceConfig {
             root_url: "https://example.com".to_string(),
@@ -204,7 +282,7 @@ mod tests {
 
         assert_eq!(budget.get(&CaseInsensitiveString::from("*")), Some(&42));
     }
-    
+
     #[test]
     fn test_parse_spider_cloud_mode() {
         assert_eq!(parse_spider_cloud_mode("proxy"), SpiderCloudMode::Proxy);

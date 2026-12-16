@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
 import { createApiKey, listApiKeys, revokeApiKey, deleteApiKey } from '$lib/server/apiKeys'
 import { isValid } from 'ulid'
@@ -30,6 +31,9 @@ export const POST: RequestHandler = async (event) => {
     if (locals.user.mustChangePassword) {
         return json({ error: 'Password change required before creating API keys' }, { status: 403 })
     }
+
+    const limited = await enforceLimit(LIMITS.apiKeysPerDay, locals.user.id)
+    if (limited) return limited
 
     const body = await parseJson(request)
     if (!body) {
