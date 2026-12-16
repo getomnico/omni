@@ -75,7 +75,7 @@ export async function recordFailedAttempt(cookies: Cookies): Promise<boolean> {
         await clearChallenge(cookies)
         return false
     }
-    await redis.set(key, JSON.stringify(challenge), { KEEPTTL: true })
+    await redis.set(key, JSON.stringify(challenge), { expiration: 'KEEPTTL', condition: 'XX' })
     return true
 }
 

@@ -141,6 +141,22 @@ export interface PasskeyAssertion {
     secondFactor: boolean
 }
 
+interface AuthenticationCeremony {
+    challenge: string
+    userId: string | null
+}
+
+function parseAuthenticationCeremony(raw: string): AuthenticationCeremony {
+    const value: unknown = JSON.parse(raw)
+    if (typeof value === 'object' && value !== null) {
+        const { challenge, userId } = value as Record<string, unknown>
+        if (typeof challenge === 'string' && (typeof userId === 'string' || userId === null)) {
+            return { challenge, userId }
+        }
+    }
+    throw new Error('Malformed passkey ceremony in Redis')
+}
+
 /** Checks a passkey assertion. Returns who it belongs to, or null if it doesn't verify. */
 export async function finishPasskeyAuthentication(
     cookies: Cookies,
@@ -153,7 +169,7 @@ export async function finishPasskeyAuthentication(
     const redis = await getRedisClient()
     const raw = await redis.getDel(authenticationKey(ceremonyId))
     if (!raw) return null
-    const ceremony = JSON.parse(raw) as { challenge: string; userId: string | null }
+    const ceremony = parseAuthenticationCeremony(raw)
 
     const passkey = await twoFactorRepository.findPasskey(response.id)
     if (!passkey) return null

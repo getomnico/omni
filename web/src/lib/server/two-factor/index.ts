@@ -1,7 +1,12 @@
 import { hash, verify } from '@node-rs/argon2'
 import { twoFactorRepository } from '$lib/server/db/two-factor'
 import { getTypedGlobal, setTypedGlobal } from '$lib/server/db/configuration'
-import { invalidateUserSessions } from '$lib/server/auth'
+import {
+    invalidateOtherUserSessions,
+    invalidateUserSessions,
+    isLocalSignInMethod,
+    type Session,
+} from '$lib/server/auth'
 import { matchTotpCode, isTotpCodeFormat } from './totp'
 import {
     generateRecoveryCodes,
@@ -32,6 +37,38 @@ export async function getTwoFactorStatus(userId: string): Promise<TwoFactorStatu
 
 export async function hasSecondFactor(userId: string): Promise<boolean> {
     return isTwoFactorOn(await getTwoFactorStatus(userId))
+}
+
+/**
+ * Whether a session may change the user's second factors. A password or magic-link session must
+ * have passed one (or enrolled the first); SSO sessions are vouched for by the identity provider.
+ */
+export function sessionCanManageFactors(user: { authMethod: string }, session: Session): boolean {
+    return session.secondFactor || !isLocalSignInMethod(session.method ?? user.authMethod)
+}
+
+/**
+ * Whether a session may add a factor. Anyone may add their first. After that it takes a session
+ * that could manage factors, or a session that skipped the second step (an older one, or a stolen
+ * cookie) could add its own authenticator or passkey and keep access.
+ */
+export async function sessionCanAddFactor(
+    user: { id: string; authMethod: string },
+    session: Session,
+): Promise<boolean> {
+    return sessionCanManageFactors(user, session) || !(await hasSecondFactor(user.id))
+}
+
+/**
+ * Call after a factor is added. When it's the user's first, other sessions were opened without
+ * a second step, so they're signed out.
+ */
+export async function afterFactorAdded(
+    userId: string,
+    session: Session,
+    wasFirstFactor: boolean,
+): Promise<void> {
+    if (wasFirstFactor) await invalidateOtherUserSessions(userId, session.id)
 }
 
 async function hashRecoveryCode(code: string): Promise<string> {

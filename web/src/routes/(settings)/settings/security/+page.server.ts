@@ -14,13 +14,17 @@ import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
 import { twoFactorRepository } from '$lib/server/db/two-factor'
 import { getRedisClient } from '$lib/server/redis'
 import {
+    afterFactorAdded,
     disableTotp,
     enableTotp,
+    hasSecondFactor,
     getTwoFactorStatus,
     isTwoFactorOn,
     isTwoFactorRequired,
     issueRecoveryCodes,
     removePasskey,
+    sessionCanAddFactor,
+    sessionCanManageFactors,
 } from '$lib/server/two-factor'
 import { generateTotpSecret, matchTotpCode, totpUri } from '$lib/server/two-factor/totp'
 import { describeUserAgent } from '$lib/user-agent'
@@ -41,14 +45,12 @@ function sessionSummary(session: Session, currentId: string) {
     }
 }
 
-/**
- * Whether this session may change the user's second factors. A session from a password or magic
- * link must have passed one (or enrolled one); SSO sessions are vouched for by the identity provider.
- */
 function canManageFactors(locals: App.Locals): boolean {
     const { user, session } = requireActiveUser(locals)
-    return session.secondFactor || !isLocalSignInMethod(session.method ?? user.authMethod)
+    return sessionCanManageFactors(user, session)
 }
+
+const REAUTH_MESSAGE = 'Sign in again to change this.'
 
 async function leavesRequiredUserWithoutFactor(
     userId: string,
@@ -94,7 +96,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
     startTotp: async ({ locals }) => {
-        const { user } = requireActiveUser(locals)
+        const { user, session } = requireActiveUser(locals)
+        if (!(await sessionCanAddFactor(user, session))) {
+            return fail(403, { error: REAUTH_MESSAGE })
+        }
+        if (await twoFactorRepository.hasTotp(user.id)) {
+            return fail(400, { error: 'Remove the current authenticator app first.' })
+        }
         const secret = generateTotpSecret()
         const redis = await getRedisClient()
         await redis.setEx(totpSetupKey(user.id), TOTP_SETUP_TTL_SECONDS, secret)
@@ -112,6 +120,12 @@ export const actions: Actions = {
         const code = (await request.formData()).get('code')
         if (typeof code !== 'string') return fail(400, { error: 'Enter the 6-digit code.' })
 
+        if (!(await sessionCanAddFactor(user, session))) {
+            return fail(403, { error: REAUTH_MESSAGE })
+        }
+        if (await twoFactorRepository.hasTotp(user.id)) {
+            return fail(400, { error: 'Remove the current authenticator app first.' })
+        }
         const redis = await getRedisClient()
         const secret = await redis.get(totpSetupKey(user.id))
         if (!secret) return fail(400, { error: 'Setup timed out. Start again.' })
@@ -122,14 +136,16 @@ export const actions: Actions = {
             })
         }
         await redis.del(totpSetupKey(user.id))
+        const wasFirstFactor = !(await hasSecondFactor(user.id))
         const recoveryCodes = await enableTotp(user.id, secret)
         await markSessionSecondFactor(session.id)
+        await afterFactorAdded(user.id, session, wasFirstFactor)
         return { totpEnabled: true, recoveryCodes }
     },
 
     disableTotp: async ({ locals }) => {
         const { user } = requireActiveUser(locals)
-        if (!canManageFactors(locals)) return fail(403, { error: 'Sign in again to change this.' })
+        if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         const status = await getTwoFactorStatus(user.id)
         if (await leavesRequiredUserWithoutFactor(user.id, { ...status, totp: false })) {
             return fail(400, { error: REQUIRED_MESSAGE })
@@ -140,7 +156,7 @@ export const actions: Actions = {
 
     regenerateRecoveryCodes: async ({ locals }) => {
         const { user } = requireActiveUser(locals)
-        if (!canManageFactors(locals)) return fail(403, { error: 'Sign in again to change this.' })
+        if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         if (!isTwoFactorOn(await getTwoFactorStatus(user.id))) {
             return fail(400, { error: 'Turn on two-step verification first.' })
         }
@@ -149,7 +165,7 @@ export const actions: Actions = {
 
     deletePasskey: async ({ locals, request }) => {
         const { user } = requireActiveUser(locals)
-        if (!canManageFactors(locals)) return fail(403, { error: 'Sign in again to change this.' })
+        if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         const id = (await request.formData()).get('id')
         if (typeof id !== 'string') return fail(400, { error: 'Missing passkey' })
 

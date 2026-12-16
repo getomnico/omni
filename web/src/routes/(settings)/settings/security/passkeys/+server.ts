@@ -2,7 +2,9 @@ import { error, json } from '@sveltejs/kit'
 import type { RegistrationResponseJSON } from '@simplewebauthn/server'
 import { requireActiveUser } from '$lib/server/authHelpers'
 import { markSessionSecondFactor } from '$lib/server/auth'
+import { afterFactorAdded, hasSecondFactor, sessionCanAddFactor } from '$lib/server/two-factor'
 import { finishPasskeyRegistration } from '$lib/server/two-factor/passkeys'
+import { readJsonBody } from '$lib/server/request-body'
 import type { RequestHandler } from './$types'
 
 function parseRegistration(body: unknown): RegistrationResponseJSON {
@@ -23,7 +25,10 @@ function parseRegistration(body: unknown): RegistrationResponseJSON {
 
 export const POST: RequestHandler = async ({ locals, request }) => {
     const { user, session } = requireActiveUser(locals)
-    const registration = parseRegistration(await request.json())
+    if (!(await sessionCanAddFactor(user, session)))
+        throw error(403, 'Sign in again to change this.')
+    const registration = parseRegistration(await readJsonBody(request))
+    const wasFirstFactor = !(await hasSecondFactor(user.id))
     const result = await finishPasskeyRegistration(
         user.id,
         registration,
@@ -31,5 +36,6 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     )
     if (!result) throw error(400, "Couldn't add the passkey. Try again.")
     await markSessionSecondFactor(session.id)
+    await afterFactorAdded(user.id, session, wasFirstFactor)
     return json(result)
 }

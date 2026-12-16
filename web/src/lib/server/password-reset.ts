@@ -5,6 +5,7 @@ import { getEmailProvider } from '$lib/server/email/factory'
 import { hashPassword } from '$lib/server/password-utils'
 import { invalidateUserSessions } from '$lib/server/auth'
 import { MagicLinkService } from '$lib/server/magicLinks'
+import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
 import { createLogger } from '$lib/server/logger'
 
 const logger = createLogger('password-reset')
@@ -60,6 +61,8 @@ export async function resetPasswordWithToken(
     token: string,
     newPassword: string,
 ): Promise<ResetPasswordResult> {
+    // An admin may turn off password sign-in after a link was sent.
+    if (!(await isPasswordAuthEnabled())) return { ok: false, reason: 'invalid_token' }
     const redis = await getRedisClient()
     const tokenHash = hashToken(token)
     const userId = await redis.getDel(tokenKey(tokenHash))

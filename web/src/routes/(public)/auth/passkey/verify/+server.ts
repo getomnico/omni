@@ -6,6 +6,7 @@ import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
 import { getChallenge, passChallenge } from '$lib/server/two-factor/challenge'
 import { finishPasskeyAuthentication } from '$lib/server/two-factor/passkeys'
 import { anonymousActor, emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
+import { readJsonBody } from '$lib/server/request-body'
 import type { RequestHandler } from './$types'
 
 function parseAssertion(body: unknown): AuthenticationResponseJSON {
@@ -25,7 +26,7 @@ function parseAssertion(body: unknown): AuthenticationResponseJSON {
 }
 
 export const POST: RequestHandler = async (event) => {
-    const assertion = parseAssertion(await event.request.json())
+    const assertion = parseAssertion(await readJsonBody(event.request))
     const challenge = await getChallenge(event.cookies)
 
     const result = await finishPasskeyAuthentication(event.cookies, assertion)

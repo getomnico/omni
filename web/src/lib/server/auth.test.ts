@@ -11,7 +11,13 @@ vi.mock('$lib/server/redis', () => ({
     getRedisClient: async () => ({
         setEx: async (key: string, _ttl: number, value: string) => void store.set(key, value),
         get: async (key: string) => store.get(key) ?? null,
-        set: async (key: string, value: string) => void store.set(key, value),
+        set: async (key: string, value: string, options?: { condition?: 'NX' | 'XX' }) => {
+            if (options?.condition === 'XX' && !store.has(key)) return null
+            if (options?.condition === 'NX' && store.has(key)) return null
+            store.set(key, value)
+            return 'OK'
+        },
+        exists: async (key: string) => (store.has(key) ? 1 : 0),
         mGet: async (keys: string[]) => keys.map((key) => store.get(key) ?? null),
         sRem: async (key: string, members: string | string[]) => {
             for (const member of Array.isArray(members) ? members : [members]) {
@@ -77,7 +83,7 @@ describe('session ending', () => {
 
         expect((await validateSessionToken('token-a1')).session).toBeNull()
         expect((await validateSessionToken('token-a2')).session).toBeNull()
-        expect(store.size).toBe(1)
+        expect([...store.keys()].filter((key) => key.startsWith('session:'))).toHaveLength(1)
     })
 
     it('rejects and removes a session whose user is inactive, even without an index entry', async () => {
@@ -168,5 +174,30 @@ describe('session list', () => {
 
         expect(session?.method).toBeNull()
         expect(session?.secondFactor).toBe(false)
+        expect(await listUserSessions('user-1')).toHaveLength(1)
+    })
+
+    it('refuses an older unlisted session once the user signs out everywhere', async () => {
+        const id = sessionIdFromToken('legacy')
+        store.set(
+            `session:${id}`,
+            JSON.stringify({ id, userId: 'user-1', expiresAt: new Date(Date.now() + 60_000) }),
+        )
+
+        await invalidateUserSessions('user-1')
+
+        expect((await validateSessionToken('legacy')).session).toBeNull()
+        expect(store.has(`session:${id}`)).toBe(false)
+    })
+
+    it("doesn't bring back a session that ended while it was being used", async () => {
+        await createSession('token-a1', 'user-1', details())
+        const id = sessionIdFromToken('token-a1')
+        await markSessionSecondFactor(id)
+        store.delete(`session:${id}`)
+
+        await markSessionSecondFactor(id)
+
+        expect(store.has(`session:${id}`)).toBe(false)
     })
 })

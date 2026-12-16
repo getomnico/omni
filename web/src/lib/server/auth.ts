@@ -23,6 +23,9 @@ export function generateSessionToken() {
 
 const userSessionsKey = (userId: string) => `user-sessions:${userId}`
 const sessionKey = (sessionId: string) => `session:${sessionId}`
+// Set when a user's sessions are signed out. Sessions from before the per-user index can't be
+// found through it, so any of them not yet seen again are refused once this exists.
+const unindexedSessionsRevokedKey = (userId: string) => `user-sessions-revoked:${userId}`
 const SESSION_TTL_SECONDS = Math.floor(SESSION_DURATION_MS / 1000)
 const LAST_SEEN_RESOLUTION_MS = 5 * 60 * 1000
 
@@ -239,17 +242,37 @@ export async function validateSessionToken(token: string) {
     }
 
     const now = Date.now()
+    let changed = false
+    if (session.createdAt === null) {
+        if (await redis.exists(unindexedSessionsRevokedKey(session.userId))) {
+            await redis.del(sessionKey(sessionId))
+            return { session: null, user: null }
+        }
+        // Bring an old session into the per-user index, so it can be listed and signed out.
+        session.createdAt = new Date(now)
+        await redis.sAdd(userSessionsKey(session.userId), sessionId)
+        changed = true
+    }
+
     const renewSession = now >= session.expiresAt.getTime() - DAY_IN_MS * 15
-    const touchLastSeen =
-        !session.lastSeenAt || now - session.lastSeenAt.getTime() >= LAST_SEEN_RESOLUTION_MS
+    if (!session.lastSeenAt || now - session.lastSeenAt.getTime() >= LAST_SEEN_RESOLUTION_MS) {
+        session.lastSeenAt = new Date(now)
+        changed = true
+    }
+    // XX: never write back a session that was signed out while this request was running.
     if (renewSession) {
         session.expiresAt = new Date(now + SESSION_DURATION_MS)
         session.lastSeenAt = new Date(now)
-        await redis.setEx(sessionKey(sessionId), SESSION_TTL_SECONDS, serializeSession(session))
+        await redis.set(sessionKey(sessionId), serializeSession(session), {
+            expiration: { type: 'EX', value: SESSION_TTL_SECONDS },
+            condition: 'XX',
+        })
         await redis.expire(userSessionsKey(session.userId), SESSION_TTL_SECONDS)
-    } else if (touchLastSeen) {
-        session.lastSeenAt = new Date(now)
-        await redis.set(sessionKey(sessionId), serializeSession(session), { KEEPTTL: true })
+    } else if (changed) {
+        await redis.set(sessionKey(sessionId), serializeSession(session), {
+            expiration: 'KEEPTTL',
+            condition: 'XX',
+        })
     }
 
     const userConfiguration = await getUserConfiguration(userResult.id)
@@ -269,7 +292,10 @@ export async function markSessionSecondFactor(sessionId: string): Promise<void> 
     const session = parseStoredSession(raw)
     if (!session) return
     session.secondFactor = true
-    await redis.set(sessionKey(sessionId), serializeSession(session), { KEEPTTL: true })
+    await redis.set(sessionKey(sessionId), serializeSession(session), {
+        expiration: 'KEEPTTL',
+        condition: 'XX',
+    })
 }
 
 /** The user's live sessions, most recently used first. Drops index entries whose session expired. */
@@ -315,6 +341,7 @@ export async function invalidateOtherUserSessions(
     keepSessionId: string,
 ): Promise<number> {
     const redis = await getRedisClient()
+    await redis.setEx(unindexedSessionsRevokedKey(userId), SESSION_TTL_SECONDS, '1')
     const indexKey = userSessionsKey(userId)
     const others = (await redis.sMembers(indexKey)).filter((id) => id !== keepSessionId)
     if (others.length === 0) return 0
@@ -334,6 +361,7 @@ export async function invalidateSession(session: Session) {
 export async function invalidateUserSessions(userId: string) {
     const redis = await getRedisClient()
     const indexKey = userSessionsKey(userId)
+    await redis.setEx(unindexedSessionsRevokedKey(userId), SESSION_TTL_SECONDS, '1')
     const sessionIds = await redis.sMembers(indexKey)
     const keys = [...sessionIds.map(sessionKey), indexKey]
     await redis.del(keys)

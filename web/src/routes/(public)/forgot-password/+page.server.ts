@@ -36,12 +36,11 @@ export const actions: Actions = {
             return fail(429, { error: 'Too many requests. Try again later.', email })
         }
 
-        try {
-            await requestPasswordReset(email, app.publicUrl)
-        } catch (error) {
-            // Don't tell the visitor: a different answer would show the address has an account.
+        // Not awaited, and failures aren't shown: a slower or different answer would tell the
+        // visitor whether the address has an account.
+        requestPasswordReset(email, app.publicUrl).catch((error) => {
             logger.error('Failed to send password reset email', error)
-        }
+        })
         return { sent: true, email }
     },
 }
