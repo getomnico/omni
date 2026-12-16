@@ -131,7 +131,8 @@ class SMTPEmailProvider(EmailProvider):
                 username=self._user,
                 password=self._password,
                 use_tls=self._secure,
-                start_tls=False if self._secure else None,
+                # With a login, STARTTLS is required, so the password never goes in plain text.
+                start_tls=False if self._secure else (True if self._user else None),
             )
 
             return SendResult(success=True)

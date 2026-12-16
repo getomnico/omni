@@ -26,8 +26,9 @@ async def take_daily_slot(
     limit: int, redis_client: aioredis.Redis | None = None
 ) -> bool:
     """Counts one email against today's limit. False means the limit is reached or Redis is down."""
-    client = redis_client or aioredis.from_url(os.environ["REDIS_URL"])
+    client = redis_client
     try:
+        client = client or aioredis.from_url(os.environ["REDIS_URL"])
         key = daily_count_key()
         count = await client.incr(key)
         if count == 1:
@@ -40,5 +41,5 @@ async def take_daily_slot(
         logger.error("Could not check the daily email limit: %s", e)
         return False
     finally:
-        if redis_client is None:
+        if redis_client is None and client is not None:
             await client.aclose()
