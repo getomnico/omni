@@ -37,6 +37,8 @@ class SMTPConfig:
     user: Optional[str] = None
     password: Optional[str] = None
     secure: bool = False
+    # Set when the config comes from EMAIL_SMTP_* instead of a connected provider.
+    from_env: bool = False
 
 
 EmailProviderConfig = Union[ACSConfig, ResendConfig, SMTPConfig]
@@ -87,6 +89,7 @@ def get_env_email_config() -> Optional[SMTPConfig]:
         user=os.environ.get("EMAIL_SMTP_USER") or None,
         password=os.environ.get("EMAIL_SMTP_PASSWORD") or None,
         secure=os.environ.get("EMAIL_SMTP_SECURE") == "true",
+        from_env=True,
     )
 
 

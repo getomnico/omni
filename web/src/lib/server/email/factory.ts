@@ -3,7 +3,8 @@ import { ResendEmailProvider } from './providers/resend'
 import { SMTPEmailProvider } from './providers/smtp'
 import { ACSEmailProvider } from './providers/acs'
 import { getCurrentProvider, type EmailProviderConfig } from '../db/email-providers'
-import { getEnvEmailConfig } from './env'
+import { getEnvEmailConfig, getEnvEmailDailyLimit } from './env'
+import { DailyLimitedEmailProvider } from './daily-limit'
 
 let emailProvider: EmailProvider | null = null
 let providerLoaded = false
@@ -15,12 +16,13 @@ export async function getEmailProvider(): Promise<EmailProvider | null> {
 
     const dbProvider = await getCurrentProvider()
 
+    const envConfig = dbProvider ? null : getEnvEmailConfig()
     const config = dbProvider
         ? ({
               ...(dbProvider.config as Record<string, unknown>),
               type: dbProvider.providerType,
           } as EmailProviderConfig)
-        : getEnvEmailConfig()
+        : envConfig
 
     if (!config) {
         providerLoaded = true
@@ -44,6 +46,11 @@ export async function getEmailProvider(): Promise<EmailProvider | null> {
                 fromEmail: config.fromEmail,
             })
             break
+    }
+
+    const limit = envConfig ? getEnvEmailDailyLimit() : 0
+    if (emailProvider && limit > 0) {
+        emailProvider = new DailyLimitedEmailProvider(emailProvider, limit)
     }
 
     providerLoaded = true

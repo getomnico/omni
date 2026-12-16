@@ -8,6 +8,7 @@ import type { SMTPEmailProviderConfig } from '../db/email-providers'
  *
  * EMAIL_SMTP_HOST and EMAIL_FROM turn it on. EMAIL_SMTP_PORT (587),
  * EMAIL_SMTP_USER, EMAIL_SMTP_PASSWORD and EMAIL_SMTP_SECURE (false) are optional.
+ * EMAIL_DAILY_LIMIT, if set, is how many emails the default sender sends a day.
  */
 export function getEnvEmailConfig(): SMTPEmailProviderConfig | null {
     const host = env.EMAIL_SMTP_HOST
@@ -24,4 +25,10 @@ export function getEnvEmailConfig(): SMTPEmailProviderConfig | null {
         secure: env.EMAIL_SMTP_SECURE === 'true',
         fromEmail,
     }
+}
+
+/** The most emails the default sender sends in one UTC day. 0 means no limit. */
+export function getEnvEmailDailyLimit(): number {
+    const limit = parseInt(env.EMAIL_DAILY_LIMIT || '0', 10)
+    return Number.isNaN(limit) || limit < 0 ? 0 : limit
 }
