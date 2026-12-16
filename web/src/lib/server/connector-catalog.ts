@@ -91,3 +91,11 @@ async function savedBaseUrl(connectorId: string): Promise<string | null> {
     if (typeof value !== 'string' || !value.trim()) return null
     return value.trim().replace(/\/+$/, '')
 }
+
+/// Source types whose connector isn't running. A source of one of these
+/// types waits until the deployment starts the connector.
+export async function fetchStoppedSourceTypes(): Promise<string[]> {
+    return (await fetchConnectorCatalog())
+        .filter((entry) => !entry.running)
+        .map((entry) => entry.source_type)
+}

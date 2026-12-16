@@ -12,6 +12,8 @@ export interface SourceRowState {
     badge: SourceBadge | null
     meta: string
     muted: boolean
+    /** The source has waited long enough that its connector is likely not enabled. */
+    connectorNotRunning: boolean
 }
 
 export interface SourceRowInput {
@@ -25,12 +27,21 @@ export interface SourceRowInput {
     > | null
     documentCount: number | null
     noun: string
+    /** The source's connector isn't running, so it can't sync yet. */
+    connectorStopped: boolean
+    createdAt: Date | string
     now?: Date
 }
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
+export const ENABLE_CONNECTORS_DOCS_URL =
+    'https://docs.getomni.co/connectors/overview#enabling-connectors'
+
+/// Starting a connector on demand takes a minute or two. After this long,
+/// it most likely isn't enabled in this deployment.
+const CONNECTOR_START_GRACE_SECONDS = 5 * MINUTE
 
 export function formatRelativeTime(value: Date | string, now: Date = new Date()): string {
     const seconds = Math.max(0, Math.round((now.getTime() - new Date(value).getTime()) / 1000))
@@ -58,7 +69,12 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
     const count = documentCount ? pluralize(documentCount, noun) : null
 
     if (input.isRevoked) {
-        return { badge: { tone: 'neutral', label: 'Revoked' }, meta: 'Access revoked', muted: true }
+        return {
+            badge: { tone: 'neutral', label: 'Revoked' },
+            meta: 'Access revoked',
+            muted: true,
+            connectorNotRunning: false,
+        }
     }
     if (!input.isActive) {
         return {
@@ -72,10 +88,37 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
                 .filter(Boolean)
                 .join(' · '),
             muted: true,
+            connectorNotRunning: false,
         }
     }
     if (input.syncDisabled) {
-        return { badge: null, meta: 'Actions only · Data is not synced', muted: false }
+        return {
+            badge: null,
+            meta: 'Actions only · Data is not synced',
+            muted: false,
+            connectorNotRunning: false,
+        }
+    }
+    if (input.connectorStopped && !sync) {
+        const waitedSeconds = (now.getTime() - new Date(input.createdAt).getTime()) / 1000
+        if (waitedSeconds < CONNECTOR_START_GRACE_SECONDS) {
+            return {
+                badge: { tone: 'info', label: 'Starting', spinning: true },
+                meta: 'Waiting for the connector to start',
+                muted: false,
+                connectorNotRunning: false,
+            }
+        }
+        return {
+            badge: {
+                tone: 'warning',
+                label: 'Not running',
+                tooltip: "This app's connector isn't running, so the source can't sync yet.",
+            },
+            meta: 'Waiting for the connector to start',
+            muted: false,
+            connectorNotRunning: true,
+        }
     }
     if (status === 'running') {
         const scanned = sync?.documentsScanned
@@ -83,6 +126,7 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
             badge: { tone: 'info', label: 'Syncing', spinning: true },
             meta: scanned ? `Syncing · ${pluralize(scanned, noun)} scanned` : 'Syncing',
             muted: false,
+            connectorNotRunning: false,
         }
     }
     if (input.health === 'unhealthy' || status === 'failed') {
@@ -101,6 +145,7 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
                 .filter(Boolean)
                 .join(' · '),
             muted: false,
+            connectorNotRunning: false,
         }
     }
     return {
@@ -114,5 +159,6 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
             .filter(Boolean)
             .join(' · '),
         muted: false,
+        connectorNotRunning: false,
     }
 }

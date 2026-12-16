@@ -60,6 +60,8 @@
                   sync: latestRun ?? null,
                   documentCount: data.documentCount,
                   noun: getSourceNoun(data.source.sourceType as SourceType),
+                  connectorStopped: data.connectorStopped,
+                  createdAt: data.source.createdAt,
               })
             : undefined,
     )

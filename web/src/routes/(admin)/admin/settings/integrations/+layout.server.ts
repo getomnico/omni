@@ -1,4 +1,5 @@
 import { getConfig } from '$lib/server/config'
+import { fetchStoppedSourceTypes } from '$lib/server/connector-catalog'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import type { LayoutServerLoad } from './$types.js'
@@ -46,13 +47,14 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
     }
 }
 
-export const load: LayoutServerLoad = async ({ params }) => {
+export const load: LayoutServerLoad = async ({ params, locals }) => {
     if (!params.sourceId) {
         return {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
             documentCount: null,
+            connectorStopped: false,
         }
     }
 
@@ -71,18 +73,25 @@ export const load: LayoutServerLoad = async ({ params }) => {
             health: 'healthy' as const,
             syncRuns: [],
             documentCount: null,
+            connectorStopped: false,
         }
     }
 
-    const [overview, documentCount] = await Promise.all([
+    const [overview, documentCount, stoppedSourceTypes] = await Promise.all([
         overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
         sourcesRepository.getDocumentCount(params.sourceId),
+        fetchStoppedSourceTypes().catch((error): string[] => {
+            locals.logger.warn('Failed to check whether the connector is running', error)
+            return []
+        }),
     ])
+    const source = mapSource(overview.source)
 
     return {
-        source: mapSource(overview.source),
+        source,
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
         documentCount,
+        connectorStopped: stoppedSourceTypes.includes(source.sourceType),
     }
 }

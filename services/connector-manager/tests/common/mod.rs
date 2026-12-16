@@ -65,6 +65,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         sync_backoff_base_seconds: 30,
         sync_backoff_max_seconds: 3600,
         sync_max_consecutive_failures: 10,
+        connector_demand_url: None,
     };
 
     let redis_client = RedisClient::open(config.redis.redis_url.clone())?;

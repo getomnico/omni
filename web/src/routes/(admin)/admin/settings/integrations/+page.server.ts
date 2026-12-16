@@ -315,6 +315,9 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         pushSourceIds,
         latestSyncRuns,
         sourceHealth,
+        stoppedSourceTypes: connectors
+            .filter((entry) => !entry.running)
+            .map((entry) => entry.source_type),
         availableIntegrations,
         connectorCards,
         oauthProviders,

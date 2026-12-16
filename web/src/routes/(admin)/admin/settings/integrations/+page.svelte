@@ -40,7 +40,11 @@
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
     import { getSourceNoun } from '$lib/utils/sources'
-    import { sourceRowState, type SourceBadge } from '$lib/utils/source-status'
+    import {
+        ENABLE_CONNECTORS_DOCS_URL,
+        sourceRowState,
+        type SourceBadge,
+    } from '$lib/utils/source-status'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
@@ -272,6 +276,10 @@
                                 sync,
                                 documentCount: documentCounts[source.id] ?? null,
                                 noun,
+                                connectorStopped: data.stoppedSourceTypes.includes(
+                                    source.sourceType,
+                                ),
+                                createdAt: source.createdAt,
                             })}
                             {@const dwdUnavailable =
                                 !data.googleDwdEnabled &&
@@ -302,6 +310,15 @@
                                     {/if}
                                 {/snippet}
                                 {#snippet trailing()}
+                                    {#if state.connectorNotRunning}
+                                        <a
+                                            href={ENABLE_CONNECTORS_DOCS_URL}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline">
+                                            How to enable it
+                                        </a>
+                                    {/if}
                                     {#if canSync}
                                         <Tooltip.Provider>
                                             <Tooltip.Root>

@@ -14,6 +14,7 @@ import type { FolderPathFilter } from '$lib/components/google-drive-folder-selec
 import { getConfig } from '$lib/server/config'
 import { orgSourceCoversUser } from '$lib/connector-setup'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
+import { fetchStoppedSourceTypes } from '$lib/server/connector-catalog'
 import type { PageServerLoad, Actions } from './$types'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
@@ -73,6 +74,10 @@ export const load: PageServerLoad = async ({ locals }) => {
     const email = locals.user.email
     const { orgSources, availableToConnect, providedByOrg, connectorNameBySourceType } =
         await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
+    const stoppedSourceTypes = await fetchStoppedSourceTypes().catch((error): string[] => {
+        locals.logger.warn('Failed to check which connectors are running', error)
+        return []
+    })
 
     // An admin can widen the org filter after someone connected their own
     // account. Nothing is removed for them; they are asked to disconnect.
@@ -91,6 +96,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         userSources,
         latestSyncRuns,
         documentCounts,
+        stoppedSourceTypes,
         availableToConnect,
         providedByOrg,
         duplicateSourceIds,

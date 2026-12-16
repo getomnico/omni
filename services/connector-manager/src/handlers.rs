@@ -1987,14 +1987,14 @@ pub async fn oauth_credential_ready(
         })));
     }
 
-    let connector_url = get_connector_url_for_source(&state.redis_client, &source.source_type)
-        .await
-        .ok_or_else(|| {
-            ApiError::NotFound(format!(
-                "Connector not registered for type: {:?}",
-                source.source_type
-            ))
-        })?;
+    let Some(connector_url) =
+        get_connector_url_for_source(&state.redis_client, &source.source_type).await
+    else {
+        // The connector reads the stored credential once it starts: its
+        // registration recovers the MCP catalog and the first sync follows.
+        state.sync_manager.request_connector(&source.source_type);
+        return Ok(Json(json!({"status": "waiting_for_connector"})));
+    };
 
     if source.source_type == "snowflake" {
         let client = ConnectorClient::new();
