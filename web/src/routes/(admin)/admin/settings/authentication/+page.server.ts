@@ -11,6 +11,7 @@ import {
 import { loadOktaOAuthService } from '$lib/server/oauth/okta'
 import { loadEntraOAuthService } from '$lib/server/oauth/entra'
 import { UserOAuthCredentialsService } from '$lib/server/oauth/userCredentials'
+import { isTwoFactorRequired, setTwoFactorRequired } from '$lib/server/two-factor'
 
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
@@ -21,9 +22,11 @@ export const load: PageServerLoad = async ({ locals }) => {
     const oktaSsoAvailable = (await loadOktaOAuthService()) !== null
     const entraSsoAvailable = (await loadEntraOAuthService()) !== null
     const passwordAuthEnabled = await isPasswordAuthEnabled()
+    const twoFactorRequired = await isTwoFactorRequired()
 
     return {
         passwordAuthEnabled,
+        twoFactorRequired,
         google: google
             ? {
                   enabled: google.enabled,
@@ -240,6 +243,18 @@ export const actions: Actions = {
             message: enabled
                 ? 'Password authentication enabled'
                 : 'Password authentication disabled',
+        }
+    },
+
+    updateTwoFactorRequirement: async ({ request, locals }) => {
+        requireAdmin(locals)
+        const required = (await request.formData()).get('required') === 'true'
+        await setTwoFactorRequired(required)
+        return {
+            success: true,
+            message: required
+                ? 'Two-step verification is now required'
+                : 'Two-step verification is now optional',
         }
     },
 }

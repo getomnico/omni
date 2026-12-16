@@ -3,7 +3,6 @@ import { fail, redirect } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from './$types'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
 import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
-import { userRepository } from '$lib/server/db/users'
 import {
     DEFAULT_TIMEZONE,
     normalizeTimezone,
@@ -15,17 +14,12 @@ export const load: PageServerLoad = async ({ locals }) => {
         throw redirect(302, '/login')
     }
 
-    const [allModels, aiModels, dbUser] = await Promise.all([
-        listAllActiveModels(),
-        fetchAIModels(),
-        userRepository.findById(locals.user.id),
-    ])
+    const [allModels, aiModels] = await Promise.all([listAllActiveModels(), fetchAIModels()])
 
     return {
         user: locals.user,
         timezone: locals.user.configuration.timezone ?? DEFAULT_TIMEZONE,
         timezoneSaved: locals.user.configuration.timezone !== null,
-        canChangePassword: !!dbUser?.passwordHash,
         memoryEnabled: env.MEMORY_ENABLED === 'true',
         models: allModels.map((model) => ({
             id: model.id,

@@ -1,5 +1,8 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
+    import { goto } from '$app/navigation'
+    import { KeyRound } from '@lucide/svelte'
+    import { signInWithPasskey } from '$lib/passkeys'
     import { AuthShell, Field, InlineAlert } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button/index.js'
     import { Input } from '$lib/components/ui/input/index.js'
@@ -11,6 +14,20 @@
     let { form, data }: PageProps = $props()
 
     let loading = $state(false)
+    let passkeyLoading = $state(false)
+    let passkeyError = $state<string | null>(null)
+
+    async function usePasskey() {
+        passkeyLoading = true
+        passkeyError = null
+        const outcome = await signInWithPasskey('sign-in')
+        if (outcome.ok) {
+            await goto(outcome.value.redirectTo, { invalidateAll: true })
+            return
+        }
+        passkeyLoading = false
+        passkeyError = outcome.error
+    }
 
     const ssoEnabled = $derived(
         data.googleAuthEnabled || data.oktaAuthEnabled || data.entraAuthEnabled,
@@ -28,7 +45,9 @@
         ? 'Use your work email and password.'
         : 'Use your work account.'}>
     {#snippet notice()}
-        {#if form?.error}
+        {#if passkeyError}
+            <InlineAlert tone="danger" title={passkeyError} />
+        {:else if form?.error}
             <InlineAlert tone="danger" title={form.error} />
         {:else if data.success}
             <InlineAlert tone="info" title={data.success} />
@@ -103,10 +122,29 @@
                         disabled={loading} />
                 {/snippet}
             </Field>
-            <Button type="submit" size="lg" class="w-full" disabled={loading}>
+            {#if data.forgotPasswordEnabled}
+                <div class="-mt-2 flex justify-end">
+                    <a href="/forgot-password" class="text-link text-sm hover:underline">
+                        Forgot password?
+                    </a>
+                </div>
+            {/if}
+            <Button type="submit" size="lg" class="w-full cursor-pointer" disabled={loading}>
                 {loading ? 'Signing in...' : 'Sign in'}
             </Button>
         </form>
+    {/if}
+
+    {#if data.passkeyAuthEnabled}
+        <Button
+            variant="outline"
+            size="lg"
+            class="w-full cursor-pointer"
+            disabled={passkeyLoading || loading}
+            onclick={usePasskey}>
+            <KeyRound class="size-4" aria-hidden="true" />
+            {passkeyLoading ? 'Waiting for your passkey...' : 'Sign in with a passkey'}
+        </Button>
     {/if}
 </AuthShell>
 

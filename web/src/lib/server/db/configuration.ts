@@ -15,6 +15,7 @@ export const GLOBAL_CONFIGURATION_KEYS = {
     DOCLING_QUALITY_PRESET: 'docling_quality_preset',
     MEMORY_MODE_DEFAULT: 'memory_mode_default',
     MEMORY_LLM_ID: 'memory_llm_id',
+    REQUIRE_TWO_FACTOR: 'require_two_factor',
 } as const
 
 interface GlobalConfigurationValueByKey {
@@ -22,6 +23,7 @@ interface GlobalConfigurationValueByKey {
     docling_quality_preset: { preset: GlobalConfiguration['doclingQualityPreset'] }
     memory_mode_default: { value: GlobalConfiguration['memoryModeDefault'] }
     memory_llm_id: { value: GlobalConfiguration['memoryLlmId'] }
+    require_two_factor: { enabled: boolean }
 }
 
 export type GlobalConfigurationKey = keyof GlobalConfigurationValueByKey
@@ -112,6 +114,10 @@ function parseGlobalConfigurationValue<K extends GlobalConfigurationKey>(
         case GLOBAL_CONFIGURATION_KEYS.MEMORY_LLM_ID:
             return {
                 value: expectNullableString('global', key, record.value),
+            } as GlobalConfigurationValueByKey[K]
+        case GLOBAL_CONFIGURATION_KEYS.REQUIRE_TWO_FACTOR:
+            return {
+                enabled: expectBoolean('global', key, record.enabled),
             } as GlobalConfigurationValueByKey[K]
     }
 }

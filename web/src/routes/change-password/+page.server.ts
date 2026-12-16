@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit'
 import { requireActiveUser } from '$lib/server/authHelpers'
 import { hashPassword, verifyPassword } from '$lib/server/password-utils'
 import { userRepository } from '$lib/server/db/users'
+import { invalidateOtherUserSessions } from '$lib/server/auth'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -14,7 +15,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
     default: async ({ request, locals }) => {
-        const { user } = requireActiveUser(locals)
+        const { user, session } = requireActiveUser(locals)
 
         const formData = await request.formData()
         const currentPassword = formData.get('currentPassword') as string
@@ -75,6 +76,7 @@ export const actions: Actions = {
                 mustChangePassword: false,
                 updatedAt: new Date(),
             })
+            await invalidateOtherUserSessions(user.id, session.id)
 
             return {
                 success: true,
