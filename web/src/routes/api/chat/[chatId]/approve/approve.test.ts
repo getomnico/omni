@@ -66,10 +66,10 @@ describe('POST /api/chat/[chatId]/approve for a sub-agent', () => {
         const response = await POST(makeEvent('approved'))
 
         expect(response.status).toBe(200)
-        expect(await response.json()).toMatchObject({ status: 'approved', resume: true })
+        expect(await response.json()).toMatchObject({ status: 'approved' })
     })
 
-    it('denies without writing a result into the chat, and resumes it', async () => {
+    it('denies without writing a result into the chat', async () => {
         vi.mocked(chatRepository.get).mockResolvedValue({ userId: 'user-1' } as never)
         vi.mocked(toolApprovalRepository.getWithContext).mockResolvedValue(approval({}) as never)
         vi.mocked(toolApprovalRepository.resolveMany).mockResolvedValue([approval({})] as never)
@@ -78,7 +78,7 @@ describe('POST /api/chat/[chatId]/approve for a sub-agent', () => {
         const response = await POST(makeEvent('denied'))
 
         expect(response.status).toBe(200)
-        expect(await response.json()).toMatchObject({ denialMessageId: null, resume: true })
+        expect(await response.json()).toMatchObject({ denialMessageId: null })
         expect(chatMessageRepository.create).not.toHaveBeenCalled()
     })
 

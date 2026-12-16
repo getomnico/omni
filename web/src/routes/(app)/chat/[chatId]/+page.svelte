@@ -2317,7 +2317,6 @@
 
             const responseBody = (await response.json()) as {
                 denialMessageId?: string | null
-                resume?: boolean
             }
             const approvalItems = items.filter((approval) => !approval.agent_run_id)
             if (decision === 'denied' && responseBody.denialMessageId) {
@@ -2372,7 +2371,7 @@
             pendingApproval =
                 remaining.length > 0 ? { ...remaining[0], approvals: remaining } : null
 
-            if (responseBody.resume && remaining.length === 0) {
+            if (remaining.length === 0) {
                 // Re-trigger stream to resume execution
                 streamResponse(data.chat.id)
             }
