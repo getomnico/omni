@@ -67,8 +67,8 @@ function limitFor(rule: LimitRule, scope: Scope): number {
     const name = `${rule.envPrefix}_${scope.toUpperCase()}`
     const raw = process.env[name]
     if (raw === undefined || raw.trim() === '') return rule.defaults[scope]
-    const value = Number(raw)
-    if (!Number.isInteger(value) || value < 0) {
+    const value = /^\d+$/.test(raw.trim()) ? Number(raw) : NaN
+    if (!Number.isSafeInteger(value)) {
         throw new Error(`${name} must be a non-negative integer, got "${raw}"`)
     }
     return value

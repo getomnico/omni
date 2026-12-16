@@ -129,9 +129,12 @@ impl WebSourceConfig {
             Some(cap) => self.max_pages.min(cap),
             None => self.max_pages,
         };
-        let max_depth = caps
-            .max_depth
-            .map_or(self.max_depth, |cap| self.max_depth.min(cap));
+        // Spider also treats a depth of 0 as unlimited.
+        let max_depth = match caps.max_depth {
+            Some(cap) if self.max_depth == 0 => cap,
+            Some(cap) => self.max_depth.min(cap),
+            None => self.max_depth,
+        };
         (respect_robots, max_pages, max_depth)
     }
 
@@ -251,6 +254,11 @@ mod tests {
             max_depth: Some(3),
         };
         assert_eq!(config.effective_limits(caps), (true, 100, 3));
+        let unlimited_depth = WebSourceConfig {
+            max_depth: 0,
+            ..config.clone()
+        };
+        assert_eq!(unlimited_depth.effective_limits(caps), (true, 100, 3));
         assert_eq!(config.effective_limits(CrawlCaps::default()), (false, 0, 8));
 
         let small = WebSourceConfig {

@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
@@ -157,6 +158,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (!locals.user) throw error(401, 'Unauthorized')
     const user = locals.user
     if (user.role !== 'admin') throw error(403, 'Admin access required')
+
+    const limited = await enforceLimit(LIMITS.sourcesPerHour, user.id)
+    if (limited) return limited
 
     const body = await request.json()
     const name = typeof body.name === 'string' ? body.name.trim() : ''

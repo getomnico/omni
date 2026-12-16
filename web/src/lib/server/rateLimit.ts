@@ -30,6 +30,24 @@ end
 return {allowed, cur, ttl}
 `
 
+const REDIS_TIMEOUT_MS = 500
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Redis timed out after ${ms}ms`)), ms)
+        promise.then(
+            (v) => {
+                clearTimeout(timer)
+                resolve(v)
+            },
+            (e) => {
+                clearTimeout(timer)
+                reject(e)
+            },
+        )
+    })
+}
+
 export async function rateLimit(
     key: string,
     max: number,
@@ -38,11 +56,18 @@ export async function rateLimit(
 ): Promise<RateLimitResult> {
     const windowMs = windowSeconds * 1000
     try {
-        const client = await getRedisClient()
-        const reply = (await client.eval(CONSUME_SCRIPT, {
-            keys: [`ratelimit:${key}`],
-            arguments: [String(amount), String(max), String(windowMs)],
-        })) as [number, number, number]
+        // node-redis queues commands while disconnected instead of failing, so
+        // bound the wait or an outage would hang every guarded request.
+        const reply = await withTimeout(
+            (async () => {
+                const client = await getRedisClient()
+                return (await client.eval(CONSUME_SCRIPT, {
+                    keys: [`ratelimit:${key}`],
+                    arguments: [String(amount), String(max), String(windowMs)],
+                })) as [number, number, number]
+            })(),
+            REDIS_TIMEOUT_MS,
+        )
         const [allowed, used, ttlMs] = reply
         return {
             success: allowed === 1,
