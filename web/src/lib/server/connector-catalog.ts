@@ -1,7 +1,7 @@
 import { getConfig } from '$lib/server/config'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
 import type { OAuthManifestConfig } from '$lib/server/oauth/connectorOAuth'
-import { AccessMode, type IntegrationType } from '$lib/types'
+import type { AccessMode, IntegrationType } from '$lib/types'
 
 /// Every pull connector the connector manager knows, whether or not its
 /// container runs. A running connector's entry comes from its live manifest;
@@ -40,7 +40,7 @@ export async function listOfferedConnectors(): Promise<ConnectorCatalogEntry[]> 
 }
 
 export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> {
-    const { services, connectors } = getConfig()
+    const { services } = getConfig()
     const response = await fetch(`${services.connectorManagerUrl}/connectors/catalog`)
     if (!response.ok) {
         throw new Error(`Connector manager returned ${response.status} for the connector catalog`)
@@ -54,20 +54,14 @@ export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> 
         baseUrls.set(id, await savedBaseUrl(id))
     }
 
-    return entries.map((entry) =>
-        entry.running ? entry : stoppedEntry(entry, baseUrls, connectors.googleDwdEnabled),
-    )
+    return entries.map((entry) => (entry.running ? entry : stoppedEntry(entry, baseUrls)))
 }
 
 function stoppedEntry(
     entry: ConnectorCatalogEntry,
     baseUrls: Map<string, string | null>,
-    googleDwdEnabled: boolean,
 ): ConnectorCatalogEntry {
     const manifest = { ...entry.manifest }
-    if (manifest.connector_id === 'google' && !googleDwdEnabled) {
-        manifest.access_modes = [AccessMode.PER_USER]
-    }
     if (needsBaseUrl(manifest.oauth)) {
         const baseUrl = baseUrls.get(manifest.connector_id) ?? null
         manifest.oauth = baseUrl ? fillBaseUrl(manifest.oauth, baseUrl) : null
