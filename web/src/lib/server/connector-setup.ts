@@ -1,17 +1,11 @@
-import { getConfig } from '$lib/server/config'
+import { listOfferedConnectors } from '$lib/server/connector-catalog'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import {
     isAutoManagedOAuthProvider,
     isClientConfigComplete,
     tokenEndpointAuthMethodForConfig,
-    type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
-import {
-    groupConnectors,
-    type ConnectorManifestEntry,
-    type ConnectorSetupInfo,
-} from '$lib/connector-setup'
-import { IntegrationType } from '$lib/types'
+import { groupConnectors, type ConnectorSetupInfo } from '$lib/connector-setup'
 
 export interface ConnectorCatalog {
     connectors: ConnectorSetupInfo[]
@@ -19,27 +13,15 @@ export interface ConnectorCatalog {
     configuredProviders: Set<string>
 }
 
-interface RawConnector extends ConnectorManifestEntry {
-    manifest?: ConnectorManifestEntry['manifest'] & {
-        integration_type?: string
-        oauth?: OAuthManifestConfig | null
-    }
-}
-
 export async function loadConnectorCatalog(): Promise<ConnectorCatalog> {
-    const response = await fetch(`${getConfig().services.connectorManagerUrl}/connectors`)
-    if (!response.ok) throw new Error(`Connector manager returned ${response.status}`)
-    const raw = (await response.json()) as RawConnector[]
-    const entries = raw.filter(
-        (entry) => entry.manifest?.integration_type !== IntegrationType.REMOTE_MCP,
-    )
+    const entries = await listOfferedConnectors()
 
     const savedConfigs = new Map(
         (await getAllConnectorConfigsPublic()).map((row) => [row.provider, row.config]),
     )
     const configuredProviders = new Set<string>()
     for (const entry of entries) {
-        const oauth = entry.manifest?.oauth
+        const oauth = entry.manifest.oauth
         if (!oauth) continue
         const saved = savedConfigs.get(oauth.provider)
         const method = tokenEndpointAuthMethodForConfig(saved, oauth)
