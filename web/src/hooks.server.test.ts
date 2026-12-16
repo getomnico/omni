@@ -46,6 +46,7 @@ vi.mock('$lib/server/rateLimit.js', () => ({ rateLimit: vi.fn(async () => ({ suc
 vi.mock('$lib/server/userActivity.js', () => ({ recordUserActivity }))
 vi.mock('$lib/server/auth.js', () => ({
     sessionCookieName: 'session',
+    isLocalSignInMethod: () => false,
     validateSessionToken: vi.fn(async () => ({
         session: {
             id: 'session-1',
