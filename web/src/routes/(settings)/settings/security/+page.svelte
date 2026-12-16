@@ -138,7 +138,9 @@
         if (session.ip) parts.push(session.ip)
         if (session.current) parts.push('Active now')
         else if (session.lastSeenAt) parts.push(`Active ${formatRelativeTime(session.lastSeenAt)}`)
-        return parts.join(' · ')
+        return parts.length > 0
+            ? parts.join(' · ')
+            : 'Signed in before Omni recorded session details'
     }
 
     function isPhone(device: string): boolean {

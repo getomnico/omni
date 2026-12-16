@@ -297,7 +297,7 @@
             <SettingRows>
                 <SettingRow
                     label="Require two-step verification"
-                    description="People who sign in with a password or email link must add an authenticator app or a passkey before they can use Omni.">
+                    description="People who sign in with a password or email link must add an authenticator app or a passkey before they can use Omni. That includes you, if you haven't added one.">
                     {#snippet icon()}
                         <ShieldCheck class="text-muted-foreground size-4" aria-hidden="true" />
                     {/snippet}
