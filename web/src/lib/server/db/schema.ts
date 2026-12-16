@@ -42,6 +42,7 @@ export const configuration = pgTable('configuration', {
 export const connectors = pgTable('connectors', {
     id: text('id').primaryKey(),
     displayName: text('display_name').notNull(),
+    description: text('description'),
     origin: text('origin').notNull(),
     deliveryMode: text('delivery_mode').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),

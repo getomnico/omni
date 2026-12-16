@@ -40,7 +40,7 @@
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
     import { getSourceNoun } from '$lib/utils/sources'
-    import { sourceRowState } from '$lib/utils/source-status'
+    import { sourceRowState, type SourceBadge } from '$lib/utils/source-status'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
@@ -165,6 +165,15 @@
         )
     }
 
+    // Setup always offers delegation. The Google connector decides at launch
+    // whether it supports it, so an org-wide source can end up without it.
+    const DWD_UNAVAILABLE_BADGE: SourceBadge = {
+        tone: 'warning',
+        label: 'Delegation off',
+        tooltip:
+            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or have people connect their own accounts.",
+    }
+
     function usesDomainWideDelegation(sourceType: string): boolean {
         return (
             sourceType === SourceType.GOOGLE_DRIVE ||
@@ -264,10 +273,11 @@
                                 documentCount: documentCounts[source.id] ?? null,
                                 noun,
                             })}
-                            {@const canConfigure =
-                                !isPushed &&
-                                (data.googleDwdEnabled ||
-                                    !usesDomainWideDelegation(source.sourceType))}
+                            {@const dwdUnavailable =
+                                !data.googleDwdEnabled &&
+                                usesDomainWideDelegation(source.sourceType)}
+                            {@const badge = dwdUnavailable ? DWD_UNAVAILABLE_BADGE : state.badge}
+                            {@const canConfigure = !isPushed && !dwdUnavailable}
                             {@const canSync = source.isActive && !isSyncDisabled && !isPushed}
                             <ListRow
                                 title={source.name}
@@ -283,12 +293,12 @@
                                     )}
                                 {/snippet}
                                 {#snippet status()}
-                                    {#if state.badge}
+                                    {#if badge}
                                         <StatusBadge
-                                            tone={state.badge.tone}
-                                            label={state.badge.label}
-                                            tooltip={state.badge.tooltip}
-                                            spinning={state.badge.spinning} />
+                                            tone={badge.tone}
+                                            label={badge.label}
+                                            tooltip={badge.tooltip}
+                                            spinning={badge.spinning} />
                                     {/if}
                                 {/snippet}
                                 {#snippet trailing()}

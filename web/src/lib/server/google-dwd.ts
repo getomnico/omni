@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit'
-import { getConfig } from '$lib/server/config'
+import { fetchConnectorCatalog } from '$lib/server/connector-catalog'
 import { AccessMode, SourceType } from '$lib/types'
 
 const GOOGLE_SOURCE_TYPES: ReadonlySet<string> = new Set([
@@ -33,11 +33,9 @@ function offersOrgWideAccess(connector: ConnectorDwdInfo): boolean {
 }
 
 export async function requireGoogleDwd(): Promise<void> {
-    const response = await fetch(`${getConfig().services.connectorManagerUrl}/connectors`)
-    if (!response.ok) {
+    const connectors = await fetchConnectorCatalog().catch(() => {
         throw error(502, 'Could not check whether domain-wide delegation is available')
-    }
-    const connectors = (await response.json()) as ConnectorDwdInfo[]
+    })
     if (!isGoogleDwdEnabled(connectors)) {
         throw error(403, DWD_DISABLED_MESSAGE)
     }
