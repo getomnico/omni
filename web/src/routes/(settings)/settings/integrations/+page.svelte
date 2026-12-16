@@ -286,6 +286,12 @@
                             sync,
                             documentCount: documentCounts[source.id] ?? null,
                             noun,
+                            connectorStopped:
+                                data.connectorRunState?.stoppedSourceTypes.includes(
+                                    source.sourceType,
+                                ) ?? false,
+                            startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
+                            createdAt: source.createdAt,
                         })}
                         <ListRow
                             title={source.name}

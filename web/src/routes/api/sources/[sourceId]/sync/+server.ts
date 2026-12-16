@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
 import { getConfig } from '$lib/server/config'
 import { logger } from '$lib/server/logger'
@@ -40,6 +41,9 @@ export const POST: RequestHandler = async ({ params, request, fetch, locals }) =
     if (!sourceId) {
         throw error(400, 'Source ID is required')
     }
+
+    const limited = await enforceLimit(LIMITS.syncsPerHour, locals.user.id)
+    if (limited) return limited
 
     try {
         const source = await sourcesRepository.getById(sourceId)

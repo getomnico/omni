@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
 import { sources, serviceCredentials, syncRuns } from '$lib/server/db/schema'
@@ -129,6 +130,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (!user) {
         throw error(401, 'Unauthorized')
     }
+
+    const limited = await enforceLimit(LIMITS.sourcesPerHour, user.id)
+    if (limited) return limited
 
     const body = await request.json()
     const { name, sourceType, config, isActive } = body

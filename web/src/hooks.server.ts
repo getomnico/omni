@@ -11,6 +11,7 @@ import { serverExtensions } from '$lib/server/extensions/registry'
 import { building } from '$app/environment'
 import { db } from '$lib/server/db'
 import { startManagedProviderSync } from '$lib/server/managed-providers'
+import { isTwoFactorRequired } from '$lib/server/two-factor'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
@@ -101,6 +102,35 @@ const handlePasswordChange: Handle = async ({ event, resolve }) => {
     return resolve(event)
 }
 
+const TWO_FACTOR_SETUP_PATH = '/settings/security'
+const TWO_FACTOR_SETUP_ALLOWED = [TWO_FACTOR_SETUP_PATH, '/change-password', '/logout']
+
+// When an admin requires two-step verification, someone who signed in with a password or magic
+// link and has no second factor can only reach the page that sets one up. SSO sign-ins are left
+// to the identity provider's own MFA.
+const handleTwoFactorRequirement: Handle = async ({ event, resolve }) => {
+    const { user, session } = event.locals
+    if (!user || !session || session.secondFactor) return resolve(event)
+    if (!auth.isLocalSignInMethod(session.method ?? user.authMethod)) return resolve(event)
+    if (!(await isTwoFactorRequired())) return resolve(event)
+
+    const path = event.url.pathname
+    if (
+        TWO_FACTOR_SETUP_ALLOWED.some(
+            (allowed) => path === allowed || path.startsWith(`${allowed}/`),
+        )
+    ) {
+        return resolve(event)
+    }
+    if (path.startsWith('/api/')) {
+        return new Response(JSON.stringify({ error: 'Set up two-step verification first' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+        })
+    }
+    throw redirect(302, `${TWO_FACTOR_SETUP_PATH}?required=1`)
+}
+
 const handleLogging: Handle = ({ event, resolve }) =>
     withServerSpan(event, () => logRequest({ event, resolve }))
 
@@ -142,7 +172,13 @@ const extensionHandles = serverExtensions.flatMap((extension) =>
     extension.handle ? [extension.handle] : [],
 )
 
-export const handle = sequence(handleLogging, handleAuth, handlePasswordChange, ...extensionHandles)
+export const handle = sequence(
+    handleLogging,
+    handleAuth,
+    handlePasswordChange,
+    handleTwoFactorRequirement,
+    ...extensionHandles,
+)
 
 export const handleError: HandleServerError = ({ error, event }) => {
     const logger = event.locals.logger || new Logger('error')

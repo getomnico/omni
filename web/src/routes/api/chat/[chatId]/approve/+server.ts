@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
 import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
@@ -44,6 +45,9 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     if (chat.userId !== locals.user.id) {
         return json({ error: 'Forbidden' }, { status: 403 })
     }
+
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
 
     try {
         const body = await request.json()

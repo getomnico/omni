@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 
@@ -14,6 +15,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (!(file instanceof File)) {
         return json({ error: 'file field is required' }, { status: 400 })
     }
+
+    const userId = locals.user.id
+    const limited =
+        (await enforceLimit(LIMITS.uploadCountPerDay, userId)) ??
+        (await enforceLimit(LIMITS.uploadBytesPerDay, userId, file.size))
+    if (limited) return limited
 
     const forwarded = new FormData()
     forwarded.append('user_id', locals.user.id)

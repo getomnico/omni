@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod config;
 pub mod connector_client;
+pub mod connector_demand;
 pub mod credential_service;
 pub mod handlers;
 pub mod manifest_registry;

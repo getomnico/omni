@@ -83,6 +83,8 @@
     let createForm = $state({ email: '', role: 'user' as Role })
     let editForm = $state({ userId: '', email: '', role: 'user' as Role })
     let deleteTarget = $state<UserRow | null>(null)
+    let twoFactorTarget = $state<UserRow | null>(null)
+    let showTwoFactorDialog = $state(false)
 
     const filtered = $derived(
         data.users.filter((user) => roleFilter === 'all' || user.role === roleFilter),
@@ -190,6 +192,12 @@
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Couldn't update the user")
         }
+    }
+
+    async function resetTwoFactor() {
+        if (!twoFactorTarget) return
+        await postAction('resetTwoFactor', twoFactorTarget.id)
+        toast.success('Two-step verification reset')
     }
 
     async function deleteUser() {
@@ -332,6 +340,15 @@
                         <DropdownMenu.Item onSelect={() => resetPassword(user)}>
                             Reset password
                         </DropdownMenu.Item>
+                        {#if user.twoFactor}
+                            <DropdownMenu.Item
+                                onSelect={() => {
+                                    twoFactorTarget = user
+                                    showTwoFactorDialog = true
+                                }}>
+                                Reset two-step verification
+                            </DropdownMenu.Item>
+                        {/if}
                         <DropdownMenu.Item onSelect={() => toggleActive(user)}>
                             {user.isActive ? 'Deactivate' : 'Activate'}
                         </DropdownMenu.Item>
@@ -366,6 +383,15 @@
         {/snippet}
     </DataTable>
 </PageContainer>
+
+<ConfirmDialog
+    bind:open={showTwoFactorDialog}
+    title={`Reset two-step verification for ${twoFactorTarget?.email ?? ''}?`}
+    description="Removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. Do this only after you've confirmed who's asking."
+    confirmLabel="Reset two-step verification"
+    destructive
+    errorTitle="Couldn't reset two-step verification"
+    onConfirm={resetTwoFactor} />
 
 <ConfirmDialog
     bind:open={showDeleteDialog}

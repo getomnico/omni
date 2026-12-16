@@ -4,7 +4,12 @@ import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import { listDeliveryModes } from '$lib/server/db/connectors'
-import { listOfferedConnectors, type ConnectorCatalogEntry } from '$lib/server/connector-catalog'
+import {
+    fetchConnectorRunState,
+    listOfferedConnectors,
+    type ConnectorCatalogEntry,
+    type ConnectorRunState,
+} from '$lib/server/connector-catalog'
 import {
     callbackUrl,
     clientConfigProviderForSource,
@@ -115,14 +120,17 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
     let connectors: ConnectorCatalogEntry[] = []
     let liveConnectors: LiveConnectorInfo[] = []
+    let connectorRunState: ConnectorRunState | null = null
 
     try {
-        const [catalog, liveConnectorsResponse, sourcesResponse] = await Promise.all([
+        const [catalog, runState, liveConnectorsResponse, sourcesResponse] = await Promise.all([
             listOfferedConnectors(),
+            fetchConnectorRunState(),
             fetch(`${config.services.connectorManagerUrl}/connectors`),
             fetch(`${config.services.connectorManagerUrl}/sources`),
         ])
         connectors = catalog
+        connectorRunState = runState
         if (liveConnectorsResponse.ok) {
             liveConnectors = await liveConnectorsResponse.json()
         }
@@ -315,6 +323,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         pushSourceIds,
         latestSyncRuns,
         sourceHealth,
+        connectorRunState,
         availableIntegrations,
         connectorCards,
         oauthProviders,

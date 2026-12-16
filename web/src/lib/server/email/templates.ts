@@ -281,3 +281,86 @@ This email was sent to ${email}
 Powered by Omni - Enterprise Search Platform
 		`.trim()
 }
+
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+}
+
+export function generatePasswordResetHtml(
+    resetUrl: string,
+    email: string,
+    expiresInMinutes: number,
+): string {
+    const url = escapeHtml(resetUrl)
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reset your Omni password</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #1a1a1a;
+            max-width: 560px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            background-color: #ffffff;
+        }
+        .title { font-size: 22px; font-weight: 600; margin: 0 0 20px; }
+        .body-text { color: #374151; font-size: 15px; margin: 0 0 20px; }
+        .button {
+            display: inline-block;
+            background-color: #0a0a0a;
+            color: #ffffff !important;
+            padding: 12px 24px;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 15px;
+        }
+        .link { word-break: break-all; font-size: 13px; color: #6b7280; }
+        .footer {
+            margin-top: 32px;
+            padding-top: 16px;
+            border-top: 1px solid #e5e5e5;
+            font-size: 13px;
+            color: #6b7280;
+        }
+    </style>
+</head>
+<body>
+    <p class="title">Reset your Omni password</p>
+    <p class="body-text">Someone asked to reset the password for ${escapeHtml(email)}. Use the button below to choose a new one. The link works once and expires in ${expiresInMinutes} minutes.</p>
+    <p><a href="${url}" class="button">Choose a new password</a></p>
+    <p class="body-text">If the button doesn't work, copy this link into your browser:</p>
+    <p class="link">${url}</p>
+    <div class="footer">
+        <p>If you didn't ask for this, you can ignore this email. Your password stays the same.</p>
+    </div>
+</body>
+</html>
+`
+}
+
+export function generatePasswordResetText(
+    resetUrl: string,
+    email: string,
+    expiresInMinutes: number,
+): string {
+    return `
+Reset your Omni password
+
+Someone asked to reset the password for ${email}. Open the link below to choose a new one. The link works once and expires in ${expiresInMinutes} minutes.
+
+${resetUrl}
+
+If you didn't ask for this, you can ignore this email. Your password stays the same.
+`.trim()
+}

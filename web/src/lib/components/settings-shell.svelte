@@ -22,6 +22,7 @@
         ChartColumn,
         Cpu,
         FileText,
+        LockKeyhole,
         Mail,
         Plug,
         Shield,
@@ -46,6 +47,7 @@
 
     const personalNavItems = $derived<AdminNavItem[]>([
         { id: 'profile', href: '/settings/profile', label: 'Profile', icon: User },
+        { id: 'security', href: '/settings/security', label: 'Security', icon: LockKeyhole },
         {
             id: 'my-integrations',
             href: '/settings/integrations',

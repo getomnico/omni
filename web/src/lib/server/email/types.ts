@@ -1,6 +1,8 @@
 import {
     generateMagicLinkHtml,
     generateMagicLinkText,
+    generatePasswordResetHtml,
+    generatePasswordResetText,
     generateTestEmailHtml,
     generateTestEmailText,
 } from './templates'
@@ -51,6 +53,19 @@ export abstract class EmailProvider {
             subject,
             html: generateMagicLinkHtml(magicLinkUrl, email, isNewUser),
             text: generateMagicLinkText(magicLinkUrl, email, isNewUser),
+        })
+    }
+
+    async sendPasswordReset(
+        email: string,
+        resetUrl: string,
+        expiresInMinutes: number,
+    ): Promise<EmailResult> {
+        return this.sendAndLog({
+            to: email,
+            subject: 'Reset your Omni password',
+            html: generatePasswordResetHtml(resetUrl, email, expiresInMinutes),
+            text: generatePasswordResetText(resetUrl, email, expiresInMinutes),
         })
     }
 

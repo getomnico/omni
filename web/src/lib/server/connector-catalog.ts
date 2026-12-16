@@ -39,13 +39,22 @@ export async function listOfferedConnectors(): Promise<ConnectorCatalogEntry[]> 
     )
 }
 
-export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> {
+interface ConnectorCatalogResponse {
+    starts_on_demand: boolean
+    connectors: ConnectorCatalogEntry[]
+}
+
+async function fetchCatalogResponse(): Promise<ConnectorCatalogResponse> {
     const { services } = getConfig()
     const response = await fetch(`${services.connectorManagerUrl}/connectors/catalog`)
     if (!response.ok) {
         throw new Error(`Connector manager returned ${response.status} for the connector catalog`)
     }
-    const entries = (await response.json()) as ConnectorCatalogEntry[]
+    return (await response.json()) as ConnectorCatalogResponse
+}
+
+export async function fetchConnectorCatalog(): Promise<ConnectorCatalogEntry[]> {
+    const entries = (await fetchCatalogResponse()).connectors
 
     const baseUrls = new Map<string, string | null>()
     for (const entry of entries) {
@@ -90,4 +99,23 @@ async function savedBaseUrl(connectorId: string): Promise<string | null> {
     const value = saved?.config.base_url
     if (typeof value !== 'string' || !value.trim()) return null
     return value.trim().replace(/\/+$/, '')
+}
+
+export interface ConnectorRunState {
+    /// Source types whose connector isn't running. A source of one of these
+    /// types can't sync until the connector starts.
+    stoppedSourceTypes: string[]
+    /// Whether the deployment starts a stopped connector by itself. Otherwise
+    /// an admin has to enable it.
+    startsOnDemand: boolean
+}
+
+export async function fetchConnectorRunState(): Promise<ConnectorRunState> {
+    const catalog = await fetchCatalogResponse()
+    return {
+        stoppedSourceTypes: catalog.connectors
+            .filter((entry) => !entry.running)
+            .map((entry) => entry.source_type),
+        startsOnDemand: catalog.starts_on_demand,
+    }
 }
