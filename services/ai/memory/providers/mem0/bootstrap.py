@@ -169,6 +169,15 @@ async def build_mem0_config(
         resolved = await cache.resolve_default()
     if resolved is None:
         raise MemoryConfigError("No LLM models configured")
+    # Memory calls aren't counted against a monthly token allowance, so they
+    # may not run on a provider that has one.
+    from services.token_allowance import token_allowance_gate
+
+    if await token_allowance_gate.is_limited(resolved.model_record_id):
+        raise MemoryConfigError(
+            "The memory model's provider has a monthly token allowance. "
+            "Pick a memory model from a provider without one."
+        )
     llm_provider = resolved.provider
 
     embed_cfg = await get_embedding_config()

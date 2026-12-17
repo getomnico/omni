@@ -89,7 +89,7 @@
         withoutUnreadableImages,
     } from '$lib/attachments/images'
     import { InlineAlert } from '$lib/components/app'
-    import { describeChatError } from '$lib/utils/chat-provider-error'
+    import { describeChatError, TOKEN_ALLOWANCE_SCOPE } from '$lib/utils/chat-provider-error'
     import type { Attachment } from 'svelte/attachments'
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
@@ -3165,6 +3165,7 @@
                                 {@const failure = describeChatError(
                                     message.error.message,
                                     message.error,
+                                    { isAdmin: data.user.role === 'admin' },
                                 )}
                                 {@render errorAlert(
                                     failure,
@@ -3177,7 +3178,10 @@
                                           : retryLastUserMessage,
                                     message.error.kind ? 'Continue' : 'Retry',
                                     streamErrorDetail(message.error),
-                                    !message.error.kind && !message.error.usageDenied,
+                                    !message.error.kind &&
+                                        (!message.error.usageDenied ||
+                                            message.error.usageDenied.scope ===
+                                                TOKEN_ALLOWANCE_SCOPE),
                                 )}
                             {/if}
                             {#if error && i === processedMessages.length - 1}

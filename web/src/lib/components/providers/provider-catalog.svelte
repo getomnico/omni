@@ -76,7 +76,8 @@
     }
 
     function availableFor(group: ProviderGroup): CatalogEntry[] {
-        const taken = new Set(group.providers.map((p) => p.providerType))
+        // A provider set by the deployment doesn't stop admins adding their own of that type.
+        const taken = new Set(group.providers.filter((p) => !p.managed).map((p) => p.providerType))
         const entries = (group.specs ?? [])
             .filter((spec) => !taken.has(spec.provider_type))
             .map((spec) => ({ group, spec }))
@@ -254,9 +255,11 @@
                     {#each connected as entry (entry.provider.id)}
                         <ListRow
                             title={entry.provider.label}
-                            meta={entry.spec
-                                ? entry.spec.description
-                                : `The ${entry.provider.providerType} provider isn't available in this version of Omni.`}>
+                            meta={entry.provider.managed
+                                ? 'Included with your deployment. Add your own provider to use something else.'
+                                : entry.spec
+                                  ? entry.spec.description
+                                  : `The ${entry.provider.providerType} provider isn't available in this version of Omni.`}>
                             {#snippet icon()}
                                 {@render providerIcon(
                                     entry.provider.providerType,
@@ -267,6 +270,9 @@
                                 {#if entry.provider.isCurrent}
                                     <StatusBadge tone="neutral" label="Current" />
                                 {/if}
+                                {#if entry.provider.managed}
+                                    <StatusBadge tone="neutral" label="Included" />
+                                {/if}
                             {/snippet}
                             {#snippet trailing()}
                                 {#if !entry.provider.isCurrent && entry.spec}
@@ -275,32 +281,39 @@
                                         size="sm"
                                         onclick={() => setCurrent(entry)}>Set as current</Button>
                                 {/if}
-                                <DropdownMenu.Root>
-                                    <DropdownMenu.Trigger>
-                                        {#snippet child({ props })}
-                                            <Button
-                                                {...props}
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                aria-label={`Actions for ${entry.provider.label}`}>
-                                                <MoreHorizontal />
-                                            </Button>
-                                        {/snippet}
-                                    </DropdownMenu.Trigger>
-                                    <DropdownMenu.Content align="end">
-                                        {#if entry.spec}
-                                            {@const spec = entry.spec}
+                                {#if !entry.provider.managed}
+                                    <DropdownMenu.Root>
+                                        <DropdownMenu.Trigger>
+                                            {#snippet child({ props })}
+                                                <Button
+                                                    {...props}
+                                                    variant="ghost"
+                                                    size="icon-sm"
+                                                    aria-label={`Actions for ${entry.provider.label}`}>
+                                                    <MoreHorizontal />
+                                                </Button>
+                                            {/snippet}
+                                        </DropdownMenu.Trigger>
+                                        <DropdownMenu.Content align="end">
+                                            {#if entry.spec}
+                                                {@const spec = entry.spec}
+                                                <DropdownMenu.Item
+                                                    onSelect={() =>
+                                                        openDialog(
+                                                            entry.group,
+                                                            spec,
+                                                            entry.provider,
+                                                        )}>
+                                                    Edit
+                                                </DropdownMenu.Item>
+                                            {/if}
                                             <DropdownMenu.Item
-                                                onSelect={() =>
-                                                    openDialog(entry.group, spec, entry.provider)}>
-                                                Edit
+                                                onSelect={() => confirmRemove(entry)}>
+                                                Remove
                                             </DropdownMenu.Item>
-                                        {/if}
-                                        <DropdownMenu.Item onSelect={() => confirmRemove(entry)}>
-                                            Remove
-                                        </DropdownMenu.Item>
-                                    </DropdownMenu.Content>
-                                </DropdownMenu.Root>
+                                        </DropdownMenu.Content>
+                                    </DropdownMenu.Root>
+                                {/if}
                             {/snippet}
                         </ListRow>
                     {/each}

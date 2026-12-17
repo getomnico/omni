@@ -83,7 +83,11 @@ interface StoredProvider {
     providerType: string
     config: unknown
     isCurrent: boolean
+    /** Set by the deployment's environment; admins can't edit or delete it. */
+    managed?: boolean
 }
+
+const MANAGED_PROVIDER_ERROR = "This provider is set by your deployment and can't be changed here"
 
 /** The DB helpers for each provider table share this shape. */
 export interface ProviderStore {
@@ -125,8 +129,9 @@ export function toConfiguredProviders(
         return {
             id: row.id,
             providerType: row.providerType,
-            label: spec?.label ?? row.name,
+            label: row.managed ? row.name : (spec?.label ?? row.name),
             isCurrent: row.isCurrent,
+            managed: row.managed === true,
             publicConfig,
             storedSecrets: [...secretKeys].filter((key) => !!config[key]),
         }
@@ -184,6 +189,7 @@ export async function editProvider(
     if (typeof id !== 'string' || !id) return fail(400, { error: 'Provider ID is required' })
     const existing = await store.getProvider(id)
     if (!existing) return fail(404, { error: 'Provider not found' })
+    if (existing.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
     const validated = await validateWithAIService(
         kind,
@@ -209,6 +215,8 @@ export async function removeProvider(
 ): Promise<ActionResult> {
     const id = formData.get('id')
     if (typeof id !== 'string' || !id) return fail(400, { error: 'Provider ID is required' })
+    const existing = await store.getProvider(id)
+    if (existing?.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
     await store.deleteProvider(id)
     return { success: true, message: 'Provider removed', providerId: id }
 }
