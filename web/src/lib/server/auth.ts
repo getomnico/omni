@@ -36,6 +36,7 @@ export const SESSION_METHODS = [
     'google',
     'okta',
     'entra',
+    'sign_in_token',
 ] as const
 export type SessionMethod = (typeof SESSION_METHODS)[number]
 

@@ -20,10 +20,19 @@
 
 # Import environment variable for domain (defaults to localhost for development)
 {$OMNI_DOMAIN:localhost} {
-    # Logging
+    # Logging. One-time sign-in and magic-link tokens and OAuth codes are left out of the logged URLs.
     log {
         output stdout
-        format json
+        format filter {
+            wrap json
+            fields {
+                request>uri query {
+                    replace token REDACTED
+                    replace code REDACTED
+                    replace state REDACTED
+                }
+            }
+        }
         level INFO
     }
 

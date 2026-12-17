@@ -105,4 +105,20 @@ describe('password login', () => {
             attemptedEmail: 'user@example.com',
         })
     })
+
+    it('refuses a user with no password without checking it', async () => {
+        vi.mocked(userRepository.findByEmail).mockResolvedValue({
+            ...foundUser,
+            passwordHash: '',
+        } as never)
+
+        const result = await actions.default(makeEvent())
+
+        expect(result).toMatchObject({ status: 400 })
+        expect(verify).not.toHaveBeenCalled()
+        expect(emitEvent).toHaveBeenCalledWith(
+            'auth.login',
+            expect.objectContaining({ success: false, reason: 'invalid_password' }),
+        )
+    })
 })

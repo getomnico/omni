@@ -49,7 +49,14 @@ export function requestContext(event: RequestSource, actor: Actor): EventContext
     return { actor, occurredAt: new Date(), ...requestInfo(event) }
 }
 
-export type LoginMethod = 'password' | 'google' | 'okta' | 'entra' | 'magic_link' | 'passkey'
+export type LoginMethod =
+    | 'password'
+    | 'google'
+    | 'okta'
+    | 'entra'
+    | 'magic_link'
+    | 'passkey'
+    | 'sign_in_token'
 
 export type LoginFailureReason =
     | 'method_disabled'
