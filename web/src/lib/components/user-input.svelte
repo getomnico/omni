@@ -677,7 +677,7 @@
         data-mode={inputMode}
         ontransitionend={handleShellTransitionEnd}
         class={cn(
-            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0',
+            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2.5 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0 data-[mode=search]:p-2',
             isDragging && 'border-primary bg-muted/50',
         )}
         onmousedown={focusEditorFromShell}
@@ -703,7 +703,7 @@
         <div
             class={cn(
                 'ease-standard grid transition-[padding] duration-200',
-                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-2.5 pt-1',
+                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-1.5 pt-1',
             )}>
             {#if !value.trim() && mentionedDocs.length === 0}
                 <span
@@ -822,7 +822,7 @@
         <div
             class={cn(
                 'ease-standard absolute right-2 bottom-2 z-10 flex transition-transform duration-200',
-                inputMode === 'search' && 'translate-y-px',
+                inputMode === 'search' ? 'translate-y-px' : '-translate-x-0.5 -translate-y-0.5',
             )}>
             {#if isStreaming && (!allowSubmitWhileStreaming || !effectiveEligibility)}
                 {#if stopInProgress}
