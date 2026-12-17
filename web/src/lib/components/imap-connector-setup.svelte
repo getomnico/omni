@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import imapLogo from '$lib/images/icons/imap.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType, ServiceProvider, SourceType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -145,139 +144,129 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-lg">
-        <Dialog.Header>
-            <Dialog.Title>Connect IMAP Account</Dialog.Title>
-            <Dialog.Description>
-                Index emails from any IMAP-compatible mailbox (Gmail, Outlook, Fastmail, etc.).
-                Credentials are stored encrypted and never leave the server.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Add IMAP mailbox"
+    logo={imapLogo}
+    description="Indexes email from any IMAP mailbox, such as Gmail, Outlook or Fastmail. Credentials are stored encrypted and never leave the server."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Enter server details">
         <div class="space-y-4">
-            <!-- Source name -->
-            <div class="space-y-1.5">
-                <Label for="imap-name">Account name</Label>
-                <Input
-                    id="imap-name"
-                    bind:value={sourceName}
-                    placeholder="e.g. Work email"
-                    disabled={isSubmitting} />
-            </div>
-
-            <!-- Server settings -->
-            <div class="grid grid-cols-3 gap-3">
-                <div class="col-span-2 space-y-1.5">
-                    <Label for="imap-host">IMAP server</Label>
+            <Field label="Account name" id="imap-name">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-name"
+                        bind:value={sourceName}
+                        placeholder="Work email"
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting} />
+                {/snippet}
+            </Field>
+            <Field label="IMAP server" id="imap-host">
+                {#snippet children({ describedBy })}
                     <Input
                         id="imap-host"
                         bind:value={host}
                         placeholder="imap.example.com"
+                        aria-describedby={describedBy}
                         disabled={isSubmitting}
                         required />
-                </div>
-                <div class="space-y-1.5">
-                    <Label for="imap-port">Port</Label>
+                {/snippet}
+            </Field>
+            <Field label="Port" id="imap-port" help="Omni connects over TLS, usually on port 993.">
+                {#snippet children({ describedBy })}
                     <Input
                         id="imap-port"
                         type="number"
                         bind:value={port}
                         min={1}
                         max={65535}
+                        aria-describedby={describedBy}
                         disabled={isSubmitting} />
-                </div>
-            </div>
-
-            <p class="text-muted-foreground text-xs">
-                Omni connects over TLS, usually on port 993.
-            </p>
-
-            <!-- Credentials -->
-            <div class="space-y-1.5">
-                <Label for="imap-user">Username / Email</Label>
-                <Input
-                    id="imap-user"
-                    bind:value={username}
-                    placeholder="you@example.com"
-                    autocomplete="username"
-                    disabled={isSubmitting}
-                    required />
-            </div>
-
-            <div class="space-y-1.5">
-                <Label for="imap-pass">Password</Label>
-                <Input
-                    id="imap-pass"
-                    type="password"
-                    bind:value={password}
-                    placeholder="Your IMAP password or app password"
-                    autocomplete="current-password"
-                    disabled={isSubmitting}
-                    required />
-                <p class="text-muted-foreground text-xs">
-                    Use an app-specific password if two-factor authentication is enabled on your
-                    account.
-                </p>
-            </div>
-
-            <!-- Optional: folder filters -->
-            <details class="space-y-3">
-                <summary
-                    class="text-muted-foreground hover:text-foreground cursor-pointer text-sm select-none">
-                    Advanced options (folder filters, size limit)
-                </summary>
-
-                <div class="space-y-3 pt-1">
-                    <div class="space-y-1.5">
-                        <Label for="imap-allowlist"
-                            >Only sync these folders (comma-separated)</Label>
-                        <Input
-                            id="imap-allowlist"
-                            bind:value={folderAllowlistRaw}
-                            placeholder="INBOX, Work, Archive (leave blank for all)"
-                            disabled={isSubmitting} />
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <Label for="imap-denylist"
-                            >Never sync these folders (comma-separated)</Label>
-                        <Input
-                            id="imap-denylist"
-                            bind:value={folderDenylistRaw}
-                            placeholder="Spam, Trash, Junk"
-                            disabled={isSubmitting} />
-                        <p class="text-muted-foreground text-xs">
-                            These folders are excluded from indexing. The defaults cover common
-                            Trash and Spam folder names across Gmail, Outlook, and other providers.
-                        </p>
-                    </div>
-
-                    <div class="space-y-1.5">
-                        <Label for="imap-maxsize"
-                            >Skip messages larger than (MB, 0 = no limit)</Label>
-                        <Input
-                            id="imap-maxsize"
-                            type="number"
-                            bind:value={maxMessageSizeMb}
-                            min={0}
-                            disabled={isSubmitting} />
-                    </div>
-                </div>
-            </details>
+                {/snippet}
+            </Field>
         </div>
-
-        <Dialog.Footer>
-            <Button
-                variant="outline"
-                onclick={handleCancel}
-                disabled={isSubmitting}
-                class="cursor-pointer">
-                Cancel
-            </Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting…' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+    <Section title="2. Paste credentials">
+        <div class="space-y-4">
+            <Field label="Username or email" id="imap-user">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-user"
+                        bind:value={username}
+                        placeholder="you@example.com"
+                        autocomplete="username"
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting}
+                        required />
+                {/snippet}
+            </Field>
+            <Field
+                label="Password"
+                id="imap-pass"
+                help="Use an app-specific password if two-factor authentication is enabled on your account.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-pass"
+                        type="password"
+                        bind:value={password}
+                        placeholder="Your IMAP password or app password"
+                        autocomplete="current-password"
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting}
+                        required />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+    <Section title="3. Choose folders (optional)">
+        <div class="space-y-4">
+            <Field
+                label="Only sync these folders"
+                id="imap-allowlist"
+                optional
+                help="Comma-separated. Leave blank for all folders.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-allowlist"
+                        bind:value={folderAllowlistRaw}
+                        placeholder="INBOX, Work, Archive"
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Never sync these folders"
+                id="imap-denylist"
+                optional
+                help="Comma-separated. The defaults cover common Trash and Spam folder names across Gmail, Outlook and other providers.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-denylist"
+                        bind:value={folderDenylistRaw}
+                        placeholder="Spam, Trash, Junk"
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting} />
+                {/snippet}
+            </Field>
+            <Field
+                label="Skip messages larger than (MB)"
+                id="imap-maxsize"
+                optional
+                help="0 means no limit.">
+                {#snippet children({ describedBy })}
+                    <Input
+                        id="imap-maxsize"
+                        type="number"
+                        bind:value={maxMessageSizeMb}
+                        min={0}
+                        aria-describedby={describedBy}
+                        disabled={isSubmitting} />
+                {/snippet}
+            </Field>
+        </div>
+    </Section>
+</ConnectorSheet>

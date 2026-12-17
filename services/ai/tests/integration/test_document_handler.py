@@ -261,6 +261,42 @@ class TestReadDocumentByExternalId:
         assert doc_id  # sanity: the doc was actually inserted under a real ULID
 
     @pytest.mark.asyncio
+    async def test_document_block_carries_link_metadata(self, db_pool, test_user_id):
+        source_id = await create_test_source(db_pool, test_user_id, "fireflies")
+        content_id = str(ULID())
+        doc_id = await create_test_document(
+            db_pool,
+            source_id,
+            "Renewal Review",
+            "Pricing stays flat.",
+            permissions={"public": True, "users": [], "groups": []},
+            content_id=content_id,
+            url="https://app.fireflies.ai/view/abc",
+            metadata={"updated_at": "2026-06-26T10:00:00Z"},
+        )
+
+        mock_storage = AsyncMock()
+        mock_storage.get_text.return_value = "Pricing stays flat."
+        handler = DocumentToolHandler(
+            content_storage=mock_storage,
+            documents_repo=DocumentsRepository(db_pool),
+        )
+
+        result = await handler.execute(
+            "read_document",
+            {"id": doc_id, "name": "Renewal Review"},
+            _ctx("anyone@co.com"),
+        )
+
+        assert not result.is_error
+        block = result.content[0]
+        assert block["type"] == "document"
+        assert block["document_id"] == doc_id
+        assert block["url"] == "https://app.fireflies.ai/view/abc"
+        assert block["source_type"] == "fireflies"
+        assert block["date"] == "2026-06-26T10:00:00+00:00"
+
+    @pytest.mark.asyncio
     async def test_external_id_respects_permissions(self, db_pool, test_user_id):
         """A user without permission on the document gets the same not-found
         response whether they query by id or external_id."""

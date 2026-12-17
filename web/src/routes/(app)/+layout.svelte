@@ -4,48 +4,48 @@
     import { Input } from '$lib/components/ui/input/index.js'
     import {
         SidebarProvider,
-        Sidebar,
-        SidebarContent,
-        SidebarHeader,
-        SidebarFooter,
         SidebarGroup,
         SidebarGroupContent,
+        SidebarGroupLabel,
         SidebarMenu,
         SidebarMenuItem,
         SidebarMenuButton,
         SidebarMenuAction,
         SidebarTrigger,
-        SidebarRail,
     } from '$lib/components/ui/sidebar/index.js'
-    import {
-        Tooltip,
-        TooltipProvider,
-        TooltipContent,
-        TooltipTrigger,
-    } from '$lib/components/ui/tooltip/index.js'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js'
     import * as Dialog from '$lib/components/ui/dialog/index.js'
     import type { LayoutData } from './$types.js'
     import {
         MessageCircle,
-        EllipsisVertical,
+        MoreHorizontal,
         Star,
         StarOff,
+        Share,
+        Check,
         Pencil,
         Trash2,
         Bot,
         BookOpen,
         Folder,
+        Search,
     } from '@lucide/svelte'
-    import { onMount, type Snippet } from 'svelte'
-    import { cn } from '$lib/utils'
+    import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
     import { page } from '$app/state'
+    import { copyTextToClipboard } from '$lib/utils'
+    import { toast } from 'svelte-sonner'
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
-    import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
+    import { resolve } from '$app/paths'
+    import { rememberAppPage } from '$lib/utils/last-app-page'
+    import AppSidebar from '$lib/components/app-sidebar.svelte'
+    import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
-    import ChatHistorySearch from '$lib/components/chat-history-search.svelte'
-    import type { Chat } from '$lib/server/db/schema'
+    import CommandPalette from '$lib/components/command-palette.svelte'
+    import { groupChatsByDate } from '$lib/utils/chat-groups'
+    import type { Chat, Project } from '$lib/server/db/schema'
+    import type { ChatSummary } from '$lib/server/db/chats'
+    import { chatDisplayTitle } from '$lib/utils/chat-title'
     import type { ArtifactData } from '$lib/utils/artifacts'
 
     import { themeStore } from '$lib/themes/store.svelte'
@@ -70,7 +70,6 @@
         artifactPaneState.closeFinishedHandler?.()
     }
     import { applyTheme } from '$lib/themes/engine'
-    import ThemePicker from '$lib/components/theme-picker.svelte'
 
     interface Props {
         data: LayoutData
@@ -79,7 +78,7 @@
 
     let { data, children }: Props = $props()
 
-    type SerializedChat = Omit<Chat, 'createdAt' | 'updatedAt'> & {
+    type SerializedChat = Omit<ChatSummary, 'createdAt' | 'updatedAt'> & {
         createdAt: string
         updatedAt: string
     }
@@ -88,19 +87,24 @@
         nextOffset: number | null
         hasMore: boolean
     }
-    type PendingChatAction = { type: 'rename'; chat: Chat } | { type: 'delete'; chat: Chat }
+    type PendingChatAction =
+        | { type: 'rename'; chat: ChatSummary }
+        | { type: 'delete'; chat: ChatSummary }
 
     const RECENT_CHATS_PAGE_SIZE = 20
+    const SIDEBAR_RESIZE_DEBOUNCE_MS = 150
 
-    let additionalRecentChats = $state<Chat[]>([])
+    let additionalRecentChats = $state<ChatSummary[]>([])
     let additionalRecentHasMore = $state<boolean | null>(null)
     let recentLoadingMore = $state(false)
     let recentLoadError = $state('')
     let lastRecentChatSnapshot = ''
+    let sidebarContentEl = $state<HTMLElement | null>(null)
+    let fillingSidebar = false
 
-    let deleteTargetChat = $state<Chat | null>(null)
+    let deleteTargetChat = $state<ChatSummary | null>(null)
     let deleteTargetTitle = $state('')
-    let renameTargetChat = $state<Chat | null>(null)
+    let renameTargetChat = $state<ChatSummary | null>(null)
     let renameValue = $state('')
     let pendingChatAction = $state<PendingChatAction | null>(null)
 
@@ -108,8 +112,32 @@
     let headerTitleValue = $state('')
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
-    let sidebarContentRef: HTMLDivElement | null = $state(null)
-    let sidebarContentScrolled = $state(false)
+    let paletteOpen = $state(false)
+    const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
+
+    let copiedLink = $state(false)
+    let currentChat = $derived(
+        page.url.pathname.startsWith('/chat')
+            ? ((page.data as { chat?: Chat }).chat ?? null)
+            : null,
+    )
+
+    async function copyChatLink() {
+        try {
+            await copyTextToClipboard(window.location.href)
+            copiedLink = true
+            setTimeout(() => (copiedLink = false), 2000)
+        } catch {
+            toast.error("Couldn't copy the link")
+        }
+    }
+
+    let currentProject = $derived.by(() => {
+        const chatData = page.data as { chat?: Chat; projects?: Project[] }
+        const projectId = currentChat?.projectId
+        if (!projectId) return null
+        return chatData.projects?.find((project) => project.id === projectId) ?? null
+    })
 
     let currentChatTitle = $derived(
         optimisticTitle ??
@@ -117,10 +145,20 @@
                 ? (page.data as { chat?: { title?: string | null } }).chat?.title
                 : null),
     )
-    let recentChats = $derived<Chat[]>([...data.recentChats, ...additionalRecentChats])
+    let recentChats = $derived<ChatSummary[]>([...data.recentChats, ...additionalRecentChats])
+    // Until a title is generated, label the chat the way the sidebar does.
+    let headerLabel = $derived.by(() => {
+        if (!currentChat) return null
+        if (currentChatTitle) return currentChatTitle
+        const summary = recentChats.find((chat) => chat.id === currentChat?.id)
+        return chatDisplayTitle(null, summary?.firstUserText ?? null)
+    })
     let recentHasMore = $derived(additionalRecentHasMore ?? data.recentChatsHasMore)
+    const recentGroups = $derived(
+        groupChatsByDate(recentChats, new Date(), data.user.configuration.timezone),
+    )
 
-    function deserializeChat(chat: SerializedChat): Chat {
+    function deserializeChat(chat: SerializedChat): ChatSummary {
         return {
             ...chat,
             createdAt: new Date(chat.createdAt),
@@ -128,11 +166,8 @@
         }
     }
 
-    function updateSidebarScrollState() {
-        sidebarContentScrolled = (sidebarContentRef?.scrollTop ?? 0) > 0
-    }
-
-    afterNavigate(() => {
+    afterNavigate(({ to }) => {
+        if (to) rememberAppPage(to.url)
         isEditingHeaderTitle = false
         optimisticTitle = null
     })
@@ -146,17 +181,45 @@
         additionalRecentChats = []
         additionalRecentHasMore = null
         recentLoadError = ''
+        untrack(fillSidebar)
     })
 
     $effect(() => {
-        const sidebarListKey = `${recentChats.length}:${data.starredChats.length}`
-        requestAnimationFrame(() => {
-            if (sidebarListKey) updateSidebarScrollState()
+        const el = sidebarContentEl
+        if (!el) return
+
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer)
+            timer = setTimeout(fillSidebar, SIDEBAR_RESIZE_DEBOUNCE_MS)
         })
+        observer.observe(el)
+        return () => {
+            clearTimeout(timer)
+            observer.disconnect()
+        }
     })
 
-    async function loadMoreRecentChats() {
-        if (recentLoadingMore || !recentHasMore) return
+    // The first page is a fixed size, so on tall screens keep fetching until the
+    // chat list overflows the sidebar; "Load more" takes over from there.
+    async function fillSidebar() {
+        if (fillingSidebar) return
+        fillingSidebar = true
+        try {
+            while (recentHasMore && !recentLoadError) {
+                await tick()
+                const el = sidebarContentEl
+                if (!el || el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return
+                const loaded = await loadMoreRecentChats()
+                if (loaded === 0) return
+            }
+        } finally {
+            fillingSidebar = false
+        }
+    }
+
+    async function loadMoreRecentChats(): Promise<number> {
+        if (recentLoadingMore || !recentHasMore) return 0
 
         recentLoadingMore = true
         recentLoadError = ''
@@ -170,8 +233,10 @@
             const data = (await response.json()) as ChatHistoryResponse
             additionalRecentChats = [...additionalRecentChats, ...data.items.map(deserializeChat)]
             additionalRecentHasMore = data.hasMore
+            return data.items.length
         } catch (error) {
             recentLoadError = error instanceof Error ? error.message : 'Failed to load more chats'
+            return 0
         } finally {
             recentLoadingMore = false
         }
@@ -179,7 +244,7 @@
 
     async function saveHeaderTitle() {
         const trimmed = headerTitleValue.trim()
-        if (!trimmed || !page.params.chatId) {
+        if (!trimmed || !page.params.chatId || trimmed === currentChatTitle) {
             isEditingHeaderTitle = false
             return
         }
@@ -203,6 +268,7 @@
             body: JSON.stringify({ isStarred: !chat.isStarred }),
         })
         invalidate('app:recent_chats')
+        invalidate(`app:chat:${chat.id}`)
     }
 
     async function confirmDelete() {
@@ -233,7 +299,10 @@
         invalidate('app:recent_chats')
     }
 
-    function openRenameDialog(chat: Chat) {
+    // Chats whose title was never generated still need a readable row.
+    const chatLabel = (chat: ChatSummary) => chatDisplayTitle(chat.title, chat.firstUserText)
+
+    function openRenameDialog(chat: ChatSummary) {
         renameTargetChat = chat
         renameValue = chat.title || ''
     }
@@ -250,7 +319,7 @@
         }
 
         deleteTargetChat = action.chat
-        deleteTargetTitle = action.chat.title || 'Untitled'
+        deleteTargetTitle = chatLabel(action.chat)
     }
 
     async function saveDetectedTimezoneIfMissing() {
@@ -275,7 +344,6 @@
     }
 
     onMount(() => {
-        updateSidebarScrollState()
         saveDetectedTimezoneIfMissing().catch(() => {
             // Timezone auto-detection is best-effort; users can still set it manually.
         })
@@ -337,193 +405,206 @@
 
 <SidebarProvider>
     <SidebarNavigationClose />
-    <!-- Chat History Sidebar -->
-    <Sidebar collapsible="icon" variant="sidebar">
-        <SidebarHeader class="h-16">
-            <div class="flex flex-1 items-center justify-between">
-                <a href="/" class="flex items-center gap-1.5 group-data-[collapsible=icon]:hidden">
-                    <img
-                        src={themeStore.current.omniLogoLight}
-                        alt="Omni logo"
-                        class="omni-logo-light ml-1 h-5 w-5 rounded-sm" />
-                    <img
-                        src={themeStore.current.omniLogoDark}
-                        alt="Omni logo"
-                        class="omni-logo-dark ml-1 h-5 w-5 rounded-sm" />
-                    <span class="text-xl font-bold group-data-[collapsible=icon]:hidden"
-                        >{themeStore.current.omniName}</span>
-                </a>
-                <TooltipProvider delayDuration={300}>
-                    <Tooltip>
-                        <TooltipTrigger>
-                            <SidebarTrigger class="cursor-pointer" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                            <p>Toggle sidebar</p>
-                        </TooltipContent>
-                    </Tooltip>
-                </TooltipProvider>
-            </div>
-        </SidebarHeader>
-        <SidebarGroup
-            class={cn(
-                'shrink-0 border-b border-transparent transition-[border-color,box-shadow]',
-                sidebarContentScrolled && 'border-sidebar-border shadow-xs',
-            )}>
-            {#if data.agentsEnabled}
-                <Button
-                    href="/agents"
-                    class="mb-2 flex w-full cursor-pointer items-center justify-start has-[>svg]:px-2"
-                    variant="ghost">
-                    <Bot />
-                    <span class="group-data-[collapsible=icon]:hidden">Agents</span>
-                </Button>
-            {/if}
-            <Button
-                href="/skills"
-                class="mb-2 flex w-full cursor-pointer items-center justify-start has-[>svg]:px-2"
-                variant="ghost">
-                <BookOpen />
-                <span class="group-data-[collapsible=icon]:hidden">Skills</span>
-            </Button>
-            <Button
-                href="/projects"
-                class="mb-2 flex w-full cursor-pointer items-center justify-start has-[>svg]:px-2"
-                variant="ghost">
-                <Folder />
-                <span class="group-data-[collapsible=icon]:hidden">Projects</span>
-            </Button>
-            <hr />
+    <CommandPalette
+        bind:open={paletteOpen}
+        {recentChats}
+        isAdmin={data.user.role === 'admin'}
+        timeZone={data.user.configuration.timezone} />
+    <AppSidebar
+        email={data.user.email}
+        isAdmin={data.user.role === 'admin'}
+        bind:contentRef={sidebarContentEl}>
+        {#snippet header()}
+            <a href="/" class="flex items-center gap-2">
+                <img
+                    src={themeStore.current.omniLogoLight}
+                    alt="Omni logo"
+                    class="omni-logo-light size-5 rounded-sm" />
+                <img
+                    src={themeStore.current.omniLogoDark}
+                    alt="Omni logo"
+                    class="omni-logo-dark size-5 rounded-sm" />
+                <span class="text-lg font-semibold tracking-tight"
+                    >{themeStore.current.omniName}</span>
+            </a>
+        {/snippet}
 
-            <Button
-                href="/"
-                class="mt-2 flex w-full cursor-pointer items-center justify-start has-[>svg]:px-2"
-                variant="ghost">
-                <MessageCircle />
-                <span class="group-data-[collapsible=icon]:hidden">New Chat</span>
-            </Button>
-
-            <!-- Chat history search -->
-            <ChatHistorySearch
-                currentChatId={page.params.chatId}
-                recentChats={data.recentChats}
-                timeZone={data.user.configuration.timezone} />
+        <SidebarGroup class="p-0">
+            <SidebarGroupContent>
+                <SidebarMenu>
+                    <SidebarMenuItem>
+                        <SidebarMenuButton>
+                            {#snippet child({ props })}
+                                <a href="/" {...props}>
+                                    <MessageCircle />
+                                    <span class="flex-1">New chat</span>
+                                    <span class="text-faint-foreground text-xs">⇧⌘O</span>
+                                </a>
+                            {/snippet}
+                        </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                        <SidebarMenuButton onclick={() => (paletteOpen = true)}>
+                            <Search />
+                            <span class="flex-1">Search</span>
+                            <span class="text-faint-foreground text-xs">⌘K</span>
+                        </SidebarMenuButton>
+                    </SidebarMenuItem>
+                </SidebarMenu>
+            </SidebarGroupContent>
         </SidebarGroup>
-        <SidebarContent bind:ref={sidebarContentRef} onscroll={updateSidebarScrollState}>
-            <SidebarGroup>
-                <SidebarGroupContent>
-                    <!-- Starred chats -->
-                    {#if data.starredChats.length > 0}
-                        <p
-                            class="text-muted-foreground mt-2 p-1.5 text-xs font-semibold group-data-[collapsible=icon]:hidden">
-                            Starred
-                        </p>
-                        <SidebarMenu class="gap-1 group-data-[collapsible=icon]:hidden">
-                            {#each data.starredChats as chat (chat.id)}
-                                {@render chatItem(chat)}
-                            {/each}
-                        </SidebarMenu>
-                    {/if}
 
-                    <!-- Recent chats -->
-                    <p
-                        class="text-muted-foreground mt-2 p-1.5 text-xs font-semibold group-data-[collapsible=icon]:hidden">
-                        Recent chats
-                    </p>
-                    {#if recentChats.length > 0}
-                        <SidebarMenu class="gap-1 group-data-[collapsible=icon]:hidden">
-                            {#each recentChats as chat (chat.id)}
-                                {@render chatItem(chat)}
-                            {/each}
-                        </SidebarMenu>
-                        {#if recentHasMore}
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                class="mt-2 w-full cursor-pointer text-xs group-data-[collapsible=icon]:hidden"
-                                disabled={recentLoadingMore}
-                                onclick={loadMoreRecentChats}>
-                                {recentLoadingMore ? 'Loading...' : 'Load more'}
-                            </Button>
-                        {/if}
-                        {#if recentLoadError}
-                            <p
-                                class="text-destructive px-2 py-1 text-xs group-data-[collapsible=icon]:hidden">
-                                {recentLoadError}
-                            </p>
-                        {/if}
-                    {:else if data.starredChats.length === 0}
-                        <div
-                            class="text-muted-foreground px-3 py-4 text-center text-sm group-data-[collapsible=icon]:hidden">
-                            No chats yet
-                        </div>
+        <SidebarGroup class="mt-3 p-0">
+            <SidebarGroupContent>
+                <SidebarMenu>
+                    {#if data.agentsEnabled}
+                        {@render navItem('/agents', 'Agents', Bot)}
                     {/if}
+                    {@render navItem('/projects', 'Projects', Folder)}
+                    {@render navItem('/skills', 'Skills', BookOpen)}
+                </SidebarMenu>
+            </SidebarGroupContent>
+        </SidebarGroup>
+
+        {#if data.starredChats.length > 0}
+            <SidebarGroup class="p-0">
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Starred</SidebarGroupLabel>
+                <SidebarGroupContent>
+                    <SidebarMenu>
+                        {#each data.starredChats as chat (chat.id)}
+                            {@render chatItem(chat)}
+                        {/each}
+                    </SidebarMenu>
                 </SidebarGroupContent>
             </SidebarGroup>
-        </SidebarContent>
-        <SidebarFooter>
-            <SidebarUserMenu email={data.user.email} isAdmin={data.user.role === 'admin'} />
-        </SidebarFooter>
-        <SidebarRail />
-    </Sidebar>
+        {/if}
+
+        {#each recentGroups as group (group.label)}
+            <SidebarGroup class="p-0">
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">{group.label}</SidebarGroupLabel>
+                <SidebarGroupContent>
+                    <SidebarMenu>
+                        {#each group.chats as chat (chat.id)}
+                            {@render chatItem(chat)}
+                        {/each}
+                    </SidebarMenu>
+                </SidebarGroupContent>
+            </SidebarGroup>
+        {/each}
+
+        {#if recentChats.length === 0 && data.starredChats.length === 0}
+            <p class="text-muted-foreground px-2 py-6 text-center text-sm">No chats yet</p>
+        {/if}
+
+        {#if recentHasMore}
+            <Button
+                variant="ghost"
+                size="sm"
+                class="mt-2 w-full cursor-pointer text-xs"
+                disabled={recentLoadingMore}
+                onclick={() => loadMoreRecentChats()}>
+                {recentLoadingMore ? 'Loading...' : 'Load more'}
+            </Button>
+        {/if}
+        {#if recentLoadError}
+            <p class="text-destructive px-3 py-1 text-xs">{recentLoadError}</p>
+        {/if}
+    </AppSidebar>
 
     <!-- Main content area -->
-    <div class="flex max-h-[100vh] w-full min-w-0 flex-1">
+    <div class="relative flex max-h-[100vh] w-full min-w-0 flex-1">
         <ResizablePaneGroup
             direction="horizontal"
             class="artifact-pane-group min-h-0 min-w-0 flex-1">
             <ResizablePane class="relative flex min-w-0 flex-col">
-                <header class={cn('bg-background sticky top-0 z-50 transition-shadow')}>
-                    <div class="flex h-16 w-full items-center justify-between px-3 sm:px-6">
-                        <div class="text-foreground flex h-16 min-w-0 flex-1 items-center">
-                            <SidebarTrigger
-                                class="mr-1 size-11 shrink-0 cursor-pointer md:hidden" />
-                            <div
-                                class="min-w-0 flex-1 overflow-hidden px-2 text-base font-medium sm:px-4">
-                                {#if page.url.pathname === '/search'}
-                                    Search
-                                {:else if page.url.pathname.startsWith('/chat') && currentChatTitle}
-                                    {#if isEditingHeaderTitle}
-                                        <input
-                                            bind:this={headerTitleInputRef}
-                                            bind:value={headerTitleValue}
-                                            class="text-foreground border-border w-full border-b bg-transparent outline-none"
-                                            onkeydown={(e) => {
-                                                if (e.key === 'Enter') saveHeaderTitle()
-                                                if (e.key === 'Escape') {
-                                                    isEditingHeaderTitle = false
-                                                }
-                                            }}
-                                            onblur={() => saveHeaderTitle()} />
-                                    {:else}
-                                        <button
-                                            class="text-foreground block w-full cursor-pointer truncate text-left transition-opacity hover:opacity-70"
-                                            onclick={() => {
-                                                isEditingHeaderTitle = true
-                                                headerTitleValue = currentChatTitle || ''
-                                                requestAnimationFrame(() =>
-                                                    headerTitleInputRef?.focus(),
-                                                )
-                                            }}>
-                                            {currentChatTitle}
-                                        </button>
+                {#if isChatPage}
+                    <header class="bg-background sticky top-0 z-40 shrink-0">
+                        <div
+                            class="flex h-14 w-full items-center justify-between gap-4 px-3 sm:px-6">
+                            <div class="flex min-w-0 flex-1 items-center gap-2">
+                                <SidebarTrigger
+                                    class="mr-1 size-11 shrink-0 cursor-pointer md:hidden" />
+                                <SidebarCollapsedToggle inline />
+                                <div
+                                    class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm font-medium">
+                                    {#if headerLabel}
+                                        {#if currentProject}
+                                            <a
+                                                href={resolve(`/projects/${currentProject.id}`)}
+                                                class="text-muted-foreground hover:text-foreground max-w-48 shrink-0 truncate transition-colors duration-150">
+                                                {currentProject.name}
+                                            </a>
+                                            <span
+                                                class="text-muted-foreground shrink-0"
+                                                aria-hidden="true">/</span>
+                                        {/if}
+                                        {#if isEditingHeaderTitle}
+                                            <input
+                                                bind:this={headerTitleInputRef}
+                                                bind:value={headerTitleValue}
+                                                class="text-foreground border-border min-w-0 flex-1 border-b bg-transparent outline-none"
+                                                onkeydown={(e) => {
+                                                    if (e.key === 'Enter') saveHeaderTitle()
+                                                    if (e.key === 'Escape') {
+                                                        isEditingHeaderTitle = false
+                                                    }
+                                                }}
+                                                onblur={() => saveHeaderTitle()} />
+                                        {:else}
+                                            <button
+                                                class="text-foreground min-w-0 flex-1 cursor-pointer truncate text-left transition-opacity hover:opacity-70"
+                                                onclick={() => {
+                                                    isEditingHeaderTitle = true
+                                                    headerTitleValue = currentChatTitle || ''
+                                                    requestAnimationFrame(() =>
+                                                        headerTitleInputRef?.focus(),
+                                                    )
+                                                }}>
+                                                {headerLabel}
+                                            </button>
+                                        {/if}
                                     {/if}
-                                {:else if page.url.pathname.startsWith('/chat')}
-                                    Chat
-                                {:else if page.url.pathname.startsWith('/agents')}
-                                    Agents
-                                {:else if page.url.pathname.startsWith('/skills')}
-                                    Skills
-                                {:else}
-                                    <!-- empty -->
-                                {/if}
+                                </div>
                             </div>
+                            {#if page.url.pathname.startsWith('/chat') && currentChat}
+                                <div class="flex shrink-0 items-center gap-1">
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        class="cursor-pointer"
+                                        aria-label={currentChat.isStarred
+                                            ? 'Unstar chat'
+                                            : 'Star chat'}
+                                        onclick={() => toggleStar(currentChat)}>
+                                        {#if currentChat.isStarred}
+                                            <StarOff class="size-4" />
+                                        {:else}
+                                            <Star class="size-4" />
+                                        {/if}
+                                    </Button>
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        class="cursor-pointer"
+                                        aria-label="Copy link to chat"
+                                        onclick={copyChatLink}>
+                                        {#if copiedLink}
+                                            <Check class="text-success-foreground size-4" />
+                                        {:else}
+                                            <Share class="size-4" />
+                                        {/if}
+                                    </Button>
+                                </div>
+                            {/if}
                         </div>
-                        <div class="flex items-center gap-2">
-                            <ThemePicker class="h-8 w-8 lg:h-9 lg:w-9" />
-                        </div>
+                    </header>
+                {:else}
+                    <!-- An in-flow bar, so the trigger never sits on top of the page title -->
+                    <div class="flex h-14 shrink-0 items-center px-2 md:hidden">
+                        <SidebarTrigger class="size-11 cursor-pointer" />
                     </div>
-                </header>
+                    <SidebarCollapsedToggle />
+                {/if}
 
                 <!-- Main content -->
                 <main class="min-h-0 flex-1 overflow-y-auto">
@@ -545,21 +626,32 @@
     </div>
 </SidebarProvider>
 
-{#snippet chatItem(chat: Chat)}
+{#snippet navItem(href: string, label: string, Icon: Component)}
     <SidebarMenuItem>
-        <SidebarMenuButton
-            class={cn(
-                page.params.chatId === chat.id &&
-                    'bg-sidebar-accent text-sidebar-accent-foreground',
-            )}>
+        <SidebarMenuButton isActive={page.url.pathname.startsWith(href)}>
             {#snippet child({ props })}
-                <a href="/chat/{chat.id}" {...props}>
-                    <div class="flex items-center gap-1.5 truncate">
-                        {#if chat.agentId}
-                            <Bot class="text-muted-foreground h-3.5 w-3.5 shrink-0" />
-                        {/if}
-                        <span class="truncate">{chat.title || 'Untitled'}</span>
-                    </div>
+                <a
+                    {href}
+                    {...props}
+                    aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}>
+                    <Icon />
+                    <span>{label}</span>
+                </a>
+            {/snippet}
+        </SidebarMenuButton>
+    </SidebarMenuItem>
+{/snippet}
+
+{#snippet chatItem(chat: ChatSummary)}
+    <SidebarMenuItem>
+        <SidebarMenuButton isActive={page.params.chatId === chat.id}>
+            {#snippet child({ props })}
+                <a
+                    href="/chat/{chat.id}"
+                    {...props}
+                    title={chatLabel(chat)}
+                    aria-current={page.params.chatId === chat.id ? 'page' : undefined}>
+                    <span class="truncate">{chatLabel(chat)}</span>
                 </a>
             {/snippet}
         </SidebarMenuButton>
@@ -569,18 +661,22 @@
             }}>
             <DropdownMenu.Trigger>
                 {#snippet child({ props })}
-                    <SidebarMenuAction {...props} showOnHover class="cursor-pointer">
-                        <EllipsisVertical class="h-4 w-4" />
+                    <SidebarMenuAction
+                        {...props}
+                        showOnHover
+                        class="cursor-pointer"
+                        aria-label="Chat actions">
+                        <MoreHorizontal />
                     </SidebarMenuAction>
                 {/snippet}
             </DropdownMenu.Trigger>
             <DropdownMenu.Content side="right" align="start">
                 <DropdownMenu.Item onclick={() => toggleStar(chat)} class="cursor-pointer">
                     {#if chat.isStarred}
-                        <StarOff class="h-4 w-4" />
+                        <StarOff class="size-4" />
                         <span>Unstar</span>
                     {:else}
-                        <Star class="h-4 w-4" />
+                        <Star class="size-4" />
                         <span>Star</span>
                     {/if}
                 </DropdownMenu.Item>
@@ -589,7 +685,7 @@
                         pendingChatAction = { type: 'rename', chat }
                     }}
                     class="cursor-pointer">
-                    <Pencil class="h-4 w-4" />
+                    <Pencil class="size-4" />
                     <span>Rename</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
@@ -598,7 +694,7 @@
                     onSelect={() => {
                         pendingChatAction = { type: 'delete', chat }
                     }}>
-                    <Trash2 class="h-4 w-4" />
+                    <Trash2 class="size-4" />
                     <span>Delete</span>
                 </DropdownMenu.Item>
             </DropdownMenu.Content>

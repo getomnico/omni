@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit'
-import { createSession, generateSessionToken, setSessionTokenCookie } from '$lib/server/auth.js'
+import { startSession } from '$lib/server/auth.js'
 import { getConfig } from '$lib/server/config'
 import { userRepository } from '$lib/server/db/users'
 import {
@@ -24,7 +24,7 @@ function safeLocalPath(value: string | null): string | null {
  * install) or the home page. Users are never created here: the email must belong to an active user.
  */
 export const GET: RequestHandler = async (event) => {
-    const { url, cookies } = event
+    const { url } = event
     const issuer = signInTokenIssuer()
     if (issuer === null) throw error(404, 'Not found')
 
@@ -63,9 +63,9 @@ export const GET: RequestHandler = async (event) => {
         throw error(403, 'Your account has been deactivated. Please contact an administrator.')
     }
 
-    const sessionToken = generateSessionToken()
-    const session = await createSession(sessionToken, user.id)
-    setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
+    // The issuer checked who the user is, as an SSO provider would, so Omni's own 2FA policy
+    // doesn't apply to this session.
+    await startSession(event, user.id, 'sign_in_token', false)
     emitEvent('auth.login', {
         ...requestContext(event, userActor(user)),
         method: 'sign_in_token',

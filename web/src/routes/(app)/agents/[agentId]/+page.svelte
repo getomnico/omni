@@ -89,19 +89,6 @@
         if (!date) return '—'
         return formatDateTime(date, data.user.configuration)
     }
-
-    function statusColor(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-        switch (status) {
-            case 'completed':
-                return 'default'
-            case 'running':
-                return 'secondary'
-            case 'failed':
-                return 'destructive'
-            default:
-                return 'outline'
-        }
-    }
 </script>
 
 <AlertDialog.Root
@@ -129,7 +116,7 @@
     <div class="mb-6 flex items-center justify-between">
         <div class="flex items-center gap-3">
             <h1 class="text-2xl font-bold">{data.agent.name}</h1>
-            <Badge variant={data.agent.isEnabled ? 'default' : 'secondary'}>
+            <Badge>
                 {data.agent.isEnabled ? 'Active' : 'Paused'}
             </Badge>
         </div>
@@ -149,7 +136,8 @@
                 class="cursor-pointer"
                 onclick={triggerRun}
                 disabled={!!activeRunLabel}>
-                <Play class="mr-1 h-3 w-3" /> {activeRunLabel ?? 'Run Now'}
+                <Play class="mr-1 h-3 w-3" />
+                {activeRunLabel ?? 'Run Now'}
             </Button>
             <Switch.Root
                 checked={data.agent.isEnabled}
@@ -239,7 +227,7 @@
                                 <a
                                     href="/agents/{data.agent.id}/runs/{run.id}"
                                     class="cursor-pointer">
-                                    <Badge variant={statusColor(run.status)}>{run.status}</Badge>
+                                    <Badge>{run.status}</Badge>
                                 </a>
                             </td>
                             <td class="px-4 py-2">{formatDate(run.startedAt)}</td>

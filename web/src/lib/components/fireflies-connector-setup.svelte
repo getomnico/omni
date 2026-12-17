@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import firefliesLogo from '$lib/images/icons/fireflies.svg'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { AuthType } from '$lib/types'
     import { toast } from 'svelte-sonner'
 
@@ -79,39 +78,37 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-2xl">
-        <Dialog.Header>
-            <Dialog.Title>Connect Fireflies</Dialog.Title>
-            <Dialog.Description>
-                Set up your Fireflies.ai integration to index meeting transcripts, summaries, and
-                action items.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="api-key">API Key</Label>
+<ConnectorSheet
+    {open}
+    title="Add Fireflies"
+    logo={firefliesLogo}
+    description="Indexes meeting transcripts, summaries and action items."
+    submitLabel="Add source"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Get an API key">
+        <p class="text-muted-foreground text-sm">
+            Copy your API key from <a
+                href="https://app.fireflies.ai/integrations/custom/fireflies"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">Fireflies integrations settings</a
+            >.
+        </p>
+    </Section>
+    <Section title="2. Paste credentials">
+        <Field label="API key" id="api-key">
+            {#snippet children({ describedBy })}
                 <Input
                     id="api-key"
                     bind:value={apiKey}
                     placeholder="Your Fireflies API key"
                     type="password"
+                    autocomplete="off"
+                    aria-describedby={describedBy}
                     required />
-                <p class="text-muted-foreground text-sm">
-                    Get your API key from <a
-                        href="https://app.fireflies.ai/integrations/custom/fireflies"
-                        target="_blank"
-                        class="text-blue-600 hover:underline">Fireflies Integrations settings</a>
-                </p>
-            </div>
-        </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+            {/snippet}
+        </Field>
+    </Section>
+</ConnectorSheet>

@@ -1,17 +1,21 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
+    import {
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRow,
+        SettingRows,
+        StatusBadge,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
     import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
-    import { Loader2, KeyRound, AlertTriangle } from '@lucide/svelte'
-    import { Badge } from '$lib/components/ui/badge'
+    import { Loader2 } from '@lucide/svelte'
     import { onMount, untrack } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
     import { toast } from 'svelte-sonner'
     import type { PageProps } from './$types'
-    import salesforceLogo from '$lib/images/icons/salesforce.svg'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
 
     let { data }: PageProps = $props()
@@ -31,35 +35,8 @@
     let hasUnsavedChanges = $derived(enabled !== originalEnabled)
     let skipUnsavedCheck = $state(false)
 
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
-
     onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
         void checkUserOAuthStatus()
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
     })
 
     type ScopedOAuthProvider = {
@@ -134,173 +111,134 @@
     }
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Salesforce - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
-<form
-    method="POST"
-    use:enhance={() => {
-        isSubmitting = true
-        return async ({ result, update }) => {
-            if (result.type === 'redirect') {
-                skipUnsavedCheck = true
-                hasUnsavedChanges = false
 
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
+<div class="space-y-10">
+    <form
+        method="POST"
+        class="space-y-10"
+        use:enhance={() => {
+            isSubmitting = true
+            return async ({ result, update }) => {
+                if (result.type === 'redirect') {
+                    skipUnsavedCheck = true
+                    hasUnsavedChanges = false
                 }
+
+                await update()
+                isSubmitting = false
             }
-
-            await update()
-            isSubmitting = false
-        }
-    }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={salesforceLogo} alt="Salesforce" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        {#if isNoSync}
-                            Enable Salesforce native read actions for this organization. No
-                            Salesforce data is synced or indexed.
-                        {:else}
-                            Index accounts, contacts, opportunities, leads, cases, and tasks from
-                            Salesforce
-                        {/if}
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">
-                        {isNoSync ? 'Actions enabled' : 'Enabled'}
-                    </Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
-
-        <Card.Content>
-            {#if isNoSync}
-                <p class="text-muted-foreground text-sm">
+        }}>
+        <Section title="Sync">
+            <SettingRows>
+                {#if isNoSync}
+                    <SettingRow
+                        label="Actions enabled"
+                        description="Turns on Salesforce native read actions for this organization."
+                        for="enabled">
+                        <Switch id="enabled" name="enabled" bind:checked={enabled} />
+                    </SettingRow>
+                {:else}
+                    <SourcePauseRow bind:enabled />
+                {/if}
+            </SettingRows>
+            <p class="text-muted-foreground mt-3 text-sm">
+                {#if isNoSync}
                     Salesforce records are accessed live through agent actions using each user's
-                    Salesforce authorization. There is no sync schedule, manual sync, sync status,
-                    or indexed record store for this source.
-                </p>
-            {:else}
-                <p class="text-muted-foreground text-sm">
+                    Salesforce authorization. No Salesforce data is synced or indexed, so there is
+                    no sync schedule, manual sync, sync status, or indexed record store for this
+                    source.
+                {:else}
                     All accessible CRM records will be indexed, including accounts, contacts,
                     opportunities, leads, cases, and tasks.
+                {/if}
+            </p>
+        </Section>
+
+        <SaveBar
+            dirty={hasUnsavedChanges}
+            saving={isSubmitting}
+            onDiscard={() => {
+                enabled = originalEnabled
+            }} />
+    </form>
+
+    <Section
+        title="User OAuth"
+        description="External Client App credentials used when individual Omni users authorize Salesforce native actions. Stored for this source only and never shared with other Salesforce orgs.">
+        {#snippet action()}
+            <div class="flex flex-wrap items-center gap-2">
+                <Button
+                    type="button"
+                    variant="outline"
+                    disabled={oauthDialogLoading}
+                    onclick={openOAuthConfig}>
+                    {#if oauthDialogLoading}
+                        <Loader2 class="mr-2 h-4 w-4 animate-spin" />
+                    {/if}
+                    {oauthDialogProvider?.configured
+                        ? 'Edit user OAuth client'
+                        : 'Configure user OAuth client'}
+                </Button>
+                <Button
+                    type="button"
+                    variant="outline"
+                    disabled={oauthDialogLoading || userOAuthConfigured !== true}
+                    href={`/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`}>
+                    {#if userOAuthConfigured === false}
+                        Configure OAuth client first
+                    {:else if data.actionAuth.authorized}
+                        Re-authorize Salesforce
+                    {:else}
+                        Authorize Salesforce
+                    {/if}
+                </Button>
+            </div>
+        {/snippet}
+
+        <div class="space-y-3">
+            <p class="text-muted-foreground text-sm">
+                Configure a pre-created External Client App (client ID and secret) or authenticated
+                Dynamic Client Registration with an administrator-issued initial access token. The
+                registration token is removed after successful registration.
+            </p>
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+                {#if data.actionAuth.authorized}
+                    <StatusBadge
+                        tone="neutral"
+                        label={`Authorized${
+                            data.actionAuth.principalEmail
+                                ? ` as ${data.actionAuth.principalEmail}`
+                                : ''
+                        }`} />
+                    {#if data.actionAuth.grantedScopes.length > 0}
+                        <span class="text-muted-foreground">
+                            Scopes: {data.actionAuth.grantedScopes.join(', ')}
+                        </span>
+                    {/if}
+                {:else}
+                    <StatusBadge tone="neutral" label="Not authorized for your account" />
+                {/if}
+            </div>
+            {#if isNoSync && !data.actionAuth.authorized}
+                <p class="text-muted-foreground text-sm">
+                    Authorize this admin account once after setup to verify and bind the Salesforce
+                    organization. Other users authorize from chat when they first use an action.
                 </p>
             {/if}
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
-</form>
-
-<Card.Root class="relative">
-    <Card.Header>
-        <div class="flex items-start justify-between">
-            <div>
-                <Card.Title class="flex items-center gap-2">
-                    <KeyRound class="text-muted-foreground h-5 w-5" />
-                    User OAuth
-                </Card.Title>
-                <Card.Description class="mt-1">
-                    External Client App credentials used when individual Omni users authorize
-                    Salesforce native actions. Stored for this source only; never shared with other
-                    Salesforce orgs.
-                </Card.Description>
-            </div>
-        </div>
-    </Card.Header>
-    <Card.Content>
-        <p class="text-muted-foreground text-sm">
-            Configure a pre-created External Client App (client ID + secret) or authenticated
-            Dynamic Client Registration with an administrator-issued initial access token. The
-            registration token is removed after successful registration.
-        </p>
-        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            {#if data.actionAuth.authorized}
-                <Badge variant="secondary">
-                    Authorized{data.actionAuth.principalEmail
-                        ? ` as ${data.actionAuth.principalEmail}`
-                        : ''}
-                </Badge>
-                {#if data.actionAuth.grantedScopes.length > 0}
-                    <span class="text-muted-foreground">
-                        Scopes: {data.actionAuth.grantedScopes.join(', ')}
-                    </span>
-                {/if}
-            {:else}
-                <Badge variant="outline">Not authorized for your account</Badge>
-            {/if}
-        </div>
-        {#if isNoSync && !data.actionAuth.authorized}
-            <p class="text-muted-foreground mt-3 text-sm">
-                Authorize this admin account once after setup to verify and bind the Salesforce
-                organization. Other users authorize from chat when they first use an action.
-            </p>
-        {/if}
-        {#if userOAuthConfigured === false}
-            <Alert.Root
-                class="mt-3 border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-                <AlertTriangle class="h-4 w-4 text-amber-500 dark:text-amber-400" />
-                <Alert.Title>Salesforce actions are not configured yet</Alert.Title>
-                <Alert.Description>
-                    Salesforce native actions won't appear in chat until an External Client App is
-                    configured for per-user OAuth. Use the button below to set one up.
-                </Alert.Description>
-            </Alert.Root>
-        {/if}
-    </Card.Content>
-    <Card.Footer class="flex justify-end gap-2">
-        <Button
-            type="button"
-            variant="outline"
-            disabled={oauthDialogLoading}
-            class="cursor-pointer"
-            onclick={openOAuthConfig}>
-            {#if oauthDialogLoading}
-                <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-            {/if}
-            {oauthDialogProvider?.configured
-                ? 'Edit user OAuth client'
-                : 'Configure user OAuth client'}
-        </Button>
-        <Button
-            type="button"
-            variant="outline"
-            class="cursor-pointer"
-            disabled={oauthDialogLoading || userOAuthConfigured !== true}
-            href={`/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`}>
             {#if userOAuthConfigured === false}
-                Configure OAuth client first
-            {:else if data.actionAuth.authorized}
-                Re-authorize Salesforce
-            {:else}
-                Authorize Salesforce
+                <InlineAlert
+                    tone="warning"
+                    title="Salesforce actions aren't configured yet"
+                    description="Salesforce native actions won't appear in chat until an External Client App is configured for per-user OAuth. Use the button above to set one up." />
             {/if}
-        </Button>
-    </Card.Footer>
-</Card.Root>
+        </div>
+    </Section>
+</div>
 
 {#if oauthDialogOpen && oauthDialogProvider}
     <OAuthClientConfigDialog

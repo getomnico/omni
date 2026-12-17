@@ -147,7 +147,7 @@
                 }} />
             <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 onclick={addBlacklistPattern}
                 disabled={disabled || !blacklistInput.trim()}>
                 Add

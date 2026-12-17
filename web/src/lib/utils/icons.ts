@@ -119,6 +119,13 @@ export function getDocumentIconPath(
     return null
 }
 
+const INVERT_ON_DARK_SOURCES: ReadonlySet<string> = new Set([SourceType.GITHUB])
+
+// These icons are drawn in black, so they disappear on a dark background.
+export function shouldInvertIconOnDark(sourceType: string): boolean {
+    return INVERT_ON_DARK_SOURCES.has(sourceType)
+}
+
 export function getSourceIconPath(sourceType: string): string | null {
     return SOURCE_TYPE_ICONS[sourceType] ?? null
 }

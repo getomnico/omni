@@ -11,10 +11,12 @@ export type SetupOffer = { available: true } | { available: false; reason: strin
 
 export interface ConnectorManifestEntry {
     source_type: string
+    /// False when the connector's container isn't running yet.
+    running?: boolean
     manifest?: {
         connector_id?: string
         display_name?: string
-        description?: string
+        description?: string | null
         source_types?: string[]
         access_modes?: AccessMode[]
         oauth?: {
@@ -36,6 +38,7 @@ export interface ConnectorSetupInfo {
     oauthProvider: string | null
     /// Scopes the OAuth app must allow for individual connections.
     oauthScopes: string[]
+    running: boolean
     org: SetupOffer
     individual: SetupOffer
 }
@@ -117,6 +120,7 @@ export function describeConnector(
         personalSourceTypes,
         oauthProvider: first.manifest?.oauth?.provider ?? null,
         oauthScopes,
+        running: entries.every((entry) => entry.running !== false),
         org,
         individual,
     }
@@ -215,4 +219,49 @@ export function individualConnectBlock(params: {
         }
     }
     return null
+}
+
+const CONNECTOR_DISPLAY_ORDER: string[] = [
+    // Productivity suites
+    'google',
+    'google_ads',
+    'microsoft',
+    'atlassian',
+    // Communication
+    'slack',
+    'gmail',
+    'imap',
+    // Knowledge & docs
+    'notion',
+    'confluence',
+    // Project management
+    'linear',
+    'jira',
+    'clickup',
+    // Dev tools
+    'github',
+    // CRM & sales
+    'hubspot',
+    'salesforce',
+    'snowflake',
+    // Customer support
+    'zendesk',
+    // Meetings
+    'fireflies',
+    // HRIS
+    'darwinbox',
+    // Other
+    'nextcloud',
+    'web',
+    'filesystem',
+    'paperless_ngx',
+]
+
+/// Orders connectors the way the admin integrations page lists them.
+export function compareConnectorsForDisplay(a: { id: string }, b: { id: string }): number {
+    const rank = (id: string) => {
+        const index = CONNECTOR_DISPLAY_ORDER.indexOf(id)
+        return index === -1 ? CONNECTOR_DISPLAY_ORDER.length : index
+    }
+    return rank(a.id) - rank(b.id) || a.id.localeCompare(b.id)
 }

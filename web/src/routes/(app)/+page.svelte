@@ -1,26 +1,45 @@
 <script lang="ts">
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { goto, beforeNavigate } from '$app/navigation'
-    import { newChatModelFields } from '$lib/model-selection'
+    import { onMount, tick } from 'svelte'
+    import { goto, replaceState } from '$app/navigation'
+    import { resolve } from '$app/paths'
+    import { page } from '$app/state'
+    import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
+    import {
+        isModelImage,
+        pickerImageHint,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
-    import UploadChip from '$lib/components/upload-chip.svelte'
+    import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
+    import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
     import { themeStore } from '$lib/themes/store.svelte'
+    import UploadChip from '$lib/components/upload-chip.svelte'
+    import { Chip, SourceLogo } from '$lib/components/app'
+    import { greetingFor } from '$lib/home-suggestions'
+    import { getSourceIconPath } from '$lib/utils/icons'
     import type { MentionedDocument } from '$lib/types/message'
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
+    import { cn } from '$lib/utils'
     import { toast } from 'svelte-sonner'
-    import FirstRunChecklist from '$lib/components/first-run-checklist.svelte'
+    import SetupReminder from '$lib/components/setup/setup-reminder.svelte'
 
     let { data }: PageProps = $props()
+    let userInputRef: ReturnType<typeof UserInput>
 
-    let searchQuery = $state('')
+    // The visitor's local hour is only known in the browser.
+    let greeting = $state<string | null>(null)
+    const firstName = $derived(data.fullName?.trim().split(/\s+/)[0] ?? null)
+
+    let searchQuery = $state(page.url.searchParams.get('q') ?? '')
     let mentionedDocs = $state<MentionedDocument[]>([])
     let popoverOpen = $state(false)
     let isSearching = $state(false)
     let inputMode = $state<InputMode>(userPreferences.get('inputMode'))
 
-    type PendingUpload = { id: string; filename: string; sizeBytes: number; uploading: boolean }
     type UploadResponse = {
         id: string
         filename: string
@@ -28,23 +47,17 @@
         size_bytes: number
         created_at: string
     }
-    let pendingUploads = $state<PendingUpload[]>([])
     let uploadInputEl: HTMLInputElement | undefined = $state()
-    let userInputEl: UserInput | undefined = $state()
 
-    const hasUnsubmittedUploads = $derived(pendingUploads.length > 0 && !isSearching)
-
-    beforeNavigate(({ cancel }) => {
-        if (
-            false &&
-            hasUnsubmittedUploads &&
-            !confirm('You have attached files that haven\u2019t been sent. Leave anyway?')
-        ) {
-            cancel()
-        }
-    })
+    const hasUnsubmittedUploads = $derived(homeUploads.items.length > 0 && !isSearching)
 
     onMount(() => {
+        greeting = greetingFor(new Date().getHours())
+        if (page.url.searchParams.has('q')) {
+            // The search page hands its query over in the URL; keep it out of history.
+            replaceState(resolve('/'), page.state)
+            void tick().then(() => userInputRef.focusAtEnd())
+        }
         const handler = (e: BeforeUnloadEvent) => {
             if (hasUnsubmittedUploads) e.preventDefault()
         }
@@ -52,34 +65,44 @@
         return () => window.removeEventListener('beforeunload', handler)
     })
 
-    async function handleFilesSelected(files: FileList | null) {
+    async function handleFilesSelected(files: FileList | File[] | null) {
         if (!files) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            imageSupport,
+            pickerImageHint(models, selectedModelId),
+        )
+        for (const file of accepted) {
             const placeholder: PendingUpload = {
                 id: crypto.randomUUID(),
                 filename: file.name,
+                contentType: file.type,
                 sizeBytes: file.size,
                 uploading: true,
+                previewUrl: previewUrlFor(file),
             }
-            pendingUploads.push(placeholder)
+            homeUploads.items.push(placeholder)
             try {
                 const fd = new FormData()
                 fd.append('file', file)
                 const resp = await fetch('/api/uploads', { method: 'POST', body: fd })
                 if (!resp.ok) throw new Error('upload failed')
                 const data = (await resp.json()) as UploadResponse
-                const idx = pendingUploads.findIndex((u) => u.id === placeholder.id)
+                const idx = homeUploads.items.findIndex((u) => u.id === placeholder.id)
                 if (idx >= 0) {
-                    pendingUploads[idx] = {
+                    homeUploads.items[idx] = {
                         id: data.id,
                         filename: data.filename,
+                        contentType: data.content_type,
                         sizeBytes: data.size_bytes,
                         uploading: false,
+                        previewUrl: placeholder.previewUrl,
                     }
                 }
             } catch (err) {
                 console.error(err)
-                pendingUploads = pendingUploads.filter((u) => u.id !== placeholder.id)
+                revokePreview(placeholder)
+                homeUploads.items = homeUploads.items.filter((u) => u.id !== placeholder.id)
                 toast.error(`Failed to upload ${file.name}`, {
                     classes: { title: 'break-all' },
                 })
@@ -89,7 +112,9 @@
     }
 
     function removePendingUpload(id: string) {
-        pendingUploads = pendingUploads.filter((u) => u.id !== id)
+        const removed = homeUploads.items.find((u) => u.id === id)
+        if (removed) revokePreview(removed)
+        homeUploads.items = homeUploads.items.filter((u) => u.id !== id)
     }
 
     const models = $derived(data.models)
@@ -99,6 +124,7 @@
     $effect(() => {
         selectedModelId = initialModelId
     })
+    const imageSupport = $derived(imageSupportFor(models, selectedModelId))
 
     $effect(() => {
         userPreferences.set('inputMode', inputMode)
@@ -106,8 +132,8 @@
 
     async function submitQuery() {
         const trimmed = searchQuery.trim()
-        const readyAttachments = pendingUploads.filter((u) => !u.uploading)
-        if (pendingUploads.some((u) => u.uploading)) return
+        const readyAttachments = homeUploads.items.filter((u) => !u.uploading)
+        if (inputMode === 'chat' && homeUploads.items.some((u) => u.uploading)) return
         if (
             inputMode === 'chat' &&
             !trimmed &&
@@ -118,6 +144,16 @@
         if (inputMode === 'search' && !trimmed && readyAttachments.length === 0) return
 
         if (isSearching) return
+        if (
+            inputMode === 'chat' &&
+            imageSupport === false &&
+            readyAttachments.some((u) => isModelImage(u.contentType))
+        ) {
+            toast.error("Can't send images to this model", {
+                description: pickerImageHint(models, selectedModelId),
+            })
+            return
+        }
         isSearching = true
 
         if (inputMode === 'search') {
@@ -164,6 +200,8 @@
             const { messageId } = await msgResponse.json()
 
             popoverOpen = false
+            homeUploads.items.forEach(revokePreview)
+            homeUploads.items = []
 
             await goto(`/chat/${chatId}`, {
                 invalidateAll: true,
@@ -195,39 +233,49 @@
 </script>
 
 <svelte:head>
-    <title>Omni - Enterprise Search</title>
+    <title>Omni</title>
 </svelte:head>
 
-<div class="container mx-auto px-4">
-    <!-- Centered Search Section -->
-    <div class="flex min-h-[60vh] flex-col items-center justify-center">
-        <div class="mb-6 flex items-center gap-2 text-center">
-            <img
-                src={themeStore.current.omniLogoLight}
-                alt="Omni logo"
-                class="omni-logo-light h-8 w-8 rounded-lg" />
-            <img
-                src={themeStore.current.omniLogoDark}
-                alt="Omni logo"
-                class="omni-logo-dark h-8 w-8 rounded-lg" />
-            <h1 class="text-foreground text-3xl font-bold">omni</h1>
-        </div>
+<div class="flex min-h-full flex-col items-center justify-center pb-14">
+    {#snippet uploadChips()}
+        {#if homeUploads.items.length > 0}
+            <div class="flex flex-wrap items-center gap-2">
+                {#each homeUploads.items as up (up.id)}
+                    <UploadChip
+                        filename={up.filename}
+                        uploading={up.uploading}
+                        previewUrl={up.previewUrl}
+                        onRemove={() => removePendingUpload(up.id)} />
+                {/each}
+            </div>
+        {/if}
+    {/snippet}
 
-        {#snippet uploadChips()}
-            {#if pendingUploads.length > 0 && inputMode === 'chat'}
-                <div class="flex flex-wrap gap-2">
-                    {#each pendingUploads as up (up.id)}
-                        <UploadChip
-                            filename={up.filename}
-                            uploading={up.uploading}
-                            onRemove={() => removePendingUpload(up.id)} />
-                    {/each}
-                </div>
-            {/if}
-        {/snippet}
+    <h1
+        class={cn(
+            'text-foreground mb-8 flex items-center justify-center gap-3 text-center text-3xl font-semibold tracking-tight',
+            greeting === null && 'invisible',
+        )}>
+        <img
+            src={themeStore.current.omniLogoLight}
+            alt=""
+            aria-hidden="true"
+            class="omni-logo-light size-8 rounded-md" />
+        <img
+            src={themeStore.current.omniLogoDark}
+            alt=""
+            aria-hidden="true"
+            class="omni-logo-dark size-8 rounded-md" />
+        {greeting ?? 'Welcome'}{firstName ? `, ${firstName}` : ''}
+    </h1>
 
-        <!-- Search Box -->
-        <div class="w-full max-w-2xl">
+    <div class="w-full max-w-3xl px-6">
+        <InputModeSwitch
+            value={inputMode}
+            class="mb-3 justify-center"
+            onChange={(mode, { viaKeyboard }) =>
+                userInputRef.changeMode(mode, { focus: !viaKeyboard })} />
+        <div class="min-h-28">
             <input
                 bind:this={uploadInputEl}
                 type="file"
@@ -235,7 +283,7 @@
                 class="hidden"
                 onchange={(e) => handleFilesSelected((e.target as HTMLInputElement).files)} />
             <UserInput
-                bind:this={userInputEl}
+                bind:this={userInputRef}
                 bind:value={searchQuery}
                 bind:inputMode
                 bind:mentionedDocs
@@ -244,23 +292,22 @@
                 onAttachClick={() => uploadInputEl?.click()}
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
-                modeSelectorEnabled={true}
                 placeholders={{
-                    search: 'Search for anything...',
-                    chat: 'Ask anything...',
+                    search: 'Search for anything',
+                    chat: 'Ask anything',
                 }}
                 isLoading={isSearching}
                 canSubmit={inputMode === 'search'
                     ? searchQuery.trim().length > 0
                     : !isSearching &&
-                      !pendingUploads.some((u) => u.uploading) &&
+                      !homeUploads.items.some((u) => u.uploading) &&
                       (searchQuery.trim().length > 0 ||
                           mentionedDocs.length > 0 ||
-                          pendingUploads.filter((u) => !u.uploading).length > 0)}
+                          homeUploads.items.filter((u) => !u.uploading).length > 0)}
                 {popoverItems}
                 showPopover={popoverOpen}
                 onPopoverChange={(open) => (popoverOpen = open)}
-                maxWidth="max-w-2xl"
+                maxWidth="max-w-none"
                 {models}
                 autoAvailable={data.autoAvailable}
                 {selectedModelId}
@@ -269,24 +316,40 @@
                     setPreferredModelId(id)
                 }} />
         </div>
+    </div>
 
-        {#if data.setupChecklist}
-            <FirstRunChecklist checklist={data.setupChecklist} onAsk={() => userInputEl?.focus()} />
+    <div
+        class={cn(
+            'ease-standard flex w-full flex-col items-center transition-[transform,opacity,visibility] duration-200',
+            inputMode === 'search' && '-translate-y-16',
+            inputMode === 'search' &&
+                popoverOpen &&
+                popoverItems.length > 0 &&
+                'invisible opacity-0',
+        )}>
+        {#if data.setupSteps}
+            <SetupReminder steps={data.setupSteps} />
         {/if}
 
-        <!-- Suggested Questions -->
-        {#if data.suggestedQuestions && data.suggestedQuestions.length > 0}
-            <div class="mt-8 w-full max-w-2xl">
-                <div class="flex flex-col items-start gap-2">
-                    <p class="text-muted-foreground text-xs font-medium uppercase">Try asking</p>
-                    {#each data.suggestedQuestions as suggestion}
-                        <button
-                            class="hover:border-primary/20 hover:bg-muted border-border bg-background text-foreground w-full cursor-pointer rounded-full border px-4 py-2 text-left text-xs transition-colors"
-                            onclick={() => selectSuggestion(suggestion.question)}>
-                            {suggestion.question}
-                        </button>
-                    {/each}
-                </div>
+        {#if data.suggestions.length > 0}
+            <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+                {#each data.suggestions as suggestion (suggestion.sourceType)}
+                    {@const logo = getSourceIconPath(suggestion.sourceType)}
+                    <Chip onclick={() => selectSuggestion(suggestion.prompt)}>
+                        {#snippet icon()}
+                            {#if logo}<SourceLogo src={logo} size={4} />{/if}
+                        {/snippet}
+                        {suggestion.prompt}
+                    </Chip>
+                {/each}
+            </div>
+        {:else if data.suggestedQuestions.length > 0}
+            <div class="mt-4 flex max-w-3xl flex-wrap justify-center gap-2 px-6">
+                {#each data.suggestedQuestions as suggestion (suggestion.document_id)}
+                    <Chip onclick={() => selectSuggestion(suggestion.question)}>
+                        {suggestion.question}
+                    </Chip>
+                {/each}
             </div>
         {/if}
     </div>

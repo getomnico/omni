@@ -3,20 +3,21 @@
     import { browser } from '$app/environment'
     import { enhance } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
-    import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down'
-    import Monitor from '@lucide/svelte/icons/monitor'
-    import Moon from '@lucide/svelte/icons/moon'
-    import Sun from '@lucide/svelte/icons/sun'
+    import { ChevronDown, MessageSquare, Monitor, Moon, Search, Sun } from '@lucide/svelte'
     import { tick } from 'svelte'
     import { toast } from 'svelte-sonner'
-    import { Badge } from '$lib/components/ui/badge'
     import { Button } from '$lib/components/ui/button'
-    import * as Card from '$lib/components/ui/card'
     import * as Command from '$lib/components/ui/command/index.js'
-    import { Label } from '$lib/components/ui/label'
     import * as Popover from '$lib/components/ui/popover/index.js'
     import * as Select from '$lib/components/ui/select/index.js'
     import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
+    import {
+        PageContainer,
+        PageHeader,
+        Section,
+        SettingRow,
+        SettingRows,
+    } from '$lib/components/app'
     import { getPreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import type { InputMode } from '$lib/components/user-input.svelte'
     import type { ThemePreference } from '$lib/preferences/user-preferences'
@@ -24,7 +25,9 @@
     import { formatProviderName } from '$lib/utils/providers.js'
     import type { PageProps } from './$types'
 
-    let { data, form }: PageProps = $props()
+    let { data }: PageProps = $props()
+
+    const SYSTEM_DEFAULT = 'system-default'
 
     function timezoneOptions(): string[] {
         const supportedValuesOf = (
@@ -44,13 +47,12 @@
 
     let timezone = $state(data.timezone)
     let timezoneOpen = $state(false)
-    let timezoneTriggerRef = $state<HTMLButtonElement>(null!)
+    let timezoneTriggerRef = $state<HTMLButtonElement | null>(null)
+    let timezoneForm = $state<HTMLFormElement | null>(null)
     let inputMode = $state<InputMode>(userPreferences.get('inputMode'))
     let preferredModelId = $state<string>(getPreferredModelId() ?? '')
-    let isSubmitting = $state(false)
     const timezones = $derived(timezoneOptions())
     const defaultModel = $derived(data.models.find((model) => model.isDefault))
-    const selectedTimezoneLabel = $derived(timezone || 'Select a timezone...')
     const groupedModels = $derived(
         Object.entries(
             data.models.reduce<Record<string, typeof data.models>>((groups, model) => {
@@ -65,108 +67,95 @@
         preferredModelId ? data.models.find((model) => model.id === preferredModelId) : null,
     )
     const selectedModelLabel = $derived(
-        preferredModel?.displayName ??
-            (data.autoAvailable ? 'Auto' : (defaultModel?.displayName ?? 'System default')),
+        preferredModelId === AUTO_MODEL_ID
+            ? 'Auto'
+            : (preferredModel?.displayName ??
+                  (data.autoAvailable ? 'Auto' : (defaultModel?.displayName ?? 'System default'))),
     )
-    const themeOptions: Array<{
-        value: ThemePreference
-        label: string
-        icon: typeof Sun
-    }> = [
+    const themeOptions: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
         { value: 'light', label: 'Light', icon: Sun },
         { value: 'dark', label: 'Dark', icon: Moon },
         { value: 'system', label: 'System', icon: Monitor },
     ]
-    const currentThemeLabel = $derived(
-        themeStore.preference === 'system'
-            ? `System (${themeStore.current.colorScheme === 'dark' ? 'Dark' : 'Light'})`
-            : themeStore.current.colorScheme === 'dark'
-              ? 'Dark'
-              : 'Light',
-    )
 
-    function closeTimezoneAndFocusTrigger() {
+    function pickTimezone(option: string) {
+        timezone = option
         timezoneOpen = false
-        tick().then(() => timezoneTriggerRef.focus())
+        void tick().then(() => {
+            timezoneTriggerRef?.focus()
+            timezoneForm?.requestSubmit()
+        })
     }
 
     function saveInputMode(value: string) {
+        if (!value) return
         inputMode = value as InputMode
         userPreferences.set('inputMode', inputMode)
+        toast.success('Saved')
     }
 
     function savePreferredModel(value: string) {
-        preferredModelId = value
-        setPreferredModelId(value || null)
+        preferredModelId = value === SYSTEM_DEFAULT ? '' : value
+        setPreferredModelId(preferredModelId || null)
+        toast.success('Saved')
     }
 </script>
 
 <svelte:head>
-    <title>Profile - Settings</title>
+    <title>Profile - Settings - Omni</title>
 </svelte:head>
 
-<div class="h-full overflow-y-auto p-6 py-8 pb-24">
-    <div class="mx-auto max-w-screen-md space-y-8">
-        <div>
-            <h1 class="text-3xl font-bold tracking-tight">Profile</h1>
-            <p class="text-muted-foreground mt-2">Manage your account and personal preferences.</p>
-        </div>
+<PageContainer width="narrow">
+    <PageHeader
+        title="Profile"
+        description="Your account and how Omni looks and behaves for you." />
 
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>Account</Card.Title>
-                <Card.Description>Your Omni account details.</Card.Description>
-            </Card.Header>
-            <Card.Content class="space-y-4">
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <div class="space-y-1">
-                        <p class="text-muted-foreground text-sm">Email</p>
-                        <p class="font-medium">{data.user.email}</p>
-                    </div>
-                    <div class="space-y-1">
-                        <p class="text-muted-foreground text-sm">Role</p>
-                        <Badge variant="secondary" class="capitalize">{data.user.role}</Badge>
-                    </div>
-                </div>
-
-                {#if data.canChangePassword}
-                    <Button href="/change-password" variant="outline" class="cursor-pointer">
-                        Change password
+    <div class="space-y-10">
+        <Section title="Account">
+            <SettingRows>
+                <SettingRow label="Email">
+                    <span class="text-sm">{data.user.email}</span>
+                </SettingRow>
+                <SettingRow label="Role">
+                    <span class="text-sm capitalize">{data.user.role}</span>
+                </SettingRow>
+                <SettingRow label="Password and sign-in">
+                    <Button variant="outline" size="sm" href="/settings/security">
+                        Security settings
                     </Button>
-                {/if}
-            </Card.Content>
-        </Card.Root>
+                </SettingRow>
+            </SettingRows>
+        </Section>
 
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>Preferences</Card.Title>
-                <Card.Description>
-                    These settings control how Omni looks and behaves for you.
-                </Card.Description>
-            </Card.Header>
-            <Card.Content class="space-y-6">
-                <form
-                    method="POST"
-                    action="?/saveTimezone"
-                    class="space-y-4"
-                    use:enhance={() => {
-                        isSubmitting = true
-                        return async ({ result, update }) => {
-                            isSubmitting = false
-                            await update()
-                            if (result.type === 'success') {
-                                toast.success('Timezone saved')
-                                await invalidateAll()
-                            } else if (result.type === 'failure') {
-                                const error = result.data?.error
-                                toast.error(
-                                    typeof error === 'string' ? error : 'Failed to save timezone',
-                                )
+        <Section title="Preferences" description="Changes save as you make them.">
+            <SettingRows>
+                <SettingRow
+                    label="Timezone"
+                    for="timezone"
+                    description={data.timezoneSaved
+                        ? 'Used for dates in chats and scheduled work.'
+                        : "Your browser's timezone isn't saved yet. Omni uses UTC until you pick one."}>
+                    <form
+                        bind:this={timezoneForm}
+                        method="POST"
+                        action="?/saveTimezone"
+                        use:enhance={() => {
+                            return async ({ result, update }) => {
+                                await update({ reset: false })
+                                if (result.type === 'success') {
+                                    toast.success('Saved')
+                                    await invalidateAll()
+                                } else if (result.type === 'failure') {
+                                    timezone = data.timezone
+                                    const error = result.data?.error
+                                    toast.error(
+                                        typeof error === 'string'
+                                            ? error
+                                            : "Couldn't save the timezone",
+                                    )
+                                }
                             }
-                        }
-                    }}>
-                    <div class="space-y-2">
-                        <Label for="timezone">Timezone</Label>
+                        }}>
                         <input type="hidden" name="timezone" value={timezone} />
                         <Popover.Root bind:open={timezoneOpen}>
                             <Popover.Trigger bind:ref={timezoneTriggerRef}>
@@ -175,27 +164,24 @@
                                         {...props}
                                         id="timezone"
                                         variant="outline"
-                                        class="w-full justify-between sm:w-[320px]"
+                                        class="min-w-40 justify-between font-normal"
                                         role="combobox"
                                         aria-expanded={timezoneOpen}>
-                                        <span class="truncate">{selectedTimezoneLabel}</span>
-                                        <ChevronsUpDownIcon class="opacity-50" />
+                                        <span class="truncate">{timezone}</span>
+                                        <ChevronDown class="text-muted-foreground" />
                                     </Button>
                                 {/snippet}
                             </Popover.Trigger>
-                            <Popover.Content class="w-[320px] p-0" align="start">
-                                <Command.Root bind:value={timezone}>
-                                    <Command.Input placeholder="Search timezones..." />
+                            <Popover.Content class="w-72 p-0" align="end">
+                                <Command.Root value={timezone}>
+                                    <Command.Input placeholder="Search timezones" />
                                     <Command.List>
                                         <Command.Empty>No timezone found.</Command.Empty>
                                         <Command.Group value="timezones">
                                             {#each timezones as option (option)}
                                                 <Command.Item
                                                     value={option}
-                                                    onSelect={() => {
-                                                        timezone = option
-                                                        closeTimezoneAndFocusTrigger()
-                                                    }}>
+                                                    onSelect={() => pickTimezone(option)}>
                                                     {option}
                                                 </Command.Item>
                                             {/each}
@@ -204,146 +190,84 @@
                                 </Command.Root>
                             </Popover.Content>
                         </Popover.Root>
-                    </div>
+                    </form>
+                </SettingRow>
 
-                    {#if !data.timezoneSaved}
-                        <p class="text-muted-foreground text-sm">
-                            Your browser timezone was not saved yet. Omni is currently using UTC as
-                            a fallback until a timezone is saved.
-                        </p>
-                    {/if}
-
-                    {#if form?.error}
-                        <p class="text-sm text-red-500">{form.error}</p>
-                    {/if}
-
-                    <Button type="submit" disabled={isSubmitting} class="cursor-pointer">
-                        {isSubmitting ? 'Saving...' : 'Save timezone'}
-                    </Button>
-                </form>
-
-                <div class="border-border border-t pt-6">
-                    <div class="flex items-center justify-between gap-4">
-                        <div>
-                            <Label for="input-mode">Default input mode</Label>
-                            <p class="text-muted-foreground mt-1 text-sm">
-                                Choose whether the home input starts in chat or search mode.
-                            </p>
-                        </div>
-                        <Select.Root
-                            type="single"
-                            value={inputMode}
-                            onValueChange={(value) => saveInputMode(value)}>
-                            <Select.Trigger id="input-mode" class="w-36 cursor-pointer">
-                                {inputMode === 'chat' ? 'Chat' : 'Search'}
-                            </Select.Trigger>
-                            <Select.Content>
-                                <Select.Item value="chat" class="cursor-pointer">Chat</Select.Item>
-                                <Select.Item value="search" class="cursor-pointer"
-                                    >Search</Select.Item>
-                            </Select.Content>
-                        </Select.Root>
-                    </div>
-                </div>
+                <SettingRow
+                    label="Default input mode"
+                    description="Whether the home input starts in chat or search.">
+                    <ToggleGroup.Root
+                        type="single"
+                        value={inputMode}
+                        onValueChange={saveInputMode}
+                        aria-label="Default input mode">
+                        <ToggleGroup.Item value="chat" class="gap-1.5 px-3">
+                            <MessageSquare class="size-4" />
+                            Chat
+                        </ToggleGroup.Item>
+                        <ToggleGroup.Item value="search" class="gap-1.5 px-3">
+                            <Search class="size-4" />
+                            Search
+                        </ToggleGroup.Item>
+                    </ToggleGroup.Root>
+                </SettingRow>
 
                 {#if data.models.length > 1}
-                    <div class="border-border border-t pt-6">
-                        <div
-                            class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                                <Label for="preferred-model">Preferred chat model</Label>
-                            </div>
-                            <Select.Root
-                                type="single"
-                                value={preferredModelId || 'system-default'}
-                                onValueChange={(value) =>
-                                    savePreferredModel(value === 'system-default' ? '' : value)}>
-                                <Select.Trigger
-                                    id="preferred-model"
-                                    class="w-full cursor-pointer sm:w-72">
-                                    {selectedModelLabel}
-                                </Select.Trigger>
-                                <Select.Content>
-                                    <Select.Item value="system-default" class="cursor-pointer">
-                                        System default
-                                    </Select.Item>
-                                    {#if data.autoAvailable}
-                                        <Select.Item value={AUTO_MODEL_ID} class="cursor-pointer">
-                                            Auto
-                                        </Select.Item>
-                                    {/if}
-                                    {#each groupedModels as [provider, providerModels] (provider)}
-                                        <Select.Group>
-                                            <Select.GroupHeading>
-                                                {formatProviderName(provider)}
-                                            </Select.GroupHeading>
-                                            {#each providerModels as model (model.id)}
-                                                <Select.Item
-                                                    value={model.id}
-                                                    class="cursor-pointer">
-                                                    {model.displayName}
-                                                </Select.Item>
-                                            {/each}
-                                        </Select.Group>
-                                    {/each}
-                                </Select.Content>
-                            </Select.Root>
-                        </div>
-                    </div>
-                {/if}
-
-                <div class="border-border border-t pt-6">
-                    <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                        <div>
-                            <p class="text-sm font-medium">Appearance</p>
-                            <p class="text-muted-foreground mt-1 text-sm">
-                                Current theme: {currentThemeLabel}
-                            </p>
-                        </div>
-                        <ToggleGroup.Root
+                    <SettingRow
+                        label="Preferred chat model"
+                        for="preferred-model"
+                        description={data.autoAvailable
+                            ? 'Auto picks a model for each message.'
+                            : 'The model new chats start with.'}>
+                        <Select.Root
                             type="single"
-                            variant="outline"
-                            value={themeStore.preference}
-                            onValueChange={(value) => {
-                                if (value) themeStore.set(value as ThemePreference)
-                            }}
-                            class="w-full sm:w-auto">
-                            {#each themeOptions as option (option.value)}
-                                <ToggleGroup.Item
-                                    value={option.value}
-                                    aria-label={`${option.label} theme`}
-                                    class="h-9 min-w-[6.5rem] flex-none cursor-pointer gap-2 px-4">
-                                    {@const Icon = option.icon}
-                                    <Icon class="h-4 w-4" />
-                                    <span>{option.label}</span>
-                                </ToggleGroup.Item>
-                            {/each}
-                        </ToggleGroup.Root>
-                    </div>
-                </div>
-            </Card.Content>
-        </Card.Root>
+                            value={preferredModelId || SYSTEM_DEFAULT}
+                            onValueChange={savePreferredModel}>
+                            <Select.Trigger id="preferred-model">
+                                {selectedModelLabel}
+                            </Select.Trigger>
+                            <Select.Content align="end">
+                                <Select.Item value={SYSTEM_DEFAULT}>System default</Select.Item>
+                                {#if data.autoAvailable}
+                                    <Select.Item value={AUTO_MODEL_ID}>Auto</Select.Item>
+                                {/if}
+                                {#each groupedModels as [provider, providerModels] (provider)}
+                                    <Select.Group>
+                                        <Select.GroupHeading>
+                                            {formatProviderName(provider)}
+                                        </Select.GroupHeading>
+                                        {#each providerModels as model (model.id)}
+                                            <Select.Item value={model.id}>
+                                                {model.displayName}
+                                            </Select.Item>
+                                        {/each}
+                                    </Select.Group>
+                                {/each}
+                            </Select.Content>
+                        </Select.Root>
+                    </SettingRow>
+                {/if}
 
-        <Card.Root>
-            <Card.Header>
-                <Card.Title>Quick links</Card.Title>
-                <Card.Description>Jump to other personal settings.</Card.Description>
-            </Card.Header>
-            <Card.Content class="flex flex-wrap gap-3">
-                <Button href="/settings/integrations" variant="outline" class="cursor-pointer">
-                    My integrations
-                </Button>
-                {#if data.memoryEnabled}
-                    <Button href="/settings/memory" variant="outline" class="cursor-pointer">
-                        Memory
-                    </Button>
-                {/if}
-                {#if data.user.role === 'admin'}
-                    <Button href="/admin/settings" variant="outline" class="cursor-pointer">
-                        Admin settings
-                    </Button>
-                {/if}
-            </Card.Content>
-        </Card.Root>
+                <SettingRow label="Appearance" description="System follows your device setting.">
+                    <ToggleGroup.Root
+                        type="single"
+                        value={themeStore.preference}
+                        onValueChange={(value) => {
+                            if (!value) return
+                            themeStore.set(value as ThemePreference)
+                            toast.success('Saved')
+                        }}
+                        aria-label="Appearance">
+                        {#each themeOptions as option (option.value)}
+                            {@const Icon = option.icon}
+                            <ToggleGroup.Item value={option.value} class="gap-1.5 px-3">
+                                <Icon class="size-4" />
+                                {option.label}
+                            </ToggleGroup.Item>
+                        {/each}
+                    </ToggleGroup.Root>
+                </SettingRow>
+            </SettingRows>
+        </Section>
     </div>
-</div>
+</PageContainer>

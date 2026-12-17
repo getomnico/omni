@@ -1,17 +1,21 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
-    import { Checkbox } from '$lib/components/ui/checkbox'
-    import { Label } from '$lib/components/ui/label'
     import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
     import { Input } from '$lib/components/ui/input'
-    import { Loader2, X } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
+    import {
+        Chip,
+        Field,
+        SaveBar,
+        Section,
+        SettingRow,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
+    import { Loader2 } from '@lucide/svelte'
     import { page } from '$app/state'
     import type { PageProps } from './$types'
-    import clickupLogo from '$lib/images/icons/clickup.svg'
     import type { ClickUpSourceConfig } from '$lib/types'
 
     let { data }: PageProps = $props()
@@ -33,8 +37,6 @@
     let suggestions = $state<{ id: string; name: string; workspace_name?: string }[]>([])
     let showSuggestions = $state(false)
     let isLoadingSpaces = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalSpaceFilters: string[] = [...spaceFilters]
@@ -116,34 +118,6 @@
         showSuggestions = suggestions.length > 0
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const spacesChanged =
             JSON.stringify([...spaceFilters].sort()) !==
@@ -153,65 +127,47 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure ClickUp - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
+
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         isSubmitting = true
         return async ({ result, update }) => {
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={clickupLogo} alt="ClickUp" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index tasks and docs from ClickUp workspaces
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+    </Section>
 
-        <Card.Content class="space-y-4">
-            <div class="space-y-2">
-                <Label class="text-sm font-medium">Space Filters</Label>
-                <p class="text-muted-foreground text-xs">
-                    Select specific ClickUp spaces to index. Leave empty to index all spaces.
-                </p>
-
+    <Section
+        title="Spaces"
+        description="Select specific ClickUp spaces to index. Leave empty to index all spaces.">
+        <Field label="Space filters" id="space-filter">
+            {#snippet children({ describedBy })}
                 <div class="relative">
                     <div class="flex gap-2">
                         <Input
+                            id="space-filter"
                             bind:value={spaceInput}
                             placeholder="Search spaces or enter space ID..."
                             disabled={!enabled}
                             class="flex-1"
+                            aria-describedby={describedBy}
                             oninput={(e) => filterSpaces(e.currentTarget.value)}
                             onfocusout={() => {
                                 setTimeout(() => (showSuggestions = false), 200)
@@ -231,7 +187,7 @@
                             }} />
                         <Button
                             type="button"
-                            variant="secondary"
+                            variant="outline"
                             onclick={addSpace}
                             disabled={!enabled || !spaceInput.trim()}>
                             Add
@@ -264,93 +220,70 @@
                     {/if}
                     {#if isLoadingSpaces}
                         <div class="text-muted-foreground absolute top-2.5 right-16 text-xs">
-                            <Loader2 class="h-3 w-3 animate-spin" />
+                            <Loader2 class="size-3 animate-spin" />
                         </div>
                     {/if}
                 </div>
+            {/snippet}
+        </Field>
 
-                {#if spaceFilters.length > 0}
-                    <div class="flex flex-wrap gap-2">
-                        {#each spaceFilters as space}
-                            <div
-                                class="bg-secondary text-secondary-foreground hover:bg-secondary/80 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors">
-                                <span>{space}</span>
-                                <button
-                                    type="button"
-                                    onclick={() => removeSpace(space)}
-                                    class="hover:bg-secondary-foreground/20 ml-1 rounded-full p-0.5 transition-colors"
-                                    aria-label="Remove {space}">
-                                    <X class="h-3 w-3" />
-                                </button>
-                            </div>
-                        {/each}
+        {#if spaceFilters.length > 0}
+            <div class="mt-3 flex flex-wrap gap-2">
+                {#each spaceFilters as space}
+                    <Chip onRemove={() => removeSpace(space)} removeLabel="Remove {space}">
+                        {space}
+                    </Chip>
+                {/each}
+            </div>
+        {/if}
+
+        {#each spaceFilters as space}
+            <input type="hidden" name="spaceFilters" value={space} />
+        {/each}
+    </Section>
+
+    <Section
+        title="ClickUp AI actions"
+        description="Indexing uses the API token configured for this source. AI actions use your own ClickUp OAuth authorization, so actions run as you and only have the permissions you grant.">
+        <div class="space-y-4">
+            <div class="rounded-md border p-3 text-sm">
+                <div class="font-medium">{actionAuthLabel}</div>
+                {#if data.actionAuth.principalEmail}
+                    <div class="text-muted-foreground mt-1">
+                        Authorized account: {data.actionAuth.principalEmail}
+                    </div>
+                {:else}
+                    <div class="text-muted-foreground mt-1">
+                        Authorize your ClickUp account to let Omni read ClickUp MCP resources and
+                        use ClickUp actions in chat and agents.
                     </div>
                 {/if}
             </div>
 
-            {#each spaceFilters as space}
-                <input type="hidden" name="spaceFilters" value={space} />
-            {/each}
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
+            <SettingRows>
+                <SettingRow
+                    label="Include write permissions"
+                    description="Leave off for read-only access. Turn on to allow Omni to create or update ClickUp tasks, comments, docs, time entries, and other writable objects as you.">
+                    <Switch
+                        bind:checked={includeWritePermissions}
+                        aria-label="Include write permissions" />
+                </SettingRow>
+            </SettingRows>
+
+            <Button href={actionOAuthUrl}>
+                {data.actionAuth.authorized
+                    ? 'Update ClickUp authorization'
+                    : 'Authorize my ClickUp account'}
             </Button>
-        </Card.Footer>
-    </Card.Root>
+        </div>
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+            spaceFilters = [...originalSpaceFilters]
+            spaceInput = ''
+        }} />
 </form>
-
-<Card.Root class="relative mt-4">
-    <Card.Header>
-        <Card.Title>ClickUp AI actions</Card.Title>
-        <Card.Description>
-            Indexing uses the API token configured for this source. AI actions use your own ClickUp
-            OAuth authorization, so actions run as you and only have the permissions you grant.
-        </Card.Description>
-    </Card.Header>
-    <Card.Content class="space-y-4">
-        <div class="rounded-md border p-3 text-sm">
-            <div class="font-medium">{actionAuthLabel}</div>
-            {#if data.actionAuth.principalEmail}
-                <div class="text-muted-foreground mt-1">
-                    Authorized account: {data.actionAuth.principalEmail}
-                </div>
-            {:else}
-                <div class="text-muted-foreground mt-1">
-                    Authorize your ClickUp account to let Omni read ClickUp MCP resources and use
-                    ClickUp actions in chat and agents.
-                </div>
-            {/if}
-        </div>
-
-        <div class="flex items-start gap-2">
-            <Checkbox
-                id="include-write-permissions"
-                bind:checked={includeWritePermissions}
-                class="mt-0.5 cursor-pointer" />
-            <div class="space-y-1">
-                <Label for="include-write-permissions" class="cursor-pointer">
-                    Include write permissions
-                </Label>
-                <p class="text-muted-foreground text-sm">
-                    Leave unchecked for read-only access. Check this to allow Omni to create or
-                    update ClickUp tasks, comments, docs, time entries, and other writable objects
-                    as you.
-                </p>
-            </div>
-        </div>
-    </Card.Content>
-    <Card.Footer class="flex justify-end">
-        <Button href={actionOAuthUrl} class="cursor-pointer">
-            {data.actionAuth.authorized
-                ? 'Update ClickUp authorization'
-                : 'Authorize my ClickUp account'}
-        </Button>
-    </Card.Footer>
-</Card.Root>

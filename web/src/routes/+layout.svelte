@@ -11,5 +11,5 @@
     })
 </script>
 
-<Toaster position="top-right" />
+<Toaster />
 {@render children()}

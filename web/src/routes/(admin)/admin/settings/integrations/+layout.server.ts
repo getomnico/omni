@@ -1,4 +1,6 @@
 import { getConfig } from '$lib/server/config'
+import { fetchConnectorRunState, type ConnectorRunState } from '$lib/server/connector-catalog'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import type { LayoutServerLoad } from './$types.js'
 
@@ -45,12 +47,14 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
     }
 }
 
-export const load: LayoutServerLoad = async ({ params }) => {
+export const load: LayoutServerLoad = async ({ params, locals }) => {
     if (!params.sourceId) {
         return {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            documentCount: null,
+            connectorRunState: null,
         }
     }
 
@@ -68,14 +72,26 @@ export const load: LayoutServerLoad = async ({ params }) => {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
+            documentCount: null,
+            connectorRunState: null,
         }
     }
 
-    const overview = (await overviewResponse.json()) as ConnectorManagerSourceOverview
+    const [overview, documentCount, connectorRunState] = await Promise.all([
+        overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
+        sourcesRepository.getDocumentCount(params.sourceId),
+        fetchConnectorRunState().catch((error): ConnectorRunState | null => {
+            // The page still works without it; the source just shows no waiting state.
+            locals.logger.warn('Failed to check whether the connector is running', error)
+            return null
+        }),
+    ])
 
     return {
         source: mapSource(overview.source),
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
+        documentCount,
+        connectorRunState,
     }
 }

@@ -1,4 +1,4 @@
-import type { Handle, HandleServerError } from '@sveltejs/kit'
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit'
 import { sequence } from '@sveltejs/kit/hooks'
 import { redirect } from '@sveltejs/kit'
 import * as auth from '$lib/server/auth.js'
@@ -9,9 +9,17 @@ import { Logger } from '$lib/server/logger.js'
 import { initTelemetry, withServerSpan, getRequestId } from '$lib/server/telemetry.js'
 import { serverExtensions } from '$lib/server/extensions/registry'
 import { handleCredentialPages, redactedPath } from '$lib/server/redact.js'
+import { building } from '$app/environment'
+import { db } from '$lib/server/db'
+import { startManagedProviderSync } from '$lib/server/managed-providers'
+import { isTwoFactorRequired } from '$lib/server/two-factor'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
+
+export const init: ServerInit = () => {
+    if (!building) startManagedProviderSync(db, process.env)
+}
 
 const handleAuth: Handle = async ({ event, resolve }) => {
     // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)
@@ -95,6 +103,35 @@ const handlePasswordChange: Handle = async ({ event, resolve }) => {
     return resolve(event)
 }
 
+const TWO_FACTOR_SETUP_PATH = '/settings/security'
+const TWO_FACTOR_SETUP_ALLOWED = [TWO_FACTOR_SETUP_PATH, '/change-password', '/logout']
+
+// When an admin requires two-step verification, someone who signed in with a password or magic
+// link and has no second factor can only reach the page that sets one up. SSO sign-ins are left
+// to the identity provider's own MFA.
+const handleTwoFactorRequirement: Handle = async ({ event, resolve }) => {
+    const { user, session } = event.locals
+    if (!user || !session || session.secondFactor) return resolve(event)
+    if (!auth.isLocalSignInMethod(session.method ?? user.authMethod)) return resolve(event)
+    if (!(await isTwoFactorRequired())) return resolve(event)
+
+    const path = event.url.pathname
+    if (
+        TWO_FACTOR_SETUP_ALLOWED.some(
+            (allowed) => path === allowed || path.startsWith(`${allowed}/`),
+        )
+    ) {
+        return resolve(event)
+    }
+    if (path.startsWith('/api/')) {
+        return new Response(JSON.stringify({ error: 'Set up two-step verification first' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+        })
+    }
+    throw redirect(302, `${TWO_FACTOR_SETUP_PATH}?required=1`)
+}
+
 const handleLogging: Handle = ({ event, resolve }) =>
     withServerSpan(event, () => logRequest({ event, resolve }))
 
@@ -141,6 +178,7 @@ export const handle = sequence(
     handleCredentialPages,
     handleAuth,
     handlePasswordChange,
+    handleTwoFactorRequirement,
     ...extensionHandles,
 )
 

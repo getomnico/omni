@@ -6,6 +6,7 @@ import { getChatStreamStatus } from '$lib/server/ai-stream-status.js'
 import type { OmniMentionBlock, OmniUploadBlock } from '$lib/types/message'
 import type { MessageParam, TextBlockParam } from '@anthropic-ai/sdk/resources/messages'
 import { z } from 'zod'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 
 const editRequestSchema = z
     .object({
@@ -80,6 +81,9 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
     if (!locals.user?.id) {
         return json({ error: 'User not authenticated' }, { status: 401 })
     }
+
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
 
     let rawBody: unknown
     try {

@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit'
 import { hash } from '@node-rs/argon2'
-import { generateSessionToken, createSession, setSessionTokenCookie } from '$lib/server/auth.js'
+import { startSession } from '$lib/server/auth.js'
 import { DomainService } from '$lib/server/domains.js'
 import { userRepository } from '$lib/server/db/users'
 import { createUser } from '$lib/server/users'
@@ -32,7 +32,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
     default: async (event) => {
-        const { request, cookies } = event
+        const { request } = event
         const isInitialized = await SystemFlags.isInitialized()
         if (isInitialized) {
             const passwordEnabled = await isPasswordAuthEnabled()
@@ -132,10 +132,7 @@ export const actions: Actions = {
                 await SystemFlags.markAsInitialized()
             }
 
-            // Create session and log the user in
-            const sessionToken = generateSessionToken()
-            const session = await createSession(sessionToken, newUserId)
-            setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
+            await startSession(event, newUserId, 'password', false)
 
             emitEvent('auth.login', {
                 ...requestContext(event, userActor(newUser)),
@@ -151,13 +148,6 @@ export const actions: Actions = {
             })
         }
 
-        // Redirect based on whether this was the first user
-        if (isFirstUser) {
-            // Redirect first admin to integrations page to set up data sources
-            throw redirect(302, '/admin/settings')
-        } else {
-            // Redirect regular users to home page
-            throw redirect(302, '/')
-        }
+        throw redirect(302, isFirstUser ? '/setup' : '/')
     },
 }

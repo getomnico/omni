@@ -42,6 +42,7 @@ export const configuration = pgTable('configuration', {
 export const connectors = pgTable('connectors', {
     id: text('id').primaryKey(),
     displayName: text('display_name').notNull(),
+    description: text('description'),
     origin: text('origin').notNull(),
     deliveryMode: text('delivery_mode').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -186,11 +187,48 @@ export const magicLinks = pgTable('magic_links', {
     userId: text('user_id').references(() => user.id),
 })
 
+export const userTotp = pgTable('user_totp', {
+    userId: text('user_id')
+        .primaryKey()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    secret: jsonb('secret').notNull(),
+    lastUsedStep: bigint('last_used_step', { mode: 'number' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+export const userRecoveryCodes = pgTable('user_recovery_codes', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+export const userPasskeys = pgTable('user_passkeys', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    publicKey: text('public_key').notNull(),
+    counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+    transports: text('transports')
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true, mode: 'date' }),
+})
+
 export const modelProviders = pgTable('model_providers', {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     providerType: text('provider_type').notNull(),
     config: jsonb('config').notNull().default({}),
+    managed: boolean('managed').notNull().default(false),
+    monthlyTokenAllowance: bigint('monthly_token_allowance', { mode: 'number' }),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -329,6 +367,7 @@ export const embeddingProviders = pgTable('embedding_providers', {
     providerType: text('provider_type').notNull(),
     config: jsonb('config').notNull().default({}),
     isCurrent: boolean('is_current').notNull().default(false),
+    managed: boolean('managed').notNull().default(false),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -490,6 +529,7 @@ export const apiKeys = pgTable('api_keys', {
 })
 
 export type User = typeof user.$inferSelect
+export type UserPasskey = typeof userPasskeys.$inferSelect
 export type Source = typeof sources.$inferSelect
 export type Document = typeof documents.$inferSelect
 export type Embedding = typeof embeddings.$inferSelect

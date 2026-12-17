@@ -2,20 +2,10 @@
     import { Button } from '$lib/components/ui/button'
     import * as Popover from '$lib/components/ui/popover'
     import * as Select from '$lib/components/ui/select'
-    import {
-        Send,
-        Loader2,
-        CircleStop,
-        Search,
-        MessageCircle,
-        SendHorizontal,
-        FileText,
-        Paperclip,
-        Sparkles,
-    } from '@lucide/svelte'
+    import { ArrowRight, ArrowUp, Loader2, Square, Search, FileText, Plus } from '@lucide/svelte'
+    import { onDestroy, tick } from 'svelte'
     import { cn } from '$lib/utils'
     import type { Component, Snippet } from 'svelte'
-    import * as ButtonGroup from '$lib/components/ui/button-group'
     import * as Tooltip from '$lib/components/ui/tooltip'
     import type { TypeaheadResult } from '$lib/types/search'
     import type { MentionedDocument } from '$lib/types/message'
@@ -37,6 +27,8 @@
         displayName: string
         providerType: string
         isDefault: boolean
+        supportsVision?: boolean | null
+        routing?: { routingTier: string | null } | null
     }
 
     interface UserInputProps {
@@ -44,7 +36,6 @@
         inputMode: InputMode
         onSubmit: () => void | Promise<void>
         onInput: (value: string) => void
-        modeSelectorEnabled: boolean
         placeholders?: Record<InputMode, string>
         isLoading?: boolean
         isStreaming?: boolean
@@ -66,6 +57,9 @@
         attachments?: Snippet
         mentionedDocs?: MentionedDocument[]
         canSubmit?: boolean
+        ariaLabel?: string
+        /** Shows the chat's model as plain text where the picker would be, for chats whose model cannot change. */
+        fixedModelLabel?: string | null
     }
 
     export type InputMode = 'search' | 'chat'
@@ -79,7 +73,6 @@
         inputMode = $bindable(),
         onSubmit,
         onInput,
-        modeSelectorEnabled = true,
         placeholders = DEFAULT_PLACEHOLDERS,
         isLoading = false,
         isStreaming = false,
@@ -101,6 +94,8 @@
         attachments,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
+        ariaLabel = undefined,
+        fixedModelLabel = null,
     }: UserInputProps = $props()
 
     let isDragging = $state(false)
@@ -111,9 +106,12 @@
         return !!e.dataTransfer?.types?.includes('Files')
     }
 
+    // Search has nowhere to put attachments; swallow the drop so the browser
+    // does not navigate to the file.
     function handleDragEnter(e: DragEvent) {
         if (!onFilesDropped || !isFileDrag(e)) return
         e.preventDefault()
+        if (inputMode === 'search') return
         dragDepth++
         isDragging = true
     }
@@ -121,7 +119,7 @@
     function handleDragOver(e: DragEvent) {
         if (!onFilesDropped || !isFileDrag(e)) return
         e.preventDefault()
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+        if (e.dataTransfer) e.dataTransfer.dropEffect = inputMode === 'search' ? 'none' : 'copy'
     }
 
     function handleDragLeave(e: DragEvent) {
@@ -136,14 +134,27 @@
         e.preventDefault()
         dragDepth = 0
         isDragging = false
+        if (inputMode === 'search') return
         if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
             onFilesDropped(e.dataTransfer.files)
         }
     }
 
     function handlePaste(e: ClipboardEvent) {
+        if (inputMode === 'search') {
+            const text = e.clipboardData?.getData('text/plain')
+            if (text) {
+                e.preventDefault()
+                document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '))
+                return
+            }
+        }
         if (!onFilesDropped) return
         const files = filesFromClipboardData(e.clipboardData)
+        if (inputMode === 'search') {
+            if (files.length > 0) e.preventDefault()
+            return
+        }
         if (files.length > 0) {
             e.preventDefault()
             onFilesDropped(files)
@@ -162,7 +173,7 @@
         }
     }
 
-    let showModelSelector = $derived(models.length >= 2 && inputMode === 'chat')
+    let showModelSelector = $derived(models.length >= 2 && fixedModelLabel === null)
 
     let selectedModelName = $derived(
         selectedModelId === AUTO_MODEL_ID
@@ -186,7 +197,22 @@
         inputRef?.focus()
     }
 
+    export function focusAtEnd() {
+        inputRef?.focus()
+        placeCaretAtEnd()
+    }
+
     let inputRef: HTMLDivElement
+    let shellRef: HTMLDivElement | null = null
+    // True while the shell height tween runs; the recent-searches popover waits for it.
+    let morphing = $state(false)
+    let morphFallback: ReturnType<typeof setTimeout> | undefined
+    // Set when a multi-line chat draft is joined for search, so returning to chat
+    // without editing brings the line breaks back.
+    let joinedDraft: { original: string; joined: string } | null = null
+    let draftEdited = false
+
+    onDestroy(() => clearTimeout(morphFallback))
     let popoverContainer: HTMLDivElement | undefined = $state()
     let placeholder = $derived(placeholders[inputMode])
 
@@ -222,7 +248,7 @@
         if (inputMode === 'chat' && mentionActive) {
             return mentionResults.length > 0
         }
-        return inputMode === 'search' && showPopover
+        return inputMode === 'search' && showPopover && !morphing
     })
 
     // Extract text content, stripping mention-chip text for chat mode.
@@ -467,6 +493,11 @@
             }
         }
 
+        if (event.key === 'Enter' && inputMode === 'search' && event.shiftKey) {
+            event.preventDefault()
+            return
+        }
+
         if (
             event.key === 'Enter' &&
             !event.shiftKey &&
@@ -496,6 +527,7 @@
 
     function handleInputChange() {
         if (inputRef) {
+            draftEdited = true
             value = textWithoutMentionChips()
             onInput(value)
             scanMentionedDocs()
@@ -528,86 +560,110 @@
         }
     }
 
-    function changeInputMode(newMode: InputMode) {
-        inputMode = newMode
-        if (newMode === 'search') {
-            // Remove mention chips from DOM when switching to search mode;
-            // preserve ordinary text by replacing each chip with its text.
-            if (inputRef) {
-                const chips = inputRef.querySelectorAll('[data-document-id]')
-                for (const chip of chips) {
-                    chip.replaceWith(chip.textContent || '')
-                }
-            }
-            mentionedDocs = []
-        }
-        closeMention()
-        // Recompute controlled value from current DOM for the new mode
-        // (search includes chip titles; chat excludes them).
+    function placeCaretAtEnd() {
+        const selection = window.getSelection()
+        if (!selection) return
+        const range = document.createRange()
+        range.selectNodeContents(inputRef)
+        range.collapse(false)
+        selection.removeAllRanges()
+        selection.addRange(range)
+    }
+
+    function syncValueFromDom() {
         value = textWithoutMentionChips()
         scanMentionedDocs()
         onInput(value)
     }
-</script>
 
-{#snippet modeSelector()}
-    <Tooltip.Provider delayDuration={300}>
-        <ButtonGroup.Root>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            variant="outline"
-                            size="icon-sm"
-                            class="data-[active=true]:bg-accent data-[active=true]:text-foreground text-muted-foreground cursor-pointer"
-                            data-active={inputMode === 'chat'}
-                            aria-label="Chat mode"
-                            onclick={(e) => {
-                                e.stopPropagation()
-                                changeInputMode('chat')
-                            }}>
-                            <MessageCircle class="size-4" />
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <div class="text-center">
-                        <div class="font-semibold">Chat</div>
-                        <div class="text-xs opacity-90">Have a conversation with AI</div>
-                    </div>
-                </Tooltip.Content>
-            </Tooltip.Root>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            variant="outline"
-                            size="icon-sm"
-                            class="data-[active=true]:bg-accent data-[active=true]:text-foreground text-muted-foreground cursor-pointer"
-                            data-active={inputMode === 'search'}
-                            aria-label="Search mode"
-                            onclick={(e) => {
-                                e.stopPropagation()
-                                changeInputMode('search')
-                            }}>
-                            <Search class="size-4" />
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <div class="text-center">
-                        <div class="font-semibold">Search</div>
-                        <div class="text-xs opacity-90">
-                            Find information with AI-powered answers
-                        </div>
-                    </div>
-                </Tooltip.Content>
-            </Tooltip.Root>
-        </ButtonGroup.Root>
-    </Tooltip.Provider>
-{/snippet}
+    function endMorph() {
+        clearTimeout(morphFallback)
+        if (!shellRef) return
+        shellRef.style.transition = ''
+        shellRef.style.height = ''
+        shellRef.style.minHeight = ''
+        morphing = false
+        if (inputMode === 'search' && !value.trim() && document.activeElement === inputRef) {
+            handleFocus()
+        }
+    }
+
+    function focusEditorFromShell(event: MouseEvent) {
+        const target = event.target as HTMLElement
+        if (target.closest('button, a, [role=combobox], [contenteditable=true]')) return
+        event.preventDefault()
+        inputRef.focus()
+    }
+
+    function handleShellTransitionEnd(event: TransitionEvent) {
+        if (morphing && event.target === shellRef && event.propertyName === 'height') endMorph()
+    }
+
+    export async function changeMode(newMode: InputMode, options: { focus: boolean }) {
+        if (newMode === inputMode || !shellRef) return
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        const fromHeight = shellRef.offsetHeight
+
+        let textOverride: string | null = null
+        closeMention()
+        onPopoverChange?.(false)
+        inputMode = newMode
+
+        if (newMode === 'search') {
+            for (const chip of inputRef.querySelectorAll('[data-document-id]')) {
+                chip.replaceWith(chip.textContent ?? '')
+            }
+            mentionedDocs = []
+            const original = inputRef.innerText
+            const joined = original.replace(/\s*\n\s*/g, ' ').trim()
+            if (joined !== original) {
+                joinedDraft = { original, joined }
+                draftEdited = false
+                textOverride = joined
+            }
+        } else if (joinedDraft) {
+            if (!draftEdited) textOverride = joinedDraft.original
+            joinedDraft = null
+        }
+        inputRef.scrollTop = 0
+        inputRef.scrollLeft = 0
+        if (textOverride === null) {
+            syncValueFromDom()
+        } else {
+            // The value-to-DOM effect writes the text into the editor.
+            value = textOverride
+            scanMentionedDocs()
+            onInput(value)
+        }
+
+        await tick()
+        if (!shellRef || !inputRef) return
+
+        if (options.focus) {
+            inputRef.focus()
+            placeCaretAtEnd()
+        }
+
+        // Drop any styles left by an interrupted tween before measuring the
+        // target; without transitions off, offsetHeight would return a mid-tween value.
+        shellRef.style.transition = 'none'
+        shellRef.style.height = ''
+        shellRef.style.minHeight = ''
+        const toHeight = shellRef.offsetHeight
+        if (reduceMotion || fromHeight === toHeight) {
+            endMorph()
+            return
+        }
+        morphing = true
+        shellRef.style.minHeight = '0'
+        shellRef.style.height = `${fromHeight}px`
+        void shellRef.offsetHeight
+        shellRef.style.transition = ''
+        shellRef.style.height = `${toHeight}px`
+        clearTimeout(morphFallback)
+        morphFallback = setTimeout(endMorph, 400)
+    }
+</script>
 
 <div
     class={cn('relative w-full', maxWidth, containerClass)}
@@ -617,74 +673,101 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}>
     <div
+        bind:this={shellRef}
+        data-mode={inputMode}
+        ontransitionend={handleShellTransitionEnd}
         class={cn(
-            'omni-composer-shell bg-card relative isolate flex max-h-96 min-h-[1.5rem] w-full cursor-text flex-col gap-2 overflow-hidden border border-gray-200 p-4 shadow-sm transition-colors',
-            effectiveShowPopover && effectivePopoverItems.length > 0
-                ? 'rounded-t-xl'
-                : 'rounded-xl',
-            isDragging && 'border-primary bg-muted/50 border-2 border-dashed',
+            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0',
+            isDragging && 'border-primary bg-muted/50',
         )}
-        onclick={() => inputRef.focus()}
+        onmousedown={focusEditorFromShell}
         onkeydown={handleKeyPress}
-        role="button"
-        tabindex="0">
+        role="presentation">
         {#if isDragging}
             <div
-                class="bg-card/90 text-muted-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl text-sm font-medium">
+                class="bg-card/90 text-muted-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl text-sm font-medium">
                 Drop files to attach
             </div>
         {/if}
         {#if attachments}
-            {@render attachments()}
-        {/if}
-        <div
-            bind:this={inputRef}
-            oninput={handleInputChange}
-            onfocus={handleFocus}
-            onblur={handleBlur}
-            onpaste={handlePaste}
-            class={cn(
-                'before:text-muted-foreground relative min-h-12 cursor-text overflow-y-auto before:pointer-events-none before:absolute before:inset-0 focus:outline-none',
-                value.trim() || mentionedDocs.length > 0
-                    ? "before:content-['']"
-                    : 'before:content-[attr(data-placeholder)]',
-            )}
-            contenteditable="true"
-            role="textbox"
-            aria-multiline="true"
-            data-placeholder={placeholder}>
-        </div>
-        <div class="flex w-full items-end justify-between">
-            <div class="flex items-center gap-2">
-                {#if modeSelectorEnabled}
-                    {@render modeSelector()}
-                {/if}
-                {#if onAttachClick && inputMode === 'chat'}
-                    <Tooltip.Provider delayDuration={300}>
-                        <Tooltip.Root>
-                            <Tooltip.Trigger>
-                                {#snippet child({ props })}
-                                    <Button
-                                        {...props}
-                                        type="button"
-                                        size="icon-sm"
-                                        variant="ghost"
-                                        class="text-muted-foreground cursor-pointer"
-                                        onclick={(e) => {
-                                            e.stopPropagation()
-                                            onAttachClick()
-                                        }}
-                                        aria-label="Attach file">
-                                        <Paperclip class="size-4" />
-                                    </Button>
-                                {/snippet}
-                            </Tooltip.Trigger>
-                            <Tooltip.Content>Attach file</Tooltip.Content>
-                        </Tooltip.Root>
-                    </Tooltip.Provider>
-                {/if}
+            <div class={cn('pb-1 empty:hidden', inputMode === 'search' && 'hidden')}>
+                {@render attachments()}
             </div>
-            <div class="flex w-full justify-end gap-2">
+        {/if}
+        <Search
+            aria-hidden="true"
+            class={cn(
+                'text-muted-foreground ease-standard pointer-events-none absolute top-3.75 left-4 z-10 size-4 transition-opacity duration-150',
+                inputMode === 'chat' && 'opacity-0',
+            )} />
+        <div
+            class={cn(
+                'ease-standard grid transition-[padding] duration-200',
+                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-2.5 pt-1',
+            )}>
+            {#if !value.trim() && mentionedDocs.length === 0}
+                <span
+                    aria-hidden="true"
+                    class="text-faint-foreground pointer-events-none col-start-1 row-start-1 truncate text-base leading-6">
+                    {placeholder}
+                </span>
+            {/if}
+            <div
+                bind:this={inputRef}
+                oninput={handleInputChange}
+                onfocus={handleFocus}
+                onblur={handleBlur}
+                onpaste={handlePaste}
+                class={cn(
+                    'col-start-1 row-start-1 cursor-text text-base leading-6 focus:outline-none',
+                    inputMode === 'search'
+                        ? 'max-h-6 min-h-6 [scrollbar-width:none] overflow-x-auto overflow-y-hidden whitespace-nowrap'
+                        : 'max-h-60 min-h-12 overflow-y-auto',
+                )}
+                contenteditable="true"
+                role="textbox"
+                aria-label={ariaLabel ?? placeholder}
+                aria-multiline={inputMode === 'chat'}>
+            </div>
+        </div>
+        <div
+            inert={inputMode === 'search'}
+            class={cn(
+                'ease-standard mt-auto flex h-8 w-full shrink-0 items-center gap-1 pr-10 transition-[opacity,visibility] duration-100',
+                inputMode === 'search' ? 'invisible opacity-0' : 'delay-100',
+            )}>
+            {#if onAttachClick}
+                <Tooltip.Provider delayDuration={300}>
+                    <Tooltip.Root>
+                        <Tooltip.Trigger>
+                            {#snippet child({ props })}
+                                <Button
+                                    {...props}
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    class="text-muted-foreground cursor-pointer"
+                                    onclick={(e) => {
+                                        e.stopPropagation()
+                                        onAttachClick()
+                                    }}
+                                    aria-label="Attach files">
+                                    <Plus class="size-4" />
+                                </Button>
+                            {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content>Attach files</Tooltip.Content>
+                    </Tooltip.Root>
+                </Tooltip.Provider>
+            {/if}
+            <div class="ml-auto flex items-center gap-1">
+                {#if fixedModelLabel}
+                    <span
+                        class="text-muted-foreground max-w-60 truncate px-2 text-sm"
+                        title={fixedModelLabel}>
+                        {fixedModelLabel}
+                    </span>
+                {/if}
                 {#if showModelSelector}
                     <Select.Root
                         type="single"
@@ -694,12 +777,9 @@
                         }}>
                         <Select.Trigger
                             size="sm"
-                            class="omni-composer-model hover:bg-muted text-muted-foreground h-8 max-w-[280px] min-w-0 cursor-pointer overflow-hidden border-none text-sm shadow-none"
+                            class="omni-composer-model hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground text-muted-foreground h-8 max-w-60 min-w-0 cursor-pointer overflow-hidden border-none bg-transparent text-sm shadow-none"
                             title={selectedModelName ?? 'Select model'}
                             onclick={(e) => e.stopPropagation()}>
-                            {#if selectedModelId === AUTO_MODEL_ID}
-                                <Sparkles class="size-4 shrink-0" />
-                            {/if}
                             <span class="truncate">
                                 {selectedModelName ?? 'Select model'}
                             </span>
@@ -707,11 +787,10 @@
                         <Select.Content class="max-h-96 w-3xs" align="end">
                             {#if autoAvailable}
                                 <Select.Item
-                                    class="cursor-pointer"
+                                    class="h-auto cursor-pointer py-1.5"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
-                                    <Sparkles class="mt-0.5 size-4 self-start" />
-                                    <div class="flex flex-col">
+                                    <div class="flex flex-col gap-0.5">
                                         <span>Auto</span>
                                         <span class="text-muted-foreground text-xs">
                                             Picks a model for each chat
@@ -738,52 +817,65 @@
                         </Select.Content>
                     </Select.Root>
                 {/if}
-                {#if isStreaming && (!allowSubmitWhileStreaming || !effectiveEligibility)}
-                    {#if stopInProgress}
-                        <Button
-                            size="icon"
-                            class="omni-composer-send size-8 cursor-pointer rounded-full"
-                            disabled>
-                            <Loader2 class="h-4 w-4 animate-spin" />
-                        </Button>
-                    {:else}
-                        <Button
-                            size="icon"
-                            class="omni-composer-send size-8 cursor-pointer rounded-full"
-                            onclick={handleStopClick}
-                            aria-label="Stop response">
-                            <CircleStop class="h-4 w-4" />
-                        </Button>
-                    {/if}
-                {:else if !isStreaming || allowSubmitWhileStreaming}
+            </div>
+        </div>
+        <div
+            class={cn(
+                'ease-standard absolute right-2 bottom-2 z-10 flex transition-transform duration-200',
+                inputMode === 'search' && 'translate-y-px',
+            )}>
+            {#if isStreaming && (!allowSubmitWhileStreaming || !effectiveEligibility)}
+                {#if stopInProgress}
                     <Button
                         size="icon"
-                        class="omni-composer-send size-8 cursor-pointer"
-                        onclick={handleSubmitClick}
-                        disabled={!effectiveEligibility ||
-                            disabled ||
-                            isLoading ||
-                            (canSubmit !== undefined && !canSubmit)}>
-                        {#if isLoading}
-                            <Loader2 class="h-3 w-3 animate-spin" />
-                        {:else if inputMode === 'search'}
-                            <Search class="h-3 w-3" />
-                        {:else}
-                            <SendHorizontal class="h-3 w-3" />
-                        {/if}
+                        class="omni-composer-send size-8 cursor-pointer rounded-md"
+                        disabled>
+                        <Loader2 class="size-4 animate-spin" />
+                    </Button>
+                {:else}
+                    <Button
+                        size="icon"
+                        class="omni-composer-send bg-foreground text-background hover:bg-foreground/90 size-8 cursor-pointer rounded-md"
+                        onclick={handleStopClick}
+                        aria-label="Stop response">
+                        <Square class="size-4 fill-current" />
                     </Button>
                 {/if}
-            </div>
+            {:else}
+                <Button
+                    size="icon"
+                    class="omni-composer-send relative size-8 cursor-pointer rounded-md disabled:opacity-40"
+                    onclick={handleSubmitClick}
+                    aria-label={inputMode === 'search' ? 'Search' : 'Send'}
+                    disabled={!effectiveEligibility ||
+                        disabled ||
+                        isLoading ||
+                        (canSubmit !== undefined && !canSubmit)}>
+                    {#if isLoading}
+                        <Loader2 class="size-4 animate-spin" />
+                    {:else}
+                        <ArrowUp
+                            class={cn(
+                                'ease-standard absolute size-4 transition-opacity duration-150',
+                                inputMode === 'search' && 'opacity-0',
+                            )} />
+                        <ArrowRight
+                            class={cn(
+                                'ease-standard absolute size-4 transition-opacity duration-150',
+                                inputMode === 'chat' && 'opacity-0',
+                            )} />
+                    {/if}
+                </Button>
+            {/if}
         </div>
     </div>
 
     {#if effectivePopoverItems.length > 0}
         <Popover.Root open={effectiveShowPopover}>
             <Popover.Content
-                class="omni-composer-popover w-2xl rounded-b-xl p-0"
+                class="omni-composer-popover w-(--bits-popover-anchor-width) rounded-xl p-0"
                 align="start"
-                sideOffset={-1}
-                alignOffset={-1}
+                sideOffset={8}
                 trapFocus={false}
                 customAnchor={popoverContainer}
                 onOpenAutoFocus={(e) => {
@@ -793,38 +885,36 @@
                     e.preventDefault()
                 }}
                 onFocusOutside={(e) => e.preventDefault()}>
-                <div class="bg-card max-w-2xl rounded-b-xl border">
-                    <div class="py-2">
-                        {#each effectivePopoverItems as item, i}
-                            <button
-                                class={cn(
-                                    'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
-                                    mentionActive &&
-                                        i === mentionHighlightIndex &&
-                                        'bg-accent text-accent-foreground',
-                                )}
-                                onmousedown={(event) => {
-                                    if (mentionActive) event.preventDefault()
-                                }}
-                                onclick={() => handlePopoverItemClick(item)}>
-                                <div class="flex items-center gap-3">
-                                    {#if item.iconPath}
-                                        <img
-                                            src={item.iconPath}
-                                            alt=""
-                                            class="h-4 w-4 shrink-0 object-contain" />
-                                    {:else if item.icon}
-                                        <svelte:component
-                                            this={item.icon}
-                                            class="text-muted-foreground h-4 w-4 shrink-0" />
-                                    {/if}
-                                    <span
-                                        class="text-muted-foreground flex-1 truncate overflow-hidden text-sm"
-                                        >{item.label}</span>
-                                </div>
-                            </button>
-                        {/each}
-                    </div>
+                <div class="py-2">
+                    {#each effectivePopoverItems as item, i}
+                        <button
+                            class={cn(
+                                'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
+                                mentionActive &&
+                                    i === mentionHighlightIndex &&
+                                    'bg-accent text-accent-foreground',
+                            )}
+                            onmousedown={(event) => {
+                                if (mentionActive) event.preventDefault()
+                            }}
+                            onclick={() => handlePopoverItemClick(item)}>
+                            <div class="flex items-center gap-3">
+                                {#if item.iconPath}
+                                    <img
+                                        src={item.iconPath}
+                                        alt=""
+                                        class="h-4 w-4 shrink-0 object-contain" />
+                                {:else if item.icon}
+                                    <svelte:component
+                                        this={item.icon}
+                                        class="text-muted-foreground h-4 w-4 shrink-0" />
+                                {/if}
+                                <span
+                                    class="text-muted-foreground flex-1 truncate overflow-hidden text-sm"
+                                    >{item.label}</span>
+                            </div>
+                        </button>
+                    {/each}
                 </div>
             </Popover.Content>
         </Popover.Root>

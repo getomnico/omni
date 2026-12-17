@@ -1,67 +1,83 @@
-// Simple in-memory rate limiter
-// In production, you might want to use Redis for this
-const attempts = new Map<string, { count: number; firstAttempt: number }>()
+import { getRedisClient } from './redis.js'
+import { createLogger } from './logger.js'
 
-interface RateLimitResult {
+const logger = createLogger('rate-limit')
+
+export interface RateLimitResult {
     success: boolean
-    remainingAttempts?: number
-    resetTime?: number
+    remaining: number
+    resetTime: number
+}
+
+// Fixed window counter. The check and the increment run in one Lua call so
+// concurrent requests can't both slip under the limit, and a rejected request
+// never consumes budget.
+const CONSUME_SCRIPT = `
+local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+local amount = tonumber(ARGV[1])
+local max = tonumber(ARGV[2])
+local windowMs = tonumber(ARGV[3])
+local allowed = 0
+if cur + amount <= max then
+    cur = redis.call('INCRBY', KEYS[1], amount)
+    allowed = 1
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 and cur > 0 then
+    redis.call('PEXPIRE', KEYS[1], windowMs)
+    ttl = windowMs
+end
+return {allowed, cur, ttl}
+`
+
+const REDIS_TIMEOUT_MS = 500
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Redis timed out after ${ms}ms`)), ms)
+        promise.then(
+            (v) => {
+                clearTimeout(timer)
+                resolve(v)
+            },
+            (e) => {
+                clearTimeout(timer)
+                reject(e)
+            },
+        )
+    })
 }
 
 export async function rateLimit(
     key: string,
-    maxAttempts: number,
+    max: number,
     windowSeconds: number,
+    amount = 1,
 ): Promise<RateLimitResult> {
-    const now = Date.now()
     const windowMs = windowSeconds * 1000
-
-    const current = attempts.get(key)
-
-    // Clean up old entries
-    if (current && now - current.firstAttempt > windowMs) {
-        attempts.delete(key)
-    }
-
-    const existing = attempts.get(key)
-
-    if (!existing) {
-        attempts.set(key, { count: 1, firstAttempt: now })
-        return {
-            success: true,
-            remainingAttempts: maxAttempts - 1,
-            resetTime: now + windowMs,
-        }
-    }
-
-    if (existing.count >= maxAttempts) {
-        return {
-            success: false,
-            remainingAttempts: 0,
-            resetTime: existing.firstAttempt + windowMs,
-        }
-    }
-
-    existing.count++
-    return {
-        success: true,
-        remainingAttempts: maxAttempts - existing.count,
-        resetTime: existing.firstAttempt + windowMs,
-    }
-}
-
-export async function applyRateLimit(
-    ip: string,
-    key: string,
-    maxAttempts: number,
-    windowSeconds: number,
-): Promise<void> {
-    const rateLimitKey = `${ip}:${key}`
-    const result = await rateLimit(rateLimitKey, maxAttempts, windowSeconds)
-
-    if (!result.success) {
-        throw new Error(
-            `Rate limit exceeded. Try again at ${new Date(result.resetTime!).toISOString()}`,
+    try {
+        // node-redis queues commands while disconnected instead of failing, so
+        // bound the wait or an outage would hang every guarded request.
+        const reply = await withTimeout(
+            (async () => {
+                const client = await getRedisClient()
+                return (await client.eval(CONSUME_SCRIPT, {
+                    keys: [`ratelimit:${key}`],
+                    arguments: [String(amount), String(max), String(windowMs)],
+                })) as [number, number, number]
+            })(),
+            REDIS_TIMEOUT_MS,
         )
+        const [allowed, used, ttlMs] = reply
+        return {
+            success: allowed === 1,
+            remaining: Math.max(0, max - used),
+            resetTime: Date.now() + (ttlMs > 0 ? ttlMs : windowMs),
+        }
+    } catch (err) {
+        // These limits only guard against abuse, so an unreachable Redis must
+        // not take chat and uploads down with it.
+        logger.error('Rate limit check failed, allowing request', err as Error, { key })
+        return { success: true, remaining: max, resetTime: Date.now() + windowMs }
     }
 }

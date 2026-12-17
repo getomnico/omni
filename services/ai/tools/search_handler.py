@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import datetime, timezone
 import redis.asyncio as aioredis
 from pydantic import ValidationError
 from anthropic.types import (
@@ -14,7 +13,7 @@ from anthropic.types import (
     ToolParam,
 )
 
-from datetime_utils import format_search_date
+from datetime_utils import document_content_date, format_search_date
 from db.models import UserConfiguration
 from models.chat import SearchToolParams
 from providers.anthropic_message_adapter import OmniSearchResultBlockParam
@@ -307,30 +306,12 @@ class SearchToolHandler:
             # Format (IMAP): "imap:{account} / {folder} / {YYYY-MM-DD} / {subject}"
             attr_doc_source: str | None = (doc.attributes or {}).get("doc_source")
 
-            # Extract a human-readable date for the LLM. Prefer metadata updated_at
-            # (original content date) over created_at, falling back to a unix timestamp
-            # in attributes when present.
-            date_str: str | None = None
-            if doc.metadata:
-                raw_date = doc.metadata.get("updated_at") or doc.metadata.get(
-                    "created_at"
-                )
-                if raw_date and isinstance(raw_date, str):
-                    try:
-                        dt = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-                        date_str = format_search_date(dt, context.user_configuration)
-                    except (ValueError, AttributeError):
-                        date_str = raw_date
-            if not date_str and doc.attributes:
-                raw_ts = doc.attributes.get("updated_at") or doc.attributes.get(
-                    "created_at"
-                )
-                if raw_ts and isinstance(raw_ts, (int, float)):
-                    try:
-                        dt = datetime.fromtimestamp(raw_ts, tz=timezone.utc)
-                        date_str = format_search_date(dt, context.user_configuration)
-                    except (OSError, OverflowError, ValueError):
-                        pass
+            content_date = document_content_date(doc.metadata, doc.attributes)
+            date_str = (
+                format_search_date(content_date, context.user_configuration)
+                if content_date
+                else None
+            )
 
             # Build a human-readable source reference for the LLM.
             # Priority:
@@ -392,17 +373,18 @@ class SearchToolHandler:
             # serialised as [title](source) for OpenAI.
             doc_source = doc.url or attr_doc_source or "<unknown>"
 
-            content_blocks.append(
-                OmniSearchResultBlockParam(
-                    type="search_result",
-                    title=doc.title,
-                    source=doc_source,
-                    source_type=source_type,
-                    document_id=doc.id,
-                    content=[*metadata_blocks, *doc_content_text_blocks],
-                    citations=CitationsConfigParam(enabled=True),
-                )
+            search_result = OmniSearchResultBlockParam(
+                type="search_result",
+                title=doc.title,
+                source=doc_source,
+                source_type=source_type,
+                document_id=doc.id,
+                content=[*metadata_blocks, *doc_content_text_blocks],
+                citations=CitationsConfigParam(enabled=True),
             )
+            if content_date:
+                search_result["date"] = content_date.isoformat()
+            content_blocks.append(search_result)
 
         return ToolResult(content=content_blocks)
 

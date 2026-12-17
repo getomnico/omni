@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from 'svelte'
     import { goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { z } from 'zod'
@@ -6,7 +7,14 @@
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
-    import { newChatModelFields } from '$lib/model-selection'
+    import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
+    import {
+        isModelImage,
+        pickerImageHint,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
     import type { MentionedDocument } from '$lib/types/message'
 
     let {
@@ -22,9 +30,19 @@
     } = $props()
 
     const chatResponse = z.object({ chatId: z.string().min(1) })
-    const uploadResponse = z.object({ id: z.string().min(1), filename: z.string().min(1) })
+    const uploadResponse = z.object({
+        id: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string(),
+    })
     const messageResponse = z.object({ messageId: z.string().min(1) })
-    type PendingUpload = { id: string; filename: string; uploading: boolean }
+    type PendingUpload = {
+        id: string
+        filename: string
+        contentType: string
+        uploading: boolean
+        previewUrl?: string
+    }
 
     let value = $state('')
     let mentionedDocs = $state<MentionedDocument[]>([])
@@ -34,6 +52,8 @@
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
     let selectedModelId = $state<string | null>(resolvePreferredModelId(models, autoAvailable))
+    const imageSupport = $derived(imageSupportFor(models, selectedModelId))
+    onDestroy(() => uploads.forEach(revokePreview))
     const canSubmit = $derived(
         !disabled &&
             !submitting &&
@@ -41,11 +61,23 @@
             (value.trim().length > 0 || mentionedDocs.length > 0 || uploads.length > 0),
     )
 
-    async function attachFiles(files: FileList | null) {
+    async function attachFiles(files: FileList | File[] | null) {
         if (!files || disabled || submitting || messageSent) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            imageSupport,
+            pickerImageHint(models, selectedModelId),
+        )
+        for (const file of accepted) {
             const placeholderId = crypto.randomUUID()
-            uploads.push({ id: placeholderId, filename: file.name, uploading: true })
+            const previewUrl = previewUrlFor(file)
+            uploads.push({
+                id: placeholderId,
+                filename: file.name,
+                contentType: file.type,
+                uploading: true,
+                previewUrl,
+            })
             try {
                 const body = new FormData()
                 body.append('file', file)
@@ -53,9 +85,18 @@
                 if (!response.ok) throw new Error('Upload failed')
                 const uploaded = uploadResponse.parse(await response.json())
                 uploads = uploads.map((u) =>
-                    u.id === placeholderId ? { ...uploaded, uploading: false } : u,
+                    u.id === placeholderId
+                        ? {
+                              id: uploaded.id,
+                              filename: uploaded.filename,
+                              contentType: uploaded.content_type,
+                              uploading: false,
+                              previewUrl,
+                          }
+                        : u,
                 )
             } catch {
+                revokePreview({ previewUrl })
                 uploads = uploads.filter((u) => u.id !== placeholderId)
                 toast.error(`Failed to upload ${file.name}`)
             }
@@ -65,6 +106,12 @@
 
     async function submit() {
         if (!canSubmit) return
+        if (imageSupport === false && uploads.some((u) => isModelImage(u.contentType))) {
+            toast.error("Can't send images to this model", {
+                description: pickerImageHint(models, selectedModelId),
+            })
+            return
+        }
         submitting = true
         try {
             // Reuse the chat if sending its first message failed, rather than creating duplicates.
@@ -116,14 +163,16 @@
 
 {#snippet attachments()}
     {#if uploads.length > 0}
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-center gap-2">
             {#each uploads as upload (upload.id)}
                 <UploadChip
                     filename={upload.filename}
                     uploading={upload.uploading}
+                    previewUrl={upload.previewUrl}
                     onRemove={() => {
-                        if (!submitting && !messageSent)
-                            uploads = uploads.filter((u) => u.id !== upload.id)
+                        if (submitting || messageSent) return
+                        revokePreview(upload)
+                        uploads = uploads.filter((u) => u.id !== upload.id)
                     }} />
             {/each}
         </div>
@@ -135,7 +184,6 @@
         bind:value
         bind:mentionedDocs
         inputMode="chat"
-        modeSelectorEnabled={false}
         onSubmit={submit}
         onInput={(input) => (value = input)}
         onAttachClick={() => uploadInput?.click()}

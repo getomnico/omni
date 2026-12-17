@@ -1,5 +1,6 @@
 import type { Handle } from '@sveltejs/kit'
 import type { OmniEventListeners } from './events'
+import type { SetupStepDefinition } from '$lib/server/setup/types'
 
 export interface ChatPageLoadContext {
     chatId: string
@@ -23,4 +24,9 @@ export interface OmniServerExtension {
      * logged and the extension gets undefined.
      */
     chatPageLoad?: (ctx: ChatPageLoadContext) => Promise<unknown>
+    /**
+     * Steps this extension adds to the full-screen setup. Each one needs a
+     * component with the same id in `OmniExtension.setupSteps`.
+     */
+    setupSteps?: SetupStepDefinition[]
 }

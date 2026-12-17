@@ -3,7 +3,11 @@
     import { SvelteMap } from 'svelte/reactivity'
     import LinkHoverCard from './reflink-hover-card.svelte'
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources'
-    import { normalizeCitation, citationIdFromCitation } from '$lib/utils/citations'
+    import {
+        normalizeCitation,
+        citationIdFromCitation,
+        type NormalizedCitation,
+    } from '$lib/utils/citations'
     import { preprocessCitationPlaceholders } from '$lib/markdown/citations'
     import { createMarkdownParser } from '$lib/markdown/marked'
     import { StreamingMarkdownRenderer } from '$lib/markdown/streaming-markdown-renderer'
@@ -12,11 +16,17 @@
         content: string
         citations?: TextCitationParam[]
         isStreaming?: boolean
-        /** Called when a citation without an external link is clicked. */
-        onCitationActivate?: (citation: TextCitationParam) => void
+        /** Resolves citations against the chat's tool results, which supply links that
+         *  citations of fully read documents lack. */
+        resolveCitation?: (citation: TextCitationParam) => NormalizedCitation
     }
 
-    let { content, citations, isStreaming = false, onCitationActivate }: Props = $props()
+    let {
+        content,
+        citations,
+        isStreaming = false,
+        resolveCitation = (citation) => normalizeCitation(citation),
+    }: Props = $props()
     let staticContainerRef: HTMLElement | undefined = $state()
     let streamingContainerRef: HTMLElement | undefined = $state()
     let hasStreamed = $state(false)
@@ -52,17 +62,14 @@
     }
 
     function citationCardProps(citation?: TextCitationParam) {
-        const normalized = citation ? normalizeCitation(citation) : undefined
-        const activate = onCitationActivate
+        const normalized = citation ? resolveCitation(citation) : undefined
         return {
             href: normalized?.href ?? null,
             title: normalized?.title ?? '',
             snippet: normalized?.citedText,
-            iconHint: normalized?.iconHint ?? null,
+            iconSrc: normalized?.iconSrc ?? null,
             sourceName: normalized?.sourceName ?? 'Files',
             locationLabel: normalized?.locationLabel ?? null,
-            onActivate:
-                citation && normalized?.href === null && activate ? () => activate(citation) : null,
         }
     }
 

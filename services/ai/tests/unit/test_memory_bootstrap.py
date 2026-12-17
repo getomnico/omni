@@ -5,7 +5,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
-from memory.providers.mem0.bootstrap import DatabaseSettings, build_mem0_config
+from memory.providers.mem0.bootstrap import (
+    DatabaseSettings,
+    MemoryConfigError,
+    build_mem0_config,
+)
 
 
 def _stub_provider(provider_type="openai", model_name="gpt-4o-mini", api_key="sk-x"):
@@ -53,24 +57,46 @@ def _patch_deps(repo_value, embed_cfg):
     )
 
 
+@pytest.fixture(autouse=True)
+def limited():
+    with patch(
+        "services.token_allowance.token_allowance_gate.is_limited",
+        AsyncMock(return_value=False),
+    ) as m:
+        yield m
+
+
 @pytest.mark.unit
 class TestBuildMem0Config:
     @pytest.fixture
     def state(self):
         s = MagicMock()
         from provider_cache import ResolvedModel
+
         p1 = _stub_provider()
         p2 = _stub_provider(model_name="gpt-4o")
+
         async def _resolve_for_model(model_id: str):
             if model_id == "m1":
-                return ResolvedModel(provider=p1, model_record_id="m1", model_name=p1.model_name)
+                return ResolvedModel(
+                    provider=p1, model_record_id="m1", model_name=p1.model_name
+                )
             if model_id == "m2":
-                return ResolvedModel(provider=p2, model_record_id="m2", model_name=p2.model_name)
+                return ResolvedModel(
+                    provider=p2, model_record_id="m2", model_name=p2.model_name
+                )
             return None
+
         async def _resolve_default():
-            return ResolvedModel(provider=p1, model_record_id="m1", model_name=p1.model_name)
+            return ResolvedModel(
+                provider=p1, model_record_id="m1", model_name=p1.model_name
+            )
+
         async def _resolve_secondary_or_default():
-            return ResolvedModel(provider=p2, model_record_id="m2", model_name=p2.model_name)
+            return ResolvedModel(
+                provider=p2, model_record_id="m2", model_name=p2.model_name
+            )
+
         s.provider_cache = type("cache", (), {})()
         s.provider_cache.resolve_for_model = _resolve_for_model
         s.provider_cache.resolve_default = _resolve_default
@@ -174,3 +200,10 @@ class TestBuildMem0Config:
         assert cfg.vector_store.config.connection_string.startswith("postgresql://")
         assert cfg.llm.config["model"] == "gpt-4o-mini"
         assert cfg.embedder.config["model"] == "text-embedding-3-small"
+
+    async def test_refuses_a_model_with_a_monthly_allowance(self, state, limited):
+        limited.return_value = True
+        repo_patch, embed_patch = _patch_deps(None, _stub_embed_cfg())
+        with repo_patch, embed_patch, pytest.raises(MemoryConfigError):
+            await build_mem0_config(state, db=_DB, history_db_path=_HISTORY)
+        limited.assert_awaited_with("m1")

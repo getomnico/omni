@@ -224,6 +224,18 @@ describe('ChatRepository history and search', () => {
         expect(unstarred.map((chat) => chat.id)).not.toContain(starred)
     })
 
+    it("getByUserId() returns each chat's first user message for untitled chats", async () => {
+        const first = await repo.create(chatId, userMsg('first question'))
+        const answer = await repo.create(chatId, assistantMsg('an answer'), first.id)
+        await repo.create(chatId, userMsg('second question'), answer.id)
+        const empty = await createTestChat(db, userId)
+
+        const chats = await chatRepo.getByUserId(userId)
+
+        expect(chats.find((chat) => chat.id === chatId)?.firstUserText).toBe('first question')
+        expect(chats.find((chat) => chat.id === empty)?.firstUserText).toBeNull()
+    })
+
     it('search() includes starred chats', async () => {
         const starred = await createTestChat(db, userId, 'Unique Narwhal Roadmap')
         await db.update(schema.chats).set({ isStarred: true }).where(eq(schema.chats.id, starred))

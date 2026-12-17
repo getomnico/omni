@@ -1,19 +1,27 @@
 <script lang="ts">
+    import { InlineAlert, PageContainer, PageHeader } from '$lib/components/app'
     import ProviderCatalog from '$lib/components/providers/provider-catalog.svelte'
     import type { PageData } from './$types'
 
     let { data }: { data: PageData } = $props()
 </script>
 
-<div class="h-full overflow-y-auto p-6 py-8 pb-24">
-    <div class="mx-auto max-w-screen-lg space-y-8">
-        <div>
-            <h1 class="text-3xl font-bold tracking-tight">Embedding Providers</h1>
-            <p class="text-muted-foreground mt-2">
-                Configure embedding providers for semantic search. Only one provider can be active
-                at a time.
-            </p>
-        </div>
+<svelte:head>
+    <title>AI providers - Settings - Omni</title>
+</svelte:head>
+
+<PageContainer width="wide">
+    <PageHeader
+        title="AI providers"
+        description="Models, embeddings and web search that power Omni." />
+
+    <div class="space-y-10">
+        {#if data.providers.length === 0 && !data.catalogError}
+            <InlineAlert
+                tone="info"
+                title="No embedding provider connected"
+                description="Search uses keywords only until one is connected. Connect a provider below." />
+        {/if}
 
         <ProviderCatalog
             groups={[
@@ -31,8 +39,8 @@
                     },
                     setCurrentConfirm: (p) => ({
                         title: 'Switch embedding provider?',
-                        description: `Omni will switch to ${p.label} and re-index all documents with the new model. This can take a while if you have a lot of documents. Semantic search moves over to the new model gradually while re-indexing runs.`,
-                        actionLabel: 'Switch and re-index',
+                        description: `Omni re-embeds all documents with ${p.label}. This can take a while on large indexes, and semantic search is limited until it finishes.`,
+                        actionLabel: 'Switch provider',
                     }),
                     removeWarning: (p) =>
                         p.isCurrent
@@ -41,4 +49,4 @@
                 },
             ]} />
     </div>
-</div>
+</PageContainer>

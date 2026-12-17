@@ -6,10 +6,14 @@ import {
     continuationMessageId,
 } from '$lib/server/db/chats.js'
 import { getAgent } from '$lib/server/db/agents.js'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
     const chatId = params.chatId
     if (!locals.user?.id) return json({ error: 'User not authenticated' }, { status: 401 })
+
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
 
     const chat = await chatRepository.get(chatId)
     if (!chat) return json({ error: 'Chat not found' }, { status: 404 })

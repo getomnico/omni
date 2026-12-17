@@ -1,5 +1,7 @@
+pub mod catalog;
 pub mod config;
 pub mod connector_client;
+pub mod connector_demand;
 pub mod credential_service;
 pub mod handlers;
 pub mod manifest_registry;
@@ -59,6 +61,7 @@ pub fn create_app(state: AppState) -> Router {
         )
         .route("/sources/:source_id", get(handlers::get_source))
         .route("/connectors", get(handlers::list_connectors))
+        .route("/connectors/catalog", get(handlers::list_connector_catalog))
         .route(
             "/remote-mcp/:source_id/refresh",
             post(handlers::refresh_remote_mcp_catalog),
@@ -155,6 +158,8 @@ pub async fn run_server() -> AnyhowResult<()> {
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create database pool: {}", e))?;
     info!("Database pool initialized");
+
+    catalog::register_catalog(&db_pool).await;
 
     let redis_client = RedisClient::open(config.redis.redis_url.clone())?;
     info!("Redis client initialized");

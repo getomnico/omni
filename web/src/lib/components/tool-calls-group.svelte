@@ -3,6 +3,7 @@
     import type { MessageContent, OAuthRequired, ToolMessageContent } from '$lib/types/message'
     import type { ArtifactData } from '$lib/utils/artifacts'
     import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
+    import type { NormalizedCitation } from '$lib/utils/citations'
     import ToolMessage from './tool-message.svelte'
     import DelegateRow from './delegate-row.svelte'
     import {
@@ -49,7 +50,7 @@
         activeArtifactKey?: string | null
         emphasizeArtifactKey?: string | null
         onOpenArtifact?: (artifact: ArtifactData) => void
-        onCitationActivate?: (citation: TextCitationParam) => void
+        resolveCitation?: (citation: TextCitationParam) => NormalizedCitation
         // Sub-agents of this chat's `delegate` calls.
         subagentRuns?: SubagentRunView[]
     }
@@ -74,7 +75,7 @@
         activeArtifactKey = null,
         emphasizeArtifactKey = null,
         onOpenArtifact,
-        onCitationActivate,
+        resolveCitation,
         subagentRuns = [],
     }: Props = $props()
 
@@ -127,6 +128,7 @@
     )
     let streamingPartition = $derived(partitionStreamingWork(workItems, isStreaming || isPaused))
     let duration = $derived(formatDuration(startedAt, completedAt))
+    let failedSteps = $derived(toolBlocks.filter(isToolCallFailed).length)
 
     function hasVisibleResponse(block: (typeof finalResponseBlocks)[number]): boolean {
         if (block.type === 'tool') return true
@@ -171,7 +173,7 @@
 </script>
 
 {#snippet workTimeline(items: ToolCallDisplayItem[])}
-    <div class="space-y-2">
+    <div class="space-y-1">
         {#each items as item (workItemKey(item))}
             {#if item.type === 'text'}
                 <div class="min-w-0 overflow-x-auto [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1">
@@ -179,7 +181,7 @@
                         content={stripThinkingContent(item.block.text, 'thinking')}
                         citations={item.block.citations}
                         {isStreaming}
-                        {onCitationActivate} />
+                        {resolveCitation} />
                 </div>
             {:else if item.group.toolName === DELEGATE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
@@ -267,10 +269,14 @@
             <Accordion.Item value="work" class="border-0 [&>h3]:m-0">
                 <Accordion.Trigger
                     class="text-muted-foreground hover:text-foreground inline-flex !h-8 !w-fit max-w-full flex-none cursor-pointer !items-center justify-start !gap-1.5 border-0 px-0 !py-1.5 text-sm font-normal whitespace-nowrap hover:no-underline">
-                    Worked for {duration}
+                    Worked for {duration}{failedSteps > 0
+                        ? ` · ${failedSteps} ${failedSteps === 1 ? 'step' : 'steps'} failed`
+                        : ''}
                 </Accordion.Trigger>
                 <Accordion.Content class="border-0 px-0">
-                    <div>{@render workTimeline(workItems)}</div>
+                    <div class="border-border mt-1 ml-2 border-l pl-4">
+                        {@render workTimeline(workItems)}
+                    </div>
                 </Accordion.Content>
             </Accordion.Item>
         </Accordion.Root>
@@ -322,7 +328,7 @@
                 content={stripThinkingContent(block.text, 'thinking')}
                 citations={block.citations}
                 {isStreaming}
-                {onCitationActivate} />
+                {resolveCitation} />
         </div>
     {/if}
 {/each}

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from typing import Literal, Optional, Union
 
@@ -36,6 +37,8 @@ class SMTPConfig:
     user: Optional[str] = None
     password: Optional[str] = None
     secure: bool = False
+    # Set when the config comes from EMAIL_SMTP_* instead of a connected provider.
+    from_env: bool = False
 
 
 EmailProviderConfig = Union[ACSConfig, ResendConfig, SMTPConfig]
@@ -68,6 +71,33 @@ def _parse_config(provider_type: str, config: dict) -> EmailProviderConfig:
         raise ValueError(f"Unknown email provider type: {provider_type}")
 
 
+def get_env_email_config() -> Optional[SMTPConfig]:
+    """The bootstrap default sender from EMAIL_SMTP_* and EMAIL_FROM.
+
+    Not the main way to configure email: admins connect providers in the UI, and a connected
+    provider always wins. This only applies when none is connected, so a deployment
+    can send email before any admin has set anything up. See AGENTS.md, "Email".
+    """
+    host = os.environ.get("EMAIL_SMTP_HOST")
+    from_email = os.environ.get("EMAIL_FROM")
+    if not host or not from_email:
+        return None
+    try:
+        port = int(os.environ.get("EMAIL_SMTP_PORT") or 587)
+    except ValueError:
+        port = 587
+    return SMTPConfig(
+        type="smtp",
+        host=host,
+        from_email=from_email,
+        port=port,
+        user=os.environ.get("EMAIL_SMTP_USER") or None,
+        password=os.environ.get("EMAIL_SMTP_PASSWORD") or None,
+        secure=os.environ.get("EMAIL_SMTP_SECURE") == "true",
+        from_env=True,
+    )
+
+
 async def get_current_email_provider(
     pool: Optional[Pool] = None,
 ) -> Optional[EmailProviderConfig]:
@@ -84,7 +114,8 @@ async def get_current_email_provider(
     )
 
     if not row:
-        return None
+        # No provider connected in the admin UI: use the bootstrap default, if one is set.
+        return get_env_email_config()
 
     config = row["config"]
     if isinstance(config, str):

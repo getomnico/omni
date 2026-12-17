@@ -19,11 +19,12 @@ type TitleEvent = {
 }
 
 /** An Omni extension of the SDK SearchResultBlockParam that includes the
- *  internal source_type and document_id fields, which the AI service attaches
- *  for rendering but strips before forwarding to external LLM APIs. */
+ *  internal source_type, document_id and date fields, which the AI service
+ *  attaches for rendering but strips before forwarding to external LLM APIs. */
 type OmniSearchResultBlockParam = SearchResultBlockParam & {
     source_type?: string | null
     document_id?: string
+    date?: string
 }
 
 /** Any content block inside a tool_result's content array. */
@@ -358,7 +359,31 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                     }
 
                     while (true) {
-                        const { done, value } = await reader.read()
+                        let chunk: ReadableStreamReadResult<Uint8Array>
+                        try {
+                            chunk = await reader.read()
+                        } catch (error) {
+                            if (!abortController.signal.aborted) {
+                                // Ending the response, rather than reporting an error,
+                                // lets the browser reconnect from its last event id:
+                                // the run goes on in omni-ai's buffer.
+                                logger.warn(
+                                    'Lost the omni-ai chat stream; the browser will reconnect',
+                                    {
+                                        chatId,
+                                        error:
+                                            error instanceof Error ? error.message : String(error),
+                                    },
+                                )
+                            }
+                            try {
+                                controller.close()
+                            } catch {
+                                // The browser may have disconnected first.
+                            }
+                            break
+                        }
+                        const { done, value } = chunk
 
                         if (done) {
                             try {
@@ -479,6 +504,9 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                                                                   document_id:
                                                                       searchResult.document_id,
                                                               }
+                                                            : {}),
+                                                        ...(searchResult.date
+                                                            ? { date: searchResult.date }
                                                             : {}),
                                                         content: [], // Redact the highlights
                                                     }),

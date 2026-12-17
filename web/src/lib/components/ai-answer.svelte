@@ -1,30 +1,48 @@
 <script lang="ts">
-    import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card/index.js'
-    import { Loader2, Sparkles, ExternalLink, ChevronDown, ChevronUp } from '@lucide/svelte'
+    import { goto } from '$app/navigation'
+    import { resolve } from '$app/paths'
+    import { SvelteSet } from 'svelte/reactivity'
+    import { z } from 'zod'
+    import { toast } from 'svelte-sonner'
+    import { ExternalLink } from '@lucide/svelte'
+    import { Button } from '$lib/components/ui/button/index.js'
+    import { InlineAlert, ProseSkeleton, Section } from '$lib/components/app'
+    import MarkdownMessage from '$lib/components/markdown-message.svelte'
     import type { SearchRequest } from '$lib/types/search.js'
-    import { marked } from 'marked'
+    import { cn } from '$lib/utils'
 
     interface Props {
         searchRequest: SearchRequest
+        class?: string
     }
 
-    let { searchRequest }: Props = $props()
+    interface AnswerSource {
+        title: string
+        url: string
+    }
+
+    const chatResponse = z.object({ chatId: z.string().min(1) })
+
+    let { searchRequest, class: className }: Props = $props()
 
     let isLoading = $state(true)
     let answer = $state('')
     let error = $state<string | null>(null)
-    let isExpanded = $state(false)
-    let shouldShowExpandButton = $state(false)
-    let contentRef: HTMLDivElement | undefined = $state()
+    let continuing = $state(false)
 
-    // Start streaming AI answer automatically when component mounts
+    let controller: AbortController | undefined
+
     $effect(() => {
         if (searchRequest.query.trim()) {
-            streamAIAnswer()
+            void streamAnswer()
         }
+        return () => controller?.abort()
     })
 
-    async function streamAIAnswer() {
+    async function streamAnswer() {
+        controller?.abort()
+        controller = new AbortController()
+        const { signal } = controller
         isLoading = true
         answer = ''
         error = null
@@ -32,166 +50,110 @@
         try {
             const response = await fetch('/api/search/ai-answer', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(searchRequest),
+                signal,
             })
-
             if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`)
+                throw new Error(`The search service answered with status ${response.status}.`)
             }
-
             const reader = response.body?.getReader()
             if (!reader) {
-                throw new Error('No response body reader available')
+                throw new Error('The search service sent no response body.')
             }
 
             const decoder = new TextDecoder()
-
             while (true) {
                 const { done, value } = await reader.read()
-
-                if (done) {
-                    break
-                }
-
-                const chunk = decoder.decode(value, { stream: true })
-                answer += chunk
+                if (done) break
+                answer += decoder.decode(value, { stream: true })
                 isLoading = false
             }
         } catch (err) {
-            console.error('Error streaming AI answer:', err)
-            error = 'Failed to generate AI answer. Please try again.'
-            isLoading = false
+            if (signal.aborted) return
+            error = err instanceof Error ? err.message : String(err)
+        } finally {
+            if (!signal.aborted) isLoading = false
         }
     }
 
-    // Parse markdown links and extract them as sources
-    function parseAnswer(text: string): {
-        text: string
-        sources: Array<{ title: string; url: string }>
-    } {
-        const linkRegex = /\[([^\]]+)\]\(([^)]+)\)/g
-        const sources: Array<{ title: string; url: string }> = []
-        const seenUrls = new Set<string>()
-        let match
-
-        while ((match = linkRegex.exec(text)) !== null) {
-            const [, title, url] = match
-            if (!seenUrls.has(url)) {
-                seenUrls.add(url)
-                sources.push({ title, url })
-            }
+    const sources = $derived.by(() => {
+        const found: AnswerSource[] = []
+        const seen = new SvelteSet<string>()
+        for (const [, title, url] of answer.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
+            if (seen.has(url)) continue
+            seen.add(url)
+            found.push({ title, url })
         }
+        return found
+    })
 
-        return { text, sources }
-    }
-
-    async function formatAnswerWithMarkdown(text: string): Promise<string> {
-        // Parse markdown to HTML
-        return await marked.parse(text)
-    }
-
-    // Use runes instead of legacy reactive statements
-    let parsedAnswer = $derived(parseAnswer(answer))
-    let formattedAnswer = $state('')
-
-    // Update formatted answer when answer changes
-    $effect(() => {
-        if (parsedAnswer.text) {
-            formatAnswerWithMarkdown(parsedAnswer.text).then((html) => {
-                formattedAnswer = html
+    async function continueInChat() {
+        continuing = true
+        try {
+            const created = await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
             })
-        } else {
-            formattedAnswer = ''
-        }
-    })
+            if (!created.ok) throw new Error('The chat could not be created.')
+            const { chatId } = chatResponse.parse(await created.json())
 
-    // Check if content exceeds max height after answer is rendered
-    $effect(() => {
-        if (formattedAnswer && contentRef) {
-            // Use a small delay to ensure DOM is updated
-            setTimeout(() => {
-                if (contentRef) {
-                    const scrollHeight = contentRef.scrollHeight
-                    const maxHeight = 300 // 300px max height before showing "show more"
-                    shouldShowExpandButton = scrollHeight > maxHeight
-                }
-            }, 10)
+            const sent = await fetch(`/api/chat/${chatId}/messages`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ content: searchRequest.query.trim() }),
+            })
+            if (!sent.ok) throw new Error('The question could not be sent.')
+
+            await goto(resolve(`/chat/${chatId}`), { invalidateAll: true, state: { stream: true } })
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Couldn't start the chat")
+        } finally {
+            continuing = false
         }
-    })
+    }
 </script>
 
-<Card class="mb-12 border-0 bg-gradient-to-br from-fuchsia-100 via-cyan-100 to-teal-100 shadow-lg">
-    <CardHeader>
-        <CardTitle class="flex items-center gap-2 text-lg">
-            <Sparkles class="h-6 w-6 text-cyan-600" />
-            AI Answer
-        </CardTitle>
-    </CardHeader>
-    <CardContent>
+{#if error}
+    <InlineAlert
+        tone="danger"
+        title="Couldn't generate an answer"
+        description="The results below are not affected."
+        details={error}
+        class={className}>
+        {#snippet action()}
+            <Button variant="outline" size="sm" onclick={streamAnswer}>Retry</Button>
+        {/snippet}
+    </InlineAlert>
+{:else if isLoading || answer}
+    <Section title="Answer" class={cn('space-y-4', className)}>
         {#if isLoading}
-            <div class="flex items-center gap-2 text-gray-600">
-                <Loader2 class="h-4 w-4 animate-spin" />
-                Generating answer...
+            <ProseSkeleton class="max-w-3xl" />
+        {:else}
+            <div class="max-w-3xl">
+                <MarkdownMessage content={answer} />
             </div>
-        {:else if error}
-            <div class="text-red-600">
-                {error}
-            </div>
-        {:else if answer}
-            <div>
-                <div class="relative">
-                    <div
-                        bind:this={contentRef}
-                        class="prose prose-sm max-w-none overflow-hidden transition-all duration-300"
-                        class:max-h-[300px]={!isExpanded && shouldShowExpandButton}>
-                        <!-- Use innerHTML to render markdown with links -->
-                        {@html formattedAnswer}
-                    </div>
-
-                    {#if !isExpanded && shouldShowExpandButton}
-                        <div
-                            class="pointer-events-none absolute -right-6 bottom-0 -left-6 h-20 bg-gradient-to-t from-teal-100 to-transparent">
-                        </div>
-                    {/if}
-                </div>
-
-                {#if shouldShowExpandButton}
-                    <button
-                        onclick={() => (isExpanded = !isExpanded)}
-                        class="mt-4 flex items-center gap-1 text-sm text-cyan-600 transition-colors hover:text-cyan-700">
-                        {#if isExpanded}
-                            <ChevronUp class="h-4 w-4" />
-                            Show less
-                        {:else}
-                            <ChevronDown class="h-4 w-4" />
-                            Show more
-                        {/if}
-                    </button>
-                {/if}
-            </div>
-
-            {#if parsedAnswer.sources.length > 0}
-                <div class="mt-4 border-t border-gray-200/50 pt-3">
-                    <h4 class="mb-2 text-sm font-medium text-gray-700">Sources:</h4>
-                    <div class="flex flex-wrap gap-2">
-                        {#each parsedAnswer.sources as source}
-                            <a
-                                href={source.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="border-border bg-background/80 text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-all hover:shadow-sm">
-                                <ExternalLink class="h-3 w-3" />
-                                {source.title}
-                            </a>
-                        {/each}
-                    </div>
+            {#if sources.length > 0}
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-muted-foreground mr-1 text-xs">Sources</span>
+                    {#each sources as source (source.url)}
+                        <!-- eslint-disable svelte/no-navigation-without-resolve -- external source link -->
+                        <a
+                            href={source.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="bg-muted text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-5 max-w-64 items-center gap-1 rounded-sm px-1.5 text-xs whitespace-nowrap transition-colors duration-150">
+                            <ExternalLink class="size-3 shrink-0" />
+                            <span class="truncate">{source.title}</span>
+                        </a>
+                        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/each}
                 </div>
             {/if}
-        {:else}
-            <div class="text-gray-500">No answer generated.</div>
+            <Button variant="link" onclick={continueInChat} loading={continuing}>
+                Continue in chat
+            </Button>
         {/if}
-    </CardContent>
-</Card>
+    </Section>
+{/if}

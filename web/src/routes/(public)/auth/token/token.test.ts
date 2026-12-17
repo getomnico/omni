@@ -21,9 +21,7 @@ vi.mock('$lib/server/redis', () => ({
     }),
 }))
 vi.mock('$lib/server/auth.js', () => ({
-    generateSessionToken: () => 'session-token',
-    createSession: vi.fn(async () => ({ id: 'session-1', expiresAt: new Date() })),
-    setSessionTokenCookie: vi.fn(),
+    startSession: vi.fn(async () => ({ id: 'session-1', expiresAt: new Date() })),
 }))
 vi.mock('$lib/server/db/users', () => ({ userRepository: { findByEmail: vi.fn() } }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
@@ -32,7 +30,7 @@ vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
 }))
 
 const { GET } = await import('./+server')
-const { createSession, setSessionTokenCookie } = await import('$lib/server/auth.js')
+const { startSession } = await import('$lib/server/auth.js')
 const { userRepository } = await import('$lib/server/db/users')
 const { emitEvent } = await import('$lib/server/extensions/events')
 
@@ -103,8 +101,12 @@ describe('sign-in with a token from a trusted issuer', () => {
             status: 302,
             location: '/chat/abc',
         })
-        expect(createSession).toHaveBeenCalledWith('session-token', 'user-1')
-        expect(setSessionTokenCookie).toHaveBeenCalled()
+        expect(startSession).toHaveBeenCalledWith(
+            expect.anything(),
+            'user-1',
+            'sign_in_token',
+            false,
+        )
         expect(emitEvent).toHaveBeenCalledWith(
             'auth.login',
             expect.objectContaining({ method: 'sign_in_token', success: true, userId: 'user-1' }),
@@ -134,7 +136,7 @@ describe('sign-in with a token from a trusted issuer', () => {
         const token = signToken(claims())
         await expect(call(token)).rejects.toMatchObject({ status: 302 })
         await expect(call(token)).rejects.toMatchObject({ status: 400 })
-        expect(createSession).toHaveBeenCalledTimes(1)
+        expect(startSession).toHaveBeenCalledTimes(1)
     })
 
     it('refuses an expired token', async () => {
@@ -142,7 +144,7 @@ describe('sign-in with a token from a trusted issuer', () => {
         await expect(
             call(signToken(claims({ iat: now - 120, exp: now - 60 }))),
         ).rejects.toMatchObject({ status: 400 })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('refuses a token issued in the future', async () => {
@@ -163,7 +165,7 @@ describe('sign-in with a token from a trusted issuer', () => {
         await expect(call(signToken(claims({ aud: 'other.example.com' })))).rejects.toMatchObject({
             status: 400,
         })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('refuses a token from another issuer name', async () => {
@@ -176,7 +178,7 @@ describe('sign-in with a token from a trusted issuer', () => {
         await expect(call(signToken(claims(), otherKeys.privateKey))).rejects.toMatchObject({
             status: 400,
         })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('refuses a token whose claims were changed after signing', async () => {
@@ -204,7 +206,7 @@ describe('sign-in with a token from a trusted issuer', () => {
     it('refuses an unknown user and does not create one', async () => {
         vi.mocked(userRepository.findByEmail).mockResolvedValue(undefined as never)
         await expect(call(signToken(claims()))).rejects.toMatchObject({ status: 403 })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('refuses a deactivated user', async () => {
@@ -213,14 +215,14 @@ describe('sign-in with a token from a trusted issuer', () => {
             isActive: false,
         } as never)
         await expect(call(signToken(claims()))).rejects.toMatchObject({ status: 403 })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('is off when the issuer is not set', async () => {
         delete env.SIGN_IN_TOKEN_ISSUER
         delete env.SIGN_IN_TOKEN_PUBLIC_KEY
         await expect(call(signToken(claims()))).rejects.toMatchObject({ status: 404 })
-        expect(createSession).not.toHaveBeenCalled()
+        expect(startSession).not.toHaveBeenCalled()
     })
 
     it('fails loudly when only half the setting is there', async () => {

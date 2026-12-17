@@ -29,7 +29,7 @@ export function hashApiKey(key: string): string {
 export async function validateApiKey(key: string): Promise<{
     user: Pick<
         typeof table.user.$inferSelect,
-        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword'
+        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword' | 'authMethod'
     > & { configuration: UserConfiguration; memoryMode: UserMemoryMode | null }
     allowedSources: string[] | null
     scope: 'public' | 'user' | 'admin'
@@ -45,6 +45,7 @@ export async function validateApiKey(key: string): Promise<{
                 role: table.user.role,
                 isActive: table.user.isActive,
                 mustChangePassword: table.user.mustChangePassword,
+                authMethod: table.user.authMethod,
                 memoryMode: table.configuration.value,
             },
         })

@@ -106,6 +106,8 @@ async def create_test_document(
     content_type: str | None = None,
     content_id: str | None = None,
     external_id: str | None = None,
+    url: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     """Create a test document (for search tests). Returns doc_id.
 
@@ -127,8 +129,8 @@ async def create_test_document(
         await conn.execute(
             """INSERT INTO documents
                  (id, source_id, external_id, title, content, permissions,
-                  content_type, content_id)
-               VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)""",
+                  content_type, content_id, url, metadata)
+               VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb)""",
             doc_id,
             source_id,
             external_id if external_id is not None else f"ext-{doc_id}",
@@ -137,6 +139,8 @@ async def create_test_document(
             json.dumps(permissions or {}),
             content_type,
             content_id,
+            url,
+            json.dumps(metadata or {}),
         )
     return doc_id
 
