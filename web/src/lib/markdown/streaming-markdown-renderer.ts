@@ -4,6 +4,7 @@ import {
     encodeMarkdownUrl,
     MARKDOWN_LINK_REL,
     MARKDOWN_LINK_TARGET,
+    sanitizeRawHtml,
 } from './marked'
 
 export type StreamingMarkdownSnapshot = {
@@ -287,7 +288,7 @@ export class StreamingMarkdownRenderer {
             }
 
             if (token.type === 'html') {
-                this.patchRawHtml(parent, outputIndex, token.raw)
+                this.patchRawHtml(parent, outputIndex, token.raw, sanitizeRawHtml(token.raw))
                 outputIndex++
                 continue
             }
@@ -579,7 +580,8 @@ export class StreamingMarkdownRenderer {
         this.trimChildren(row, cells.length)
     }
 
-    private patchRawHtml(parent: Element, index: number, raw: string, html = raw): void {
+    /** `html` must already be safe: see sanitizeRawHtml. `raw` only keys the slot. */
+    private patchRawHtml(parent: Element, index: number, raw: string, html: string): void {
         const slot = this.ensureElement(parent, index, 'span', 'raw-html')
         if (slot.element.dataset.omniRawHtml === raw) return
 
