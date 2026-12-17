@@ -11,6 +11,7 @@ use shared::models::{
     ConnectorEvent, DirectoryTier, Document, DocumentMetadata, DocumentPermissions,
 };
 use shared::queue::EventQueue;
+use shared::test_utils::store_encrypted_embedding_provider_config;
 use sqlx::types::time::OffsetDateTime;
 use std::collections::HashMap;
 use tokio::time::Duration;
@@ -242,6 +243,14 @@ async fn test_unchanged_content_upsert_does_not_requeue_existing_embeddings() {
     let fixture = common::setup_test_fixture().await.unwrap();
     let event_queue = EventQueue::new(fixture.state.db_pool.pool().clone());
     let repo = DocumentRepository::new(fixture.state.db_pool.pool());
+    // Deployments store the provider config encrypted, so the model it names
+    // can only be found by decrypting it.
+    store_encrypted_embedding_provider_config(
+        fixture.state.db_pool.pool(),
+        &json!({ "model": "test-model", "apiKey": "sk-test" }),
+    )
+    .await
+    .unwrap();
 
     let processor =
         QueueProcessor::new(fixture.state.clone()).with_poll_interval(Duration::from_millis(200));
@@ -1799,7 +1808,7 @@ async fn directory_tier_migration_backfills_existing_people() {
         .await
         .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../migrations/126_add_people_directory_tier.sql"
+        "../../migrations/127_add_people_directory_tier.sql"
     ))
     .execute(pool)
     .await
