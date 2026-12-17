@@ -703,7 +703,7 @@
         <div
             class={cn(
                 'ease-standard grid transition-[padding] duration-200',
-                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-0 pt-1',
+                inputMode === 'search' ? 'pt-0.75 pr-8 pl-8' : 'px-2.5 pt-1',
             )}>
             {#if !value.trim() && mentionedDocs.length === 0}
                 <span
