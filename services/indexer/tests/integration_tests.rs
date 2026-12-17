@@ -1799,7 +1799,7 @@ async fn directory_tier_migration_backfills_existing_people() {
         .await
         .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../migrations/126_add_people_directory_tier.sql"
+        "../../migrations/127_add_people_directory_tier.sql"
     ))
     .execute(pool)
     .await
