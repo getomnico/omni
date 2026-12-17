@@ -46,7 +46,6 @@
     import type { Chat, Project } from '$lib/server/db/schema'
     import type { ChatSummary } from '$lib/server/db/chats'
     import { chatDisplayTitle } from '$lib/utils/chat-title'
-    import type { ArtifactData } from '$lib/utils/artifacts'
 
     import { themeStore } from '$lib/themes/store.svelte'
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
@@ -56,6 +55,11 @@
         ResizableHandle,
     } from '$lib/components/ui/resizable'
     import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
+    import { applyTheme } from '$lib/themes/engine'
+    import { MediaQuery } from 'svelte/reactivity'
+    import { IsMobile } from '$lib/hooks/is-mobile.svelte'
+    import { trackVisualViewportHeight } from '$lib/viewport'
+    import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
 
     let artifactPaneWidth = $state(50)
     // Closing is derived: once the page turns the pane off, the store still
@@ -69,7 +73,6 @@
     function onPaneClosed() {
         artifactPaneState.closeFinishedHandler?.()
     }
-    import { applyTheme } from '$lib/themes/engine'
 
     interface Props {
         data: LayoutData
@@ -347,6 +350,23 @@
         saveDetectedTimezoneIfMissing().catch(() => {
             // Timezone auto-detection is best-effort; users can still set it manually.
         })
+        return trackVisualViewportHeight()
+    })
+
+    function startHeaderTitleEdit() {
+        isEditingHeaderTitle = true
+        headerTitleValue = currentChatTitle || ''
+        requestAnimationFrame(() => headerTitleInputRef?.focus())
+    }
+
+    // On touch the title sits right next to the menu button, so a single tap
+    // that misses the button must not open the editor.
+    const coarsePointer = new MediaQuery('pointer: coarse')
+    const isMobile = new IsMobile()
+
+    // The overlay has no slide-out, so the pane can unmount as soon as it closes.
+    $effect(() => {
+        if (isMobile.current && artifactPaneClosing) onPaneClosed()
     })
 
     $effect(() => {
@@ -403,7 +423,10 @@
     </Dialog.Content>
 </Dialog.Root>
 
-<SidebarProvider>
+<!-- One fixed-height shell whose panes scroll inside it: a page taller than the
+     viewport would scroll the document too, and drag the header and the composer
+     out of view. -->
+<SidebarProvider class="h-app min-h-0 overflow-hidden">
     <SidebarNavigationClose />
     <CommandPalette
         bind:open={paletteOpen}
@@ -512,7 +535,7 @@
     </AppSidebar>
 
     <!-- Main content area -->
-    <div class="relative flex max-h-[100vh] w-full min-w-0 flex-1">
+    <div class="relative flex h-full min-h-0 w-full min-w-0 flex-1">
         <ResizablePaneGroup
             direction="horizontal"
             class="artifact-pane-group min-h-0 min-w-0 flex-1">
@@ -539,10 +562,11 @@
                                                 aria-hidden="true">/</span>
                                         {/if}
                                         {#if isEditingHeaderTitle}
+                                            <!-- 16px on phones: iOS zooms into smaller inputs -->
                                             <input
                                                 bind:this={headerTitleInputRef}
                                                 bind:value={headerTitleValue}
-                                                class="text-foreground border-border min-w-0 flex-1 border-b bg-transparent outline-none"
+                                                class="text-foreground border-border min-w-0 flex-1 border-b bg-transparent text-base outline-none sm:text-sm"
                                                 onkeydown={(e) => {
                                                     if (e.key === 'Enter') saveHeaderTitle()
                                                     if (e.key === 'Escape') {
@@ -552,13 +576,17 @@
                                                 onblur={() => saveHeaderTitle()} />
                                         {:else}
                                             <button
-                                                class="text-foreground min-w-0 flex-1 cursor-pointer truncate text-left transition-opacity hover:opacity-70"
+                                                class="text-foreground min-w-0 flex-1 cursor-pointer touch-manipulation truncate text-left transition-opacity hover:opacity-70"
+                                                title={coarsePointer.current
+                                                    ? 'Double-tap to rename'
+                                                    : 'Rename chat'}
                                                 onclick={() => {
-                                                    isEditingHeaderTitle = true
-                                                    headerTitleValue = currentChatTitle || ''
-                                                    requestAnimationFrame(() =>
-                                                        headerTitleInputRef?.focus(),
-                                                    )
+                                                    if (!coarsePointer.current)
+                                                        startHeaderTitleEdit()
+                                                }}
+                                                ondblclick={() => {
+                                                    if (coarsePointer.current)
+                                                        startHeaderTitleEdit()
                                                 }}>
                                                 {headerLabel}
                                             </button>
@@ -571,7 +599,7 @@
                                     <Button
                                         variant="ghost"
                                         size="icon-sm"
-                                        class="cursor-pointer"
+                                        class="cursor-pointer pointer-coarse:size-10"
                                         aria-label={currentChat.isStarred
                                             ? 'Unstar chat'
                                             : 'Star chat'}
@@ -585,7 +613,7 @@
                                     <Button
                                         variant="ghost"
                                         size="icon-sm"
-                                        class="cursor-pointer"
+                                        class="cursor-pointer pointer-coarse:size-10"
                                         aria-label="Copy link to chat"
                                         onclick={copyChatLink}>
                                         {#if copiedLink}
@@ -611,7 +639,7 @@
                     {@render children()}
                 </main>
             </ResizablePane>
-            {#if artifactPaneState.artifact}
+            {#if artifactPaneState.artifact && !isMobile.current}
                 {@const artifact = artifactPaneState.artifact}
                 <ResizableHandle withHandle />
                 <ArtifactResizablePane
@@ -624,6 +652,14 @@
             {/if}
         </ResizablePaneGroup>
     </div>
+    <!-- A phone has no room for a side pane, so the viewer covers the chat instead. -->
+    {#if artifactPaneState.artifact && artifactPaneState.open && isMobile.current}
+        <div class="bg-background h-app fixed inset-x-0 top-0 z-50">
+            <ArtifactPane
+                artifact={artifactPaneState.artifact}
+                onClose={() => artifactPaneState.closeHandler?.()} />
+        </div>
+    {/if}
 </SidebarProvider>
 
 {#snippet navItem(href: string, label: string, Icon: Component)}

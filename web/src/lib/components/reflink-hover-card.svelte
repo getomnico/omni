@@ -1,7 +1,9 @@
 <script lang="ts">
     import * as HoverCard from '$lib/components/ui/hover-card'
+    import * as Popover from '$lib/components/ui/popover'
+    import { MediaQuery } from 'svelte/reactivity'
     import { FileText, Globe } from '@lucide/svelte'
-    import CitationChip from './app/citation-chip.svelte'
+    import CitationChip, { isNavigableCitation } from './app/citation-chip.svelte'
     import SourceLogo from './app/source-logo.svelte'
 
     type Props = {
@@ -16,6 +18,12 @@
     }
 
     let { href, title, snippet, iconSrc = null, sourceName, locationLabel = null }: Props = $props()
+
+    // A hover card cannot open on a touch screen: it ignores touch, and the
+    // pointerleave that follows every tap closes it. There a chip with a link
+    // opens the link, and one without opens the same card as a popover.
+    const coarsePointer = new MediaQuery('pointer: coarse')
+    const tapToOpen = $derived(coarsePointer.current && !isNavigableCitation(href))
 
     // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
     function sanitizeCitedText(text: string) {
@@ -48,37 +56,60 @@
     }
 </script>
 
-<HoverCard.Root>
-    <HoverCard.Content>
-        <div class="flex flex-col gap-1">
-            <div class="flex items-center gap-1">
-                {#if iconSrc}
-                    <SourceLogo src={iconSrc} size={4} class="!m-0" />
-                {:else if sourceName === 'Web'}
-                    <Globe class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-                {:else}
-                    <FileText class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-                {/if}
-                <h4 class="text-muted-foreground text-xs font-semibold">
-                    {sourceName}
-                </h4>
-            </div>
-            <h4 class="truncate overflow-hidden text-sm font-semibold">
-                {title}
-            </h4>
-            {#if locationLabel}
-                <p class="text-muted-foreground/70 text-xs">
-                    {locationLabel}
-                </p>
+{#snippet card()}
+    <div class="flex flex-col gap-1">
+        <div class="flex items-center gap-1">
+            {#if iconSrc}
+                <SourceLogo src={iconSrc} size={4} class="!m-0" />
+            {:else if sourceName === 'Web'}
+                <Globe class="text-muted-foreground h-4 w-4 flex-shrink-0" />
+            {:else}
+                <FileText class="text-muted-foreground h-4 w-4 flex-shrink-0" />
             {/if}
-            <div class="text-muted-foreground overflow-hidden text-xs whitespace-break-spaces">
-                {sanitizeCitedText(snippet || '')}
-            </div>
+            <h4 class="text-muted-foreground text-xs font-semibold">
+                {sourceName}
+            </h4>
         </div>
-    </HoverCard.Content>
-    <HoverCard.Trigger {title}>
-        {#snippet child({ props })}
-            <CitationChip {...props} {href} {title} {sourceName} {iconSrc} class="ml-0.5" />
-        {/snippet}
-    </HoverCard.Trigger>
-</HoverCard.Root>
+        <h4 class="truncate overflow-hidden text-sm font-semibold">
+            {title}
+        </h4>
+        {#if locationLabel}
+            <p class="text-muted-foreground/70 text-xs">
+                {locationLabel}
+            </p>
+        {/if}
+        <div class="text-muted-foreground overflow-hidden text-xs whitespace-break-spaces">
+            {sanitizeCitedText(snippet || '')}
+        </div>
+    </div>
+{/snippet}
+
+{#if tapToOpen}
+    <Popover.Root>
+        <Popover.Trigger>
+            {#snippet child({ props })}
+                <CitationChip
+                    {...props}
+                    {href}
+                    {title}
+                    {sourceName}
+                    {iconSrc}
+                    class="ml-0.5 cursor-pointer" />
+            {/snippet}
+        </Popover.Trigger>
+        <Popover.Content class="w-64">
+            {@render card()}
+        </Popover.Content>
+    </Popover.Root>
+{:else}
+    <HoverCard.Root>
+        <HoverCard.Content>
+            {@render card()}
+        </HoverCard.Content>
+        <HoverCard.Trigger {title}>
+            {#snippet child({ props })}
+                <CitationChip {...props} {href} {title} {sourceName} {iconSrc} class="ml-0.5" />
+            {/snippet}
+        </HoverCard.Trigger>
+    </HoverCard.Root>
+{/if}
