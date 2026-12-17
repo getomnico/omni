@@ -98,7 +98,7 @@
         type="button"
         class={cn(
             'text-muted-foreground hover:text-foreground flex h-8 max-w-full cursor-pointer items-center gap-2',
-            isRunning && 'tool-row-shimmer',
+            isRunning && 'text-shimmer',
         )}
         aria-expanded={open}
         onclick={() => (open = !open)}>
