@@ -252,8 +252,9 @@ async fn execute_sync(
 
 /// Process a batch of file entries: check etag, download, extract, store, emit.
 /// Returns (scanned, processed, unsupported_keys) where unsupported_keys are file keys
-/// whose content could not be extracted. The caller must remove these from current_keys
-/// so that already-indexed documents for these files get deletion events.
+/// whose extraction succeeded without any text. The caller must remove these from current_keys
+/// so that already-indexed documents for these files get deletion events. Files whose download
+/// or extraction failed are not among them: they keep their documents and are retried.
 async fn process_file_batch(
     entries: &[DavEntry],
     client: &NextcloudClient,
@@ -329,9 +330,14 @@ async fn process_file_batch(
             let content_text = match download_and_extract(client, &download_url, entry, ctx).await {
                 Ok(text) => text,
                 Err(e) => {
-                    warn!("Failed to process file '{}': {}", entry.filename(), e);
-                    // Transient failure (download error): keep in current_keys so we don't
-                    // spuriously emit a deletion event. Do not store an etag — retry next sync.
+                    warn!(
+                        "Failed to process file '{}', retrying next sync: {:#}",
+                        entry.filename(),
+                        e
+                    );
+                    // Download or extraction failure: keep in current_keys so an indexed
+                    // document is not deleted, and leave the stored etag untouched so the
+                    // next sync still sees the file as changed and retries it.
                     continue;
                 }
             };
@@ -406,6 +412,10 @@ pub(crate) fn build_download_url(server_url: &str, href: &str) -> String {
 }
 
 /// Download a file and extract its text content via the connector manager.
+///
+/// An empty `Ok` means the format has no extractable text. A failed extraction (HTTP 413 above
+/// the input limit, 500, 429 after the SDK's retries, an unreachable connector manager) is an
+/// `Err`, so the caller retries the file instead of marking it unsupported.
 async fn download_and_extract(
     client: &NextcloudClient,
     url: &str,
@@ -423,8 +433,7 @@ async fn download_and_extract(
     let text = ctx
         .sdk_client()
         .extract_text(ctx.sync_run_id(), data, mime, Some(&filename))
-        .await
-        .unwrap_or_default();
+        .await?;
 
     Ok(text)
 }
