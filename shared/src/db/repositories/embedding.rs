@@ -109,12 +109,15 @@ impl EmbeddingRepository {
         Ok(())
     }
 
-    /// Find surrounding chunks for multiple center chunks from the same document with context window
+    /// Find surrounding chunks for multiple center chunks from the same document with context window.
+    /// Chunk indices are only meaningful within one model's chunking, so pass the model the
+    /// center chunks came from.
     pub async fn find_surrounding_chunks_for_document(
         &self,
         document_id: &str,
         center_chunk_indices: &[i32],
         context_window: i32,
+        model_name: &str,
     ) -> Result<Vec<Embedding>, DatabaseError> {
         if center_chunk_indices.is_empty() {
             return Ok(vec![]);
@@ -139,12 +142,13 @@ impl EmbeddingRepository {
             FROM embeddings
             WHERE document_id = $1
               AND chunk_index = ANY($2)
-              AND model_name = (SELECT config->>'model' FROM embedding_providers WHERE is_current = TRUE AND is_deleted = FALSE LIMIT 1)
+              AND model_name = $3
             ORDER BY chunk_index
             "#,
         )
         .bind(document_id)
         .bind(&indices)
+        .bind(model_name)
         .fetch_all(&self.pool)
         .await?;
 
