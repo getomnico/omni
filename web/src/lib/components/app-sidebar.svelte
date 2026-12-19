@@ -8,6 +8,8 @@
     } from '$lib/components/ui/sidebar/index.js'
     import * as Tooltip from '$lib/components/ui/tooltip/index.js'
     import SidebarUserMenu from '$lib/components/sidebar-user-menu.svelte'
+    import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
+    import { page } from '$app/state'
     import type { Snippet } from 'svelte'
 
     interface Props {
@@ -19,6 +21,10 @@
     }
 
     let { email, isAdmin, header, children, contentRef = $bindable(null) }: Props = $props()
+
+    const extensionData = $derived(
+        (page.data as { extensionData?: Record<string, unknown> }).extensionData ?? {},
+    )
 </script>
 
 <Sidebar collapsible="offcanvas" variant="sidebar">
@@ -39,6 +45,7 @@
         {@render children()}
     </SidebarContent>
     <SidebarFooter class="p-3">
+        <ExtensionSlot name="sidebar.footer" props={{ isAdmin }} {extensionData} />
         <SidebarUserMenu {email} {isAdmin} />
     </SidebarFooter>
 </Sidebar>
