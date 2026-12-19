@@ -626,7 +626,7 @@
 
     function focusEditorFromShell(event: MouseEvent) {
         const target = event.target as HTMLElement
-        if (target.closest('button, a, [role=combobox], [contenteditable=true]')) return
+        if (inputRef.contains(target) || target.closest('button, a, [role=combobox]')) return
         event.preventDefault()
         inputRef.focus()
     }
