@@ -31,9 +31,17 @@ export interface ChatSlotProps {
     submitFeedback: (messageId: string, type: ChatFeedbackType) => Promise<boolean>
 }
 
+/** Props for the `sidebar.footer` slot, rendered above the user menu in the sidebar. */
+export interface SidebarFooterSlotProps {
+    isAdmin: boolean
+    /** The value this extension's `layoutLoad` returned, or undefined if it has none or failed. */
+    extensionData: unknown
+}
+
 /** Props each named slot passes to the components that fill it. */
 export interface ExtensionSlotProps {
     'chat.afterMessages': ChatSlotProps
+    'sidebar.footer': SidebarFooterSlotProps
 }
 
 export type ExtensionSlotName = keyof ExtensionSlotProps

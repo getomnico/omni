@@ -1,6 +1,6 @@
 <script lang="ts">
     import { page } from '$app/state'
-    import { KeyRound, ShieldCheck } from '@lucide/svelte'
+    import { KeyRound, Lock, ShieldCheck } from '@lucide/svelte'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
@@ -48,6 +48,8 @@
         saved: Record<string, string>
         hasClientSecret: boolean
         enabled: boolean
+        /** Set when the admin can see this provider but not set it up or turn it on. */
+        lock?: { reason: string; action: { label: string; href: string } }
     }
 
     const providers = $derived<SsoProvider[]>([
@@ -88,6 +90,7 @@
                       },
                       hasClientSecret: data.okta?.hasClientSecret ?? false,
                       enabled: data.okta?.enabled ?? false,
+                      lock: data.locks.okta,
                   },
               ]
             : []),
@@ -128,6 +131,7 @@
                       },
                       hasClientSecret: data.entra?.hasClientSecret ?? false,
                       enabled: data.entra?.enabled ?? false,
+                      lock: data.locks.entra,
                   },
               ]
             : []),
@@ -264,13 +268,43 @@
                     {@const configured = isConfigured(provider)}
                     <SettingRow
                         label={provider.name}
-                        description={configured
-                            ? provider.description
-                            : `${provider.description} Needs an OAuth client ID and secret.`}>
+                        description={provider.lock
+                            ? `${provider.description} ${provider.lock.reason}`
+                            : configured
+                              ? provider.description
+                              : `${provider.description} Needs an OAuth client ID and secret.`}>
                         {#snippet icon()}
-                            <SourceLogo src={provider.icon} size={4} />
+                            {#if provider.lock}
+                                <span class="opacity-60">
+                                    <SourceLogo src={provider.icon} size={4} />
+                                </span>
+                            {:else}
+                                <SourceLogo src={provider.icon} size={4} />
+                            {/if}
                         {/snippet}
-                        {#if configured}
+                        {#if provider.lock}
+                            {@const newTab = provider.lock.action.href.startsWith('http')}
+                            <!-- eslint-disable svelte/no-navigation-without-resolve -- may leave the app -->
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                href={provider.lock.action.href}
+                                target={newTab ? '_blank' : undefined}
+                                rel={newTab ? 'noopener' : undefined}>
+                                <Lock aria-hidden="true" />
+                                {provider.lock.action.label}
+                            </Button>
+                            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                            {#if provider.enabled}
+                                {#key switchRevision}
+                                    <Switch
+                                        checked={provider.enabled}
+                                        disabled={switching === provider.key}
+                                        aria-label={`${provider.name} sign-in`}
+                                        onCheckedChange={(checked) => toggle(provider, checked)} />
+                                {/key}
+                            {/if}
+                        {:else if configured}
                             <Button variant="outline" size="sm" onclick={() => edit(provider)}>
                                 Edit
                             </Button>
