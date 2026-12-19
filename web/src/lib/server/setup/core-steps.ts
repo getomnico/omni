@@ -1,3 +1,4 @@
+import { getEmailProvider } from '$lib/server/email/factory'
 import { compareConnectorsForDisplay } from '$lib/connector-setup'
 import { isLlmProviderType } from '$lib/llm-providers'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
@@ -128,11 +129,14 @@ const inviteStep: SetupStepDefinition = {
     audience: 'admin',
     label: 'Users',
     title: 'Add users',
-    description: 'Add the people who will use Omni and send them their sign-in details.',
+    description: 'Add the people who will use Omni.',
     order: 80,
     optional: true,
     status: async () => ({ applies: true, done: (await userRepository.getUserCount()) > 1 }),
-    load: async (): Promise<InviteStepData> => ({ appUrl: getConfig().app.publicUrl }),
+    load: async (): Promise<InviteStepData> => ({
+        appUrl: getConfig().app.publicUrl,
+        emailEnabled: (await getEmailProvider()) !== null,
+    }),
 }
 
 async function personalSyncSources(userId: string): Promise<Source[]> {
