@@ -132,6 +132,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         }
     }
 
+    if (url.searchParams.get('invite') === 'done') {
+        return { success: 'Your password is set. Sign in to get started.', ...methods }
+    }
+
     if (url.searchParams.get('reset') === 'done') {
         return { success: 'Your password has been changed. Sign in with the new one.', ...methods }
     }

@@ -185,6 +185,15 @@
         }
     }
 
+    async function resendInvite(user: UserRow) {
+        try {
+            await postAction('resendInvite', user.id)
+            toast.success(`Invite sent to ${user.email}`)
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Couldn't send the invite")
+        }
+    }
+
     async function toggleActive(user: UserRow) {
         try {
             await postAction('toggleActive', user.id)
@@ -209,12 +218,19 @@
     $effect(() => {
         if (form?.success) {
             isSubmitting = false
-            if (form.action === 'createUser' && form.password) {
+            if (form.action === 'createUser' && form.invited) {
+                showCreateDialog = false
+                toast.success(`Invite sent to ${form.email}`)
+            } else if (form.action === 'createUser' && form.password) {
                 showCreateDialog = false
                 generatedPassword = form.password
-                passwordUserEmail = form.email || ''
+                passwordUserEmail = form.email
                 showPasswordDialog = true
-                toast.success('User added')
+                if (form.inviteFailed) {
+                    toast.error("User added, but the invite email couldn't be sent")
+                } else {
+                    toast.success('User added')
+                }
             } else if (form.action === 'updateUser') {
                 showEditDialog = false
                 toast.success('User updated')
@@ -292,6 +308,8 @@
             {:else if column.key === 'status'}
                 {#if !user.isActive}
                     <StatusBadge tone="neutral" label="Deactivated" />
+                {:else if !user.lastActiveAt}
+                    <StatusBadge tone="neutral" label="Invited" />
                 {:else if user.mustChangePassword}
                     <StatusBadge tone="neutral" label="Must change password" />
                 {/if}
@@ -337,6 +355,11 @@
                         Edit user
                     </DropdownMenu.Item>
                     {#if user.id !== data.user.id}
+                        {#if data.emailEnabled && user.isActive && !user.lastActiveAt}
+                            <DropdownMenu.Item onSelect={() => resendInvite(user)}>
+                                Resend invite
+                            </DropdownMenu.Item>
+                        {/if}
                         <DropdownMenu.Item onSelect={() => resetPassword(user)}>
                             Reset password
                         </DropdownMenu.Item>
@@ -408,8 +431,11 @@
         <Dialog.Header>
             <Dialog.Title>Add user</Dialog.Title>
             <Dialog.Description>
-                Create a new user account. A temporary password will be generated and must be
-                changed on first sign-in.
+                {#if data.emailEnabled}
+                    We'll email them a link to choose a password. The link expires in 7 days.
+                {:else}
+                    They get a temporary password, which they change when they first sign in.
+                {/if}
             </Dialog.Description>
         </Dialog.Header>
         <form
