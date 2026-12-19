@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { TextCitationParam } from '@anthropic-ai/sdk/resources'
-import { normalizeCitation, citationIdFromCitation, sourceIdentityFromCitation } from './citations'
+import {
+    normalizeCitation,
+    citationIdFromCitation,
+    opensStoredPreview,
+    sourceIdentityFromCitation,
+} from './citations'
 
 // ---------------------------------------------------------------------------
 // citationIdFromCitation
@@ -553,3 +558,53 @@ function citationForType(type: TextCitationParam['type']): TextCitationParam {
     }
     throw new Error(`unexpected type: ${type}`)
 }
+
+// ---------------------------------------------------------------------------
+// opensStoredPreview
+// ---------------------------------------------------------------------------
+
+describe('opensStoredPreview', () => {
+    const imapCitation: TextCitationParam = {
+        type: 'search_result_location',
+        source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
+        title: 'Quarterly numbers',
+        cited_text: 'Revenue grew',
+        start_block_index: 0,
+        end_block_index: 0,
+        search_result_index: 0,
+    }
+    const imapDocument = {
+        documentId: '01JEMAIL',
+        url: null,
+        source: imapCitation.source,
+        sourceType: 'imap',
+        date: null,
+    }
+
+    it('previews a cited email and carries the document it resolved to', () => {
+        const n = normalizeCitation(imapCitation, imapDocument)
+        expect(n.documentId).toBe('01JEMAIL')
+        expect(opensStoredPreview(n)).toBe(true)
+    })
+
+    it('opens the webmail link instead when the email has one', () => {
+        const n = normalizeCitation(imapCitation, {
+            ...imapDocument,
+            url: 'https://mail.example.com/?uid=1',
+        })
+        expect(opensStoredPreview(n)).toBe(false)
+    })
+
+    it('does not preview other sources without a link', () => {
+        const n = normalizeCitation({
+            type: 'char_location',
+            document_index: 0,
+            document_title: 'upload.pdf',
+            start_char_index: 0,
+            end_char_index: 10,
+            cited_text: 'c',
+        })
+        expect(n.href).toBeNull()
+        expect(opensStoredPreview(n)).toBe(false)
+    })
+})

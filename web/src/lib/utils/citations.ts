@@ -13,6 +13,8 @@ export type NormalizedCitation = {
     citationId: string
     /** Distinct per cited document, for listing each source once. */
     sourceId: string
+    /** The indexed document the citation resolved to, when the chat history tells. */
+    documentId: string | null
     title: string
     citedText: string
     href: string | null
@@ -277,6 +279,7 @@ export function normalizeCitation(
         sourceId: document?.documentId
             ? JSON.stringify(['indexed_document', document.documentId])
             : sourceIdentityFromCitation(citation),
+        documentId: document?.documentId ?? null,
         title: fallbackTitle(citation),
         citedText: citation.cited_text,
         sourceName: sourceTypeName ?? sourceDisplayName(citation),
@@ -287,4 +290,12 @@ export function normalizeCitation(
         locationLabel: locationLabel(citation),
         date: document?.date ?? null,
     }
+}
+
+/**
+ * An email has no original to link to unless a webmail URL template is set, and
+ * the chat is the only place it can be read, so it opens in the stored-content dialog.
+ */
+export function opensStoredPreview(citation: NormalizedCitation): boolean {
+    return citation.href === null && citation.isImap
 }

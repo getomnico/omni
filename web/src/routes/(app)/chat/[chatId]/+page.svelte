@@ -79,6 +79,7 @@
         resolveCitationDocument,
     } from '$lib/utils/citation-documents'
     import SourcesSheet from '$lib/components/sources-sheet.svelte'
+    import CitationDocumentDialog from '$lib/components/citation-document-dialog.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
@@ -758,6 +759,14 @@
 
     function resolveCitation(citation: TextCitationParam): NormalizedCitation {
         return normalizeCitation(citation, resolveCitationDocument(citationDocumentIndex, citation))
+    }
+
+    let previewedCitation = $state<NormalizedCitation | null>(null)
+    let citationPreviewOpen = $state(false)
+
+    function previewCitation(citation: NormalizedCitation) {
+        previewedCitation = citation
+        citationPreviewOpen = true
     }
 
     function collectSources(message: ProcessedMessage): NormalizedCitation[] {
@@ -3112,6 +3121,7 @@
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
                                     {resolveCitation}
+                                    onPreviewCitation={previewCitation}
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
@@ -3154,7 +3164,8 @@
                                     <div>
                                         <SourcesSheet
                                             {sources}
-                                            userConfiguration={data.user.configuration} />
+                                            userConfiguration={data.user.configuration}
+                                            onPreviewCitation={previewCitation} />
                                     </div>
                                 {/if}
                             {/if}
@@ -3300,3 +3311,8 @@
         </div>
     </div>
 </div>
+
+<CitationDocumentDialog
+    bind:open={citationPreviewOpen}
+    citation={previewedCitation}
+    userConfiguration={data.user.configuration} />

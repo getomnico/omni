@@ -13,9 +13,19 @@
         sourceName: string
         /** Location label (e.g. "Pages 3–5", "Document excerpt"). */
         locationLabel?: string | null
+        /** Click handler for a source without a link, e.g. to preview a stored email. */
+        onActivate?: (() => void) | null
     }
 
-    let { href, title, snippet, iconSrc = null, sourceName, locationLabel = null }: Props = $props()
+    let {
+        href,
+        title,
+        snippet,
+        iconSrc = null,
+        sourceName,
+        locationLabel = null,
+        onActivate = null,
+    }: Props = $props()
 
     // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
     function sanitizeCitedText(text: string) {
@@ -78,7 +88,14 @@
     </HoverCard.Content>
     <HoverCard.Trigger {title}>
         {#snippet child({ props })}
-            <CitationChip {...props} {href} {title} {sourceName} {iconSrc} class="ml-0.5" />
+            <CitationChip
+                {...props}
+                {href}
+                {title}
+                {sourceName}
+                {iconSrc}
+                {onActivate}
+                class="ml-0.5" />
         {/snippet}
     </HoverCard.Trigger>
 </HoverCard.Root>
