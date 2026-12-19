@@ -3,6 +3,7 @@ import { OAuthStateManager } from './state'
 import {
     dynamicRegistrationPayload,
     isAutoManagedOAuthProvider,
+    assertSlackUserToken,
     isClientConfigComplete,
     getOAuthConfigForSource,
     oauthCredentialExpiry,
@@ -462,5 +463,18 @@ describe('revokeDynamicallyRegisteredClient', () => {
         expect(
             await revokeDynamicallyRegisteredClient('salesforce:src-1', registrationConfig),
         ).toBe(false)
+    })
+
+    it('accepts only Slack user tokens', () => {
+        expect(() =>
+            assertSlackUserToken('slack', { ok: true, access_token: 'xoxp-1' }),
+        ).not.toThrow()
+        expect(() => assertSlackUserToken('slack', { ok: false, error: 'invalid_code' })).toThrow(
+            'invalid_code',
+        )
+        expect(() => assertSlackUserToken('slack', { ok: true, access_token: 'xoxb-1' })).toThrow(
+            'xoxp-',
+        )
+        expect(() => assertSlackUserToken('github', { access_token: 'gho_1' })).not.toThrow()
     })
 })
