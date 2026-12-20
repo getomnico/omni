@@ -76,6 +76,13 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "htm", "csv", "md", "markdown", "jpg", "jpeg", "png", "tif", "tiff", "gif", "bmp", "webp",
 ];
 
+/// Parts that stand in for an attachment removed from the message:
+/// Thunderbird swaps a deleted attachment for a `text/x-moz-deleted` note
+/// named "Deleted: <file name>", and other clients point to removed or
+/// detached files with `message/external-body`. Neither holds the file, so
+/// sending one for extraction under the file's extension fails.
+const REMOVED_ATTACHMENT_MIME_TYPES: &[&str] = &["text/x-moz-deleted", "message/external-body"];
+
 /// Check whether a MIME type is one we can extract text from.
 fn is_supported(mime: &str) -> bool {
     SUPPORTED_MIME_TYPES.contains(&mime)
@@ -109,6 +116,14 @@ pub fn collect_raw_attachments(mail: &ParsedMail) -> Vec<RawAttachment> {
 
 fn collect_attachments(mail: &ParsedMail, out: &mut Vec<RawAttachment>) {
     let declared_ct = normalize_mime(&mail.ctype.mimetype.to_ascii_lowercase());
+    if REMOVED_ATTACHMENT_MIME_TYPES.contains(&declared_ct.as_str()) {
+        debug!(
+            "Skipping removed attachment {:?} ({})",
+            attachment_filename(mail),
+            declared_ct
+        );
+        return;
+    }
 
     // Resolve a filename from Content-Disposition or Content-Type parameters.
     // Per RFC 2183, a part may have `Content-Disposition: attachment` without
@@ -288,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn test_collects_office_and_mail_attachments_but_not_embedded_images() {
+    fn test_collects_office_and_mail_attachments_but_not_embedded_images_or_removed_files() {
         let raw = concat!(
             "From: a@example.com\r\nSubject: Anhang\r\nMIME-Version: 1.0\r\n",
             "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n",
@@ -301,6 +316,13 @@ mod tests {
             "Content-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n",
             "--b\r\nContent-Type: application/zip; name=\"archiv.zip\"\r\n",
             "Content-Disposition: attachment; filename=\"archiv.zip\"\r\n\r\nZIP\r\n",
+            "--b\r\nContent-Type: text/x-moz-deleted; name=\"Deleted: Vertrag.pdf\"\r\n",
+            "Content-Disposition: inline; filename=\"Deleted: Vertrag.pdf\"\r\n",
+            "X-Mozilla-Altered: AttachmentDeleted\r\n\r\n",
+            "You deleted an attachment from this message.\r\n",
+            "--b\r\nContent-Type: message/external-body; access-type=x-mutt-deleted\r\n",
+            "Content-Disposition: attachment; filename=\"Rechnung.pdf\"\r\n\r\n",
+            "Content-Type: application/pdf\r\n\r\n",
             "--b--\r\n"
         );
         let mail = mailparse::parse_mail(raw.as_bytes()).unwrap();
