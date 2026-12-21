@@ -30,4 +30,8 @@ quick-xml = "0.41"
 time = { workspace = true, features = ["parsing"] }
 
 [dev-dependencies]
+shared = { path = "../../shared" }
+sqlx = { workspace = true, features = ["runtime-tokio-rustls", "postgres", "chrono", "uuid"] }
+redis = { workspace = true, features = ["tokio-comp", "connection-manager"] }
+omni-connector-manager = { path = "../../services/connector-manager" }
 wiremock = "0.6"
