@@ -1,0 +1,100 @@
+"""The memory provider seam.
+
+Tools, routes and the web app reach memory only through `MemoryProvider`,
+never the tables, so a more elaborate implementation can replace the
+built-in one without touching its callers.
+"""
+
+from typing import Protocol
+
+from .types import (
+    Memory,
+    MemoryAuthor,
+    MemoryHit,
+    MemoryKind,
+    MemoryLocation,
+    MemoryRevision,
+    SaveMemoryRequest,
+    SaveMemoryResult,
+)
+
+DEFAULT_SEARCH_LIMIT = 8
+MAX_SEARCH_LIMIT = 20
+DEFAULT_LIST_LIMIT = 50
+
+
+class MemoryProvider(Protocol):
+    """Every method is scoped to `user_id`, which callers take from the request context.
+
+    `project_id` on reads is the project of the chat asking, if any: it sees
+    the user's own entries plus that project's.
+    """
+
+    async def build_block(self, user_id: str, project_id: str | None) -> str | None:
+        """The always-loaded block for a new chat, or None when there is nothing to show."""
+        ...
+
+    async def search(
+        self,
+        user_id: str,
+        project_id: str | None,
+        query: str,
+        kind: MemoryKind | None = None,
+        limit: int = DEFAULT_SEARCH_LIMIT,
+    ) -> list[MemoryHit]:
+        """Entries matching `query`, best first. Marks them as used."""
+        ...
+
+    async def save(self, request: SaveMemoryRequest) -> SaveMemoryResult:
+        """Create or replace an entry; see `SaveMemoryRequest`.
+
+        Raises a `MemoryStoreError` subclass when the write is refused.
+        """
+        ...
+
+    async def delete(self, user_id: str, memory_id: str) -> bool: ...
+
+    async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:
+        """Delete every entry in `location`, or all of the user's entries when it is None."""
+        ...
+
+    async def list_entries(
+        self,
+        user_id: str,
+        location: MemoryLocation | None = None,
+        kind: MemoryKind | None = None,
+        limit: int = DEFAULT_LIST_LIMIT,
+        offset: int = 0,
+    ) -> list[Memory]:
+        """Entries for the settings page, newest first."""
+        ...
+
+    async def get(self, user_id: str, memory_id: str) -> Memory | None: ...
+
+    async def list_revisions(
+        self, user_id: str, memory_id: str
+    ) -> list[MemoryRevision]:
+        """Earlier versions of an entry, newest first."""
+        ...
+
+    async def restore_revision(
+        self,
+        user_id: str,
+        memory_id: str,
+        revision_id: str,
+        author: MemoryAuthor,
+    ) -> SaveMemoryResult: ...
+
+    async def sweep_expired(self) -> int:
+        """Delete entries past their expiry. Returns how many were deleted."""
+        ...
+
+    async def on_chat_finished(
+        self, user_id: str, chat_id: str, project_id: str | None
+    ) -> None:
+        """Called after each completed chat turn."""
+        ...
+
+    async def on_chat_deleted(self, user_id: str, chat_id: str) -> None: ...
+
+    async def on_user_deleted(self, user_id: str) -> None: ...
