@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from db.models import Chat, ChatMessage, ChatSearchHit
+from db.models import Chat, ChatListItem, ChatMessage, ChatSearchHit, UserConfiguration
 from tools.chat_history_handler import (
     _MAX_MESSAGE_TEXT,
     ChatHistoryToolHandler,
@@ -18,6 +18,12 @@ class FakeChatsRepository:
         self.hits = hits
         self.chat = chat
         self.search_args: dict[str, Any] | None = None
+        self.list_args: dict[str, Any] | None = None
+        self.listed: list[ChatListItem] = []
+
+    async def list_recent(self, **kwargs: Any) -> list[ChatListItem]:
+        self.list_args = kwargs
+        return self.listed
 
     async def search(self, **kwargs: Any) -> list[ChatSearchHit]:
         self.search_args = kwargs
@@ -102,6 +108,9 @@ async def test_search_chats_is_user_scoped_and_returns_branch_anchor() -> None:
         "query": "feature launch",
         "limit": 10,
         "exclude_chat_id": "01CURRENT",
+        "project_id": None,
+        "since": None,
+        "until": None,
     }
 
 
@@ -166,7 +175,9 @@ async def test_chat_history_is_unavailable_without_user_context() -> None:
         chats_repo=chats, messages_repo=FakeMessagesRepository({})
     )
 
-    result = await handler.execute("search_chats", {"query": "anything"}, _context(None))
+    result = await handler.execute(
+        "search_chats", {"query": "anything"}, _context(None)
+    )
 
     assert result.is_error is False
     assert "no user context" in result.content[0]["text"]
@@ -204,7 +215,9 @@ async def test_read_chat_summarizes_tool_blocks_and_omits_thinking() -> None:
 @pytest.mark.asyncio
 async def test_read_chat_preserves_end_sequence_in_pagination() -> None:
     chat = _chat()
-    path = [_message(f"01MSG{index}", index, f"Message {index}") for index in range(1, 5)]
+    path = [
+        _message(f"01MSG{index}", index, f"Message {index}") for index in range(1, 5)
+    ]
     handler = ChatHistoryToolHandler(
         chats_repo=FakeChatsRepository([], chat),
         messages_repo=FakeMessagesRepository({None: path}),
@@ -272,3 +285,115 @@ async def test_read_chat_caps_total_output_and_continues() -> None:
     text = result.content[0]["text"]
     assert len(text) <= 32_000
     assert "next_start_seq=" in text
+
+
+def _handler(chats: FakeChatsRepository) -> ChatHistoryToolHandler:
+    return ChatHistoryToolHandler(
+        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_chats_passes_date_and_project_filters_in_user_timezone() -> None:
+    chats = FakeChatsRepository([])
+    context = ToolContext(
+        chat_id="01CURRENT",
+        user_id="01USER",
+        user_configuration=UserConfiguration(timezone="Asia/Kolkata"),
+    )
+
+    await _handler(chats).execute(
+        "search_chats",
+        {
+            "query": "launch",
+            "since": "2026-12-14",
+            "until": "2026-12-20",
+            "project_id": "01PROJECTAAAAAAAAAAAAAAAAA",
+        },
+        context,
+    )
+
+    assert chats.search_args is not None
+    assert chats.search_args["since"] == datetime(2026, 12, 13, 18, 30, tzinfo=UTC)
+    assert chats.search_args["until"] == datetime(2026, 12, 20, 18, 30, tzinfo=UTC)
+    assert chats.search_args["project_id"] == "01PROJECTAAAAAAAAAAAAAAAAA"
+    assert chats.search_args["user_id"] == "01USER"
+
+
+@pytest.mark.asyncio
+async def test_list_chats_formats_items_and_scopes_to_the_caller() -> None:
+    chats = FakeChatsRepository([])
+    chats.listed = [
+        ChatListItem(
+            chat_id="01CHAT",
+            title="Release planning",
+            project_id="01PROJECTAAAAAAAAAAAAAAAAA",
+            project_name="Omni",
+            last_activity_at=datetime(2026, 12, 15, 9, 30, tzinfo=UTC),
+            message_count=6,
+        ),
+        ChatListItem(
+            chat_id="01OTHER",
+            title=None,
+            project_id=None,
+            project_name=None,
+            last_activity_at=datetime(2026, 12, 14, 9, 30, tzinfo=UTC),
+            message_count=2,
+        ),
+    ]
+
+    result = await _handler(chats).execute(
+        "list_chats", {"since": "2026-12-14T00:00:00Z"}, _context()
+    )
+
+    assert result.is_error is False
+    text = result.content[0]["text"]
+    assert 'chat_id=01CHAT; title="Release planning"; project="Omni"' in text
+    assert "last_activity=2026-12-15 09:30 UTC" in text
+    assert 'chat_id=01OTHER; title="Untitled chat"; last_activity' in text
+    assert chats.list_args == {
+        "user_id": "01USER",
+        "limit": 20,
+        "since": datetime(2026, 12, 14, tzinfo=UTC),
+        "until": None,
+        "project_id": None,
+        "exclude_chat_id": "01CURRENT",
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_chats_reports_an_empty_range() -> None:
+    result = await _handler(FakeChatsRepository([])).execute(
+        "list_chats", {}, _context()
+    )
+
+    assert result.is_error is False
+    assert result.content[0]["text"] == "No past chats in that range."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"since": "last week"},
+        {"since": "2026-12-20", "until": "2026-12-14"},
+        {"until": "  "},
+    ],
+)
+async def test_list_chats_rejects_bad_date_bounds(tool_input: dict[str, str]) -> None:
+    chats = FakeChatsRepository([])
+
+    result = await _handler(chats).execute("list_chats", tool_input, _context())
+
+    assert result.is_error is True
+    assert chats.list_args is None
+
+
+@pytest.mark.asyncio
+async def test_list_chats_is_unavailable_without_user_context() -> None:
+    chats = FakeChatsRepository([])
+
+    result = await _handler(chats).execute("list_chats", {}, _context(None))
+
+    assert "no user context" in result.content[0]["text"]
+    assert chats.list_args is None

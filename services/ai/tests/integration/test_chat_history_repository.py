@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 from ulid import ULID
 
@@ -157,3 +159,162 @@ async def test_get_active_path_can_read_an_older_branch_by_anchor(
         edited_reply.id,
         edited_followup.id,
     ]
+
+
+async def _chat_with_message_at(
+    db_pool,
+    chats,
+    messages,
+    user_id,
+    title,
+    when,
+    *,
+    text="Weekly sync notes",
+    project_id=None,
+):
+    chat = await chats.create(user_id, title=title, project_id=project_id)
+    message = await messages.create(chat.id, {"role": "user", "content": text})
+    async with db_pool.acquire() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE chat_messages SET created_at = $2 WHERE id = $1", message.id, when
+        )
+        # The trigger would reset updated_at to now.
+        await conn.execute("ALTER TABLE chats DISABLE TRIGGER update_chats_updated_at")
+        await conn.execute(
+            "UPDATE chats SET updated_at = $2 WHERE id = $1", chat.id, when
+        )
+        await conn.execute("ALTER TABLE chats ENABLE TRIGGER update_chats_updated_at")
+    return chat
+
+
+@pytest.mark.asyncio
+async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_user):
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+    other_user = await UsersRepository(pool=db_pool).create(
+        email=f"{ULID()}@test.local",
+        password_hash="not-a-real-hash",
+        full_name="Other User",
+    )
+    project_id = str(ULID())
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Alpha')",
+            project_id,
+            history_user.id,
+        )
+
+    def at(day: int) -> datetime:
+        return datetime(2026, 12, day, 12, tzinfo=UTC)
+
+    old = await _chat_with_message_at(
+        db_pool, chats, messages, history_user.id, "Old chat", at(1)
+    )
+    mid = await _chat_with_message_at(
+        db_pool,
+        chats,
+        messages,
+        history_user.id,
+        "Mid chat",
+        at(10),
+        project_id=project_id,
+    )
+    new = await _chat_with_message_at(
+        db_pool, chats, messages, history_user.id, "New chat", at(18)
+    )
+    foreign = await _chat_with_message_at(
+        db_pool, chats, messages, other_user.id, "Foreign chat", at(10)
+    )
+    empty = await chats.create(history_user.id, title="Empty chat")
+
+    everything = await chats.list_recent(history_user.id, limit=10)
+    assert [item.chat_id for item in everything] == [new.id, mid.id, old.id]
+    assert empty.id not in {item.chat_id for item in everything}
+    assert foreign.id not in {item.chat_id for item in everything}
+
+    ranged = await chats.list_recent(
+        history_user.id, limit=10, since=at(5), until=at(15)
+    )
+    assert [item.chat_id for item in ranged] == [mid.id]
+    assert ranged[0].project_name == "Alpha"
+    assert ranged[0].project_id == project_id
+
+    in_project = await chats.list_recent(
+        history_user.id, limit=10, project_id=project_id
+    )
+    assert [item.chat_id for item in in_project] == [mid.id]
+
+    limited = await chats.list_recent(history_user.id, limit=1, exclude_chat_id=new.id)
+    assert [item.chat_id for item in limited] == [mid.id]
+
+
+@pytest.mark.asyncio
+async def test_search_filters_by_last_activity_and_project(db_pool, history_user):
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+    other_user = await UsersRepository(pool=db_pool).create(
+        email=f"{ULID()}@test.local",
+        password_hash="not-a-real-hash",
+        full_name="Other User",
+    )
+    project_id = str(ULID())
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Beta')",
+            project_id,
+            history_user.id,
+        )
+
+    text = "zeppelin budget review"
+    early = await _chat_with_message_at(
+        db_pool,
+        chats,
+        messages,
+        history_user.id,
+        "Early",
+        datetime(2026, 12, 2, tzinfo=UTC),
+        text=text,
+    )
+    late = await _chat_with_message_at(
+        db_pool,
+        chats,
+        messages,
+        history_user.id,
+        "Late",
+        datetime(2026, 12, 16, tzinfo=UTC),
+        text=text,
+        project_id=project_id,
+    )
+    foreign = await _chat_with_message_at(
+        db_pool,
+        chats,
+        messages,
+        other_user.id,
+        "Foreign",
+        datetime(2026, 12, 16, tzinfo=UTC),
+        text=text,
+    )
+
+    all_hits = await chats.search(history_user.id, "zeppelin", limit=10)
+    assert {hit.chat_id for hit in all_hits} == {early.id, late.id}
+    assert foreign.id not in {hit.chat_id for hit in all_hits}
+
+    recent = await chats.search(
+        history_user.id, "zeppelin", limit=10, since=datetime(2026, 12, 10, tzinfo=UTC)
+    )
+    assert [hit.chat_id for hit in recent] == [late.id]
+
+    older = await chats.search(
+        history_user.id, "zeppelin", limit=10, until=datetime(2026, 12, 10, tzinfo=UTC)
+    )
+    assert [hit.chat_id for hit in older] == [early.id]
+
+    scoped = await chats.search(
+        history_user.id, "zeppelin", limit=10, project_id=project_id
+    )
+    assert [hit.chat_id for hit in scoped] == [late.id]
+
+    foreign_scope = await chats.search(
+        other_user.id, "zeppelin", limit=10, project_id=project_id
+    )
+    assert foreign_scope == []

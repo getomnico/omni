@@ -480,6 +480,29 @@ class ChatSearchHit:
 
 
 @dataclass
+class ChatListItem:
+    """One chat in a date-ordered listing of a user's chat history."""
+
+    chat_id: str
+    title: str | None
+    project_id: str | None
+    project_name: str | None
+    last_activity_at: datetime
+    message_count: int
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> "ChatListItem":
+        return cls(
+            chat_id=cast(str, row["id"]),
+            title=cast(str | None, row.get("title")),
+            project_id=cast(str | None, row.get("project_id")),
+            project_name=cast(str | None, row.get("project_name")),
+            last_activity_at=cast(datetime, row["last_activity_at"]),
+            message_count=cast(int, row["message_count"]),
+        )
+
+
+@dataclass
 class ModelRecord:
     id: str
     model_provider_id: str
