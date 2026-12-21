@@ -45,31 +45,36 @@ def _parse_time_bound(value: str, zone: ZoneInfo, *, is_upper: bool) -> datetime
     offset is read in the user's time zone.
     """
     text = value.strip()
-    try:
-        day = date.fromisoformat(text)
-    except ValueError:
-        pass
-    else:
-        if is_upper:
-            day += timedelta(days=1)
-        return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+    invalid = ValueError(f"{value!r} is not an ISO 8601 date (2026-12-14) or datetime")
+    if "W" in text.upper():
+        raise invalid
 
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise ValueError(
-            f"{value!r} is not an ISO 8601 date (2026-12-14) or datetime"
-        ) from error
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=zone)
-    return parsed.astimezone(UTC)
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            pass
+        else:
+            if is_upper:
+                day += timedelta(days=1)
+            return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise invalid from error
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=zone)
+        return parsed.astimezone(UTC)
+    except OverflowError as error:
+        raise invalid from error
 
 
 class _TimeRange(BaseModel):
     since: str | None = None
     until: str | None = None
     project_id: str | None = Field(
-        default=None, min_length=1, max_length=_PROJECT_ID_LENGTH
+        default=None, min_length=_PROJECT_ID_LENGTH, max_length=_PROJECT_ID_LENGTH
     )
 
     @field_validator("since", "until")
@@ -714,7 +719,7 @@ class ChatHistoryToolHandler:
         )
         lines = [
             f'- chat_id={hit.chat_id}; title="{title}"; '
-            f"updated_at={hit.updated_at.isoformat()}; messages={hit.message_count}; "
+            f"last_activity={hit.updated_at.isoformat()}; messages={hit.message_count}; "
             f"matched_in={hit.source}"
         ]
         if hit.snippet:

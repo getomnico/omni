@@ -14,10 +14,7 @@ _CHAT_COLUMNS = (
 # Messages don't touch chats.updated_at, so a chat's last activity is its newest message.
 _CHAT_ACTIVITY_SQL = """GREATEST(
     c.updated_at,
-    COALESCE(
-        (SELECT MAX(lm.created_at) FROM chat_messages lm WHERE lm.chat_id = c.id),
-        c.updated_at
-    )
+    (SELECT MAX(lm.created_at) FROM chat_messages lm WHERE lm.chat_id = c.id)
 )"""
 
 

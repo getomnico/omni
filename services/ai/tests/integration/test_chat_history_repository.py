@@ -318,3 +318,25 @@ async def test_search_filters_by_last_activity_and_project(db_pool, history_user
         other_user.id, "zeppelin", limit=10, project_id=project_id
     )
     assert foreign_scope == []
+
+
+@pytest.mark.asyncio
+async def test_recent_messages_count_as_last_activity(db_pool, history_user):
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+    chat = await _chat_with_message_at(
+        db_pool,
+        chats,
+        messages,
+        history_user.id,
+        "Revived chat",
+        datetime(2026, 1, 1, tzinfo=UTC),
+        text="quokka migration plan",
+    )
+    await messages.create(chat.id, {"role": "user", "content": "quokka follow-up"})
+
+    since = datetime(2026, 6, 1, tzinfo=UTC)
+    listed = await chats.list_recent(history_user.id, limit=10, since=since)
+    assert [item.chat_id for item in listed] == [chat.id]
+    hits = await chats.search(history_user.id, "quokka", limit=10, since=since)
+    assert [hit.chat_id for hit in hits] == [chat.id]

@@ -376,6 +376,9 @@ async def test_list_chats_reports_an_empty_range() -> None:
     "tool_input",
     [
         {"since": "last week"},
+        {"since": "2026-W51"},
+        {"until": "9999-12-31"},
+        {"project_id": "short"},
         {"since": "2026-12-20", "until": "2026-12-14"},
         {"until": "  "},
     ],
