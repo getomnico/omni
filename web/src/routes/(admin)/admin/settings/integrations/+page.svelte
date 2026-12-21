@@ -86,9 +86,7 @@
         data.connectorCards.slice(halfway),
     ])
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
-    const windshiftConfigured = $derived(
-        Boolean(data.windshiftConfig.base_url ?? data.windshiftEffectiveBaseUrl),
-    )
+    const windshiftConfigured = $derived(Boolean(data.windshiftEffectiveBaseUrl))
     const googleAdsOAuthConfigured = $derived(
         data.oauthProviders.some(
             (provider) => provider.provider === 'google_ads' && provider.configured,
@@ -371,7 +369,11 @@
                     {#each availableColumns as column, index (index)}
                         <List label={`Available sources, part ${index + 1}`}>
                             {#each column as card (card.id)}
-                                <ListRow title={card.name} meta={card.description}>
+                                <ListRow
+                                    title={card.name}
+                                    meta={card.id === 'windshift' && data.windshiftEffectiveBaseUrl
+                                        ? data.windshiftEffectiveBaseUrl
+                                        : card.description}>
                                     {#snippet icon()}
                                         {@render connectorLogo(
                                             connectorIcon(card.id),
@@ -433,7 +435,7 @@
 
 <WindshiftServerSetup
     open={activeSetup === 'windshift'}
-    baseUrl={data.windshiftConfig.base_url ?? ''}
+    baseUrl={data.windshiftEffectiveBaseUrl ?? ''}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
 
