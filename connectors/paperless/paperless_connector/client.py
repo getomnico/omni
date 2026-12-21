@@ -232,7 +232,9 @@ class PaperlessClient:
 
     async def validate(self) -> None:
         """Validate connectivity and credentials. Raises AuthenticationError on failure."""
-        await self._request("GET", "/api/")
+        # paperless-ngx redirects /api/ to its schema viewer without checking the token,
+        # so probe an endpoint that requires authentication instead.
+        await self._request("GET", "/api/documents/", params={"page_size": 1, "fields": "id"})
 
 
 # ── Helpers ──────────────────────────────────────────────────────────

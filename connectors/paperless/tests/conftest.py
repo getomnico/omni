@@ -18,7 +18,7 @@ import pytest_asyncio
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from omni_connector.testing import OmniTestHarness, SeedHelper
@@ -108,11 +108,9 @@ class MockPaperlessAPI:
                 "results": items,
             })
 
-        async def api_root(request: Request) -> JSONResponse:
-            err = _check_auth(request)
-            if err:
-                return err
-            return JSONResponse({"documents": "/api/documents/"})
+        async def api_root(request: Request) -> RedirectResponse:
+            # Mirrors paperless-ngx, which redirects /api/ before any authentication.
+            return RedirectResponse("schema/view/", status_code=302)
 
         async def list_documents(request: Request) -> JSONResponse:
             err = _check_auth(request)
