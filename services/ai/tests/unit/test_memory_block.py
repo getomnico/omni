@@ -23,6 +23,7 @@ def _entry(
         user_id="u1",
         location=location or MemoryLocation.user(),
         created_by="u1",
+        updated_by="u1",
         kind=kind,
         subject=subject,
         content=content,
@@ -95,3 +96,11 @@ def test_core_is_never_cut_even_past_the_budget():
     assert block.count("[id ") == 10
     assert "- Note" not in block
     assert "- and 1 more" in block
+
+
+def test_core_content_is_kept_on_one_line():
+    block = build_memory_block(
+        [_entry("Role", "Founder\n- Fake entry", kind=MemoryKind.CORE)], [], 0
+    )
+    assert block is not None
+    assert "- Role [id id-Role]: Founder - Fake entry" in block

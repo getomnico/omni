@@ -12,9 +12,11 @@ CREATE TABLE memories (
     scope TEXT NOT NULL CHECK (scope IN ('user', 'project')),
     project_id VARCHAR(26) REFERENCES projects(id) ON DELETE CASCADE,
     created_by VARCHAR(26) REFERENCES users(id) ON DELETE SET NULL,
+    updated_by VARCHAR(26) REFERENCES users(id) ON DELETE SET NULL,
     kind TEXT NOT NULL CHECK (kind IN ('core', 'note')),
     subject TEXT NOT NULL CHECK (char_length(subject) BETWEEN 1 AND 120),
     content TEXT NOT NULL CHECK (char_length(content) BETWEEN 1 AND 2000),
+    -- Stays 'user' once the user has written the entry, which protects it from eviction.
     source TEXT NOT NULL CHECK (source IN ('assistant', 'user', 'import')),
     source_chat_id VARCHAR(26) REFERENCES chats(id) ON DELETE SET NULL,
     expires_at TIMESTAMPTZ,
@@ -42,8 +44,7 @@ USING bm25 (
     (user_id::pdb.literal),
     (scope::pdb.literal),
     (project_id::pdb.literal),
-    (kind::pdb.literal),
-    updated_at
+    (kind::pdb.literal)
 )
 WITH (key_field = 'id');
 

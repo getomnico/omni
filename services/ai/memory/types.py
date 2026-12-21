@@ -8,8 +8,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from asyncpg import Record
-
 SUBJECT_MAX_CHARS = 120
 CONTENT_MAX_CHARS = 2000
 CORE_CONTENT_MAX_CHARS = 500
@@ -60,38 +58,49 @@ class MemoryLocation:
 
 
 @dataclass(frozen=True)
+class MemoryView:
+    """Which entries a caller may read or change.
+
+    A chat sees the user's own entries plus those of its project, if any. The
+    settings pages see every entry the user owns.
+    """
+
+    project_id: str | None = None
+    all_projects: bool = False
+
+    @classmethod
+    def chat(cls, project_id: str | None) -> "MemoryView":
+        return cls(project_id=project_id)
+
+    @classmethod
+    def everything(cls) -> "MemoryView":
+        return cls(all_projects=True)
+
+    def allows(self, location: MemoryLocation) -> bool:
+        return (
+            self.all_projects
+            or location.scope == MemoryScope.USER
+            or location.project_id == self.project_id
+        )
+
+
+@dataclass(frozen=True)
 class Memory:
     id: str
     user_id: str
     location: MemoryLocation
     created_by: str | None
+    updated_by: str | None
     kind: MemoryKind
     subject: str
     content: str
+    # Stays `user` once the user has written the entry, so that it is never evicted.
     source: MemorySource
     source_chat_id: str | None
     expires_at: datetime | None
     last_used_at: datetime | None
     created_at: datetime
     updated_at: datetime
-
-    @classmethod
-    def from_row(cls, row: Record) -> "Memory":
-        return cls(
-            id=row["id"],
-            user_id=row["user_id"],
-            location=MemoryLocation(MemoryScope(row["scope"]), row["project_id"]),
-            created_by=row["created_by"],
-            kind=MemoryKind(row["kind"]),
-            subject=row["subject"],
-            content=row["content"],
-            source=MemorySource(row["source"]),
-            source_chat_id=row["source_chat_id"],
-            expires_at=row["expires_at"],
-            last_used_at=row["last_used_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
 
 
 @dataclass(frozen=True)
@@ -107,20 +116,6 @@ class MemoryRevision:
     source_chat_id: str | None
     written_at: datetime
     replaced_at: datetime
-
-    @classmethod
-    def from_row(cls, row: Record) -> "MemoryRevision":
-        return cls(
-            id=row["id"],
-            memory_id=row["memory_id"],
-            subject=row["subject"],
-            content=row["content"],
-            source=MemorySource(row["source"]),
-            written_by=row["written_by"],
-            source_chat_id=row["source_chat_id"],
-            written_at=row["written_at"],
-            replaced_at=row["replaced_at"],
-        )
 
 
 @dataclass(frozen=True)
@@ -144,10 +139,15 @@ class SaveMemoryRequest:
 
     With `memory_id`, the entry with that id is replaced. Without it, the
     entry with the same subject in the same location and kind is replaced,
-    or a new one is created.
+    or a new one is created. Both the entry replaced and `location` must be
+    within `view`.
+
+    A replacement keeps the entry's expiry unless `expires_at` sets a new one
+    or `clear_expiry` removes it.
     """
 
     user_id: str
+    view: MemoryView
     location: MemoryLocation
     kind: MemoryKind
     subject: str
@@ -155,6 +155,7 @@ class SaveMemoryRequest:
     author: MemoryAuthor
     memory_id: str | None = None
     expires_at: datetime | None = None
+    clear_expiry: bool = False
 
 
 @dataclass(frozen=True)

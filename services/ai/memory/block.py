@@ -19,7 +19,9 @@ _SEARCH_HINT = (
 
 
 def _core_line(entry: Memory) -> str:
-    return f"- {entry.subject} [id {entry.id}]: {entry.content}"
+    # One line per entry, so content cannot pose as another entry or a header.
+    content = " ".join(entry.content.split())
+    return f"- {entry.subject} [id {entry.id}]: {content}"
 
 
 def _note_line(entry: Memory) -> str:
@@ -37,8 +39,10 @@ def build_memory_block(
     """Core entries in full, then as many note subjects as fit.
 
     `notes` is ordered most recently used first, and `total_notes` counts every
-    note in scope, including those not passed in. Core entries are never cut:
-    their own caps keep them within the budget.
+    note in scope, including those not passed in. Core entries are never cut.
+    Their caps keep one location's core well within the budget, but a project
+    chat with both locations near their caps can go slightly over it, leaving
+    no room for note subjects.
     """
     if not core and total_notes == 0:
         return None

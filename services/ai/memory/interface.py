@@ -14,6 +14,7 @@ from .types import (
     MemoryKind,
     MemoryLocation,
     MemoryRevision,
+    MemoryView,
     SaveMemoryRequest,
     SaveMemoryResult,
 )
@@ -26,8 +27,8 @@ DEFAULT_LIST_LIMIT = 50
 class MemoryProvider(Protocol):
     """Every method is scoped to `user_id`, which callers take from the request context.
 
-    `project_id` on reads is the project of the chat asking, if any: it sees
-    the user's own entries plus that project's.
+    `view` limits what a call may read or change: a chat passes
+    `MemoryView.chat(project_id)`, the settings pages `MemoryView.everything()`.
     """
 
     async def build_block(self, user_id: str, project_id: str | None) -> str | None:
@@ -37,7 +38,7 @@ class MemoryProvider(Protocol):
     async def search(
         self,
         user_id: str,
-        project_id: str | None,
+        view: MemoryView,
         query: str,
         kind: MemoryKind | None = None,
         limit: int = DEFAULT_SEARCH_LIMIT,
@@ -52,7 +53,7 @@ class MemoryProvider(Protocol):
         """
         ...
 
-    async def delete(self, user_id: str, memory_id: str) -> bool: ...
+    async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool: ...
 
     async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:
         """Delete every entry in `location`, or all of the user's entries when it is None."""
@@ -69,10 +70,12 @@ class MemoryProvider(Protocol):
         """Entries for the settings page, newest first."""
         ...
 
-    async def get(self, user_id: str, memory_id: str) -> Memory | None: ...
+    async def get(
+        self, user_id: str, memory_id: str, view: MemoryView
+    ) -> Memory | None: ...
 
     async def list_revisions(
-        self, user_id: str, memory_id: str
+        self, user_id: str, memory_id: str, view: MemoryView
     ) -> list[MemoryRevision]:
         """Earlier versions of an entry, newest first."""
         ...
@@ -82,6 +85,7 @@ class MemoryProvider(Protocol):
         user_id: str,
         memory_id: str,
         revision_id: str,
+        view: MemoryView,
         author: MemoryAuthor,
     ) -> SaveMemoryResult: ...
 

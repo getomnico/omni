@@ -5,10 +5,11 @@ the owner's user id, which callers take from the request context and never
 from model input.
 """
 
-from datetime import UTC, datetime
+import unicodedata
+from datetime import datetime
 from typing import TypeVar
 
-from asyncpg import Connection, Pool, UniqueViolationError
+from asyncpg import Connection, Pool, Record, UniqueViolationError
 from asyncpg.pool import PoolConnectionProxy
 from ulid import ULID
 
@@ -31,6 +32,7 @@ from memory.types import (
     MemorySource,
     MemorySubjectConflictError,
     MemoryValidationError,
+    MemoryView,
     NotesFullError,
     SaveMemoryRequest,
     SaveMemoryResult,
@@ -39,27 +41,75 @@ from memory.types import (
 
 from .connection import get_db_pool
 
+Conn = Connection | PoolConnectionProxy
+T = TypeVar("T")
+
 _COLUMNS = """
-    id, user_id, scope, project_id, created_by, kind, subject, content, source,
-    source_chat_id, expires_at, last_used_at, created_at, updated_at
+    id, user_id, scope, project_id, created_by, updated_by, kind, subject, content,
+    source, source_chat_id, expires_at, last_used_at, created_at, updated_at
 """
 
 _REVISION_COLUMNS = """
-    id, memory_id, subject, content, source, written_by, source_chat_id,
-    written_at, replaced_at
+    r.id, r.memory_id, r.subject, r.content, r.source, r.written_by, r.source_chat_id,
+    r.written_at, r.replaced_at
 """
 
 _LIVE = "(expires_at IS NULL OR expires_at > NOW())"
 
-# The user's own entries, plus those of the given project when there is one.
-_VISIBLE_FROM = (
-    "(scope = 'user' OR ($2::varchar IS NOT NULL AND project_id = $2::varchar))"
-)
 
-Conn = Connection | PoolConnectionProxy
-T = TypeVar("T")
+def _visible(all_param: int, project_param: int, prefix: str = "") -> str:
+    """SQL for `MemoryView.allows`, with the view's fields bound at the given parameter numbers."""
+    return (
+        f"(${all_param}::boolean OR {prefix}scope = 'user' "
+        f"OR {prefix}project_id = ${project_param}::varchar)"
+    )
+
+
+def _location_matches(scope_param: int, project_param: int) -> str:
+    return (
+        f"(scope = ${scope_param}::text "
+        f"AND project_id IS NOT DISTINCT FROM ${project_param}::varchar)"
+    )
+
 
 _EVICTABLE_SOURCES = [MemorySource.ASSISTANT.value, MemorySource.IMPORT.value]
+
+
+def _memory_from_row(row: Record) -> Memory:
+    return Memory(
+        id=row["id"],
+        user_id=row["user_id"],
+        location=MemoryLocation(MemoryScope(row["scope"]), row["project_id"]),
+        created_by=row["created_by"],
+        updated_by=row["updated_by"],
+        kind=MemoryKind(row["kind"]),
+        subject=row["subject"],
+        content=row["content"],
+        source=MemorySource(row["source"]),
+        source_chat_id=row["source_chat_id"],
+        expires_at=row["expires_at"],
+        last_used_at=row["last_used_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _revision_from_row(row: Record) -> MemoryRevision:
+    return MemoryRevision(
+        id=row["id"],
+        memory_id=row["memory_id"],
+        subject=row["subject"],
+        content=row["content"],
+        source=MemorySource(row["source"]),
+        written_by=row["written_by"],
+        source_chat_id=row["source_chat_id"],
+        written_at=row["written_at"],
+        replaced_at=row["replaced_at"],
+    )
+
+
+def _deleted_count(status: str) -> int:
+    return int(status.split()[-1])
 
 
 class MemoriesRepository:
@@ -75,16 +125,12 @@ class MemoriesRepository:
         self,
         user_id: str,
         query: str,
-        project_id: str | None,
+        view: MemoryView,
         limit: int,
         kind: MemoryKind | None = None,
         exclude_id: str | None = None,
     ) -> list[MemoryHit]:
-        """BM25 over subject and content, ranked by score, newer first on ties.
-
-        `project_id` is the project of the chat asking, if any: user-scope
-        entries are always searched, project entries only for that project.
-        """
+        """BM25 over subject and content, ranked by score, newer first on ties."""
         if not query.strip():
             return []
         pool = await self._get_pool()
@@ -93,28 +139,29 @@ class MemoriesRepository:
             SELECT {_COLUMNS}, pdb.score(id) AS score
             FROM memories
             WHERE (
-                    subject ||| $3
-                    OR subject::pdb.alias('subject_en') ||| $3
-                    OR content ||| $3
-                    OR content::pdb.alias('content_en') ||| $3
+                    subject ||| $4
+                    OR subject::pdb.alias('subject_en') ||| $4
+                    OR content ||| $4
+                    OR content::pdb.alias('content_en') ||| $4
                   )
               AND user_id = $1
-              AND {_VISIBLE_FROM}
-              AND ($4::text IS NULL OR kind = $4::text)
-              AND ($5::varchar IS NULL OR id <> $5::varchar)
+              AND {_visible(2, 3)}
+              AND ($5::text IS NULL OR kind = $5::text)
+              AND ($6::varchar IS NULL OR id <> $6::varchar)
               AND {_LIVE}
             ORDER BY score DESC, updated_at DESC
-            LIMIT $6
+            LIMIT $7
             """,
             user_id,
-            project_id,
+            view.all_projects,
+            view.project_id,
             query,
             kind.value if kind else None,
             exclude_id,
             limit,
         )
         return [
-            MemoryHit(memory=Memory.from_row(row), score=row["score"]) for row in rows
+            MemoryHit(memory=_memory_from_row(row), score=row["score"]) for row in rows
         ]
 
     async def mark_used(self, user_id: str, memory_ids: list[str]) -> None:
@@ -127,14 +174,21 @@ class MemoriesRepository:
             memory_ids,
         )
 
-    async def get(self, user_id: str, memory_id: str) -> Memory | None:
+    async def get(
+        self, user_id: str, memory_id: str, view: MemoryView
+    ) -> Memory | None:
         pool = await self._get_pool()
         row = await pool.fetchrow(
-            f"SELECT {_COLUMNS} FROM memories WHERE id = $1 AND user_id = $2 AND {_LIVE}",
+            f"""
+            SELECT {_COLUMNS} FROM memories
+            WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)} AND {_LIVE}
+            """,
             memory_id,
             user_id,
+            view.all_projects,
+            view.project_id,
         )
-        return Memory.from_row(row) if row else None
+        return _memory_from_row(row) if row else None
 
     async def list_entries(
         self,
@@ -151,7 +205,7 @@ class MemoriesRepository:
             SELECT {_COLUMNS}
             FROM memories
             WHERE user_id = $1
-              AND ($2::text IS NULL OR (scope = $2::text AND project_id IS NOT DISTINCT FROM $3::varchar))
+              AND ($2::text IS NULL OR {_location_matches(2, 3)})
               AND ($4::text IS NULL OR kind = $4::text)
               AND {_LIVE}
             ORDER BY updated_at DESC, id DESC
@@ -164,46 +218,48 @@ class MemoriesRepository:
             limit,
             offset,
         )
-        return [Memory.from_row(row) for row in rows]
+        return [_memory_from_row(row) for row in rows]
 
     async def list_visible(
         self,
         user_id: str,
-        project_id: str | None,
+        view: MemoryView,
         kind: MemoryKind,
         limit: int | None = None,
     ) -> list[Memory]:
-        """Entries a chat in `project_id` (or outside projects) can see, most recently used first."""
+        """Entries within `view`, most recently used first."""
         pool = await self._get_pool()
         rows = await pool.fetch(
             f"""
             SELECT {_COLUMNS}
             FROM memories
             WHERE user_id = $1
-              AND {_VISIBLE_FROM}
-              AND kind = $3
+              AND {_visible(2, 3)}
+              AND kind = $4
               AND {_LIVE}
             ORDER BY COALESCE(last_used_at, updated_at) DESC, id DESC
-            LIMIT $4
+            LIMIT $5
             """,
             user_id,
-            project_id,
+            view.all_projects,
+            view.project_id,
             kind.value,
             limit,
         )
-        return [Memory.from_row(row) for row in rows]
+        return [_memory_from_row(row) for row in rows]
 
     async def count_visible(
-        self, user_id: str, project_id: str | None, kind: MemoryKind
+        self, user_id: str, view: MemoryView, kind: MemoryKind
     ) -> int:
         pool = await self._get_pool()
         count = await pool.fetchval(
             f"""
             SELECT COUNT(*) FROM memories
-            WHERE user_id = $1 AND {_VISIBLE_FROM} AND kind = $3 AND {_LIVE}
+            WHERE user_id = $1 AND {_visible(2, 3)} AND kind = $4 AND {_LIVE}
             """,
             user_id,
-            project_id,
+            view.all_projects,
+            view.project_id,
             kind.value,
         )
         return _required(count)
@@ -214,68 +270,75 @@ class MemoriesRepository:
             await _lock_user(conn, request.user_id)
             return await _save_locked(conn, request)
 
-    async def delete(self, user_id: str, memory_id: str) -> bool:
+    async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         pool = await self._get_pool()
-        result = await pool.execute(
-            "DELETE FROM memories WHERE id = $1 AND user_id = $2",
+        status = await pool.execute(
+            f"DELETE FROM memories WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)}",
             memory_id,
             user_id,
+            view.all_projects,
+            view.project_id,
         )
-        return result != "DELETE 0"
+        return _deleted_count(status) > 0
 
     async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:
         pool = await self._get_pool()
-        result = await pool.execute(
-            """
+        status = await pool.execute(
+            f"""
             DELETE FROM memories
-            WHERE user_id = $1
-              AND ($2::text IS NULL OR (scope = $2::text AND project_id IS NOT DISTINCT FROM $3::varchar))
+            WHERE user_id = $1 AND ($2::text IS NULL OR {_location_matches(2, 3)})
             """,
             user_id,
             location.scope.value if location else None,
             location.project_id if location else None,
         )
-        return int(result.split()[-1])
+        return _deleted_count(status)
 
     async def delete_expired(self) -> int:
         pool = await self._get_pool()
-        result = await pool.execute("DELETE FROM memories WHERE expires_at <= NOW()")
-        return int(result.split()[-1])
+        status = await pool.execute("DELETE FROM memories WHERE expires_at <= NOW()")
+        return _deleted_count(status)
 
     async def list_revisions(
-        self, user_id: str, memory_id: str
+        self, user_id: str, memory_id: str, view: MemoryView
     ) -> list[MemoryRevision]:
         pool = await self._get_pool()
         rows = await pool.fetch(
-            """
-            SELECT r.id, r.memory_id, r.subject, r.content, r.source, r.written_by,
-                   r.source_chat_id, r.written_at, r.replaced_at
+            f"""
+            SELECT {_REVISION_COLUMNS}
             FROM memory_revisions r
             JOIN memories m ON m.id = r.memory_id
-            WHERE r.memory_id = $1 AND m.user_id = $2
+            WHERE r.memory_id = $1 AND m.user_id = $2 AND {_visible(3, 4, "m.")}
+              AND (m.expires_at IS NULL OR m.expires_at > NOW())
             ORDER BY r.replaced_at DESC, r.id DESC
             """,
             memory_id,
             user_id,
+            view.all_projects,
+            view.project_id,
         )
-        return [MemoryRevision.from_row(row) for row in rows]
+        return [_revision_from_row(row) for row in rows]
 
     async def restore_revision(
         self,
         user_id: str,
         memory_id: str,
         revision_id: str,
+        view: MemoryView,
         author: MemoryAuthor,
     ) -> SaveMemoryResult:
         """Put a revision's subject and content back. The current text becomes a revision itself."""
         pool = await self._get_pool()
         async with pool.acquire() as conn, conn.transaction():
             await _lock_user(conn, user_id)
-            current = await _get_for_update(conn, user_id, memory_id)
+            current = await _get_for_update(conn, user_id, memory_id, view)
             if current is None:
                 raise MemoryNotFoundError(f"No memory with id {memory_id}")
             row = await conn.fetchrow(
-                f"SELECT {_REVISION_COLUMNS} FROM memory_revisions WHERE id = $1 AND memory_id = $2",
+                f"""
+                SELECT {_REVISION_COLUMNS} FROM memory_revisions r
+                WHERE r.id = $1 AND r.memory_id = $2
+                """,
                 revision_id,
                 memory_id,
             )
@@ -283,18 +346,18 @@ class MemoriesRepository:
                 raise MemoryNotFoundError(
                     f"No revision {revision_id} for memory {memory_id}"
                 )
-            revision = MemoryRevision.from_row(row)
+            revision = _revision_from_row(row)
             return await _save_locked(
                 conn,
                 SaveMemoryRequest(
                     user_id=user_id,
+                    view=view,
                     location=current.location,
                     kind=current.kind,
                     subject=revision.subject,
                     content=revision.content,
                     author=author,
                     memory_id=memory_id,
-                    expires_at=current.expires_at,
                 ),
             )
 
@@ -314,13 +377,21 @@ async def _lock_user(conn: Conn, user_id: str) -> None:
     )
 
 
-async def _get_for_update(conn: Conn, user_id: str, memory_id: str) -> Memory | None:
+async def _get_for_update(
+    conn: Conn, user_id: str, memory_id: str, view: MemoryView
+) -> Memory | None:
     row = await conn.fetchrow(
-        f"SELECT {_COLUMNS} FROM memories WHERE id = $1 AND user_id = $2 AND {_LIVE} FOR UPDATE",
+        f"""
+        SELECT {_COLUMNS} FROM memories
+        WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)} AND {_LIVE}
+        FOR UPDATE
+        """,
         memory_id,
         user_id,
+        view.all_projects,
+        view.project_id,
     )
-    return Memory.from_row(row) if row else None
+    return _memory_from_row(row) if row else None
 
 
 async def _find_by_subject(
@@ -333,7 +404,7 @@ async def _find_by_subject(
     row = await conn.fetchrow(
         f"""
         SELECT {_COLUMNS} FROM memories
-        WHERE user_id = $1 AND scope = $2 AND project_id IS NOT DISTINCT FROM $3::varchar
+        WHERE user_id = $1 AND {_location_matches(2, 3)}
           AND kind = $4 AND lower(subject) = lower($5)
         FOR UPDATE
         """,
@@ -343,7 +414,7 @@ async def _find_by_subject(
         kind.value,
         subject,
     )
-    return Memory.from_row(row) if row else None
+    return _memory_from_row(row) if row else None
 
 
 async def _list_in_location(
@@ -355,8 +426,7 @@ async def _list_in_location(
     rows = await conn.fetch(
         f"""
         SELECT {_COLUMNS} FROM memories
-        WHERE user_id = $1 AND scope = $2 AND project_id IS NOT DISTINCT FROM $3::varchar
-          AND kind = $4
+        WHERE user_id = $1 AND {_location_matches(2, 3)} AND kind = $4
         ORDER BY created_at, id
         """,
         user_id,
@@ -364,17 +434,24 @@ async def _list_in_location(
         location.project_id,
         kind.value,
     )
-    return [Memory.from_row(row) for row in rows]
+    return [_memory_from_row(row) for row in rows]
 
 
 def _validate(request: SaveMemoryRequest) -> tuple[str, str]:
     subject = request.subject.strip()
     content = request.content.strip()
+    if not request.view.allows(request.location):
+        raise MemoryValidationError("This chat cannot write to that project's memory")
     if not subject:
         raise MemoryValidationError("Subject must not be empty")
     if len(subject) > SUBJECT_MAX_CHARS:
         raise MemoryValidationError(
             f"Subject is longer than {SUBJECT_MAX_CHARS} characters"
+        )
+    # Subjects are listed one per line in the always-loaded block.
+    if any(unicodedata.category(ch).startswith("C") for ch in subject):
+        raise MemoryValidationError(
+            "Subject must be a single line without control characters"
         )
     if not content:
         raise MemoryValidationError("Content must not be empty")
@@ -385,8 +462,13 @@ def _validate(request: SaveMemoryRequest) -> tuple[str, str]:
         raise MemoryValidationError(
             f"{request.kind.value.capitalize()} entries are limited to {max_content} characters"
         )
-    if request.expires_at is not None and request.expires_at <= datetime.now(UTC):
-        raise MemoryValidationError("expires_at must be in the future")
+    if request.expires_at is not None:
+        if request.clear_expiry:
+            raise MemoryValidationError("Set expires_at or clear_expiry, not both")
+        if request.expires_at.tzinfo is None:
+            raise MemoryValidationError("expires_at must include a time zone")
+        if request.expires_at <= datetime.now(request.expires_at.tzinfo):
+            raise MemoryValidationError("expires_at must be in the future")
     return subject, content
 
 
@@ -402,8 +484,8 @@ async def _check_project(conn: Conn, user_id: str, location: MemoryLocation) -> 
         raise MemoryValidationError("Project not found")
 
 
-def _core_chars(entry_subject: str, entry_content: str) -> int:
-    return len(entry_subject) + len(entry_content)
+def _core_chars(subject: str, content: str) -> int:
+    return len(subject) + len(content)
 
 
 async def _check_core_cap(
@@ -428,10 +510,9 @@ async def _make_room_for_note(conn: Conn, request: SaveMemoryRequest) -> list[Me
     """Evict least recently used notes until one more fits. Never evicts user-written notes."""
     limit = notes_limit(request.location)
     count = await conn.fetchval(
-        """
+        f"""
         SELECT COUNT(*) FROM memories
-        WHERE user_id = $1 AND scope = $2 AND project_id IS NOT DISTINCT FROM $3::varchar
-          AND kind = 'note'
+        WHERE user_id = $1 AND {_location_matches(2, 3)} AND kind = 'note'
         """,
         request.user_id,
         request.location.scope.value,
@@ -440,14 +521,15 @@ async def _make_room_for_note(conn: Conn, request: SaveMemoryRequest) -> list[Me
     excess = _required(count) + 1 - limit
     if excess <= 0:
         return []
+    # Same recency as the always-loaded block, so the note evicted is the one listed last.
     rows = await conn.fetch(
         f"""
         DELETE FROM memories
         WHERE id IN (
             SELECT id FROM memories
-            WHERE user_id = $1 AND scope = $2 AND project_id IS NOT DISTINCT FROM $3::varchar
+            WHERE user_id = $1 AND {_location_matches(2, 3)}
               AND kind = 'note' AND source = ANY($4::text[])
-            ORDER BY COALESCE(last_used_at, created_at), created_at, id
+            ORDER BY COALESCE(last_used_at, updated_at), id
             LIMIT $5
         )
         RETURNING {_COLUMNS}
@@ -460,7 +542,7 @@ async def _make_room_for_note(conn: Conn, request: SaveMemoryRequest) -> list[Me
     )
     if len(rows) < excess:
         raise NotesFullError(request.location, limit)
-    return [Memory.from_row(row) for row in rows]
+    return [_memory_from_row(row) for row in rows]
 
 
 async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResult:
@@ -472,7 +554,9 @@ async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResu
     )
 
     if request.memory_id is not None:
-        target = await _get_for_update(conn, request.user_id, request.memory_id)
+        target = await _get_for_update(
+            conn, request.user_id, request.memory_id, request.view
+        )
         if target is None:
             raise MemoryNotFoundError(f"No memory with id {request.memory_id}")
     else:
@@ -505,10 +589,10 @@ async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResu
             row = await conn.fetchrow(
                 f"""
                 INSERT INTO memories (
-                    id, user_id, scope, project_id, created_by, kind, subject, content,
-                    source, source_chat_id, expires_at
+                    id, user_id, scope, project_id, created_by, updated_by, kind, subject,
+                    content, source, source_chat_id, expires_at
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11)
                 RETURNING {_COLUMNS}
                 """,
                 str(ULID()),
@@ -524,15 +608,23 @@ async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResu
                 request.expires_at,
             )
             return SaveMemoryResult(
-                memory=Memory.from_row(_required(row)), created=True, evicted=evicted
+                memory=_memory_from_row(_required(row)), created=True, evicted=evicted
             )
 
         if target.subject != subject or target.content != content:
             await _write_revision(conn, target)
+        source = (
+            MemorySource.USER
+            if target.source == MemorySource.USER
+            else request.author.source
+        )
+        expires_at = (
+            None if request.clear_expiry else request.expires_at or target.expires_at
+        )
         row = await conn.fetchrow(
             f"""
             UPDATE memories SET
-                scope = $2, project_id = $3, created_by = $4, kind = $5, subject = $6,
+                scope = $2, project_id = $3, updated_by = $4, kind = $5, subject = $6,
                 content = $7, source = $8, source_chat_id = $9, expires_at = $10,
                 updated_at = NOW()
             WHERE id = $1
@@ -545,12 +637,12 @@ async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResu
             request.kind.value,
             subject,
             content,
-            request.author.source.value,
+            source.value,
             request.author.chat_id,
-            request.expires_at,
+            expires_at,
         )
         return SaveMemoryResult(
-            memory=Memory.from_row(_required(row)), created=False, evicted=evicted
+            memory=_memory_from_row(_required(row)), created=False, evicted=evicted
         )
     except UniqueViolationError as e:
         # The per-user lock makes this unreachable unless a writer skips the lock.
@@ -570,7 +662,7 @@ async def _write_revision(conn: Conn, previous: Memory) -> None:
         previous.subject,
         previous.content,
         previous.source.value,
-        previous.created_by,
+        previous.updated_by,
         previous.source_chat_id,
         previous.updated_at,
     )

@@ -20,11 +20,14 @@ from memory.types import (
     MemorySource,
     MemorySubjectConflictError,
     MemoryValidationError,
+    MemoryView,
     NotesFullError,
     SaveMemoryRequest,
 )
 
 pytestmark = pytest.mark.integration
+
+ALL = MemoryView.everything()
 
 
 async def _create_user(db_pool) -> str:
@@ -72,9 +75,12 @@ def _request(
     memory_id: str | None = None,
     expires_at: datetime | None = None,
     chat_id: str | None = None,
+    view: MemoryView | None = None,
+    clear_expiry: bool = False,
 ) -> SaveMemoryRequest:
     return SaveMemoryRequest(
         user_id=user_id,
+        view=view or MemoryView.everything(),
         location=location or MemoryLocation.user(),
         kind=kind,
         subject=subject,
@@ -82,6 +88,7 @@ def _request(
         author=MemoryAuthor(user_id=user_id, source=source, chat_id=chat_id),
         memory_id=memory_id,
         expires_at=expires_at,
+        clear_expiry=clear_expiry,
     )
 
 
@@ -118,15 +125,15 @@ async def test_search_ranks_by_relevance_and_stems(repo, user_id):
     )
     await repo.save(_request(user_id, "Coffee", "Takes it black"))
 
-    hits = await repo.search(user_id, "release", None, limit=10)
+    hits = await repo.search(user_id, "release", ALL, limit=10)
     assert [h.memory.id for h in hits] == [strong.memory.id, weak.memory.id]
     assert hits[0].score > hits[1].score
 
-    stemmed = await repo.search(user_id, "released", None, limit=10)
+    stemmed = await repo.search(user_id, "released", ALL, limit=10)
     assert strong.memory.id in {h.memory.id for h in stemmed}
 
     core_only = await repo.search(
-        user_id, "release", None, limit=10, kind=MemoryKind.CORE
+        user_id, "release", ALL, limit=10, kind=MemoryKind.CORE
     )
     assert core_only == []
 
@@ -158,14 +165,18 @@ async def test_search_respects_owner_and_project_scope(db_pool, repo, user_id):
     async def ids(project_id: str | None) -> set[str]:
         return {
             h.memory.id
-            for h in await repo.search(user_id, "zebra", project_id, limit=20)
+            for h in await repo.search(
+                user_id, "zebra", MemoryView.chat(project_id), limit=20
+            )
         }
 
     assert await ids(None) == {own.memory.id}
     assert await ids(project_a) == {own.memory.id, in_a.memory.id}
     assert await ids(project_b) == {own.memory.id, in_b.memory.id}
 
-    other_hits = await repo.search(other_user, "zebra", project_a, limit=20)
+    other_hits = await repo.search(
+        other_user, "zebra", MemoryView.chat(project_a), limit=20
+    )
     assert [h.memory.subject for h in other_hits] == ["Zebra other"]
 
 
@@ -203,7 +214,7 @@ async def test_upsert_on_subject_replaces_and_keeps_a_revision(db_pool, repo, us
     assert second.memory.source == MemorySource.USER
     assert second.memory.source_chat_id == chat.id
 
-    revisions = await repo.list_revisions(user_id, first.memory.id)
+    revisions = await repo.list_revisions(user_id, first.memory.id, ALL)
     assert len(revisions) == 1
     assert (revisions[0].subject, revisions[0].content) == ("Tone", "Formal")
     assert revisions[0].source == MemorySource.ASSISTANT
@@ -215,7 +226,7 @@ async def test_upsert_on_subject_replaces_and_keeps_a_revision(db_pool, repo, us
 
     # An unchanged write leaves no revision.
     await repo.save(_request(user_id, "TONE", "Casual", kind=MemoryKind.CORE))
-    assert len(await repo.list_revisions(user_id, first.memory.id)) == 1
+    assert len(await repo.list_revisions(user_id, first.memory.id, ALL)) == 1
 
 
 async def test_replace_by_id_checks_owner_and_subject_clash(db_pool, repo, user_id):
@@ -228,8 +239,8 @@ async def test_replace_by_id_checks_owner_and_subject_clash(db_pool, repo, user_
     other_user = await _create_user(db_pool)
     with pytest.raises(MemoryNotFoundError):
         await repo.save(_request(other_user, "Gamma", "stolen", memory_id=a.memory.id))
-    assert await repo.get(other_user, a.memory.id) is None
-    assert await repo.delete(other_user, a.memory.id) is False
+    assert await repo.get(other_user, a.memory.id, ALL) is None
+    assert await repo.delete(other_user, a.memory.id, ALL) is False
 
     renamed = await repo.save(_request(user_id, "Alpha 2", "a2", memory_id=a.memory.id))
     assert renamed.memory.id == a.memory.id
@@ -241,19 +252,23 @@ async def test_revisions_are_trimmed_and_restorable(repo, user_id):
     for i in range(1, REVISIONS_KEPT + 3):
         await repo.save(_request(user_id, "Counter", f"v{i}"))
 
-    revisions = await repo.list_revisions(user_id, saved.memory.id)
+    revisions = await repo.list_revisions(user_id, saved.memory.id, ALL)
     assert len(revisions) == REVISIONS_KEPT
     assert revisions[0].content == f"v{REVISIONS_KEPT + 1}"
     assert revisions[-1].content == "v2"
 
     oldest = revisions[-1]
     restored = await repo.restore_revision(
-        user_id, saved.memory.id, oldest.id, MemoryAuthor(user_id, MemorySource.USER)
+        user_id,
+        saved.memory.id,
+        oldest.id,
+        ALL,
+        MemoryAuthor(user_id, MemorySource.USER),
     )
     assert restored.memory.content == "v2"
     assert restored.memory.source == MemorySource.USER
 
-    after = await repo.list_revisions(user_id, saved.memory.id)
+    after = await repo.list_revisions(user_id, saved.memory.id, ALL)
     assert len(after) == REVISIONS_KEPT
     assert after[0].content == f"v{REVISIONS_KEPT + 2}"
 
@@ -262,6 +277,7 @@ async def test_revisions_are_trimmed_and_restorable(repo, user_id):
             user_id,
             saved.memory.id,
             str(ULID()),
+            ALL,
             MemoryAuthor(user_id, MemorySource.USER),
         )
 
@@ -269,7 +285,7 @@ async def test_revisions_are_trimmed_and_restorable(repo, user_id):
 async def test_deleting_an_entry_deletes_its_revisions(db_pool, repo, user_id):
     saved = await repo.save(_request(user_id, "Short-lived", "one"))
     await repo.save(_request(user_id, "Short-lived", "two"))
-    assert await repo.delete(user_id, saved.memory.id) is True
+    assert await repo.delete(user_id, saved.memory.id, ALL) is True
     count = await db_pool.fetchval(
         "SELECT COUNT(*) FROM memory_revisions WHERE memory_id = $1", saved.memory.id
     )
@@ -329,8 +345,8 @@ async def test_notes_cap_evicts_least_recently_used_assistant_note(
 
     result = await repo.save(_request(user_id, "New note", "n", location=location))
     assert [m.id for m in result.evicted] == [stale]
-    assert await repo.get(user_id, stale) is None
-    assert await repo.get(user_id, fresh) is not None
+    assert await repo.get(user_id, stale, ALL) is None
+    assert await repo.get(user_id, fresh, ALL) is not None
 
     # Replacing a note in place needs no room.
     replaced = await repo.save(_request(user_id, "New note", "n2", location=location))
@@ -376,9 +392,9 @@ async def test_expired_entries_are_hidden_and_swept(db_pool, repo, user_id):
     )
 
     assert {
-        h.memory.id for h in await repo.search(user_id, "quokka", None, limit=10)
+        h.memory.id for h in await repo.search(user_id, "quokka", ALL, limit=10)
     } == {kept.memory.id}
-    assert await repo.get(user_id, expired.memory.id) is None
+    assert await repo.get(user_id, expired.memory.id, ALL) is None
     listed = await repo.list_entries(user_id, None, None, limit=50, offset=0)
     assert expired.memory.id not in {m.id for m in listed}
 
@@ -425,9 +441,9 @@ async def test_provider_search_marks_used_and_save_lists_similar(
     )
     assert [m.id for m in b.similar] == [a.memory.id]
 
-    hits = await provider.search(user_id, None, "hetzner")
+    hits = await provider.search(user_id, MemoryView.chat(None), "hetzner")
     assert [h.memory.id for h in hits] == [a.memory.id]
-    used = await repo.get(user_id, a.memory.id)
+    used = await repo.get(user_id, a.memory.id, ALL)
     assert used is not None and used.last_used_at is not None
     assert used.updated_at == a.memory.updated_at
 
@@ -480,3 +496,105 @@ async def test_delete_all_by_location(db_pool, provider, user_id):
     remaining = await provider.list_entries(user_id)
     assert [m.subject for m in remaining] == ["Mine"]
     assert await provider.delete_all(user_id, None) == 1
+
+
+async def test_chat_view_limits_operations_by_id(db_pool, provider, user_id):
+    project_a = await _create_project(db_pool, user_id)
+    project_b = await _create_project(db_pool, user_id)
+    in_b = await provider.save(
+        _request(user_id, "B secret", "x", location=MemoryLocation.project(project_b))
+    )
+    from_a = MemoryView.chat(project_a)
+
+    assert await provider.get(user_id, in_b.memory.id, from_a) is None
+    assert await provider.list_revisions(user_id, in_b.memory.id, from_a) == []
+    assert (
+        await provider.delete(user_id, in_b.memory.id, MemoryView.chat(None)) is False
+    )
+    with pytest.raises(MemoryNotFoundError):
+        await provider.save(
+            _request(
+                user_id,
+                "B secret",
+                "overwritten",
+                location=MemoryLocation.project(project_a),
+                memory_id=in_b.memory.id,
+                view=from_a,
+            )
+        )
+    with pytest.raises(MemoryValidationError):
+        await provider.save(
+            _request(
+                user_id,
+                "Planted",
+                "x",
+                location=MemoryLocation.project(project_b),
+                view=from_a,
+            )
+        )
+
+    from_b = MemoryView.chat(project_b)
+    assert await provider.get(user_id, in_b.memory.id, from_b) is not None
+    assert await provider.delete(user_id, in_b.memory.id, from_b) is True
+
+
+async def test_replacing_keeps_expiry_unless_changed_or_cleared(repo, user_id):
+    soon = datetime.now(UTC) + timedelta(days=3)
+    saved = await repo.save(
+        _request(user_id, "Out of office", "until Jan 5", expires_at=soon)
+    )
+
+    fixed = await repo.save(
+        _request(user_id, "Out of office", "until Jan 6", memory_id=saved.memory.id)
+    )
+    assert fixed.memory.expires_at == saved.memory.expires_at
+
+    later = soon + timedelta(days=1)
+    moved = await repo.save(
+        _request(user_id, "Out of office", "until Jan 7", expires_at=later)
+    )
+    assert moved.memory.expires_at == later
+
+    cleared = await repo.save(
+        _request(user_id, "Out of office", "for good", clear_expiry=True)
+    )
+    assert cleared.memory.expires_at is None
+
+    with pytest.raises(MemoryValidationError):
+        await repo.save(
+            _request(
+                user_id, "Naive", "x", expires_at=datetime.now() + timedelta(days=1)
+            )
+        )
+
+
+async def test_user_written_entries_stay_protected_after_assistant_edits(
+    db_pool, repo, user_id
+):
+    project_id = await _create_project(db_pool, user_id)
+    location = MemoryLocation.project(project_id)
+    mine = await repo.save(
+        _request(
+            user_id,
+            "Mine",
+            "written by me",
+            location=location,
+            source=MemorySource.USER,
+        )
+    )
+    edited = await repo.save(_request(user_id, "Mine", "touched up", location=location))
+    assert edited.memory.source == MemorySource.USER
+    assert edited.memory.created_by == user_id
+    assert edited.memory.updated_by == user_id
+
+    await _bulk_insert_notes(
+        db_pool, user_id, location, PROJECT_NOTES_MAX - 1, MemorySource.USER
+    )
+    with pytest.raises(NotesFullError):
+        await repo.save(_request(user_id, "Overflow", "x", location=location))
+    assert await repo.get(user_id, mine.memory.id, ALL) is not None
+
+
+async def test_subject_must_be_one_line(repo, user_id):
+    with pytest.raises(MemoryValidationError):
+        await repo.save(_request(user_id, "Line one\n- Forged line", "x"))
