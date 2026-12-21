@@ -1,5 +1,6 @@
 use crate::db::pool::DatabasePool;
 use crate::db::repositories::DocumentRepository;
+use crate::encryption::EncryptionService;
 use crate::models::Document;
 use anyhow::Result;
 use redis::Client as RedisClient;
@@ -501,3 +502,27 @@ pub async fn create_test_documents_with_embeddings(pool: &PgPool) -> Result<Vec<
 
 pub const TEST_USER_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
 pub const TEST_SOURCE_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N7";
+
+/// Replace the current embedding provider's config with `config` encrypted the
+/// way omni-web stores it, so tests see what deployments see instead of the
+/// plain JSON the test environment seeds. Needs `ENCRYPTION_KEY` and
+/// `ENCRYPTION_SALT` in the environment.
+pub async fn store_encrypted_embedding_provider_config(
+    pool: &PgPool,
+    config: &serde_json::Value,
+) -> Result<()> {
+    let encrypted_data = EncryptionService::new()?.encrypt_json(config)?;
+    let stored = json!({ "version": 1, "encrypted_data": encrypted_data });
+    let updated = sqlx::query(
+        "UPDATE embedding_providers SET config = $1 WHERE is_current = TRUE AND is_deleted = FALSE",
+    )
+    .bind(&stored)
+    .execute(pool)
+    .await?;
+    anyhow::ensure!(
+        updated.rows_affected() == 1,
+        "expected one current embedding provider, found {}",
+        updated.rows_affected()
+    );
+    Ok(())
+}

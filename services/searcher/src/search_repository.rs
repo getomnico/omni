@@ -504,6 +504,7 @@ impl SearchDocumentRepository {
     pub async fn find_similar_with_filters(
         &self,
         embedding: Vec<f32>,
+        model_name: &str,
         source_types: Option<&[String]>,
         content_types: Option<&[String]>,
         limit: i64,
@@ -523,15 +524,12 @@ impl SearchDocumentRepository {
         where_conditions.push(format!("e.dimensions = ${}", 4));
 
         // Fixed bind slots: $1=vector, $2=limit, $3=offset, $4=dims,
-        // $5=recency_boost_weight, $6=recency_half_life_days.
-        // Dynamic filters (document_id, source_types, content_types) start at $7.
-        let mut bind_index = 7;
+        // $5=recency_boost_weight, $6=recency_half_life_days, $7=model_name.
+        // Dynamic filters (document_id, source_types, content_types) start at $8.
+        let mut bind_index = 8;
 
-        // Filter by the current active embedding model via subquery
-        where_conditions.push(
-            "e.model_name = (SELECT config->>'model' FROM embedding_providers WHERE is_current = TRUE AND is_deleted = FALSE LIMIT 1)"
-                .to_string(),
-        );
+        // Only vectors from the model that embedded the query are comparable.
+        where_conditions.push("e.model_name = $7".to_string());
 
         if document_id.is_some() {
             where_conditions.push(format!("e.document_id = ${}", bind_index));
@@ -637,7 +635,8 @@ impl SearchDocumentRepository {
             .bind(offset)
             .bind(dims)
             .bind(recency_boost_weight as f64)
-            .bind(recency_half_life_days as f64);
+            .bind(recency_half_life_days as f64)
+            .bind(model_name);
 
         if let Some(doc_id) = document_id {
             query = query.bind(doc_id);

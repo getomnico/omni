@@ -21,9 +21,44 @@ from .registry import (
 logger = logging.getLogger(__name__)
 
 OPENAI_MAX_BATCH_SIZE = 2048
+OPENAI_MAX_TOKENS_PER_REQUEST = 300_000
 OPENAI_MAX_RETRIES = 3
 OPENAI_RETRY_DELAY = 1.0
 CHARS_PER_TOKEN = 3
+
+
+def estimated_tokens(text: str) -> int:
+    """Upper bound on the tokens ``text`` costs an OpenAI embedding model.
+
+    Byte-level BPE tokenizers cover at least one UTF-8 byte of the text with
+    every token, so no text costs more tokens than it has bytes.
+    """
+    return len(text.encode("utf-8"))
+
+
+def request_batches(texts: list[str]) -> list[list[str]]:
+    """Group texts into requests within OpenAI's per-request input and token caps.
+
+    A text that alone exceeds the token cap still gets a request of its own, so
+    the API reports its per-input limit instead of the text being dropped.
+    """
+    batches: list[list[str]] = []
+    batch: list[str] = []
+    batch_tokens = 0
+    for text in texts:
+        tokens = estimated_tokens(text)
+        if batch and (
+            len(batch) >= OPENAI_MAX_BATCH_SIZE
+            or batch_tokens + tokens > OPENAI_MAX_TOKENS_PER_REQUEST
+        ):
+            batches.append(batch)
+            batch = []
+            batch_tokens = 0
+        batch.append(text)
+        batch_tokens += tokens
+    if batch:
+        batches.append(batch)
+    return batches
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):
@@ -245,11 +280,9 @@ class OpenAIEmbeddingClient:
 
         all_embeddings = []
 
-        for i in range(0, len(texts), OPENAI_MAX_BATCH_SIZE):
-            batch = texts[i : i + OPENAI_MAX_BATCH_SIZE]
-
+        for batch_number, batch in enumerate(request_batches(texts), start=1):
             logger.debug(
-                f"Generating embeddings for batch {i // OPENAI_MAX_BATCH_SIZE + 1} ({len(batch)} texts)"
+                f"Generating embeddings for batch {batch_number} ({len(batch)} texts)"
             )
 
             response = await self._make_request(batch)
