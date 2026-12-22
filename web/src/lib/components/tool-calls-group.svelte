@@ -22,6 +22,7 @@
         formatDuration,
         groupToolCallContent,
         isToolCallComplete,
+        isShownInline,
         isShownWidget,
         isToolCallFailed,
         partitionStreamingWork,
@@ -31,6 +32,7 @@
     import { fly, slide } from 'svelte/transition'
     import ThinkingIndicator from './thinking-indicator.svelte'
     import WidgetView from './widgets/widget-view.svelte'
+    import MemoryLine from './memory/memory-line.svelte'
 
     type Props = {
         content: MessageContent
@@ -82,10 +84,10 @@
     let workExpanded = $state<string>()
     let contentParts = $derived(splitToolCallContent(content))
     let allWorkItems = $derived(
-        groupToolCallContent(contentParts.work.filter((block) => !isShownWidget(block))),
+        groupToolCallContent(contentParts.work.filter((block) => !isShownInline(block))),
     )
-    // Widgets shown before the model's last working step still belong in view.
-    let earlyWidgets = $derived(contentParts.work.filter(isShownWidget))
+    // Widgets and memory lines before the model's last working step still belong in view.
+    let earlyInline = $derived(contentParts.work.filter(isShownInline))
     let workItems = $derived(
         allWorkItems.filter((item) =>
             item.type === 'tools'
@@ -131,7 +133,8 @@
     let failedSteps = $derived(toolBlocks.filter(isToolCallFailed).length)
 
     function hasVisibleResponse(block: (typeof finalResponseBlocks)[number]): boolean {
-        if (block.type === 'tool') return true
+        // A memory line alone is not the answer; the model is still to reply.
+        if (block.type === 'tool') return isShownWidget(block)
         return stripThinkingContent(block.text, 'thinking').trim().length > 0
     }
 
@@ -239,11 +242,19 @@
     {/each}
 {/snippet}
 
+{#snippet inlineBlock(block: ToolMessageContent)}
+    <div class={isShownWidget(block) ? 'my-3' : 'my-1'} in:fly={{ y: 4, duration: 300 }}>
+        {#if isShownWidget(block)}
+            <WidgetView message={block} />
+        {:else}
+            <MemoryLine message={block} />
+        {/if}
+    </div>
+{/snippet}
+
 {#snippet artifactList()}
-    {#each earlyWidgets as widget (widget.toolUse.id)}
-        <div class="my-3" in:fly={{ y: 4, duration: 300 }}>
-            <WidgetView message={widget} />
-        </div>
+    {#each earlyInline as block (block.toolUse.id)}
+        {@render inlineBlock(block)}
     {/each}
     <div class="space-y-2">
         {#each artifactItems as item (workItemKey(item))}
@@ -319,9 +330,7 @@
 
 {#each finalResponseBlocks as block (blockRenderKey(block))}
     {#if block.type === 'tool'}
-        <div class="my-3" in:fly={{ y: 4, duration: 300 }}>
-            <WidgetView message={block} />
-        </div>
+        {@render inlineBlock(block)}
     {:else}
         <div class="min-w-0 overflow-x-auto">
             <MarkdownMessage

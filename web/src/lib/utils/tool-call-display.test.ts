@@ -264,3 +264,38 @@ describe('groupedToolSummary', () => {
         expect(groupedToolSummary('some_new_tool', 2, true, null, 'Completed')).toBe('Completed ×2')
     })
 })
+
+describe('memory calls in the response', () => {
+    const save = (status: ToolMessageContent['status']): ToolMessageContent => ({
+        ...tool('save-1', 'save_memory', 'assistant-1'),
+        status,
+        actionResult: {
+            toolUseId: 'save-1',
+            text:
+                status === 'completed'
+                    ? JSON.stringify({
+                          status: 'saved',
+                          memory: { id: 'm1', scope: 'user', project_id: null },
+                      })
+                    : 'Not saved.',
+        },
+    })
+
+    it('shows a memory write alongside the answer instead of in the work log', () => {
+        const parts = splitToolCallContent([
+            tool('search-1', 'search', 'assistant-1'),
+            save('completed'),
+            { id: 1, type: 'text', text: 'Done.' },
+        ])
+
+        expect(parts.work).toHaveLength(1)
+        expect(parts.response.map((block) => block.type)).toEqual(['tool', 'text'])
+    })
+
+    it('keeps a failed memory write in the work log', () => {
+        const parts = splitToolCallContent([save('failed'), { id: 1, type: 'text', text: 'No.' }])
+
+        expect(parts.work).toHaveLength(1)
+        expect(parts.response.map((block) => block.type)).toEqual(['text'])
+    })
+})
