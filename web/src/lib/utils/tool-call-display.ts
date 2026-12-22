@@ -1,5 +1,6 @@
 import type { MessageContent, TextMessageContent, ToolMessageContent } from '$lib/types/message'
 import { RENDER_WIDGET_TOOL_NAME } from '$lib/widgets/schema'
+import { isMemoryWrite } from './memory-tool'
 
 const TOOL_INPUT_KEYS: Record<string, string> = {
     search: 'query',
@@ -43,7 +44,7 @@ export type ToolCallDisplayItem =
 
 export type ToolCallContentParts = {
     work: MessageContent
-    // Final text, plus any widgets shown alongside it, in order.
+    // Final text, plus any widgets and memory lines shown alongside it, in order.
     response: Array<TextMessageContent | ToolMessageContent>
 }
 
@@ -56,14 +57,21 @@ export function isShownWidget(block: MessageContent[number]): block is ToolMessa
     )
 }
 
+/** Tool calls that are part of the conversation: widgets and the memory lines. */
+export function isShownInline(block: MessageContent[number]): block is ToolMessageContent {
+    if (block.type !== 'tool') return false
+    return isShownWidget(block) || isMemoryWrite(block)
+}
+
 /**
  * The final assistant response is everything after the last working tool call.
  * Text before a tool call is model narration and belongs to the expandable work
- * history; widgets count as part of the response wherever they fall after it.
+ * history; widgets and memory lines count as part of the response wherever they fall
+ * after it.
  */
 export function splitToolCallContent(content: MessageContent): ToolCallContentParts {
     const lastToolIndex = content.findLastIndex(
-        (block) => block.type === 'tool' && !isShownWidget(block),
+        (block) => block.type === 'tool' && !isShownInline(block),
     )
 
     return {
@@ -72,7 +80,7 @@ export function splitToolCallContent(content: MessageContent): ToolCallContentPa
             .slice(lastToolIndex + 1)
             .filter(
                 (block): block is TextMessageContent | ToolMessageContent =>
-                    block.type === 'text' || isShownWidget(block),
+                    block.type === 'text' || isShownInline(block),
             ),
     }
 }

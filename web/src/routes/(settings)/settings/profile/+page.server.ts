@@ -1,4 +1,3 @@
-import { env } from '$env/dynamic/private'
 import { fail, redirect } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from './$types'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
@@ -20,7 +19,6 @@ export const load: PageServerLoad = async ({ locals }) => {
         user: locals.user,
         timezone: locals.user.configuration.timezone ?? DEFAULT_TIMEZONE,
         timezoneSaved: locals.user.configuration.timezone !== null,
-        memoryEnabled: env.MEMORY_ENABLED === 'true',
         models: allModels.map((model) => ({
             id: model.id,
             displayName: model.displayName,

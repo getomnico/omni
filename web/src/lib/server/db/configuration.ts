@@ -6,6 +6,7 @@ import type {
     MemoryMode,
 } from '$lib/types/configuration'
 import { configuration } from './schema'
+import { parseMemoryMode } from '$lib/types/configuration'
 
 export type ConfigurationValue = Record<string, unknown>
 export type { DoclingQualityPreset, MemoryMode } from '$lib/types/configuration'
@@ -14,7 +15,6 @@ export const GLOBAL_CONFIGURATION_KEYS = {
     DOCLING_ENABLED: 'docling_enabled',
     DOCLING_QUALITY_PRESET: 'docling_quality_preset',
     MEMORY_MODE_DEFAULT: 'memory_mode_default',
-    MEMORY_LLM_ID: 'memory_llm_id',
     REQUIRE_TWO_FACTOR: 'require_two_factor',
 } as const
 
@@ -22,7 +22,6 @@ interface GlobalConfigurationValueByKey {
     docling_enabled: { enabled: GlobalConfiguration['doclingEnabled'] }
     docling_quality_preset: { preset: GlobalConfiguration['doclingQualityPreset'] }
     memory_mode_default: { value: GlobalConfiguration['memoryModeDefault'] }
-    memory_llm_id: { value: GlobalConfiguration['memoryLlmId'] }
     require_two_factor: { enabled: boolean }
 }
 
@@ -31,11 +30,6 @@ const VALID_DOCLING_PRESETS = new Set<GlobalConfiguration['doclingQualityPreset'
     'fast',
     'balanced',
     'quality',
-])
-const VALID_MEMORY_MODES = new Set<GlobalConfiguration['memoryModeDefault']>([
-    'off',
-    'chat',
-    'full',
 ])
 
 function configurationShapeError(scope: 'global' | 'user', key: string, message: string): Error {
@@ -67,15 +61,6 @@ function expectString(scope: 'global' | 'user', key: string, value: unknown): st
     return value
 }
 
-function expectNullableString(
-    scope: 'global' | 'user',
-    key: string,
-    value: unknown,
-): string | null {
-    if (value === null) return null
-    return expectString(scope, key, value)
-}
-
 function expectDoclingPreset(key: string, value: unknown): DoclingQualityPreset {
     const preset = expectString('global', key, value)
     if (!VALID_DOCLING_PRESETS.has(preset as DoclingQualityPreset)) {
@@ -85,11 +70,11 @@ function expectDoclingPreset(key: string, value: unknown): DoclingQualityPreset 
 }
 
 function expectMemoryMode(scope: 'global' | 'user', key: string, value: unknown): MemoryMode {
-    const mode = expectString(scope, key, value)
-    if (!VALID_MEMORY_MODES.has(mode as MemoryMode)) {
-        throw configurationShapeError(scope, key, 'expected off, chat, or full')
+    const mode = parseMemoryMode(value)
+    if (!mode) {
+        throw configurationShapeError(scope, key, 'expected on or off')
     }
-    return mode as MemoryMode
+    return mode
 }
 
 function parseGlobalConfigurationValue<K extends GlobalConfigurationKey>(
@@ -110,10 +95,6 @@ function parseGlobalConfigurationValue<K extends GlobalConfigurationKey>(
         case GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT:
             return {
                 value: expectMemoryMode('global', key, record.value),
-            } as GlobalConfigurationValueByKey[K]
-        case GLOBAL_CONFIGURATION_KEYS.MEMORY_LLM_ID:
-            return {
-                value: expectNullableString('global', key, record.value),
             } as GlobalConfigurationValueByKey[K]
         case GLOBAL_CONFIGURATION_KEYS.REQUIRE_TWO_FACTOR:
             return {
