@@ -128,10 +128,10 @@
                         if (value === 'core' || value === 'note') kind = value
                     }}
                     aria-label="Type">
-                    <ToggleGroup.Item value="core" class="cursor-pointer px-3">
+                    <ToggleGroup.Item value="core" class="flex-none cursor-pointer px-3">
                         Always remembered
                     </ToggleGroup.Item>
-                    <ToggleGroup.Item value="note" class="cursor-pointer px-3">
+                    <ToggleGroup.Item value="note" class="flex-none cursor-pointer px-3">
                         Note
                     </ToggleGroup.Item>
                 </ToggleGroup.Root>
