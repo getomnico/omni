@@ -29,6 +29,10 @@ class MemoryProvider(Protocol):
 
     `view` limits what a call may read or change: a chat passes
     `MemoryView.chat(project_id)`, the settings pages `MemoryView.everything()`.
+
+    Deleting or restoring an entry, or a save by the user, makes the user's chats
+    build their block again on their next turn, so nothing forgotten or corrected
+    stays in an older chat.
     """
 
     async def build_block(self, user_id: str, project_id: str | None) -> str | None:

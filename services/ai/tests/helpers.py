@@ -665,7 +665,7 @@ class GatedRecordingLLM:
         )
 
 
-_REQUEST_TIME_TAGS = ("<sent_at>", "<untrusted-memory>", "<agent-memory>")
+_REQUEST_TIME_TAGS = ("<sent_at>", "<untrusted-memory>")
 
 
 def without_sent_at(message: dict[str, Any]) -> dict[str, Any]:
