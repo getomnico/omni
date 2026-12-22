@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import httpx
 
-from provider_registry import ProviderMaintainer, ProviderSpec, ProviderTier
+from provider_registry import (
+    ProviderConfigError,
+    ProviderMaintainer,
+    ProviderSpec,
+    ProviderTier,
+)
 
 from .base import (
     FetchedWebPage,
@@ -29,7 +34,7 @@ def _checked_key(api_key: object) -> str:
     # httpx echoes a malformed header value, key included, in its error.
     key = api_key.strip() if isinstance(api_key, str) else ""
     if not key or not all("!" <= c <= "~" for c in key):
-        raise WebProviderError("TinyFish API key is missing or malformed")
+        raise ProviderConfigError("TinyFish API key is missing or malformed")
     return key
 
 

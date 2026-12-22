@@ -214,7 +214,7 @@ def test_registered_as_community_with_maintainer_and_requires_key():
 @pytest.mark.parametrize("key", ["tf-SECRET\rKEY", "tf-SECRET\nKEY", "tf-SECRÉTKEY", 12345, ""])
 @pytest.mark.parametrize("provider_cls", [TinyFishSearchProvider, TinyFishFetchProvider])
 def test_malformed_key_is_rejected_without_echoing_it(provider_cls, key):
-    with pytest.raises(WebProviderError, match="malformed") as excinfo:
+    with pytest.raises(ValueError, match="malformed") as excinfo:
         provider_cls(api_key=key)
     assert "SECRET" not in str(excinfo.value) and "12345" not in str(excinfo.value)
     assert excinfo.value.__cause__ is None
