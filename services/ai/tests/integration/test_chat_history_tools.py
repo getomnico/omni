@@ -129,5 +129,11 @@ async def test_project_chats_are_found_only_inside_the_project_or_by_naming_it(d
             found = await handler.execute(tool, {**tool_input, **extra}, context)
             assert project_chat.id in found.content[0]["text"]
 
-    read = await handler.execute("read_chat", {"chat_id": project_chat.id}, outside)
-    assert 'from the project "Atlas"' in read.content[0]["text"]
+    target = {"chat_id": project_chat.id}
+    refused = await handler.execute("read_chat", target, outside)
+    assert refused.is_error and "Priya" not in refused.content[0]["text"]
+    named = await handler.execute("read_chat", {**target, "project": "Atlas"}, outside)
+    assert "Priya" in named.content[0]["text"]
+    assert 'from the project "Atlas"' in named.content[0]["text"]
+    own = await handler.execute("read_chat", target, inside)
+    assert "Priya" in own.content[0]["text"]

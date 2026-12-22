@@ -57,9 +57,9 @@ def left_out_note(
     )
 
 
-def other_project_note(name: str) -> str:
+def other_project_note(name: str, *, what: str = "This is") -> str:
     quoted = json.dumps(name, ensure_ascii=False)
     return (
-        f"This is from the project {quoted}, not from this chat. Use it to answer, "
+        f"{what} from the project {quoted}, not from this chat. Use it to answer, "
         "but don't save it to user memory unless the user asks you to."
     )

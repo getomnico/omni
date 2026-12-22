@@ -120,8 +120,21 @@ class ChatsRepository:
         since (inclusive) and until (exclusive) bound the chat's last activity.
         """
         pool = await self._get_pool()
-        params: list[object] = [user_id, query, exclude_chat_id, limit, since, until]
-        in_scope = _scope_condition(scope, params)
+        params: list[object] = [user_id, query, limit]
+
+        def bind(value: object) -> str:
+            params.append(value)
+            return f"${len(params)}"
+
+        # Like the scope, these are left out when they don't apply.
+        conditions = [_scope_condition(scope, params)]
+        if exclude_chat_id is not None:
+            conditions.append(f"c.id <> {bind(exclude_chat_id)}::varchar")
+        if since is not None:
+            conditions.append(f"{_CHAT_ACTIVITY_SQL} >= {bind(since)}::timestamptz")
+        if until is not None:
+            conditions.append(f"{_CHAT_ACTIVITY_SQL} < {bind(until)}::timestamptz")
+        visible = " AND ".join(conditions)
 
         search_query = f"""
             WITH title_matches AS (
@@ -143,10 +156,7 @@ class ChatsRepository:
                   AND c.title ||| $2
                   AND c.user_id = $1
                   AND c.is_deleted = FALSE
-                  AND ($3::varchar IS NULL OR c.id <> $3::varchar)
-                  AND {in_scope}
-                  AND ($5::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} >= $5::timestamptz)
-                  AND ($6::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} < $6::timestamptz)
+                  AND {visible}
             ),
             message_matches AS (
                 SELECT DISTINCT ON (c.id)
@@ -168,10 +178,7 @@ class ChatsRepository:
                   AND cm.content_text ||| $2
                   AND c.user_id = $1
                   AND c.is_deleted = FALSE
-                  AND ($3::varchar IS NULL OR c.id <> $3::varchar)
-                  AND {in_scope}
-                  AND ($5::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} >= $5::timestamptz)
-                  AND ($6::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} < $6::timestamptz)
+                  AND {visible}
                 ORDER BY c.id, score DESC, cm.id
             ),
             ranked_matches AS (
@@ -223,7 +230,7 @@ class ChatsRepository:
                 LIMIT 1
             ) preview ON TRUE
             ORDER BY ranked.score DESC, ranked.updated_at DESC, ranked.id
-            LIMIT $4
+            LIMIT $3
         """
 
         async with pool.acquire() as conn:

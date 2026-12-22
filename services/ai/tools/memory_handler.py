@@ -396,7 +396,7 @@ class MemoryToolHandler:
         if project is None:
             note = left_out_note(projects, context.project_id)
         elif project.id != context.project_id:
-            note = other_project_note(project.name)
+            note = other_project_note(project.name, what="Entries marked project are")
         else:
             note = None
         return _text(found if note is None else f"{found}\n{note}")

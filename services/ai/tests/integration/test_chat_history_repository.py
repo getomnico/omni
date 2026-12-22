@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import asyncpg
 import pytest
 from ulid import ULID
 
@@ -383,3 +384,34 @@ async def test_recent_messages_count_as_last_activity(db_pool, history_user):
         history_user.id, "quokka", scope=OutsideOtherProjects(), limit=10, since=since
     )
     assert [hit.chat_id for hit in hits] == [chat.id]
+
+
+@pytest.mark.asyncio
+async def test_search_survives_a_generic_plan(db_pool, history_user):
+    async with asyncpg.create_pool(
+        *db_pool._connect_args,
+        **db_pool._connect_kwargs,
+        min_size=1,
+        max_size=1,
+        server_settings={"plan_cache_mode": "force_generic_plan"},
+    ) as generic_pool:
+        chats = ChatsRepository(pool=generic_pool)
+        chat = await chats.create(history_user.id, title="Zeppelin")
+        now = datetime.now(UTC)
+        for scope in (OutsideOtherProjects(), OutsideOtherProjects(str(ULID()))):
+            hits = await chats.search(
+                history_user.id,
+                "zeppelin",
+                limit=10,
+                scope=scope,
+                exclude_chat_id=str(ULID()),
+                since=datetime(2026, 1, 1, tzinfo=UTC),
+                until=now.replace(year=now.year + 1),
+            )
+            assert [hit.chat_id for hit in hits] == [chat.id]
+        assert (
+            await chats.search(
+                history_user.id, "zeppelin", limit=10, scope=OneProject(str(ULID()))
+            )
+            == []
+        )

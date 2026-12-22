@@ -127,6 +127,12 @@ class _ReadChatInput(BaseModel):
     start_seq: int | None = Field(default=None, ge=1)
     end_seq: int | None = Field(default=None, ge=1)
     limit: int = Field(default=_DEFAULT_READ_LIMIT, ge=1, le=_MAX_READ_LIMIT)
+    project: str | None = None
+
+    @field_validator("project")
+    @classmethod
+    def _blank_project_is_unset(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
 
     @field_validator("chat_id", "message_id")
     @classmethod
@@ -226,7 +232,7 @@ _READ_CHAT_TOOL: ToolParam = {
         "leaf and is paginated by message sequence number. Pass message_id to select "
         "a branch (especially the matching_message_id returned by search_chats), "
         "and use start_seq or "
-        "end_seq for later pages."
+        "end_seq for later pages. A chat of another project needs `project`."
     ),
     "input_schema": {
         "type": "object",
@@ -255,6 +261,7 @@ _READ_CHAT_TOOL: ToolParam = {
                 "type": "integer",
                 "description": "Maximum number of messages to return (default: 20, maximum: 50).",
             },
+            "project": PROJECT_PROPERTY,
         },
         "required": ["chat_id"],
     },
@@ -583,13 +590,27 @@ class ChatHistoryToolHandler:
                     is_error=True,
                 )
 
+            other_project: Project | None = None
+            if chat.project_id is not None and chat.project_id != context.project_id:
+                projects = await self._projects.list_for_user(context.user_id)
+                other_project = find_project(projects, chat.project_id)
+                if other_project is None:
+                    return _error("Chat not found.")
+                # A chat id can turn up anywhere, such as in a memory entry, so
+                # knowing it is not enough to read another project's chat.
+                if (
+                    params.project is None
+                    or find_project(projects, params.project) != other_project
+                ):
+                    name = json.dumps(other_project.name, ensure_ascii=False)
+                    return _error(
+                        f"That chat belongs to the project {name}. Read it only if "
+                        "the user's message is about that project, by passing "
+                        "`project`."
+                    )
+
             path = await self._messages.get_active_path(
                 params.chat_id, message_id=params.message_id
-            )
-            other_project = (
-                await self._projects.get(chat.project_id)
-                if chat.project_id is not None and chat.project_id != context.project_id
-                else None
             )
         except Exception:
             logger.exception(
@@ -719,7 +740,8 @@ class ChatHistoryToolHandler:
                 f"More messages are available (next_start_seq={next_start_seq}). "
                 "Call read_chat with "
                 f"chat_id={params.chat_id}, message_id={anchor_id}, "
-                f"start_seq={next_start_seq}{end_clause}, limit={params.limit}."
+                f"start_seq={next_start_seq}{end_clause}, limit={params.limit}"
+                + ("." if other_project is None else f", project={other_project.id}.")
             )
 
         continuation: str | None
