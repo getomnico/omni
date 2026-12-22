@@ -36,6 +36,7 @@ dependencies = [
     "croniter>=2.0.0",
     "python-multipart>=0.0.31",
     "pyyaml>=6.0.3",
+    "webrouter>=0.18,<0.19",
 ]
 
 [tool.uv]
