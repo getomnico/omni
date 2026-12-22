@@ -3149,10 +3149,10 @@
                             role="separator"
                             aria-label="New messages"
                             data-testid="new-messages-divider"
-                            class="text-link mt-8 flex items-center gap-3 text-xs font-medium">
-                            <div class="bg-link/30 h-px flex-1"></div>
+                            class="text-foreground mt-4 -mb-4 flex items-center gap-3 text-xs font-medium">
+                            <div class="bg-input h-px flex-1"></div>
                             New
-                            <div class="bg-link/30 h-px flex-1"></div>
+                            <div class="bg-input h-px flex-1"></div>
                         </div>
                     {/if}
                     {#if message.role === 'user'}

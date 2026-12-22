@@ -349,16 +349,9 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
             await refresh_task
         except asyncio.CancelledError:
             pass
-        # A Stop handled by another worker only sets the flag, and the agent
-        # loop then ends as if it had completed.
-        if outcome is RunOutcome.COMPLETED and await is_run_cancelled(
-            redis_client, chat_id
-        ):
-            outcome = RunOutcome.STOPPED
         for coro in (
             redis_client.expire(sk, _STREAM_TTL),
             redis_client.delete(lk),
-            redis_client.delete(cancel_key(chat_id)),
             redis_client.expire(steering_queue_key(chat_id), _STEERING_TTL),
             redis_client.expire(steering_dedupe_key(chat_id), _STEERING_TTL),
         ):
@@ -366,8 +359,16 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
                 await coro
             except Exception:
                 pass
+        try:
+            # A Stop handled by another worker only sets the flag, and the agent
+            # loop then ends as if it had completed.
+            stop_requested = await redis_client.delete(cancel_key(chat_id))
+            if stop_requested and outcome is RunOutcome.COMPLETED:
+                outcome = RunOutcome.STOPPED
+        except Exception:
+            pass
         # After the lock is gone, so a reader of this event sees the run over.
-        await publish_run_finished(redis_client, user_id, chat_id, outcome)
+        await publish_run_finished(redis_client, user_id, chat_id, lk, outcome)
 
 
 # ---------------------------------------------------------------------------

@@ -17,12 +17,8 @@ export const POST: RequestHandler = async ({ params, locals }) => {
         return json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const running = await getRunningChatIds(locals.user.id)
-        .then((ids) => ids.includes(chat.id))
-        .catch((error) => {
-            locals.logger.child('chat').warn('Failed to fetch running chats', error)
-            return false
-        })
+    // Failing here beats guessing: a half-written reply marked read stays read.
+    const running = (await getRunningChatIds(locals.user.id)).includes(chat.id)
     if (await chatRepository.markRead(chat.id, { running })) {
         await publishChatRead(locals.user.id, chat.id)
     }

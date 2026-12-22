@@ -229,15 +229,19 @@ export class ChatRepository {
             SELECT c.id
             FROM chats c
             LEFT JOIN chat_reads r ON r.chat_id = c.id
+            -- LIMIT keeps this one index probe per chat. As a plain EXISTS the planner
+            -- reads every message of every user instead.
+            JOIN LATERAL (
+                SELECT 1
+                FROM chat_messages cm
+                WHERE cm.chat_id = c.id
+                  AND cm.message_seq_num > COALESCE(r.last_read_seq, 0)
+                  AND cm.message->>'role' = 'assistant'
+                ORDER BY cm.message_seq_num
+                LIMIT 1
+            ) reply ON TRUE
             WHERE c.user_id = ${userId}
               AND c.is_deleted = FALSE
-              AND EXISTS (
-                  SELECT 1
-                  FROM chat_messages cm
-                  WHERE cm.chat_id = c.id
-                    AND cm.message_seq_num > COALESCE(r.last_read_seq, 0)
-                    AND cm.message->>'role' = 'assistant'
-              )
         `)
 
         return rows.map((row) => row.id)
