@@ -4,6 +4,7 @@ import pytest
 from ulid import ULID
 
 from db import ChatsRepository, MessagesRepository, UsersRepository
+from db.chats import OneProject, OutsideOtherProjects
 
 pytestmark = pytest.mark.integration
 
@@ -70,6 +71,7 @@ async def test_chat_search_scopes_results_and_supports_title_and_message_matches
     message_hits = await chats.search(
         history_user.id,
         "xylophone",
+        scope=OutsideOtherProjects(),
         limit=10,
         exclude_chat_id=title_only_chat.id,
     )
@@ -86,6 +88,7 @@ async def test_chat_search_scopes_results_and_supports_title_and_message_matches
     title_hits = await chats.search(
         history_user.id,
         "quarterly retrospective",
+        scope=OutsideOtherProjects(),
         limit=10,
     )
     assert [hit.chat_id for hit in title_hits] == [title_only_chat.id]
@@ -110,7 +113,9 @@ async def test_chat_search_deduplicates_messages_before_limiting(db_pool, histor
         {"role": "user", "content": "needle result in another chat"},
     )
 
-    hits = await chats.search(history_user.id, "needle", limit=10)
+    hits = await chats.search(
+        history_user.id, "needle", scope=OutsideOtherProjects(), limit=10
+    )
 
     assert crowded_chat.id in {hit.chat_id for hit in hits}
     assert other_chat.id in {hit.chat_id for hit in hits}
@@ -227,24 +232,40 @@ async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_us
     )
     empty = await chats.create(history_user.id, title="Empty chat")
 
-    everything = await chats.list_recent(history_user.id, limit=10)
+    outside = await chats.list_recent(
+        history_user.id, limit=10, scope=OutsideOtherProjects()
+    )
+    assert [item.chat_id for item in outside] == [new.id, old.id]
+
+    everything = await chats.list_recent(
+        history_user.id, limit=10, scope=OutsideOtherProjects(project_id)
+    )
     assert [item.chat_id for item in everything] == [new.id, mid.id, old.id]
     assert empty.id not in {item.chat_id for item in everything}
     assert foreign.id not in {item.chat_id for item in everything}
 
     ranged = await chats.list_recent(
-        history_user.id, limit=10, since=at(5), until=at(15)
+        history_user.id,
+        limit=10,
+        scope=OutsideOtherProjects(project_id),
+        since=at(5),
+        until=at(15),
     )
     assert [item.chat_id for item in ranged] == [mid.id]
     assert ranged[0].project_name == "Alpha"
     assert ranged[0].project_id == project_id
 
     in_project = await chats.list_recent(
-        history_user.id, limit=10, project_id=project_id
+        history_user.id, limit=10, scope=OneProject(project_id)
     )
     assert [item.chat_id for item in in_project] == [mid.id]
 
-    limited = await chats.list_recent(history_user.id, limit=1, exclude_chat_id=new.id)
+    limited = await chats.list_recent(
+        history_user.id,
+        limit=1,
+        scope=OutsideOtherProjects(project_id),
+        exclude_chat_id=new.id,
+    )
     assert [item.chat_id for item in limited] == [mid.id]
 
 
@@ -295,27 +316,45 @@ async def test_search_filters_by_last_activity_and_project(db_pool, history_user
         text=text,
     )
 
-    all_hits = await chats.search(history_user.id, "zeppelin", limit=10)
+    outside_hits = await chats.search(
+        history_user.id, "zeppelin", limit=10, scope=OutsideOtherProjects()
+    )
+    assert [hit.chat_id for hit in outside_hits] == [early.id]
+
+    all_hits = await chats.search(
+        history_user.id,
+        "zeppelin",
+        limit=10,
+        scope=OutsideOtherProjects(project_id),
+    )
     assert {hit.chat_id for hit in all_hits} == {early.id, late.id}
     assert foreign.id not in {hit.chat_id for hit in all_hits}
 
     recent = await chats.search(
-        history_user.id, "zeppelin", limit=10, since=datetime(2026, 12, 10, tzinfo=UTC)
+        history_user.id,
+        "zeppelin",
+        limit=10,
+        scope=OutsideOtherProjects(project_id),
+        since=datetime(2026, 12, 10, tzinfo=UTC),
     )
     assert [hit.chat_id for hit in recent] == [late.id]
 
     older = await chats.search(
-        history_user.id, "zeppelin", limit=10, until=datetime(2026, 12, 10, tzinfo=UTC)
+        history_user.id,
+        "zeppelin",
+        limit=10,
+        scope=OutsideOtherProjects(project_id),
+        until=datetime(2026, 12, 10, tzinfo=UTC),
     )
     assert [hit.chat_id for hit in older] == [early.id]
 
     scoped = await chats.search(
-        history_user.id, "zeppelin", limit=10, project_id=project_id
+        history_user.id, "zeppelin", limit=10, scope=OneProject(project_id)
     )
     assert [hit.chat_id for hit in scoped] == [late.id]
 
     foreign_scope = await chats.search(
-        other_user.id, "zeppelin", limit=10, project_id=project_id
+        other_user.id, "zeppelin", limit=10, scope=OneProject(project_id)
     )
     assert foreign_scope == []
 
@@ -336,7 +375,11 @@ async def test_recent_messages_count_as_last_activity(db_pool, history_user):
     await messages.create(chat.id, {"role": "user", "content": "quokka follow-up"})
 
     since = datetime(2026, 6, 1, tzinfo=UTC)
-    listed = await chats.list_recent(history_user.id, limit=10, since=since)
+    listed = await chats.list_recent(
+        history_user.id, scope=OutsideOtherProjects(), limit=10, since=since
+    )
     assert [item.chat_id for item in listed] == [chat.id]
-    hits = await chats.search(history_user.id, "quokka", limit=10, since=since)
+    hits = await chats.search(
+        history_user.id, "quokka", scope=OutsideOtherProjects(), limit=10, since=since
+    )
     assert [hit.chat_id for hit in hits] == [chat.id]

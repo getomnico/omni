@@ -3,7 +3,15 @@ from typing import Any
 
 import pytest
 
-from db.models import Chat, ChatListItem, ChatMessage, ChatSearchHit, UserConfiguration
+from db.chats import OneProject, OutsideOtherProjects
+from db.models import (
+    Chat,
+    ChatListItem,
+    ChatMessage,
+    ChatSearchHit,
+    Project,
+    UserConfiguration,
+)
 from tools.chat_history_handler import (
     _MAX_MESSAGE_TEXT,
     ChatHistoryToolHandler,
@@ -43,6 +51,31 @@ class FakeMessagesRepository:
     ) -> list[ChatMessage]:
         self.path_args = (chat_id, message_id)
         return self.paths.get(message_id, [])
+
+
+class FakeProjectsRepository:
+    def __init__(self, projects: list[Project] | None = None) -> None:
+        self.projects = projects or []
+
+    async def list_for_user(self, user_id: str) -> list[Project]:
+        return [p for p in self.projects if p.user_id == user_id]
+
+    async def get(self, project_id: str) -> Project | None:
+        return next((p for p in self.projects if p.id == project_id), None)
+
+
+def _project(project_id: str, name: str) -> Project:
+    now = datetime.now(UTC)
+    return Project(
+        id=project_id,
+        user_id="01USER",
+        name=name,
+        description=None,
+        instructions=None,
+        is_archived=False,
+        created_at=now,
+        updated_at=now,
+    )
 
 
 def _chat() -> Chat:
@@ -92,7 +125,9 @@ async def test_search_chats_is_user_scoped_and_returns_branch_anchor() -> None:
     ]
     chats = FakeChatsRepository(hits)
     handler = ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        chats_repo=chats,
+        messages_repo=FakeMessagesRepository({}),
+        projects_repo=FakeProjectsRepository(),
     )
 
     result = await handler.execute(
@@ -108,7 +143,7 @@ async def test_search_chats_is_user_scoped_and_returns_branch_anchor() -> None:
         "query": "feature launch",
         "limit": 10,
         "exclude_chat_id": "01CURRENT",
-        "project_id": None,
+        "scope": OutsideOtherProjects(None),
         "since": None,
         "until": None,
     }
@@ -123,7 +158,9 @@ async def test_read_chat_paginates_active_branch() -> None:
     path = [first, second, third]
     messages = FakeMessagesRepository({None: path})
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat), messages_repo=messages
+        chats_repo=FakeChatsRepository([], chat),
+        messages_repo=messages,
+        projects_repo=FakeProjectsRepository(),
     )
 
     result = await handler.execute(
@@ -148,7 +185,9 @@ async def test_read_chat_uses_requested_branch_and_sequence_range() -> None:
     branch = [root, branch_message]
     messages = FakeMessagesRepository({branch_message.id: branch})
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat), messages_repo=messages
+        chats_repo=FakeChatsRepository([], chat),
+        messages_repo=messages,
+        projects_repo=FakeProjectsRepository(),
     )
 
     result = await handler.execute(
@@ -172,7 +211,9 @@ async def test_read_chat_uses_requested_branch_and_sequence_range() -> None:
 async def test_chat_history_is_unavailable_without_user_context() -> None:
     chats = FakeChatsRepository([])
     handler = ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        chats_repo=chats,
+        messages_repo=FakeMessagesRepository({}),
+        projects_repo=FakeProjectsRepository(),
     )
 
     result = await handler.execute(
@@ -287,9 +328,13 @@ async def test_read_chat_caps_total_output_and_continues() -> None:
     assert "next_start_seq=" in text
 
 
-def _handler(chats: FakeChatsRepository) -> ChatHistoryToolHandler:
+def _handler(
+    chats: FakeChatsRepository, projects: list[Project] | None = None
+) -> ChatHistoryToolHandler:
     return ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        chats_repo=chats,
+        messages_repo=FakeMessagesRepository({}),
+        projects_repo=FakeProjectsRepository(projects),
     )
 
 
@@ -302,13 +347,13 @@ async def test_search_chats_passes_date_and_project_filters_in_user_timezone() -
         user_configuration=UserConfiguration(timezone="Asia/Kolkata"),
     )
 
-    await _handler(chats).execute(
+    await _handler(chats, [_project("01PROJECTAAAAAAAAAAAAAAAAA", "Omni")]).execute(
         "search_chats",
         {
             "query": "launch",
             "since": "2026-12-14",
             "until": "2026-12-20",
-            "project_id": "01PROJECTAAAAAAAAAAAAAAAAA",
+            "project": "omni",
         },
         context,
     )
@@ -316,7 +361,7 @@ async def test_search_chats_passes_date_and_project_filters_in_user_timezone() -
     assert chats.search_args is not None
     assert chats.search_args["since"] == datetime(2026, 12, 13, 18, 30, tzinfo=UTC)
     assert chats.search_args["until"] == datetime(2026, 12, 20, 18, 30, tzinfo=UTC)
-    assert chats.search_args["project_id"] == "01PROJECTAAAAAAAAAAAAAAAAA"
+    assert chats.search_args["scope"] == OneProject("01PROJECTAAAAAAAAAAAAAAAAA")
     assert chats.search_args["user_id"] == "01USER"
 
 
@@ -356,7 +401,7 @@ async def test_list_chats_formats_items_and_scopes_to_the_caller() -> None:
         "limit": 20,
         "since": datetime(2026, 12, 14, tzinfo=UTC),
         "until": None,
-        "project_id": None,
+        "scope": OutsideOtherProjects(None),
         "exclude_chat_id": "01CURRENT",
     }
 
@@ -378,7 +423,6 @@ async def test_list_chats_reports_an_empty_range() -> None:
         {"since": "last week"},
         {"since": "2026-W51"},
         {"until": "9999-12-31"},
-        {"project_id": "short"},
         {"since": "2026-12-20", "until": "2026-12-14"},
         {"until": "  "},
     ],
@@ -400,3 +444,41 @@ async def test_list_chats_is_unavailable_without_user_context() -> None:
 
     assert "no user context" in result.content[0]["text"]
     assert chats.list_args is None
+
+
+@pytest.mark.asyncio
+async def test_a_search_naming_no_project_says_which_were_not_covered() -> None:
+    chats = FakeChatsRepository([])
+    projects = [_project("01ATLAS", "Atlas"), _project("01HERE", "Current")]
+    context = ToolContext(chat_id="01CURRENT", user_id="01USER", project_id="01HERE")
+
+    result = await _handler(chats, projects).execute(
+        "search_chats", {"query": "contact", "project": ""}, context
+    )
+
+    assert chats.search_args is not None
+    assert chats.search_args["scope"] == OutsideOtherProjects("01HERE")
+    assert 'other projects ("Atlas")' in result.content[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_looking_in_another_project_warns_against_saving_what_is_found() -> None:
+    result = await _handler(
+        FakeChatsRepository([]), [_project("01ATLAS", "Atlas")]
+    ).execute("list_chats", {"project": "atlas"}, _context())
+
+    assert 'from the project "Atlas"' in result.content[0]["text"]
+    assert "don't save it to user memory" in result.content[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_project_is_an_error_that_lists_the_projects() -> None:
+    chats = FakeChatsRepository([])
+
+    result = await _handler(chats, [_project("01ATLAS", "Atlas")]).execute(
+        "search_chats", {"query": "contact", "project": "Borealis"}, _context()
+    )
+
+    assert result.is_error is True
+    assert chats.search_args is None
+    assert '"Atlas"' in result.content[0]["text"]

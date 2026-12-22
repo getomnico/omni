@@ -11,8 +11,17 @@ from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from db import ChatMessage, ChatsRepository, MessagesRepository
+from db.chats import ChatScope, OneProject, OutsideOtherProjects
 from datetime_utils import resolve_zone
-from db.models import ChatListItem, ChatSearchHit
+from db.models import ChatListItem, ChatSearchHit, Project
+from db.projects import ProjectsRepository
+from tools.project_lookup import (
+    PROJECT_PROPERTY,
+    find_project,
+    left_out_note,
+    other_project_note,
+    unknown_project,
+)
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -26,7 +35,6 @@ _DEFAULT_SEARCH_LIMIT = 10
 _MAX_SEARCH_LIMIT = 20
 _DEFAULT_LIST_LIMIT = 20
 _MAX_LIST_LIMIT = 50
-_PROJECT_ID_LENGTH = 26
 _DEFAULT_READ_LIMIT = 20
 _MAX_READ_LIMIT = 50
 _MAX_MESSAGE_TEXT = 2_000
@@ -73,9 +81,13 @@ def _parse_time_bound(value: str, zone: ZoneInfo, *, is_upper: bool) -> datetime
 class _TimeRange(BaseModel):
     since: str | None = None
     until: str | None = None
-    project_id: str | None = Field(
-        default=None, min_length=_PROJECT_ID_LENGTH, max_length=_PROJECT_ID_LENGTH
-    )
+    project: str | None = None
+
+    @field_validator("project")
+    @classmethod
+    def _blank_project_is_unset(cls, value: str | None) -> str | None:
+        # Smaller models fill optional fields with "".
+        return value.strip() or None if value is not None else None
 
     @field_validator("since", "until")
     @classmethod
@@ -134,7 +146,7 @@ class _ReadChatInput(BaseModel):
         return self
 
 
-_TIME_RANGE_PROPERTIES: dict[str, dict[str, str]] = {
+_FILTER_PROPERTIES: dict[str, dict[str, str]] = {
     "since": {
         "type": "string",
         "description": (
@@ -150,13 +162,7 @@ _TIME_RANGE_PROPERTIES: dict[str, dict[str, str]] = {
             "user's time zone."
         ),
     },
-    "project_id": {
-        "type": "string",
-        "description": (
-            "Only include chats in this project. Use the project_id from the system "
-            "prompt for questions about the current project."
-        ),
-    },
+    "project": PROJECT_PROPERTY,
 }
 
 _SEARCH_CHATS_TOOL: ToolParam = {
@@ -164,11 +170,12 @@ _SEARCH_CHATS_TOOL: ToolParam = {
     "description": (
         "Search the current user's previous Omni chat sessions by conversation title "
         "and message content. Use this to find prior decisions, preferences, answers, "
-        "or other useful context that is not in the workplace search index. Results "
-        "include a chat_id that can be passed to read_chat. For questions about a "
-        'period ("last week", "yesterday") or about the current project, narrow '
-        "the search with since/until and project_id. To see what the user worked on "
-        "without a topic, use list_chats instead."
+        "or other useful context that is not in the workplace search index. Covers "
+        "chats outside projects and, in a project chat, that project's; pass "
+        "`project` to search one project only. Results include a chat_id that can be "
+        'passed to read_chat. For questions about a period ("last week", '
+        '"yesterday"), narrow the search with since/until. To see what the user '
+        "worked on without a topic, use list_chats instead."
     ),
     "input_schema": {
         "type": "object",
@@ -181,7 +188,7 @@ _SEARCH_CHATS_TOOL: ToolParam = {
                 "type": "integer",
                 "description": "Maximum number of chats to return (default: 10, maximum: 20).",
             },
-            **_TIME_RANGE_PROPERTIES,
+            **_FILTER_PROPERTIES,
         },
         "required": ["query"],
     },
@@ -194,8 +201,9 @@ _LIST_CHATS_TOOL: ToolParam = {
         'first, without needing a search query. Use this for questions like "what did '
         'I work on last week", "what did we discuss yesterday" or "what have I done '
         "in this project\": work out the dates from today's date, call this with since "
-        "and until, then use read_chat on the chats that matter. Each result shows the "
-        "chat's title, project and last activity."
+        "and until, then use read_chat on the chats that matter. Covers chats outside "
+        "projects and, in a project chat, that project's; pass `project` to list one "
+        "project's. Each result shows the chat's title, project and last activity."
     ),
     "input_schema": {
         "type": "object",
@@ -204,7 +212,7 @@ _LIST_CHATS_TOOL: ToolParam = {
                 "type": "integer",
                 "description": "Maximum number of chats to return (default: 20, maximum: 50).",
             },
-            **_TIME_RANGE_PROPERTIES,
+            **_FILTER_PROPERTIES,
         },
         "required": [],
     },
@@ -380,6 +388,31 @@ def _invalid_parameters(error: ValueError) -> ToolResult:
     )
 
 
+def _error(text: str) -> ToolResult:
+    return ToolResult(content=[{"type": "text", "text": text}], is_error=True)
+
+
+def _result(lines: list[str], note: str | None) -> ToolResult:
+    text = "\n".join(lines if note is None else [*lines, note])
+    return ToolResult(content=[{"type": "text", "text": text}])
+
+
+def _scope(project: Project | None, context: ToolContext) -> ChatScope:
+    if project is None:
+        return OutsideOtherProjects(context.project_id)
+    return OneProject(project.id)
+
+
+def _scope_note(
+    project: Project | None, projects: list[Project], context: ToolContext
+) -> str | None:
+    if project is None:
+        return left_out_note(projects, context.project_id)
+    if project.id == context.project_id:
+        return None
+    return other_project_note(project.name)
+
+
 class ChatHistoryToolHandler:
     """Search and read chat history belonging to the current user."""
 
@@ -387,10 +420,14 @@ class ChatHistoryToolHandler:
         self,
         chats_repo: ChatsRepository | None = None,
         messages_repo: MessagesRepository | None = None,
+        projects_repo: ProjectsRepository | None = None,
     ) -> None:
         self._chats = chats_repo if chats_repo is not None else ChatsRepository()
         self._messages = (
             messages_repo if messages_repo is not None else MessagesRepository()
+        )
+        self._projects = (
+            projects_repo if projects_repo is not None else ProjectsRepository()
         )
 
     def get_tools(self) -> list[ToolParam]:
@@ -447,12 +484,18 @@ class ChatHistoryToolHandler:
             return _invalid_parameters(error)
 
         try:
+            projects = await self._projects.list_for_user(context.user_id)
+            project: Project | None = None
+            if params.project is not None:
+                project = find_project(projects, params.project)
+                if project is None:
+                    return _error(unknown_project(params.project, projects))
             hits = await self._chats.search(
                 user_id=context.user_id,
                 query=query,
                 limit=params.limit,
+                scope=_scope(project, context),
                 exclude_chat_id=context.chat_id,
-                project_id=params.project_id,
                 since=since,
                 until=until,
             )
@@ -463,16 +506,15 @@ class ChatHistoryToolHandler:
                 is_error=True,
             )
 
+        note = _scope_note(project, projects, context)
         if not hits:
-            return ToolResult(
-                content=[{"type": "text", "text": "No past chats matched the query."}]
-            )
+            return _result(["No past chats matched the query."], note)
 
         lines = [f"Found {len(hits)} past chat(s) matching the query:"]
         for hit in hits:
             lines.extend(self._format_search_hit(hit))
         lines.append("Use read_chat with a chat_id to read a result.")
-        return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
+        return _result(lines, note)
 
     async def _execute_list(self, tool_input: dict, context: ToolContext) -> ToolResult:
         try:
@@ -490,12 +532,18 @@ class ChatHistoryToolHandler:
             return _invalid_parameters(error)
 
         try:
+            projects = await self._projects.list_for_user(context.user_id)
+            project: Project | None = None
+            if params.project is not None:
+                project = find_project(projects, params.project)
+                if project is None:
+                    return _error(unknown_project(params.project, projects))
             items = await self._chats.list_recent(
                 user_id=context.user_id,
                 limit=params.limit,
+                scope=_scope(project, context),
                 since=since,
                 until=until,
-                project_id=params.project_id,
                 exclude_chat_id=context.chat_id,
             )
         except Exception:
@@ -505,10 +553,9 @@ class ChatHistoryToolHandler:
                 is_error=True,
             )
 
+        note = _scope_note(project, projects, context)
         if not items:
-            return ToolResult(
-                content=[{"type": "text", "text": "No past chats in that range."}]
-            )
+            return _result(["No past chats in that range."], note)
 
         lines = [f"Found {len(items)} past chat(s), newest first:"]
         lines.extend(self._format_list_item(item, zone) for item in items)
@@ -517,7 +564,7 @@ class ChatHistoryToolHandler:
                 "The list may be cut off at the limit; narrow since/until to see older chats."
             )
         lines.append("Use read_chat with a chat_id to read a result.")
-        return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
+        return _result(lines, note)
 
     async def _execute_read(self, tool_input: dict, context: ToolContext) -> ToolResult:
         try:
@@ -538,6 +585,11 @@ class ChatHistoryToolHandler:
 
             path = await self._messages.get_active_path(
                 params.chat_id, message_id=params.message_id
+            )
+            other_project = (
+                await self._projects.get(chat.project_id)
+                if chat.project_id is not None and chat.project_id != context.project_id
+                else None
             )
         except Exception:
             logger.exception(
@@ -686,6 +738,8 @@ class ChatHistoryToolHandler:
             update_header()
 
         output_lines = [*header_lines, *message_lines]
+        if other_project is not None:
+            output_lines.insert(1, other_project_note(other_project.name))
         if continuation is not None:
             output_lines.append(continuation)
         output_lines.append("</past-chat-history>")
