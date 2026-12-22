@@ -106,9 +106,10 @@ class PostgresMemoryProvider:
         kind: MemoryKind | None = None,
         limit: int = DEFAULT_LIST_LIMIT,
         offset: int = 0,
+        text: str | None = None,
     ) -> list[Memory]:
         return await self.repository.list_entries(
-            user_id, location, kind, limit, offset
+            user_id, location, kind, limit, offset, text
         )
 
     async def get(
