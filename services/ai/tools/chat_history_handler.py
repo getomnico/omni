@@ -4,22 +4,29 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from db import ChatMessage, ChatsRepository, MessagesRepository
-from db.models import ChatSearchHit
+from datetime_utils import resolve_zone
+from db.models import ChatListItem, ChatSearchHit
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
 
 _SEARCH_TOOL_NAME = "search_chats"
+_LIST_TOOL_NAME = "list_chats"
 _READ_TOOL_NAME = "read_chat"
-_TOOL_NAMES = {_SEARCH_TOOL_NAME, _READ_TOOL_NAME}
+_TOOL_NAMES = {_SEARCH_TOOL_NAME, _LIST_TOOL_NAME, _READ_TOOL_NAME}
 
 _DEFAULT_SEARCH_LIMIT = 10
 _MAX_SEARCH_LIMIT = 20
+_DEFAULT_LIST_LIMIT = 20
+_MAX_LIST_LIMIT = 50
+_PROJECT_ID_LENGTH = 26
 _DEFAULT_READ_LIMIT = 20
 _MAX_READ_LIMIT = 50
 _MAX_MESSAGE_TEXT = 2_000
@@ -30,9 +37,76 @@ _MAX_READ_OUTPUT_CHARS = 32_000
 _ANCHOR_CONTEXT_MESSAGES = 2
 
 
-class _SearchChatsInput(BaseModel):
+def _parse_time_bound(value: str, zone: ZoneInfo, *, is_upper: bool) -> datetime:
+    """Parse an ISO 8601 date or datetime into an absolute instant.
+
+    A bare date covers the whole day in the user's time zone, so as an upper
+    bound it means the start of the following day. A datetime without an
+    offset is read in the user's time zone.
+    """
+    text = value.strip()
+    invalid = ValueError(f"{value!r} is not an ISO 8601 date (2026-12-14) or datetime")
+    if "W" in text.upper():
+        raise invalid
+
+    try:
+        try:
+            day = date.fromisoformat(text)
+        except ValueError:
+            pass
+        else:
+            if is_upper:
+                day += timedelta(days=1)
+            return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise invalid from error
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=zone)
+        return parsed.astimezone(UTC)
+    except OverflowError as error:
+        raise invalid from error
+
+
+class _TimeRange(BaseModel):
+    since: str | None = None
+    until: str | None = None
+    project_id: str | None = Field(
+        default=None, min_length=_PROJECT_ID_LENGTH, max_length=_PROJECT_ID_LENGTH
+    )
+
+    @field_validator("since", "until")
+    @classmethod
+    def _reject_blank_bounds(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Date bounds cannot be blank")
+        return value
+
+    def resolve(self, zone: ZoneInfo) -> tuple[datetime | None, datetime | None]:
+        since = (
+            _parse_time_bound(self.since, zone, is_upper=False)
+            if self.since is not None
+            else None
+        )
+        until = (
+            _parse_time_bound(self.until, zone, is_upper=True)
+            if self.until is not None
+            else None
+        )
+        if since is not None and until is not None and since >= until:
+            raise ValueError("since must be earlier than until")
+        return since, until
+
+
+class _SearchChatsInput(_TimeRange):
     query: str
     limit: int = Field(default=_DEFAULT_SEARCH_LIMIT, ge=1, le=_MAX_SEARCH_LIMIT)
+
+
+class _ListChatsInput(_TimeRange):
+    limit: int = Field(default=_DEFAULT_LIST_LIMIT, ge=1, le=_MAX_LIST_LIMIT)
 
 
 class _ReadChatInput(BaseModel):
@@ -60,13 +134,41 @@ class _ReadChatInput(BaseModel):
         return self
 
 
+_TIME_RANGE_PROPERTIES: dict[str, dict[str, str]] = {
+    "since": {
+        "type": "string",
+        "description": (
+            "Only include chats with activity on or after this ISO 8601 date "
+            "(2026-12-14) or datetime. Dates are in the user's time zone."
+        ),
+    },
+    "until": {
+        "type": "string",
+        "description": (
+            "Only include chats with activity up to and including this ISO 8601 date "
+            "(2026-12-20). A datetime is an exclusive upper bound. Dates are in the "
+            "user's time zone."
+        ),
+    },
+    "project_id": {
+        "type": "string",
+        "description": (
+            "Only include chats in this project. Use the project_id from the system "
+            "prompt for questions about the current project."
+        ),
+    },
+}
+
 _SEARCH_CHATS_TOOL: ToolParam = {
     "name": _SEARCH_TOOL_NAME,
     "description": (
         "Search the current user's previous Omni chat sessions by conversation title "
         "and message content. Use this to find prior decisions, preferences, answers, "
         "or other useful context that is not in the workplace search index. Results "
-        "include a chat_id that can be passed to read_chat."
+        "include a chat_id that can be passed to read_chat. For questions about a "
+        'period ("last week", "yesterday") or about the current project, narrow '
+        "the search with since/until and project_id. To see what the user worked on "
+        "without a topic, use list_chats instead."
     ),
     "input_schema": {
         "type": "object",
@@ -79,8 +181,32 @@ _SEARCH_CHATS_TOOL: ToolParam = {
                 "type": "integer",
                 "description": "Maximum number of chats to return (default: 10, maximum: 20).",
             },
+            **_TIME_RANGE_PROPERTIES,
         },
         "required": ["query"],
+    },
+}
+
+_LIST_CHATS_TOOL: ToolParam = {
+    "name": _LIST_TOOL_NAME,
+    "description": (
+        "List the current user's previous Omni chat sessions in a date range, newest "
+        'first, without needing a search query. Use this for questions like "what did '
+        'I work on last week", "what did we discuss yesterday" or "what have I done '
+        "in this project\": work out the dates from today's date, call this with since "
+        "and until, then use read_chat on the chats that matter. Each result shows the "
+        "chat's title, project and last activity."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "limit": {
+                "type": "integer",
+                "description": "Maximum number of chats to return (default: 20, maximum: 50).",
+            },
+            **_TIME_RANGE_PROPERTIES,
+        },
+        "required": [],
     },
 }
 
@@ -150,7 +276,9 @@ def _single_line(text: str) -> str:
 
 
 def _compact_json(value: object, limit: int) -> str:
-    serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    serialized = json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), default=str
+    )
     return _truncate(serialized, limit)
 
 
@@ -171,7 +299,9 @@ def _preview_value(value: object, limit: int = _MAX_TOOL_PREVIEW) -> str | None:
                     title = item.get("title")
                     nested = _preview_value(item.get("content"), limit)
                     if isinstance(title, str):
-                        fragments.append(title if nested is None else f"{title}: {nested}")
+                        fragments.append(
+                            title if nested is None else f"{title}: {nested}"
+                        )
                     elif nested is not None:
                         fragments.append(nested)
                 elif block_type == "document" and isinstance(item.get("title"), str):
@@ -219,7 +349,9 @@ def _render_message_content(message: ChatMessage) -> str:
             parts.append(call)
         elif block_type == "tool_result":
             preview = _preview_value(block.get("content"))
-            parts.append("[Tool result]" if preview is None else f"[Tool result: {preview}]")
+            parts.append(
+                "[Tool result]" if preview is None else f"[Tool result: {preview}]"
+            )
         elif block_type in {"thinking", "redacted_thinking"}:
             continue
         elif block_type == "image":
@@ -241,7 +373,7 @@ def _render_message_content(message: ChatMessage) -> str:
     )
 
 
-def _invalid_parameters(error: ValidationError) -> ToolResult:
+def _invalid_parameters(error: ValueError) -> ToolResult:
     return ToolResult(
         content=[{"type": "text", "text": f"Invalid parameters: {error}"}],
         is_error=True,
@@ -262,7 +394,7 @@ class ChatHistoryToolHandler:
         )
 
     def get_tools(self) -> list[ToolParam]:
-        return [_SEARCH_CHATS_TOOL, _READ_CHAT_TOOL]
+        return [_SEARCH_CHATS_TOOL, _LIST_CHATS_TOOL, _READ_CHAT_TOOL]
 
     def can_handle(self, tool_name: str) -> bool:
         return tool_name in _TOOL_NAMES
@@ -275,10 +407,14 @@ class ChatHistoryToolHandler:
     ) -> ToolResult:
         if tool_name == _SEARCH_TOOL_NAME:
             return await self._execute_search(tool_input, context)
+        if tool_name == _LIST_TOOL_NAME:
+            return await self._execute_list(tool_input, context)
         if tool_name == _READ_TOOL_NAME:
             return await self._execute_read(tool_input, context)
         return ToolResult(
-            content=[{"type": "text", "text": f"Unknown chat history tool: {tool_name}"}],
+            content=[
+                {"type": "text", "text": f"Unknown chat history tool: {tool_name}"}
+            ],
             is_error=True,
         )
 
@@ -293,7 +429,12 @@ class ChatHistoryToolHandler:
         query = params.query.strip()
         if not query:
             return ToolResult(
-                content=[{"type": "text", "text": "Invalid parameters: query cannot be blank"}],
+                content=[
+                    {
+                        "type": "text",
+                        "text": "Invalid parameters: query cannot be blank",
+                    }
+                ],
                 is_error=True,
             )
 
@@ -301,11 +442,19 @@ class ChatHistoryToolHandler:
             return self._unavailable_result()
 
         try:
+            since, until = params.resolve(resolve_zone(context.user_configuration))
+        except ValueError as error:
+            return _invalid_parameters(error)
+
+        try:
             hits = await self._chats.search(
                 user_id=context.user_id,
                 query=query,
                 limit=params.limit,
                 exclude_chat_id=context.chat_id,
+                project_id=params.project_id,
+                since=since,
+                until=until,
             )
         except Exception:
             logger.exception("Chat history search failed for user %s", context.user_id)
@@ -325,9 +474,52 @@ class ChatHistoryToolHandler:
         lines.append("Use read_chat with a chat_id to read a result.")
         return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
 
-    async def _execute_read(
-        self, tool_input: dict, context: ToolContext
-    ) -> ToolResult:
+    async def _execute_list(self, tool_input: dict, context: ToolContext) -> ToolResult:
+        try:
+            params = _ListChatsInput.model_validate(tool_input)
+        except ValidationError as error:
+            return _invalid_parameters(error)
+
+        if context.user_id is None:
+            return self._unavailable_result()
+
+        zone = resolve_zone(context.user_configuration)
+        try:
+            since, until = params.resolve(zone)
+        except ValueError as error:
+            return _invalid_parameters(error)
+
+        try:
+            items = await self._chats.list_recent(
+                user_id=context.user_id,
+                limit=params.limit,
+                since=since,
+                until=until,
+                project_id=params.project_id,
+                exclude_chat_id=context.chat_id,
+            )
+        except Exception:
+            logger.exception("Chat history listing failed for user %s", context.user_id)
+            return ToolResult(
+                content=[{"type": "text", "text": "Chat history listing failed."}],
+                is_error=True,
+            )
+
+        if not items:
+            return ToolResult(
+                content=[{"type": "text", "text": "No past chats in that range."}]
+            )
+
+        lines = [f"Found {len(items)} past chat(s), newest first:"]
+        lines.extend(self._format_list_item(item, zone) for item in items)
+        if len(items) == params.limit:
+            lines.append(
+                "The list may be cut off at the limit; narrow since/until to see older chats."
+            )
+        lines.append("Use read_chat with a chat_id to read a result.")
+        return ToolResult(content=[{"type": "text", "text": "\n".join(lines)}])
+
+    async def _execute_read(self, tool_input: dict, context: ToolContext) -> ToolResult:
         try:
             params = _ReadChatInput.model_validate(tool_input)
         except ValidationError as error:
@@ -497,8 +689,26 @@ class ChatHistoryToolHandler:
         if continuation is not None:
             output_lines.append(continuation)
         output_lines.append("</past-chat-history>")
-        return ToolResult(
-            content=[{"type": "text", "text": "\n\n".join(output_lines)}]
+        return ToolResult(content=[{"type": "text", "text": "\n\n".join(output_lines)}])
+
+    @staticmethod
+    def _format_list_item(item: ChatListItem, zone: ZoneInfo) -> str:
+        title = _truncate(
+            _single_line(item.title) if item.title else "Untitled chat",
+            _MAX_CHAT_TITLE,
+        )
+        project = (
+            f'; project="{_truncate(_single_line(item.project_name), _MAX_CHAT_TITLE)}"'
+            f" (project_id={item.project_id})"
+            if item.project_id is not None and item.project_name is not None
+            else ""
+        )
+        last_activity = item.last_activity_at.astimezone(zone).strftime(
+            "%Y-%m-%d %H:%M %Z"
+        )
+        return (
+            f'- chat_id={item.chat_id}; title="{title}"{project}; '
+            f"last_activity={last_activity}; messages={item.message_count}"
         )
 
     @staticmethod
@@ -509,7 +719,7 @@ class ChatHistoryToolHandler:
         )
         lines = [
             f'- chat_id={hit.chat_id}; title="{title}"; '
-            f"updated_at={hit.updated_at.isoformat()}; messages={hit.message_count}; "
+            f"last_activity={hit.updated_at.isoformat()}; messages={hit.message_count}; "
             f"matched_in={hit.source}"
         ]
         if hit.snippet:

@@ -1169,6 +1169,7 @@ class StreamChatHandler:
                 is not None,
                 project_instructions=project_instructions,
                 project_context_lines=project_context_lines,
+                project_id=chat.project_id,
             )
 
         # ---- Common setup (repair, compaction, etc.) ----
