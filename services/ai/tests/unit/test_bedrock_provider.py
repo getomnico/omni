@@ -451,3 +451,45 @@ async def test_nova_stream_reports_cache_tokens():
     assert delta.usage.input_tokens == 12
     assert delta.usage.cache_read_input_tokens == 1500
     assert delta.usage.cache_creation_input_tokens == 0
+
+
+def test_limit_documents_keeps_tool_results_whose_documents_were_all_removed():
+    provider = BedrockProvider.__new__(BedrockProvider)
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "tool-old",
+                        "content": [{"document": {"name": "old"}}],
+                    }
+                }
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "tool-new",
+                        "content": [{"document": {"name": "new"}}],
+                    }
+                }
+            ],
+        },
+    ]
+
+    provider._limit_documents(messages, max_documents=1)
+
+    assert messages[0]["content"] == [
+        {
+            "toolResult": {
+                "toolUseId": "tool-old",
+                "content": [{"text": "<Documents removed to meet API limits>"}],
+            }
+        }
+    ]
+    assert messages[1]["content"][0]["toolResult"]["content"] == [
+        {"document": {"name": "new"}}
+    ]
