@@ -132,9 +132,10 @@
 }
 
 @theme inline {
-    --default-font-family:
+    --font-sans:
         'Inter Variable', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
         'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    --default-font-family: var(--font-sans);
     --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --radius-sm: calc(var(--radius) - 4px);
