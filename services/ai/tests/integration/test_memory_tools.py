@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,7 @@ from db.memories import MemoriesRepository
 from db.models import UserConfiguration
 from memory.builtin import PostgresMemoryProvider
 from memory.types import MemoryKind, MemoryView
+from services.chat_memories import open_chat_memory
 from tests.integration.test_memories import _create_project, _create_user
 from tools.memory_handler import MemoryToolHandler
 from tools.registry import ToolContext, ToolResult
@@ -205,6 +207,12 @@ async def test_bad_input_is_refused(tools, db_pool, user_id):
         assert (await tools.execute(tool, tool_input, context)).is_error
 
 
+async def _store_block(chats: ChatsRepository, chat_id: str, block: str) -> None:
+    claim = await chats.claim_memory_snapshot(chat_id, None)
+    assert claim is not None
+    assert await chats.store_memory_snapshot(chat_id, claim, block)
+
+
 async def test_deleting_clears_the_users_stored_blocks_without_moving_chats(
     tools, db_pool, user_id
 ):
@@ -214,14 +222,19 @@ async def test_deleting_clears_the_users_stored_blocks_without_moving_chats(
         await tools.execute("save_memory", _entry("Tea", "Oolong"), context)
     )
     old_chat = await chats.create(user_id)
-    await chats.store_memory_snapshot(old_chat.id, "block")
+    await _store_block(chats, old_chat.id, "block")
     stranger = await chats.create(await _create_user(db_pool))
-    await chats.store_memory_snapshot(stranger.id, "theirs")
+    await _store_block(chats, stranger.id, "theirs")
 
     result = await tools.execute("delete_memory", {"id": memory_id}, context)
     assert json.loads(_text(result)) == {"status": "deleted", "id": memory_id}
     assert await chats.get_memory_snapshot(old_chat.id) is None
     assert await chats.get_memory_snapshot(stranger.id) == "theirs"
+
+    # A retry after the entry is gone still clears blocks.
+    await _store_block(chats, old_chat.id, "block")
+    await tools.execute("delete_memory", {"id": memory_id}, context)
+    assert await chats.get_memory_snapshot(old_chat.id) is None
     after = await chats.get(old_chat.id)
     assert after is not None and after.updated_at == old_chat.updated_at
 
@@ -229,7 +242,7 @@ async def test_deleting_clears_the_users_stored_blocks_without_moving_chats(
 async def test_moving_a_chat_to_another_project_drops_its_block(db_pool, user_id):
     chats = ChatsRepository(db_pool)
     chat = await chats.create(user_id)
-    await chats.store_memory_snapshot(chat.id, "block")
+    await _store_block(chats, chat.id, "block")
     await chats.update_title(chat.id, "Same project")
     assert await chats.get_memory_snapshot(chat.id) == "block"
     await db_pool.execute(
@@ -238,3 +251,62 @@ async def test_moving_a_chat_to_another_project_drops_its_block(db_pool, user_id
         await _create_project(db_pool, user_id),
     )
     assert await chats.get_memory_snapshot(chat.id) is None
+
+
+class _ChangesWhileRendering(PostgresMemoryProvider):
+    """Runs `change` after the block's entries were read and before it is stored."""
+
+    change: Callable[[], Awaitable[object]] | None = None
+
+    async def build_block(self, user_id: str, project_id: str | None) -> str | None:
+        block = await super().build_block(user_id, project_id)
+        if self.change is not None:
+            change, self.change = self.change, None
+            await change()
+        return block
+
+
+async def test_an_entry_deleted_while_a_block_is_rendered_is_not_stored(
+    repo, db_pool, user_id
+):
+    provider = _ChangesWhileRendering(repo)
+    tools = MemoryToolHandler(provider, ["save_memory"])
+    context = await _context(db_pool, user_id)
+    saved = await tools.execute(
+        "save_memory", _entry("Tea", "Oolong", kind="core"), context
+    )
+    chat = await ChatsRepository(db_pool).create(user_id)
+    provider.change = lambda: provider.delete(
+        user_id, _saved_id(saved), MemoryView.chat(None)
+    )
+    memory = await open_chat_memory(provider, chat.id, user_id, None)
+    assert "Oolong" not in memory.block
+    stored = await ChatsRepository(db_pool).get_memory_snapshot(chat.id)
+    assert stored == memory.block
+
+
+async def test_a_chat_moved_while_its_block_is_rendered_stores_nothing(
+    repo, db_pool, user_id
+):
+    provider = _ChangesWhileRendering(repo)
+    chat = await ChatsRepository(db_pool).create(user_id)
+    project_id = await _create_project(db_pool, user_id)
+    provider.change = lambda: db_pool.execute(
+        "UPDATE chats SET project_id = $2 WHERE id = $1", chat.id, project_id
+    )
+    await open_chat_memory(provider, chat.id, user_id, None)
+    assert await ChatsRepository(db_pool).get_memory_snapshot(chat.id) is None
+
+
+async def test_expiry_is_shown_in_the_block_and_in_results(tools, db_pool, user_id):
+    context = await _context(db_pool, user_id)
+    await tools.execute(
+        "save_memory",
+        _entry("Leave", "Away", kind="core", expires_at="2099-12-31T18:30:00+00:00"),
+        context,
+    )
+    provider = PostgresMemoryProvider(MemoriesRepository(db_pool))
+    block = await provider.build_block(user_id, None)
+    assert block is not None and "expires 2099-12-31 18:30 UTC" in block
+    found = await tools.execute("search_memory", {"query": "leave"}, context)
+    assert "expires 2099-12-31 18:30 UTC" in _text(found)

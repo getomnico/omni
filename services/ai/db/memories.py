@@ -186,7 +186,15 @@ class MemoriesRepository:
             return
         pool = await self._get_pool()
         await pool.execute(
-            "UPDATE memories SET last_used_at = NOW() WHERE user_id = $1 AND id = ANY($2::varchar[])",
+            # Locked in id order, so overlapping searches cannot deadlock.
+            """
+            UPDATE memories SET last_used_at = NOW()
+            WHERE id IN (
+                SELECT id FROM memories
+                WHERE user_id = $1 AND id = ANY($2::varchar[])
+                ORDER BY id FOR UPDATE
+            )
+            """,
             user_id,
             memory_ids,
         )
@@ -481,7 +489,9 @@ def _validate(request: SaveMemoryRequest) -> tuple[str, str]:
             f"Subject is longer than {SUBJECT_MAX_CHARS} characters"
         )
     # Subjects are listed one per line in the always-loaded block.
-    if any(unicodedata.category(ch).startswith("C") for ch in subject):
+    if any(
+        unicodedata.category(ch)[0] == "C" or ch in "\u2028\u2029" for ch in subject
+    ):
         raise MemoryValidationError(
             "Subject must be a single line without control characters"
         )

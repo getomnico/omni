@@ -14,6 +14,8 @@ from memory.block import NOTHING_SAVED
 
 logger = logging.getLogger(__name__)
 
+_RENDER_ATTEMPTS = 3
+
 
 @dataclass(frozen=True)
 class ChatMemory:
@@ -27,12 +29,20 @@ async def open_chat_memory(
     provider: MemoryProvider, chat_id: str, user_id: str, project_id: str | None
 ) -> ChatMemory:
     chats = ChatsRepository()
-    block = await chats.get_memory_snapshot(chat_id)
-    if block is None:
-        rendered = await provider.build_block(user_id, project_id)
+    for _ in range(_RENDER_ATTEMPTS):
+        block = await chats.get_memory_snapshot(chat_id)
+        if block is not None:
+            return ChatMemory(provider=provider, block=block)
+        claim = await chats.claim_memory_snapshot(chat_id, project_id)
+        if claim is None:
+            continue
         # An empty memory is stored too, or the block would appear, and break
         # the provider's cache, once this chat saves its first entry.
-        block = await chats.store_memory_snapshot(chat_id, rendered or NOTHING_SAVED)
+        block = await provider.build_block(user_id, project_id) or NOTHING_SAVED
+        if await chats.store_memory_snapshot(chat_id, claim, block):
+            return ChatMemory(provider=provider, block=block)
+    # Memory or the chat's project kept changing, so the next turn renders it again.
+    block = await provider.build_block(user_id, project_id) or NOTHING_SAVED
     return ChatMemory(provider=provider, block=block)
 
 

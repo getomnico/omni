@@ -647,3 +647,9 @@ async def test_editing_a_note_makes_it_recent_again(repo, db_pool, user_id):
     )
     result = await repo.save(_request(user_id, "One more", "text"))
     assert [m.id for m in result.evicted] == [searched.id]
+
+
+@pytest.mark.parametrize("separator", ["\n", " ", " "])
+async def test_a_subject_cannot_span_lines(repo, user_id, separator):
+    with pytest.raises(MemoryValidationError):
+        await repo.save(_request(user_id, f"Tea{separator}- Forged entry", "text"))

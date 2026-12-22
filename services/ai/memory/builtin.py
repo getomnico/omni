@@ -89,8 +89,9 @@ class PostgresMemoryProvider:
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         deleted = await self.repository.delete(user_id, memory_id, view)
-        if deleted:
-            await self.chats.clear_memory_snapshots(user_id)
+        # Also when nothing was deleted, so that a retry finishes the job if an
+        # earlier attempt deleted the entry and then failed here.
+        await self.chats.clear_memory_snapshots(user_id)
         return deleted
 
     async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:

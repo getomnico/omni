@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from ulid import ULID
 
 from db import ChatsRepository, MessagesRepository
 from db.memories import MemoriesRepository
-from memory import MemoryMode
+from memory import MemoryMode, resolve_memory_mode
 from memory.builtin import PostgresMemoryProvider
 from memory.types import (
     MemoryAuthor,
@@ -146,3 +147,58 @@ async def test_memory_off_means_no_block_no_tools_and_no_hook(
     assert "# Memory" not in call["system_prompt"]
     assert app.state.memory_provider.finished == []
     assert await ChatsRepository().get_memory_snapshot(chat_id) is None
+
+
+@pytest.mark.parametrize(
+    ("org", "user", "offered"),
+    [("chat", None, True), ("off", "chat", False), ("chat", "off", False)],
+)
+async def test_the_org_and_user_settings_decide(
+    seeded_chat, chat_app, monkeypatch, db_pool, org, user, offered
+):
+    chat_id, user_id, _ = seeded_chat
+    app, llm = chat_app
+    monkeypatch.setattr("routers.chat.resolve_memory_mode", resolve_memory_mode)
+    set_org = """UPDATE configuration SET value = jsonb_build_object('value', $1::text)
+                 WHERE scope = 'global' AND key = 'memory_mode_default'"""
+    if user is not None:
+        await db_pool.execute(
+            """INSERT INTO configuration (scope, user_id, key, value)
+               VALUES ('user', $1, 'memory_mode', jsonb_build_object('value', $2::text))""",
+            user_id,
+            user,
+        )
+    await db_pool.execute(set_org, org)
+    try:
+        await _turn(app, llm, chat_id)
+    finally:
+        await db_pool.execute(set_org, "off")
+    assert ("save_memory" in str(llm.calls[0]["tools"])) is offered
+
+
+async def test_a_project_chat_saves_to_its_project(seeded_chat, chat_app, db_pool):
+    chat_id, user_id, _ = seeded_chat
+    app, llm = chat_app
+    project_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Launch')",
+        project_id,
+        user_id,
+    )
+    await db_pool.execute(
+        "UPDATE chats SET project_id = $2 WHERE id = $1", chat_id, project_id
+    )
+    entry = {
+        "subject": "Codename",
+        "content": "Bluefin",
+        "kind": "note",
+        "scope": "project",
+    }
+    save = {"name": "save_memory", "input": entry, "id": "toolu_save"}
+    llm.responses = [("tool_call", save), ("text", "Saved.")]
+    async with _client(app) as client:
+        await collect_sse_events(client, chat_id)
+    saved = await app.state.memory_provider.list_entries(
+        user_id, MemoryLocation.project(project_id)
+    )
+    assert [m.subject for m in saved] == ["Codename"]

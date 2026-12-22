@@ -4,6 +4,8 @@
 `fence_memory` adds the fence when the text goes to the model.
 """
 
+from datetime import UTC
+
 from .types import Memory, MemoryScope
 
 # About 2,500 tokens at four characters per token.
@@ -33,10 +35,18 @@ def fence_memory(text: str) -> str:
     return f"<untrusted-memory>\n{safe}\n</untrusted-memory>"
 
 
+def describe_expiry(entry: Memory) -> list[str]:
+    """When the entry stops being true. A chat can outlive an entry in its block."""
+    if entry.expires_at is None:
+        return []
+    return [f"expires {entry.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"]
+
+
 def _core_line(entry: Memory) -> str:
     # One line per entry, so content cannot pose as another entry or a header.
     content = " ".join(entry.content.split())
-    return f"- {entry.subject} [id {entry.id}]: {content}"
+    details = ", ".join([f"id {entry.id}", *describe_expiry(entry)])
+    return f"- {entry.subject} [{details}]: {content}"
 
 
 def _note_line(entry: Memory) -> str:
