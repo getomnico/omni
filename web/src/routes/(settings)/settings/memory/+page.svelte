@@ -9,13 +9,18 @@
     let { data }: PageProps = $props()
 
     let saving = $state(false)
+    let enabled = $derived(data.enabled)
 
-    async function setEnabled(enabled: boolean) {
+    async function setEnabled(next: boolean) {
+        enabled = next
         saving = true
-        const outcome = await postFormAction('save', { mode: enabled ? 'on' : 'off' })
+        const outcome = await postFormAction('save', { mode: next ? 'on' : 'off' })
         saving = false
         if (outcome.ok) toast.success('Saved')
-        else toast.error(outcome.error)
+        else {
+            enabled = data.enabled
+            toast.error(outcome.error)
+        }
     }
 </script>
 
@@ -37,7 +42,7 @@
                 <Switch
                     id="memory-enabled"
                     class="cursor-pointer"
-                    checked={data.enabled}
+                    checked={enabled}
                     disabled={!data.workspaceAllowsMemory || saving}
                     onCheckedChange={setEnabled} />
             </SettingRow>

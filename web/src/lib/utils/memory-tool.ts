@@ -27,11 +27,25 @@ export function savedMemory(message: ToolMessageContent): SavedMemory | null {
     }
 }
 
-/** A memory write the conversation notes with one line. Failed calls stay in the work log. */
+const deletedSchema = z.object({ status: z.literal('deleted') })
+
+function memoryDeleted(message: ToolMessageContent): boolean {
+    const text = message.actionResult?.text
+    if (!text) return false
+    try {
+        return deletedSchema.safeParse(JSON.parse(text)).success
+    } catch {
+        return false
+    }
+}
+
+/**
+ * A memory write the conversation notes with one line: one still running, or one
+ * whose result confirms it. Anything else stays in the work log.
+ */
 export function isMemoryWrite(message: ToolMessageContent): boolean {
     const name = message.toolUse.name
-    return (
-        (name === SAVE_MEMORY_TOOL_NAME || name === DELETE_MEMORY_TOOL_NAME) &&
-        message.status !== 'failed'
-    )
+    if (name !== SAVE_MEMORY_TOOL_NAME && name !== DELETE_MEMORY_TOOL_NAME) return false
+    if (message.status !== 'completed') return message.status === 'running'
+    return name === SAVE_MEMORY_TOOL_NAME ? savedMemory(message) !== null : memoryDeleted(message)
 }

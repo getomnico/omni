@@ -208,7 +208,8 @@ export async function loadMemoryPage(userId: string, url: URL, project: string |
             search,
             core: core.memories,
             notes: notes.memories,
-            moreNotes: notes.hasMore ? noteLimit + NOTES_PAGE_SIZE : null,
+            moreNotes:
+                notes.hasMore && noteLimit < MAX_PAGE_SIZE ? noteLimit + NOTES_PAGE_SIZE : null,
             entry,
             entryMissing: entryId !== null && entry === null,
         }

@@ -92,13 +92,14 @@
         void setParams({ q: null, project: null, notes: null })
     }
 
-    function closeEditor() {
+    async function closeEditor() {
         editing = null
-        if (page.url.searchParams.has('entry')) void setParams({ entry: null })
+        if (page.url.searchParams.has('entry')) await setParams({ entry: null })
     }
 
     async function afterSave() {
-        closeEditor()
+        // Reloading while the URL still names the entry would cancel that change and reopen it.
+        await closeEditor()
         toast.success('Saved')
         await invalidateAll()
     }
