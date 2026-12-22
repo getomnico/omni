@@ -21,7 +21,7 @@
         if (!onPreviewCitation || !opensStoredPreview(source)) return undefined
         const preview = onPreviewCitation
         return () => {
-            // A modal sheet and dialog would compete for focus.
+            // The sheet is modal and would cover the pane the preview opens in.
             open = false
             preview(source)
         }
@@ -36,7 +36,7 @@
     }
 
     function metaLine(source: NormalizedCitation): string {
-        const parts = source.isImap ? ['Email', ...imapLocation(source)] : [source.sourceName]
+        const parts = [source.isEmail ? 'Email' : source.sourceName, ...imapLocation(source)]
         if (source.date) parts.push(formatDate(source.date, userConfiguration))
         return parts.join(' · ')
     }
@@ -71,7 +71,7 @@
                         {#snippet icon()}
                             {#if source.iconSrc}
                                 <SourceLogo src={source.iconSrc} />
-                            {:else if source.isImap}
+                            {:else if source.isEmail}
                                 <Mail class="text-muted-foreground size-5" />
                             {:else if source.sourceName === 'Web'}
                                 <Globe class="text-muted-foreground size-5" />

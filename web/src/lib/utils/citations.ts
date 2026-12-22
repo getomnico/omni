@@ -21,7 +21,8 @@ export type NormalizedCitation = {
     /** Raw source string (URL or IMAP label) the icon and email location are read from. */
     iconHint: string | null
     iconSrc: string | null
-    isImap: boolean
+    /** The cited document is an email or a mail thread, whichever app it came from. */
+    isEmail: boolean
     sourceName: string
     locationLabel: string | null
     /** ISO-8601 time the cited document last changed, when known. */
@@ -226,20 +227,15 @@ function navigableHref(citation: TextCitationParam): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// IMAP check
+// Email check
 // ---------------------------------------------------------------------------
 
-function isImapFromCitation(citation: TextCitationParam): boolean {
-    switch (citation.type) {
-        case 'search_result_location':
-            return citation.source?.startsWith('imap:') === true
-        case 'web_search_result_location':
-        case 'char_location':
-        case 'page_location':
-        case 'content_block_location':
-            return false
-    }
-    return exhaustiveCheck(citation)
+// The content types connectors index mail under; the searcher's `type:email`
+// filter matches the same two.
+const EMAIL_CONTENT_TYPES: ReadonlySet<string> = new Set(['email', 'email_thread'])
+
+function isEmailContentType(contentType: string | null): boolean {
+    return contentType !== null && EMAIL_CONTENT_TYPES.has(contentType)
 }
 
 // ---------------------------------------------------------------------------
@@ -270,10 +266,6 @@ export function normalizeCitation(
     const sourceType = document?.sourceType ?? null
     const sourceTypeName = sourceType ? getSourceDisplayName(sourceType as SourceType) : undefined
     const iconHint = iconHintFromCitation(citation) ?? document?.source ?? document?.url ?? null
-    const isImap =
-        isImapFromCitation(citation) ||
-        sourceType === SourceType.IMAP ||
-        iconHint?.startsWith('imap:') === true
     return {
         citationId: citationIdFromCitation(citation),
         sourceId: document?.documentId
@@ -286,16 +278,16 @@ export function normalizeCitation(
         href: navigableHref(citation) ?? navigableDocumentUrl(document),
         iconHint,
         iconSrc: iconSrcFor(iconHint, sourceType),
-        isImap,
+        isEmail: isEmailContentType(document?.contentType ?? null),
         locationLabel: locationLabel(citation),
         date: document?.date ?? null,
     }
 }
 
 /**
- * An email has no original to link to unless a webmail URL template is set, and
- * the chat is the only place it can be read, so it opens in the stored-content dialog.
+ * An email without a link (e.g. from an IMAP account without a webmail URL template) has
+ * no original to open, so the chat shows the copy Omni indexed instead.
  */
 export function opensStoredPreview(citation: NormalizedCitation): boolean {
-    return citation.href === null && citation.isImap
+    return citation.href === null && citation.isEmail
 }

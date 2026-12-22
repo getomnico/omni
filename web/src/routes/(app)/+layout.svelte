@@ -50,6 +50,8 @@
 
     import { themeStore } from '$lib/themes/store.svelte'
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
+    import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
+    import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
     import {
         ResizablePaneGroup,
         ResizablePane,
@@ -59,11 +61,11 @@
 
     let artifactPaneWidth = $state(50)
     // Closing is derived: once the page turns the pane off, the store still
-    // keeps the last artifact (for the slide-out), so `closing` flips true.
+    // keeps the last content (for the slide-out), so `closing` flips true.
     // The wrapper listens for the flex-grow transition end and calls
-    // `onPaneClosed`, which clears the artifact (unmount).
+    // `onPaneClosed`, which clears the content (unmount).
     let artifactPaneClosing = $derived(
-        !artifactPaneState.open && artifactPaneState.artifact !== null,
+        !artifactPaneState.open && artifactPaneState.content !== null,
     )
 
     function onPaneClosed() {
@@ -611,16 +613,25 @@
                     {@render children()}
                 </main>
             </ResizablePane>
-            {#if artifactPaneState.artifact}
-                {@const artifact = artifactPaneState.artifact}
+            {#if artifactPaneState.content}
+                {@const content = artifactPaneState.content}
                 <ResizableHandle withHandle />
                 <ArtifactResizablePane
-                    {artifact}
                     initialWidth={artifactPaneWidth}
                     closing={artifactPaneClosing}
                     onWidthChange={(size) => (artifactPaneWidth = size)}
-                    onClose={() => artifactPaneState.closeHandler?.()}
-                    onClosed={onPaneClosed} />
+                    onClosed={onPaneClosed}>
+                    {#if content.kind === 'artifact'}
+                        <ArtifactPane
+                            artifact={content.artifact}
+                            onClose={() => artifactPaneState.closeHandler?.()} />
+                    {:else}
+                        <CitationPreviewPane
+                            citation={content.citation}
+                            userConfiguration={data.user.configuration}
+                            onClose={() => artifactPaneState.closeHandler?.()} />
+                    {/if}
+                </ArtifactResizablePane>
             {/if}
         </ResizablePaneGroup>
     </div>

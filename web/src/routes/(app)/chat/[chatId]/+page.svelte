@@ -62,7 +62,7 @@
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
-    import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
+    import { artifactPaneState, type PaneContent } from '$lib/stores/artifact-pane.svelte'
     import ThinkingIndicator from '$lib/components/thinking-indicator.svelte'
     import { cn } from '$lib/utils'
     import type { ToolResultBlockParam } from '@anthropic-ai/sdk/resources'
@@ -79,7 +79,6 @@
         resolveCitationDocument,
     } from '$lib/utils/citation-documents'
     import SourcesSheet from '$lib/components/sources-sheet.svelte'
-    import CitationDocumentDialog from '$lib/components/citation-document-dialog.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
@@ -200,6 +199,7 @@
             chosenArtifactKey = null
             artifactPaneOpen = false
             lastOpenedArtifact = null
+            previewedCitation = null
         }
     })
 
@@ -594,8 +594,10 @@
     // pane is open, the pane follows the newest one instead.
     let chosenArtifactKey = $state<string | null>(null)
     let artifactPaneOpen = $state(false)
+    // A cited source without a link, previewed in the pane instead of an artifact.
+    let previewedCitation = $state<NormalizedCitation | null>(null)
     let activeArtifactKey = $derived(
-        isStreaming && artifactPaneOpen && panelArtifacts.length > 0
+        isStreaming && artifactPaneOpen && !previewedCitation && panelArtifacts.length > 0
             ? (panelArtifacts[panelArtifacts.length - 1]?.key ?? chosenArtifactKey)
             : chosenArtifactKey,
     )
@@ -612,8 +614,15 @@
         } else {
             lastOpenedArtifact = artifact
             chosenArtifactKey = artifact.key
+            previewedCitation = null
             artifactPaneOpen = true
         }
+    }
+
+    function previewCitation(citation: NormalizedCitation) {
+        previewedCitation = citation
+        chosenArtifactKey = null
+        artifactPaneOpen = true
     }
 
     function closeArtifactPane() {
@@ -622,9 +631,16 @@
     }
 
     // Called by the layout when the pane's slide-out transition ends; the
-    // artifact is cleared, which unmounts the pane in the layout.
+    // content is cleared, which unmounts the pane in the layout.
     function closeArtifactPaneFinished() {
         lastOpenedArtifact = null
+        previewedCitation = null
+    }
+
+    function paneContent(): PaneContent | null {
+        if (previewedCitation) return { kind: 'citation', citation: previewedCitation }
+        const artifact = activeArtifact ?? lastOpenedArtifact
+        return artifact ? { kind: 'artifact', artifact } : null
     }
 
     // The streaming assistant message doubles as its own progress indicator once
@@ -759,14 +775,6 @@
 
     function resolveCitation(citation: TextCitationParam): NormalizedCitation {
         return normalizeCitation(citation, resolveCitationDocument(citationDocumentIndex, citation))
-    }
-
-    let previewedCitation = $state<NormalizedCitation | null>(null)
-    let citationPreviewOpen = $state(false)
-
-    function previewCitation(citation: NormalizedCitation) {
-        previewedCitation = citation
-        citationPreviewOpen = true
     }
 
     function collectSources(message: ProcessedMessage): NormalizedCitation[] {
@@ -1467,7 +1475,7 @@
     onMount(() => {
         artifactPaneState.bind(
             () => ({
-                artifact: activeArtifact ?? lastOpenedArtifact,
+                content: paneContent(),
                 open: artifactPaneOpen,
             }),
             closeArtifactPane,
@@ -3311,8 +3319,3 @@
         </div>
     </div>
 </div>
-
-<CitationDocumentDialog
-    bind:open={citationPreviewOpen}
-    citation={previewedCitation}
-    userConfiguration={data.user.configuration} />
