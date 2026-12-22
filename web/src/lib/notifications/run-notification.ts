@@ -1,4 +1,4 @@
-import type { ChatRunFinished, ChatRunOutcome } from '$lib/types/chat-activity'
+import type { ChatRunFinished } from '$lib/types/chat-activity'
 
 export interface RunNotification {
     chatId: string
@@ -6,7 +6,7 @@ export interface RunNotification {
     body: string
 }
 
-const BODIES: Record<Exclude<ChatRunOutcome, 'stopped'>, string> = {
+const BODIES: Record<Exclude<ChatRunFinished['outcome'], 'stopped'>, string> = {
     completed: 'Omni finished its response.',
     failed: "Omni couldn't finish its response.",
     needs_input: 'Omni needs your input to continue.',
