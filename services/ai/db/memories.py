@@ -19,6 +19,7 @@ from memory.types import (
     CORE_MAX_CHARS,
     CORE_MAX_ENTRIES,
     REVISIONS_KEPT,
+    SEARCH_MAX_TERMS,
     SUBJECT_MAX_CHARS,
     CoreMemoryFullError,
     Memory,
@@ -130,35 +131,51 @@ class MemoriesRepository:
         kind: MemoryKind | None = None,
         exclude_id: str | None = None,
     ) -> list[MemoryHit]:
-        """BM25 over subject and content, ranked by score, newer first on ties."""
-        if not query.strip():
+        """BM25 over subject and content, ranked by score, newer first on ties.
+
+        Conditions that don't apply are left out rather than switched off by a
+        parameter: ParadeDB cannot run such a query once Postgres picks a generic
+        plan for it.
+        """
+        terms = _search_terms(query)
+        if not terms:
             return []
+        params: list[str | int] = [user_id, terms, limit]
+        conditions: list[str] = []
+
+        def bind(value: str) -> str:
+            params.append(value)
+            return f"${len(params)}"
+
+        if not view.all_projects:
+            if view.project_id is None:
+                conditions.append("scope = 'user'")
+            else:
+                conditions.append(
+                    f"(scope = 'user' OR project_id = {bind(view.project_id)}::varchar)"
+                )
+        if kind is not None:
+            conditions.append(f"kind = {bind(kind.value)}::text")
+        if exclude_id is not None:
+            conditions.append(f"id <> {bind(exclude_id)}::varchar")
         pool = await self._get_pool()
         rows = await pool.fetch(
             f"""
             SELECT {_COLUMNS}, pdb.score(id) AS score
             FROM memories
             WHERE (
-                    subject ||| $4
-                    OR subject::pdb.alias('subject_en') ||| $4
-                    OR content ||| $4
-                    OR content::pdb.alias('content_en') ||| $4
+                    subject ||| $2
+                    OR subject::pdb.alias('subject_en') ||| $2
+                    OR content ||| $2
+                    OR content::pdb.alias('content_en') ||| $2
                   )
               AND user_id = $1
-              AND {_visible(2, 3)}
-              AND ($5::text IS NULL OR kind = $5::text)
-              AND ($6::varchar IS NULL OR id <> $6::varchar)
               AND {_LIVE}
+              {"".join(f" AND {condition}" for condition in conditions)}
             ORDER BY score DESC, updated_at DESC
-            LIMIT $7
+            LIMIT $3
             """,
-            user_id,
-            view.all_projects,
-            view.project_id,
-            query,
-            kind.value if kind else None,
-            exclude_id,
-            limit,
+            *params,
         )
         return [
             MemoryHit(memory=_memory_from_row(row), score=row["score"]) for row in rows
@@ -368,6 +385,13 @@ class MemoriesRepository:
                     memory_id=memory_id,
                 ),
             )
+
+
+def _search_terms(query: str) -> str:
+    """The first distinct words of a query. A save searches with a whole entry's
+    text, and the time a search takes grows with every word."""
+    words = dict.fromkeys(query.lower().split())
+    return " ".join(list(words)[:SEARCH_MAX_TERMS])
 
 
 def _required(value: T | None) -> T:

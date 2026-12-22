@@ -138,6 +138,29 @@ async def test_search_ranks_by_relevance_and_stems(repo, user_id):
     assert core_only == []
 
 
+async def test_search_works_with_a_generic_plan(db_pool, user_id):
+    # Postgres may switch a prepared query to a generic plan after a few runs, and
+    # ParadeDB rejects some query shapes only then.
+    project_id = await _create_project(db_pool, user_id)
+    async with db_pool.acquire() as conn:
+        generic = MemoriesRepository(pool=conn)
+        in_project = MemoryLocation.project(project_id)
+        note = _request(user_id, "Wombat", "Digs burrows", location=in_project)
+        saved = (await MemoriesRepository(pool=db_pool).save(note)).memory
+        await conn.execute("SET plan_cache_mode = force_generic_plan")
+        for view, found in (
+            (ALL, [saved.id]),
+            (MemoryView.chat(project_id), [saved.id]),
+            (MemoryView.chat(None), []),
+        ):
+            for kind in (None, MemoryKind.NOTE):
+                hits = await generic.search(user_id, "wombat", view, 5, kind)
+                assert [h.memory.id for h in hits] == found
+                assert not await generic.search(
+                    user_id, "wombat", view, 5, kind, exclude_id=saved.id
+                )
+
+
 async def test_search_respects_owner_and_project_scope(db_pool, repo, user_id):
     project_a = await _create_project(db_pool, user_id)
     project_b = await _create_project(db_pool, user_id)

@@ -54,7 +54,5 @@ class TestGlobalConfiguration:
         assert configuration.memory_mode_default == MemoryMode.ON
         assert configuration.memory_llm_id == "model-1"
 
-    def test_memory_is_on_unless_the_org_turned_it_off(self):
-        assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.ON
-        off = [{"key": "memory_mode_default", "value": '{"value": "off"}'}]
-        assert GlobalConfiguration.from_rows(off).memory_mode_default == MemoryMode.OFF
+    def test_memory_is_off_until_the_org_turns_it_on(self):
+        assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.OFF

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
@@ -57,9 +57,7 @@ def _text(result: ToolResult) -> str:
 
 def _saved_id(result: ToolResult) -> str:
     assert not result.is_error, _text(result)
-    match = re.search(r"\[id (\w+)\]", _text(result))
-    assert match is not None
-    return match.group(1)
+    return json.loads(_text(result))["memory"]["id"]
 
 
 def _entry(subject: str, content: str, kind="note", scope="user", **extra) -> dict:
@@ -120,7 +118,17 @@ async def test_saving_with_an_id_updates_the_entry(tools, repo, db_pool, user_id
     result = await tools.execute(
         "save_memory", _entry("Format", "Bullets", "core", id=memory_id), context
     )
-    assert _text(result).startswith("Updated")
+    assert json.loads(_text(result)) == {
+        "status": "saved",
+        "created": False,
+        "memory": {
+            "id": memory_id,
+            "subject": "Format",
+            "kind": "core",
+            "scope": "user",
+            "project_id": None,
+        },
+    }
     [entry] = await repo.list_visible(user_id, MemoryView.everything(), MemoryKind.CORE)
     assert (entry.id, entry.content) == (memory_id, "Bullets")
 
@@ -133,12 +141,12 @@ async def test_similar_entries_are_listed_and_their_failure_keeps_the_save(
     second = await tools.execute(
         "save_memory", _entry("Drinks", "Oolong tea, no sugar"), context
     )
-    assert "Similar entries" in _text(second) and "Likes oolong tea" in _text(second)
+    assert "Likes oolong tea" in json.loads(_text(second))["similar"]
 
     monkeypatch.setattr(repo, "search", AsyncMock(side_effect=RuntimeError("down")))
     third = await tools.execute("save_memory", _entry("Tea time", "At four"), context)
     memory_id = _saved_id(third)
-    assert "Similar" not in _text(third)
+    assert "similar" not in json.loads(_text(third))
     assert await repo.get(user_id, memory_id, MemoryView.everything()) is not None
 
 
@@ -211,7 +219,7 @@ async def test_deleting_clears_the_users_stored_blocks_without_moving_chats(
     await chats.store_memory_snapshot(stranger.id, "theirs")
 
     result = await tools.execute("delete_memory", {"id": memory_id}, context)
-    assert not result.is_error
+    assert json.loads(_text(result)) == {"status": "deleted", "id": memory_id}
     assert await chats.get_memory_snapshot(old_chat.id) is None
     assert await chats.get_memory_snapshot(stranger.id) == "theirs"
     after = await chats.get(old_chat.id)
@@ -230,10 +238,3 @@ async def test_moving_a_chat_to_another_project_drops_its_block(db_pool, user_id
         await _create_project(db_pool, user_id),
     )
     assert await chats.get_memory_snapshot(chat.id) is None
-
-
-async def test_memory_is_on_after_the_migrations(db_pool):
-    value = await db_pool.fetchval(
-        "SELECT value->>'value' FROM configuration WHERE key = 'memory_mode_default'"
-    )
-    assert value == "chat"

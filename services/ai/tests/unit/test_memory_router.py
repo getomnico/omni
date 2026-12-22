@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -59,19 +58,12 @@ class _FakeProvider:
 
 
 @pytest.fixture
-def rebuild(monkeypatch) -> AsyncMock:
-    mock = AsyncMock()
-    monkeypatch.setattr(memory_module, "rebuild_memory_blocks", mock)
-    return mock
-
-
-@pytest.fixture
 def provider() -> _FakeProvider:
     return _FakeProvider([_entry("m1", "alice"), _entry("m2", "bob")])
 
 
 @pytest.fixture
-def client(provider, rebuild) -> TestClient:
+def client(provider) -> TestClient:
     app = FastAPI()
     app.include_router(memory_module.router)
     app.state = AppState(memory_provider=provider)
@@ -90,14 +82,12 @@ def test_list_returns_only_the_callers_entries(client):
     assert entry["memory"] == "Tea: Likes oolong"
 
 
-def test_delete_one_rejects_someone_elses_entry(client, provider, rebuild):
+def test_delete_one_rejects_someone_elses_entry(client, provider):
     assert client.delete("/memories/m2", headers=ALICE).status_code == 404
     assert len(provider.entries) == 2
-    rebuild.assert_not_awaited()
 
 
-def test_deleting_makes_chats_render_their_block_again(client, provider, rebuild):
+def test_deletes_reach_only_the_callers_entries(client, provider):
     assert client.delete("/memories/m1", headers=ALICE).status_code == 200
     assert client.delete("/memories", headers=ALICE).status_code == 200
     assert [e.id for e in provider.entries] == ["m2"]
-    assert [call.args for call in rebuild.await_args_list] == [("alice",), ("alice",)]

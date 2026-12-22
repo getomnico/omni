@@ -6,6 +6,7 @@ the user's own entries, plus those of the chat's project if it is in one.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -36,7 +37,6 @@ from memory.types import (
     SaveMemoryRequest,
     SaveMemoryResult,
 )
-from services.chat_memories import rebuild_memory_blocks
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -216,20 +216,30 @@ def _list(entries: list[Memory]) -> str:
 
 
 def _format_saved(result: SaveMemoryResult) -> str:
+    """The web app reads `status`, `created` and `memory`; the rest is for the model."""
     saved = result.memory
-    verb = "Saved" if result.created else "Updated"
-    lines = [f"{verb} {saved.location.scope.value} {saved.kind.value} [id {saved.id}]."]
-    if result.evicted:
-        lines.append(
-            "Notes were full, so the least recently used ones were removed:\n"
-            + _list(result.evicted)
-        )
+    payload: dict[str, object] = {
+        "status": "saved",
+        "created": result.created,
+        "memory": {
+            "id": saved.id,
+            "subject": saved.subject,
+            "kind": saved.kind.value,
+            "scope": saved.location.scope.value,
+            "project_id": saved.location.project_id,
+        },
+    }
     if result.similar:
-        lines.append(
-            "Similar entries. If one covers the same thing, merge them:\n"
+        payload["similar"] = (
+            "If one of these covers the same thing, merge them:\n"
             + _list(result.similar)
         )
-    return "\n".join(lines)
+    if result.evicted:
+        payload["evicted"] = (
+            "Notes were full, so these least recently used ones were removed:\n"
+            + _list(result.evicted)
+        )
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def _format_refusal(error: MemoryStoreError) -> str:
@@ -357,5 +367,4 @@ class MemoryToolHandler:
         )
         if not deleted:
             return _text(f"No memory entry with id {params.id}.", is_error=True)
-        await rebuild_memory_blocks(user_id)
-        return _text("Deleted.")
+        return _text(json.dumps({"status": "deleted", "id": params.id}))

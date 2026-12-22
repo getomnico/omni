@@ -12,7 +12,6 @@ from pydantic import BaseModel
 from memory import MemoryProvider
 from memory.interface import DEFAULT_LIST_LIMIT
 from memory.types import Memory, MemoryView
-from services.chat_memories import rebuild_memory_blocks
 from state import AppState
 
 router = APIRouter(prefix="/memories", tags=["memory"])
@@ -67,7 +66,6 @@ async def list_memories(
 async def delete_all_memories(request: Request) -> DeletedResponse:
     user_id = _require_user_id(request)
     await _provider(request).delete_all(user_id, None)
-    await rebuild_memory_blocks(user_id)
     return DeletedResponse()
 
 
@@ -82,5 +80,4 @@ async def delete_memory(
     )
     if not deleted:
         raise HTTPException(status_code=404, detail="Memory not found")
-    await rebuild_memory_blocks(user_id)
     return DeletedResponse()

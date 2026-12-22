@@ -44,11 +44,3 @@ async def notify_chat_finished(
         await provider.on_chat_finished(user_id, chat_id, project_id)
     except Exception:
         logger.exception("Memory hook failed after a turn of chat %s", chat_id)
-
-
-async def rebuild_memory_blocks(user_id: str) -> None:
-    """Make every chat of the user render its block again on its next turn.
-
-    For deletions and edits: something forgotten must not stay in older chats.
-    """
-    await ChatsRepository().clear_memory_snapshots(user_id)

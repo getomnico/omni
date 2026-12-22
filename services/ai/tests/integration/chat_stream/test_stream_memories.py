@@ -16,7 +16,6 @@ from memory.types import (
     MemoryView,
     SaveMemoryRequest,
 )
-from services.chat_memories import rebuild_memory_blocks
 from tests.helpers import GatedRecordingLLM, collect_sse_events
 from tests.integration.chat_stream.support import _build_chat_app, _client
 
@@ -33,7 +32,17 @@ class _RecordingProvider(PostgresMemoryProvider):
         raise RuntimeError("a failing hook must not fail the turn")
 
 
-async def _remember(provider: PostgresMemoryProvider, user_id: str, subject: str):
+@pytest.fixture(autouse=True)
+def memory_on(monkeypatch):
+    monkeypatch.setattr("routers.chat.resolve_memory_mode", lambda *_: MemoryMode.ON)
+
+
+async def _remember(
+    provider: PostgresMemoryProvider,
+    user_id: str,
+    subject: str,
+    source: MemorySource = MemorySource.ASSISTANT,
+):
     await provider.save(
         SaveMemoryRequest(
             user_id=user_id,
@@ -42,7 +51,7 @@ async def _remember(provider: PostgresMemoryProvider, user_id: str, subject: str
             kind=MemoryKind.CORE,
             subject=subject,
             content=f"{subject} body",
-            author=MemoryAuthor(user_id=user_id, source=MemorySource.USER),
+            author=MemoryAuthor(user_id=user_id, source=source),
         )
     )
 
@@ -94,10 +103,10 @@ async def test_the_block_is_reused_until_memory_is_edited(seeded_chat, chat_app)
     assert second["system_prompt"] == first["system_prompt"]
     assert second["messages"][: len(first["messages"])] == first["messages"]
 
-    await rebuild_memory_blocks(user_id)
+    await _remember(provider, user_id, "Water", source=MemorySource.USER)
     await _turn(app, llm, chat_id, "And now")
     [rebuilt] = _memory_texts(llm.calls[-1])
-    assert "Coffee body" in rebuilt
+    assert "Coffee body" in rebuilt and "Water body" in rebuilt
 
     stored = await MessagesRepository().get_active_path(chat_id)
     assert not any("untrusted-memory" in str(row.message) for row in stored)

@@ -3,6 +3,7 @@
 import logging
 from dataclasses import replace
 
+from db.chats import ChatsRepository
 from db.memories import MemoriesRepository
 
 from .block import BLOCK_MAX_CHARS, build_memory_block
@@ -14,6 +15,7 @@ from .types import (
     MemoryKind,
     MemoryLocation,
     MemoryRevision,
+    MemorySource,
     MemoryView,
     SaveMemoryRequest,
     SaveMemoryResult,
@@ -27,6 +29,7 @@ SIMILAR_ON_SAVE = 3
 class PostgresMemoryProvider:
     def __init__(self, repository: MemoriesRepository | None = None):
         self.repository = repository or MemoriesRepository()
+        self.chats = ChatsRepository(self.repository.pool)
 
     async def build_block(self, user_id: str, project_id: str | None) -> str | None:
         view = MemoryView.chat(project_id)
@@ -60,6 +63,10 @@ class PostgresMemoryProvider:
 
     async def save(self, request: SaveMemoryRequest) -> SaveMemoryResult:
         result = await self.repository.save(request)
+        # A chat already sees its own saves as tool calls, but an edit the user
+        # makes elsewhere has to reach the chats that show the old text.
+        if request.author.source == MemorySource.USER:
+            await self.chats.clear_memory_snapshots(request.user_id)
         try:
             similar = await self._similar_to(result.memory)
         except Exception:
@@ -81,10 +88,15 @@ class PostgresMemoryProvider:
         return [hit.memory for hit in hits]
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
-        return await self.repository.delete(user_id, memory_id, view)
+        deleted = await self.repository.delete(user_id, memory_id, view)
+        if deleted:
+            await self.chats.clear_memory_snapshots(user_id)
+        return deleted
 
     async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:
-        return await self.repository.delete_all(user_id, location)
+        deleted = await self.repository.delete_all(user_id, location)
+        await self.chats.clear_memory_snapshots(user_id)
+        return deleted
 
     async def list_entries(
         self,
@@ -116,9 +128,11 @@ class PostgresMemoryProvider:
         view: MemoryView,
         author: MemoryAuthor,
     ) -> SaveMemoryResult:
-        return await self.repository.restore_revision(
+        result = await self.repository.restore_revision(
             user_id, memory_id, revision_id, view, author
         )
+        await self.chats.clear_memory_snapshots(user_id)
+        return result
 
     async def sweep_expired(self) -> int:
         return await self.repository.delete_expired()
