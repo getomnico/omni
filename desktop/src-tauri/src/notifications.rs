@@ -1,12 +1,13 @@
-//! Native notifications for the workspace page. The page has no IPC, so it asks by navigating
-//! to an `omni-notify:` address, which the window refuses and this turns into a notification.
+//! Native notifications for the workspace page. The page has no IPC, so it asks by opening an
+//! `omni-notify:` address, which the window refuses and this turns into a notification.
 //! The web Notification API won't do: macOS webviews don't have it, and clicks don't come back.
+//! Nor will tauri-plugin-notification: it injects an IPC-calling script into every webview.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use notify_rust::{Notification, NotificationResponse};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_notification::{ActionPerformed, NotificationExt};
 use url::Url;
 
 use crate::shell::Shell;
@@ -49,44 +50,69 @@ impl RunNotification {
         })
     }
 
+    /// Shows the notification and, on a thread of its own, waits for it to be clicked or closed.
     pub fn show(self, app: &AppHandle) {
-        let shown = app
-            .notification()
-            .builder()
-            .title(self.title)
-            .body(self.body)
-            .extra(CHAT_ID, self.chat_id)
-            .show();
-        if let Err(err) = shown {
-            tracing::warn!("The notification couldn't be shown: {err}");
-        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let mut notification = Notification::new();
+            notification
+                .summary(&self.title)
+                .body(&self.body)
+                .auto_icon();
+            identify(&mut notification, &app);
+            let shown = match notification.show() {
+                Ok(shown) => shown,
+                Err(err) => {
+                    tracing::warn!("The notification couldn't be shown: {err}");
+                    return;
+                }
+            };
+            let waited = shown.wait_for_response(|response: &NotificationResponse| {
+                if matches!(response, NotificationResponse::Default) {
+                    open_chat(&app, self.chat_id.clone());
+                }
+            });
+            if let Err(err) = waited {
+                tracing::warn!("Clicks on the notification can't be heard: {err}");
+            }
+        });
     }
 }
 
-fn clicked_chat(action: &ActionPerformed) -> Option<&str> {
-    action
-        .notification()?
-        .extra()
-        .get(CHAT_ID)?
-        .as_str()
-        .filter(|id| valid_chat_id(id))
+#[cfg(all(unix, not(target_os = "macos")))]
+fn identify(notification: &mut Notification, _app: &AppHandle) {
+    // Linux reports a click on the notification itself only when it offers this action.
+    notification.action("default", "Open");
+}
+
+#[cfg(target_os = "macos")]
+fn identify(_notification: &mut Notification, app: &AppHandle) {
+    // An unbundled development build has no identity of its own to post as.
+    let identifier = if tauri::is_dev() {
+        "com.apple.Terminal"
+    } else {
+        app.config().identifier.as_str()
+    };
+    // Fails once it has been set, which is what every notification after the first does.
+    let _ = notify_rust::set_application(identifier);
+}
+
+#[cfg(windows)]
+fn identify(notification: &mut Notification, app: &AppHandle) {
+    // Windows only knows the id of an installed app.
+    if !tauri::is_dev() {
+        notification.app_id(&app.config().identifier);
+    }
 }
 
 /// A click brings the window to the front and asks the page to open the chat.
-pub fn listen(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
+fn open_chat(app: &AppHandle, chat_id: String) {
     let handle = app.clone();
-    app.notification().on_action(move |action| {
-        let Some(chat_id) = clicked_chat(action) else {
-            return;
-        };
-        let chat_id = chat_id.to_owned();
-        let app = handle.clone();
-        let _ = handle.run_on_main_thread(move || {
-            if let Some(shell) = app.try_state::<Arc<Shell>>() {
-                shell.open_chat(&chat_id);
-            }
-        });
-    })
+    let _ = app.run_on_main_thread(move || {
+        if let Some(shell) = handle.try_state::<Arc<Shell>>() {
+            shell.open_chat(&chat_id);
+        }
+    });
 }
 
 #[cfg(test)]

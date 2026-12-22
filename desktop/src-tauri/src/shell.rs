@@ -401,7 +401,16 @@ impl Shell {
         });
 
         let popup_origin = origin.clone();
+        let popup_app = self.app.clone();
         builder = builder.on_new_window(move |url, _features| {
+            if RunNotification::is_request(&url) {
+                if popup_origin.is_some()
+                    && let Some(notification) = RunNotification::parse(&url)
+                {
+                    notification.show(&popup_app);
+                }
+                return NewWindowResponse::Deny;
+            }
             if is_allowed_external(&url, popup_origin.as_deref()) {
                 open_in_browser(&url);
             }

@@ -123,10 +123,13 @@
         },
     });
 
-    // The app refuses this navigation and shows a native notification for it.
+    // The app refuses this address and shows a native notification for it. WebView2 runs
+    // beforeunload handlers before the app can refuse a navigation, so Windows opens it instead.
     const notifications = Object.freeze({
         show: ({ chatId, title, body }) => {
-            window.location.assign(`omni-notify://show?${new URLSearchParams({ chatId, title, body })}`);
+            const address = `omni-notify://show?${new URLSearchParams({ chatId, title, body })}`;
+            if (PLATFORM === 'windows') nativeOpen(address, '_blank', 'noopener');
+            else window.location.assign(address);
         },
     });
 
