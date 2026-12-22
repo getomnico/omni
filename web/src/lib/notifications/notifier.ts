@@ -13,6 +13,7 @@ const OFFERED_KEY = 'omni-run-notifications-offered'
 const DESKTOP_CLICK_EVENT = 'omni-desktop:open-chat'
 /** Long enough for every open tab to have received the same finished run. */
 const CLAIM_MS = 5000
+const FOCUS_CHECK_MS = 1000
 
 export type NotificationAvailability = 'ready' | 'ask' | 'blocked' | 'unsupported'
 
@@ -83,10 +84,13 @@ export function trackViewedChat(chatId: string): () => void {
         }
     }
     update()
+    // Switching away from the app while an iframe has focus fires no event on this window.
+    const timer = setInterval(update, FOCUS_CHECK_MS)
     window.addEventListener('focus', update)
     window.addEventListener('blur', update)
     document.addEventListener('visibilitychange', update)
     return () => {
+        clearInterval(timer)
         window.removeEventListener('focus', update)
         window.removeEventListener('blur', update)
         document.removeEventListener('visibilitychange', update)
