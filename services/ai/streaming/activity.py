@@ -69,11 +69,18 @@ async def publish_run_started(redis_client: Redis, user_id: str, chat_id: str) -
         )
 
 
+async def unlist_run(redis_client: Redis, user_id: str, chat_id: str) -> None:
+    """Call while the run lock is still held, so this can't remove a newer run."""
+    try:
+        await redis_client.srem(_running_key(user_id), chat_id)
+    except Exception:
+        logger.warning(f"Failed to unlist run for chat {chat_id}", exc_info=True)
+
+
 async def publish_run_finished(
     redis_client: Redis, user_id: str, chat_id: str, outcome: RunOutcome
 ) -> None:
     try:
-        await redis_client.srem(_running_key(user_id), chat_id)
         await redis_client.publish(
             _events_channel(user_id),
             json.dumps(

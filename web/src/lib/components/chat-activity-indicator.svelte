@@ -20,7 +20,7 @@
                     aria-hidden="true" />
                 <span class="sr-only">Working</span>
             {:else}
-                <CircleCheck class="text-link size-4" aria-hidden="true" />
+                <CircleCheck class="text-foreground size-4" aria-hidden="true" />
                 <span class="sr-only">New reply</span>
             {/if}
         </span>

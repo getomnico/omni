@@ -1,5 +1,9 @@
 import { SvelteSet } from 'svelte/reactivity'
-import type { ChatActivitySnapshot, ChatRunFinished } from '$lib/types/chat-activity'
+import {
+    chatActivitySnapshotSchema,
+    chatRunFinishedSchema,
+    type ChatRunFinished,
+} from '$lib/types/chat-activity'
 
 const RETRY_MS = 10_000
 
@@ -28,12 +32,12 @@ class ChatActivity {
         const open = () => {
             source = new EventSource('/api/chat/events')
             source.addEventListener('snapshot', (event) => {
-                const snapshot = JSON.parse(event.data) as ChatActivitySnapshot
+                const snapshot = chatActivitySnapshotSchema.parse(JSON.parse(event.data))
                 replace(this.running, snapshot.running)
                 replace(this.unread, snapshot.unread)
             })
             source.addEventListener('run_finished', (event) => {
-                const run = JSON.parse(event.data) as ChatRunFinished
+                const run = chatRunFinishedSchema.parse(JSON.parse(event.data))
                 for (const listener of this.#runFinishedListeners) listener(run)
             })
             source.addEventListener('error', () => {

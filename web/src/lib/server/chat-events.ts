@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { chatRunOutcomeSchema } from '$lib/types/chat-activity.js'
 import { getRedisClient } from './redis.js'
 import { createLogger } from './logger.js'
 
@@ -10,7 +11,7 @@ const chatEventSchema = z.discriminatedUnion('type', [
     z.object({
         type: z.literal('run_finished'),
         chatId: z.string(),
-        outcome: z.enum(['completed', 'needs_input', 'failed', 'stopped']),
+        outcome: chatRunOutcomeSchema,
     }),
     z.object({ type: z.literal('read'), chatId: z.string() }),
 ])

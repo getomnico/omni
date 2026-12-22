@@ -25,6 +25,7 @@ from streaming.activity import (
     outcome_after,
     publish_run_finished,
     publish_run_started,
+    unlist_run,
 )
 from streaming.persist import (
     EndOfStreamReason,
@@ -355,6 +356,7 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
             redis_client, chat_id
         ):
             outcome = RunOutcome.STOPPED
+        await unlist_run(redis_client, user_id, chat_id)
         for coro in (
             redis_client.expire(sk, _STREAM_TTL),
             redis_client.delete(lk),
