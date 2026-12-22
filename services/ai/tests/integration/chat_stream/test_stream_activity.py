@@ -42,10 +42,6 @@ async def test_a_run_is_listed_and_announced_while_it_lasts(
         running = await client.get(f"/users/{user_id}/running-chats")
         assert running.json() == {"chat_ids": [chat_id]}
 
-        # release() only opens a gate the provider call has already reached.
-        async with asyncio.timeout(10):
-            while not llm.calls:
-                await asyncio.sleep(0.05)
         llm.release(0)
         await consumer
 

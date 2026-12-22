@@ -590,6 +590,8 @@ class GatedRecordingLLM:
 
     def release(self, call_idx: int) -> None:
         """Open the gate for the call, letting it proceed."""
+        # The producer may not have reached the call yet.
+        self._held.pop(call_idx, None)
         gate = self._gates.get(call_idx)
         if gate is not None:
             gate.set()

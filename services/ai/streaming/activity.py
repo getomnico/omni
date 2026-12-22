@@ -21,6 +21,14 @@ logger = logging.getLogger(__name__)
 # entries whose run lock has expired.
 _RUNNING_SET_TTL = 24 * 60 * 60
 
+# A follow-up run can take the lock as soon as the last one releases it, and its
+# entry must survive the older run's cleanup.
+_UNLIST_SCRIPT = """
+if redis.call('EXISTS', KEYS[2]) == 0 then
+  redis.call('SREM', KEYS[1], ARGV[1])
+end
+"""
+
 
 class RunOutcome(str, Enum):
     COMPLETED = "completed"
@@ -69,18 +77,17 @@ async def publish_run_started(redis_client: Redis, user_id: str, chat_id: str) -
         )
 
 
-async def unlist_run(redis_client: Redis, user_id: str, chat_id: str) -> None:
-    """Call while the run lock is still held, so this can't remove a newer run."""
-    try:
-        await redis_client.srem(_running_key(user_id), chat_id)
-    except Exception:
-        logger.warning(f"Failed to unlist run for chat {chat_id}", exc_info=True)
-
-
 async def publish_run_finished(
-    redis_client: Redis, user_id: str, chat_id: str, outcome: RunOutcome
+    redis_client: Redis,
+    user_id: str,
+    chat_id: str,
+    run_lock_key: str,
+    outcome: RunOutcome,
 ) -> None:
     try:
+        await redis_client.eval(
+            _UNLIST_SCRIPT, 2, _running_key(user_id), run_lock_key, chat_id
+        )
         await redis_client.publish(
             _events_channel(user_id),
             json.dumps(
