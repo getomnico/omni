@@ -3147,7 +3147,7 @@
                             role="separator"
                             aria-label="New messages"
                             data-testid="new-messages-divider"
-                            class="text-link mt-8 flex items-center gap-3 text-xs font-medium">
+                            class="text-link mt-4 -mb-4 flex items-center gap-3 text-xs font-medium">
                             <div class="bg-link/30 h-px flex-1"></div>
                             New
                             <div class="bg-link/30 h-px flex-1"></div>
