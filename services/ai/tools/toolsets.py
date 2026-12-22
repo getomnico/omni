@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 from anthropic.types import ToolParam
 
 from extensions import PEOPLE_TOOLSET, extension_toolset_handlers
+from memory import MemoryProvider
+from tools.memory_handler import DELETE_MEMORY, SEARCH_MEMORY, MemoryToolHandler
 from tools.people_handler import PeopleSearchHandler
 from tools.registry import ToolContext, ToolHandler, ToolResult
 
@@ -91,6 +93,33 @@ def people_toolset(handlers: list[ToolHandler]) -> Toolset:
             }
         ),
         handlers=handlers,
+    )
+
+
+MEMORY_TOOLSET = "memory"
+
+
+def memory_toolset(provider: MemoryProvider, *, read_only: bool = False) -> Toolset:
+    return Toolset(
+        name=MEMORY_TOOLSET,
+        summary="what is remembered about the user: search it or delete entries",
+        keywords=frozenset(
+            {
+                "memories",
+                "remember",
+                "remembered",
+                "recall",
+                "forget",
+                "note",
+                "notes",
+            }
+        ),
+        handlers=[
+            MemoryToolHandler(
+                provider,
+                [SEARCH_MEMORY] if read_only else [SEARCH_MEMORY, DELETE_MEMORY],
+            )
+        ],
     )
 
 

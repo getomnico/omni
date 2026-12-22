@@ -237,7 +237,7 @@ class MemoriesRepository:
               AND {_visible(2, 3)}
               AND kind = $4
               AND {_LIVE}
-            ORDER BY COALESCE(last_used_at, updated_at) DESC, id DESC
+            ORDER BY GREATEST(last_used_at, updated_at) DESC, id DESC
             LIMIT $5
             """,
             user_id,
@@ -295,8 +295,16 @@ class MemoriesRepository:
         return _deleted_count(status)
 
     async def delete_expired(self) -> int:
+        """Every replica may run this at once: each skips rows another is deleting."""
         pool = await self._get_pool()
-        status = await pool.execute("DELETE FROM memories WHERE expires_at <= NOW()")
+        status = await pool.execute(
+            """
+            DELETE FROM memories WHERE id IN (
+                SELECT id FROM memories WHERE expires_at <= NOW()
+                FOR UPDATE SKIP LOCKED
+            )
+            """
+        )
         return _deleted_count(status)
 
     async def list_revisions(
@@ -529,7 +537,7 @@ async def _make_room_for_note(conn: Conn, request: SaveMemoryRequest) -> list[Me
             SELECT id FROM memories
             WHERE user_id = $1 AND {_location_matches(2, 3)}
               AND kind = 'note' AND source = ANY($4::text[])
-            ORDER BY COALESCE(last_used_at, updated_at), id
+            ORDER BY GREATEST(last_used_at, updated_at), id
             LIMIT $5
         )
         RETURNING {_COLUMNS}

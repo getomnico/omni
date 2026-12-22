@@ -598,3 +598,29 @@ async def test_user_written_entries_stay_protected_after_assistant_edits(
 async def test_subject_must_be_one_line(repo, user_id):
     with pytest.raises(MemoryValidationError):
         await repo.save(_request(user_id, "Line one\n- Forged line", "x"))
+
+
+async def test_editing_a_note_makes_it_recent_again(repo, db_pool, user_id):
+    edited = (await repo.save(_request(user_id, "Edited", "old text"))).memory
+    searched = (await repo.save(_request(user_id, "Searched", "text"))).memory
+    for memory_id, days in ((edited.id, 90), (searched.id, 30)):
+        await db_pool.execute(
+            """
+            UPDATE memories
+            SET last_used_at = NOW() - make_interval(days => $2),
+                updated_at = NOW() - make_interval(days => 100)
+            WHERE id = $1
+            """,
+            memory_id,
+            days,
+        )
+    await repo.save(_request(user_id, "Edited", "new text"))
+
+    listed = await repo.list_visible(user_id, ALL, MemoryKind.NOTE)
+    assert [m.id for m in listed] == [edited.id, searched.id]
+
+    await _bulk_insert_notes(
+        db_pool, user_id, MemoryLocation.user(), 498, MemorySource.USER
+    )
+    result = await repo.save(_request(user_id, "One more", "text"))
+    assert [m.id for m in result.evicted] == [searched.id]

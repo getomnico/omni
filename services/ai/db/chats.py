@@ -205,6 +205,43 @@ class ChatsRepository:
             status = await conn.execute(query, chat_id, model_id)
         return status == "UPDATE 1"
 
+    async def get_memory_snapshot(self, chat_id: str) -> str | None:
+        """The chat's stored memory block, or None if it has to be rendered."""
+        pool = await self._get_pool()
+        return await pool.fetchval(
+            "SELECT memory_snapshot FROM chats WHERE id = $1", chat_id
+        )
+
+    async def store_memory_snapshot(self, chat_id: str, block: str) -> str:
+        """Store the chat's memory block and return the one it now has.
+
+        The first writer wins, so two requests that rendered it at the same time
+        send the same text.
+        """
+        pool = await self._get_pool()
+        stored = await pool.fetchval(
+            """
+            UPDATE chats SET memory_snapshot = COALESCE(memory_snapshot, $2)
+            WHERE id = $1
+            RETURNING memory_snapshot
+            """,
+            chat_id,
+            block,
+        )
+        if stored is None:
+            raise ValueError(f"Chat {chat_id} not found")
+        return stored
+
+    async def clear_memory_snapshots(self, user_id: str) -> None:
+        pool = await self._get_pool()
+        await pool.execute(
+            """
+            UPDATE chats SET memory_snapshot = NULL
+            WHERE user_id = $1 AND memory_snapshot IS NOT NULL
+            """,
+            user_id,
+        )
+
     async def update_title(self, chat_id: str, title: str) -> Optional[Chat]:
         """Update the title of a chat"""
         pool = await self._get_pool()

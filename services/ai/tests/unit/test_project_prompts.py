@@ -41,7 +41,7 @@ def test_chat_prompt_orders_project_sections_before_memories():
         _sources(),
         project_instructions="Be terse.",
         project_context_lines=["Spec [_ref:01HYYYYYY]"],
-        memories_enabled=True,
+        memory_enabled=True,
     )
     instructions_at = prompt.index("# Project instructions")
     context_at = prompt.index("# Project context")

@@ -1,5 +1,6 @@
 """The built-in memory provider, backed by the `memories` table in Postgres."""
 
+import logging
 from dataclasses import replace
 
 from db.memories import MemoriesRepository
@@ -17,6 +18,8 @@ from .types import (
     SaveMemoryRequest,
     SaveMemoryResult,
 )
+
+logger = logging.getLogger(__name__)
 
 SIMILAR_ON_SAVE = 3
 
@@ -57,17 +60,25 @@ class PostgresMemoryProvider:
 
     async def save(self, request: SaveMemoryRequest) -> SaveMemoryResult:
         result = await self.repository.save(request)
-        saved = result.memory
+        try:
+            similar = await self._similar_to(result.memory)
+        except Exception:
+            # The save is already committed, so it must be reported as done.
+            logger.exception("Similar-entry search failed for %s", result.memory.id)
+            return result
+        return replace(result, similar=similar)
+
+    async def _similar_to(self, saved: Memory) -> list[Memory]:
         # Compared with what a chat in the entry's location sees: a project entry
         # against the user's own entries and that project's.
-        similar = await self.repository.search(
-            request.user_id,
+        hits = await self.repository.search(
+            saved.user_id,
             f"{saved.subject} {saved.content}",
             MemoryView.chat(saved.location.project_id),
             limit=SIMILAR_ON_SAVE,
             exclude_id=saved.id,
         )
-        return replace(result, similar=[hit.memory for hit in similar])
+        return [hit.memory for hit in hits]
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         return await self.repository.delete(user_id, memory_id, view)

@@ -265,7 +265,6 @@ def _app_state_with_providers(
     state.searcher_tool = searcher_tool
     state.content_storage = None
     state.redis_client = None
-    state.memory_provider = None
     return state
 
 
