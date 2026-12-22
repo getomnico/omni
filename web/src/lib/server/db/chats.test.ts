@@ -246,6 +246,23 @@ describe('ChatRepository history and search', () => {
         expect(results.find((hit) => hit.chat.id === starred)?.chat.isStarred).toBe(true)
     })
 
+    it('search() is not crowded out by titles that share a few letters', async () => {
+        for (let i = 0; i < 25; i++) {
+            await createTestChat(db, userId, `Test results and restaurant status ${i}`)
+        }
+        const mention = await createTestChat(db, userId, 'Vendor call')
+        await repo.create(mention, userMsg('Kestrel moves to May.'))
+        const titled = await createTestChat(db, userId, "Kestrel's budget")
+
+        const results = await chatRepo.search(userId, 'Kestrel')
+        expect(results.map((hit) => hit.chat.id).sort()).toEqual([mention, titled].sort())
+
+        // Titles match as the word is being typed.
+        const partial = await chatRepo.search(userId, 'Kestr')
+        expect(partial.map((hit) => hit.chat.id)).toEqual([titled])
+        expect(await chatRepo.search(userId, '?')).toEqual([])
+    })
+
     it('search() shows chat content preview when the title matches', async () => {
         const titleMatch = await createTestChat(db, userId, 'Unique Narwhal Roadmap')
         const preview = await repo.create(

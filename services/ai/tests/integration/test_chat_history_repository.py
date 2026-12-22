@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import asyncpg
 import pytest
 from ulid import ULID
 
@@ -340,3 +341,57 @@ async def test_recent_messages_count_as_last_activity(db_pool, history_user):
     assert [item.chat_id for item in listed] == [chat.id]
     hits = await chats.search(history_user.id, "quokka", limit=10, since=since)
     assert [hit.chat_id for hit in hits] == [chat.id]
+
+
+@pytest.mark.asyncio
+async def test_search_is_not_crowded_out_by_titles_that_share_a_few_letters(
+    db_pool, history_user
+):
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+    for title in (
+        "Restaurant recommendations",
+        "Test results review",
+        "Weekly status report",
+        "Release checklist",
+        "Travel reimbursement",
+        "Reset the staging server",
+        "Interview questions",
+        "Spreadsheet formulas",
+        "Electricity bill",
+        "Best practices for caching",
+        "Quarterly forecast",
+        "Desk setup",
+    ):
+        chat = await chats.create(history_user.id, title=title)
+        await messages.create(chat.id, {"role": "user", "content": "Unrelated."})
+    mentions = []
+    for title, text in (
+        ("Vendor call", "Kestrel moves to May."),
+        ("Planning", "Who owns the Kestrel rollout?"),
+    ):
+        chat = await chats.create(history_user.id, title=title)
+        await messages.create(chat.id, {"role": "user", "content": text})
+        mentions.append(chat.id)
+    titled = await chats.create(history_user.id, title="Kestrel's budget")
+    await messages.create(titled.id, {"role": "user", "content": "Numbers inside."})
+    expected = {*mentions, titled.id}
+
+    # Partial words still match titles, and the search survives a generic plan.
+    params = db_pool._connect_kwargs
+    async with asyncpg.create_pool(
+        *db_pool._connect_args,
+        **params,
+        min_size=1,
+        max_size=1,
+        server_settings={"plan_cache_mode": "force_generic_plan"},
+    ) as generic_pool:
+        repo = ChatsRepository(pool=generic_pool)
+        for query in ("Kestrel", "kestrel?", "what about Kestrel"):
+            hits = await repo.search(history_user.id, query, limit=10)
+            assert expected <= {hit.chat_id for hit in hits}, query
+        hits = await repo.search(history_user.id, "Kestrel", limit=10)
+        assert {hit.chat_id for hit in hits} == expected
+        hits = await repo.search(history_user.id, "Kestr", limit=10)
+        assert [hit.chat_id for hit in hits] == [titled.id]
+        assert await repo.search(history_user.id, "?", limit=10) == []

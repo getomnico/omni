@@ -4,6 +4,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
 import { chats, chatMessages } from './schema'
+import { titleSearchWords } from './chat-search-terms'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
@@ -26,6 +27,8 @@ export function continuationMessageId(terminalMessageId: string): string {
 const DEFAULT_CHAT_SEARCH_LIMIT = 20
 const DEFAULT_CHAT_SEARCH_MESSAGE_CANDIDATE_LIMIT = 50
 const TEXT_SEARCH_CONFIG = 'simple'
+// Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
+const RANK_FUSION_K = 60
 const HEADLINE_START_MARKER = '\u0002'
 const HEADLINE_STOP_MARKER = '\u0003'
 const TITLE_HEADLINE_OPTIONS = `StartSel=${HEADLINE_START_MARKER}, StopSel=${HEADLINE_STOP_MARKER}, HighlightAll=true`
@@ -229,14 +232,27 @@ export class ChatRepository {
         return updated.length > 0
     }
 
+    /**
+     * A title matches on whole words of the query, a message on any of them. The two are
+     * scored by different indexes, so their scores cannot be compared and the results are
+     * merged by their position in each list.
+     */
     async search(userId: string, query: string): Promise<ChatSearchHit[]> {
+        const words = titleSearchWords(query)
+        const titleMatch =
+            words.length > 0
+                ? sql.join(
+                      words.map((word) => sql`c.title &&& ${word}::text`),
+                      sql` OR `,
+                  )
+                : sql`FALSE`
         const results = await this.db.execute<ChatSearchSqlRow>(sql`
             WITH title_matches AS (
                 SELECT c.id, c.user_id, c.title, c.is_starred, c.model_id, c.agent_id, c.project_id, c.is_deleted, c.created_at, c.updated_at,
                        NULL::varchar AS message_id, NULL::text AS content_text,
                        pdb.score(c.id) AS score, 'title'::text AS source
                 FROM chats c
-                WHERE c.title ||| ${query}
+                WHERE (${titleMatch})
                   AND c.user_id = ${userId}
                   AND c.is_deleted = FALSE
                 ORDER BY score DESC
@@ -260,21 +276,33 @@ export class ChatRepository {
                 JOIN chats c ON c.id = tmm.chat_id
                 ORDER BY c.id, tmm.score DESC
             ),
-            ranked_matches AS (
-                SELECT DISTINCT ON (id)
-                       id, user_id, title, is_starred, model_id, agent_id, project_id, is_deleted, created_at, updated_at,
-                       message_id, content_text, score, source
-                FROM (
-                    SELECT * FROM title_matches
-                    UNION ALL
-                    SELECT * FROM message_matches
-                ) AS all_matches
-                ORDER BY id, score DESC
+            positions AS (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
+                FROM title_matches
+                UNION ALL
+                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
+                FROM message_matches
+            ),
+            ranked AS (
+                SELECT id, SUM(1.0 / (${RANK_FUSION_K} + position)) AS rank
+                FROM positions
+                GROUP BY id
             ),
             final_candidates AS (
-                SELECT *
-                FROM ranked_matches
-                ORDER BY score DESC
+                SELECT matched.*, ranked.rank
+                FROM ranked
+                JOIN LATERAL (
+                    SELECT *
+                    FROM (
+                        SELECT * FROM message_matches
+                        UNION ALL
+                        SELECT * FROM title_matches
+                    ) AS all_matches
+                    WHERE all_matches.id = ranked.id
+                    ORDER BY (all_matches.source = 'message') DESC
+                    LIMIT 1
+                ) matched ON TRUE
+                ORDER BY ranked.rank DESC, matched.updated_at DESC, ranked.id
                 LIMIT ${DEFAULT_CHAT_SEARCH_LIMIT}
             )
             SELECT id,
@@ -326,7 +354,7 @@ export class ChatRepository {
                 ORDER BY cm.message_seq_num ASC
                 LIMIT 1
             ) preview ON TRUE
-            ORDER BY final_candidates.score DESC
+            ORDER BY final_candidates.rank DESC, final_candidates.updated_at DESC, final_candidates.id
         `)
 
         return results.map((row) => {
