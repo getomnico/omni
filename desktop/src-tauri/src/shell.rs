@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{
     Cookie, DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
 };
@@ -22,6 +23,7 @@ use crate::local::service::{ChannelTarget, LocalFiles};
 use crate::navigation::{
     is_allowed_external, is_bundled_page, open_in_browser, same_origin, workspace_may_load,
 };
+use crate::notifications::RunNotification;
 use crate::window_state::{DEFAULT_HEIGHT, DEFAULT_WIDTH, WindowStateStore};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -261,6 +263,17 @@ impl Shell {
         }
     }
 
+    /// The page listens for this and opens the chat without reloading.
+    pub fn open_chat(&self, chat_id: &str) {
+        self.focus_main_window();
+        if let Some(window) = self.main_window() {
+            let detail = serde_json::json!({ "chatId": chat_id });
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('omni-desktop:open-chat', {{ detail: {detail} }}))"
+            ));
+        }
+    }
+
     /// Opens the window for the first time, or again on macOS after the last one was closed.
     pub fn open_main_window(self: &Arc<Self>) {
         match &self.mode {
@@ -346,6 +359,8 @@ impl Shell {
                 .min_inner_size(480.0, 400.0)
                 .visible(false)
                 .disable_drag_drop_handler()
+                // A hidden window must keep hearing that a run finished (macOS suspends it).
+                .background_throttling(BackgroundThrottlingPolicy::Disabled)
                 .enable_clipboard_access();
 
         if let Some(origin) = origin.clone() {
@@ -365,7 +380,16 @@ impl Shell {
 
         let nav_origin = origin.clone();
         let nav_pages = pages_allowed.clone();
+        let nav_app = self.app.clone();
         builder = builder.on_navigation(move |url| {
+            if RunNotification::is_request(url) {
+                if nav_origin.is_some()
+                    && let Some(notification) = RunNotification::parse(url)
+                {
+                    notification.show(&nav_app);
+                }
+                return false;
+            }
             if is_bundled_page(url) {
                 // Once per page the app loads itself, so the workspace can't navigate here.
                 return nav_origin.is_none() || nav_pages.swap(false, Ordering::SeqCst);

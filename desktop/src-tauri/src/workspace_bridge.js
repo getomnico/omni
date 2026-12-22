@@ -123,8 +123,15 @@
         },
     });
 
+    // The app refuses this navigation and shows a native notification for it.
+    const notifications = Object.freeze({
+        show: ({ chatId, title, body }) => {
+            window.location.assign(`omni-notify://show?${new URLSearchParams({ chatId, title, body })}`);
+        },
+    });
+
     // A workspace opened by address, without signing in through Omni Cloud, has no device to share folders.
-    const bridge = { version: VERSION, platform: PLATFORM, openExternal };
+    const bridge = { version: VERSION, platform: PLATFORM, openExternal, notifications };
     if (DEVICE_ID !== null) Object.assign(bridge, { deviceId: DEVICE_ID, files });
     Object.defineProperty(window, 'omniDesktop', {
         value: Object.freeze(bridge),

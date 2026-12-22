@@ -7,6 +7,7 @@ mod ipc;
 pub mod local;
 mod menu;
 mod navigation;
+mod notifications;
 mod shell;
 mod updater;
 mod window_state;
@@ -84,6 +85,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let updater = Updater::new(handle.clone(), proxy, client, Box::new(menu::refresh));
     app.manage(updater.clone());
 
+    notifications::listen(&handle)?;
     menu::refresh(&handle);
     shell.open_main_window();
     updater.start();
@@ -107,6 +109,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             ipc::shell_action,
             ipc::folders_action,

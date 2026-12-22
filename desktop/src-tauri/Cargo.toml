@@ -16,6 +16,7 @@ tauri-build = { version = "2.8", features = [] }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-updater = "2.14"
 tauri-plugin-single-instance = "2.5"
+tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2.7"
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 tauri-plugin-window-state = "2"
