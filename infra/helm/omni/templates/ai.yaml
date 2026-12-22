@@ -23,10 +23,6 @@
 - name: SANDBOX_URL
   value: {{ include "omni.url.sandbox" . | quote }}
 {{- end }}
-- name: MEMORY_ENABLED
-  value: {{ .Values.config.memoryEnabled | quote }}
-- name: MEMORY_PROVIDER
-  value: {{ .Values.config.memoryProvider | quote }}
 - name: AGENT_MAX_ITERATIONS
   value: {{ .Values.ai.agentMaxIterations | quote }}
 - name: DEFAULT_MAX_TOKENS
@@ -36,7 +32,7 @@
 - name: AGENTS_ENABLED
   value: {{ .Values.config.agentsEnabled | quote }}
 {{- if .Values.podSecurity.restricted }}
-{{- /* The non-root user has HOME=/, which it can't write; mem0 creates ~/.mem0 at import. */}}
+{{- /* The non-root user has HOME=/, which it can't write; tokenizer downloads are cached under it. */}}
 - name: HOME
   value: /tmp
 {{- end }}

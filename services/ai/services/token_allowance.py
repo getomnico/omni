@@ -82,16 +82,6 @@ class TokenAllowanceGate:
         self._cache[model_id] = (now, allowance)
         return allowance
 
-    async def is_limited(self, model_id: str) -> bool:
-        """Whether the model's provider has a monthly allowance. Work that
-        isn't metered, such as memory, must not use such a model. A database
-        error counts as limited."""
-        try:
-            return await self._repo.for_model(model_id, self._time_zone) is not None
-        except Exception:
-            logger.exception("Could not read the token allowance of model %s", model_id)
-            return True
-
     def clear(self) -> None:
         self._cache.clear()
 

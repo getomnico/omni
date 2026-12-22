@@ -215,7 +215,7 @@ Some notes:
 With `podSecurity.restricted`, all pods run non-root with no added privileges. The root filesystem is read-only for the searcher, indexer, connector manager, connectors, migrator, sandbox and Redis, with an `emptyDir` at `/tmp`. These keep a writable root filesystem:
 
 - `web` and `ai`, which write cache and temporary files outside `/tmp`.
-- The AI pod also gets `HOME=/tmp` and an `emptyDir` at `/tmp`, because the non-root user's default home is `/`, which it can't write, and mem0 creates `~/.mem0` at startup.
+- The AI pod also gets `HOME=/tmp` and an `emptyDir` at `/tmp`, because the non-root user's default home is `/`, which it can't write, and downloaded tokenizers are cached under it.
 - `docling` and `embeddings`, which write model caches. Their model volumes are owned through `fsGroup`, and Docling keeps its models under `HOME=/cache` because the non-root user can't enter `/root`.
 - `postgresql`, the bundled ParadeDB image, which writes to `/var/run/postgresql` and `/tmp`. It runs as the `postgres` user (999) with its data volume owned through `fsGroup`.
 
@@ -235,8 +235,6 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `config.sessionDurationDays` | `7` | `SESSION_DURATION_DAYS` |
 | `config.aiAnswerEnabled` | `false` | `AI_ANSWER_ENABLED` |
 | `config.agentsEnabled` | `false` | `AGENTS_ENABLED` |
-| `config.memoryEnabled` | `false` | `MEMORY_ENABLED` |
-| `config.memoryProvider` | `mem0` | `MEMORY_PROVIDER` |
 | `config.doclingEnabled` | `false` | `DOCLING_ENABLED`, for a Docling you run yourself. Always on when `docling.enabled` is true |
 | `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
 | `config.semanticSearchTimeoutMs` | `1000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |

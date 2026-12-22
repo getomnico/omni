@@ -45,14 +45,12 @@ class TestGlobalConfiguration:
                 {"key": "docling_enabled", "value": '{"enabled": true}'},
                 {"key": "docling_quality_preset", "value": '{"preset": "quality"}'},
                 {"key": "memory_mode_default", "value": '{"value": "full"}'},
-                {"key": "memory_llm_id", "value": '{"value": "model-1"}'},
             ]
         )
 
         assert configuration.docling_enabled is True
         assert configuration.docling_quality_preset == DoclingQualityPreset.QUALITY
         assert configuration.memory_mode_default == MemoryMode.ON
-        assert configuration.memory_llm_id == "model-1"
 
     def test_memory_is_off_until_the_org_turns_it_on(self):
         assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.OFF
