@@ -144,7 +144,11 @@ async def test_fetch_request_and_mapping():
     request = route.calls.last.request
     assert request.headers["X-API-Key"] == "key"
     assert request.headers["X-TF-Client-Name"] == "omni"
-    assert json.loads(request.content) == {"urls": ["https://example.com"], "format": "markdown"}
+    assert json.loads(request.content) == {
+        "urls": ["https://example.com"],
+        "format": "markdown",
+        "per_url_timeout_ms": 45000,
+    }
     assert (page.url, page.title, page.content, page.description) == (
         "https://www.example.com/",
         "Example",
@@ -205,3 +209,20 @@ def test_registered_as_community_with_maintainer_and_requires_key():
         assert not spec.featured
         assert len(spec.description) <= 140
         assert "http" not in spec.description
+
+
+@pytest.mark.parametrize("key", ["tf-SECRET\rKEY", "tf-SECRET\nKEY", "tf-SECRÉTKEY", 12345, ""])
+@pytest.mark.parametrize("provider_cls", [TinyFishSearchProvider, TinyFishFetchProvider])
+def test_malformed_key_is_rejected_without_echoing_it(provider_cls, key):
+    with pytest.raises(WebProviderError, match="malformed") as excinfo:
+        provider_cls(api_key=key)
+    assert "SECRET" not in str(excinfo.value) and "12345" not in str(excinfo.value)
+    assert excinfo.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_key_whitespace_is_stripped():
+    route = respx.get(SEARCH_URL).mock(return_value=Response(200, json={"results": []}))
+    await TinyFishSearchProvider(api_key=" key\n").search(WebSearchRequest(query="q", limit=1))
+    assert route.calls.last.request.headers["X-API-Key"] == "key"

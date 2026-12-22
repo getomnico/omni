@@ -22,6 +22,17 @@ _MAINTAINER = ProviderMaintainer(name="TinyFish", contact="https://github.com/Ke
 _DOCS_URL = "https://docs.tinyfish.ai"
 
 
+_PER_URL_TIMEOUT_MS = 45000  # below the 60 s client timeout
+
+
+def _checked_key(api_key: object) -> str:
+    # httpx echoes a malformed header value, key included, in its error.
+    key = api_key.strip() if isinstance(api_key, str) else ""
+    if not key or not all("!" <= c <= "~" for c in key):
+        raise WebProviderError("TinyFish API key is missing or malformed")
+    return key
+
+
 def _headers(api_key: str) -> dict[str, str]:
     return {"X-API-Key": api_key, "Accept": "application/json", **_CLIENT_HEADERS}
 
@@ -30,7 +41,7 @@ class TinyFishSearchProvider(WebSearchProvider):
     provider_type = "tinyfish"
 
     def __init__(self, api_key: str, base_url: str | None = None) -> None:
-        self.api_key = api_key
+        self.api_key = _checked_key(api_key)
         self.base_url = (base_url or "https://api.search.tinyfish.ai").rstrip("/")
         # Redirects are refused so the key header never reaches another host.
         self.client = httpx.AsyncClient(
@@ -52,7 +63,7 @@ class TinyFishSearchProvider(WebSearchProvider):
                 status_code=e.response.status_code,
             ) from e
         except httpx.RequestError as e:
-            raise WebProviderError(f"TinyFish search failed: {type(e).__name__}") from e
+            raise WebProviderError(f"TinyFish search failed: {type(e).__name__}") from None
         except ValueError as e:
             raise WebProviderError("TinyFish search returned a response that is not JSON") from e
 
@@ -96,7 +107,7 @@ class TinyFishFetchProvider(WebFetchProvider):
     provider_type = "tinyfish"
 
     def __init__(self, api_key: str, base_url: str | None = None) -> None:
-        self.api_key = api_key
+        self.api_key = _checked_key(api_key)
         self.base_url = (base_url or "https://api.fetch.tinyfish.ai").rstrip("/")
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=5.0), follow_redirects=False
@@ -107,7 +118,11 @@ class TinyFishFetchProvider(WebFetchProvider):
             response = await self.client.post(
                 f"{self.base_url}/",
                 headers={**_headers(self.api_key), "Content-Type": "application/json"},
-                json={"urls": [url], "format": "markdown"},
+                json={
+                    "urls": [url],
+                    "format": "markdown",
+                    "per_url_timeout_ms": _PER_URL_TIMEOUT_MS,
+                },
             )
             response.raise_for_status()
             data = response.json()
@@ -117,7 +132,7 @@ class TinyFishFetchProvider(WebFetchProvider):
                 status_code=e.response.status_code,
             ) from e
         except httpx.RequestError as e:
-            raise WebProviderError(f"TinyFish fetch failed: {type(e).__name__}") from e
+            raise WebProviderError(f"TinyFish fetch failed: {type(e).__name__}") from None
         except ValueError as e:
             raise WebProviderError("TinyFish fetch returned a response that is not JSON") from e
         if not isinstance(data, dict):
@@ -161,7 +176,7 @@ web_search_providers.register(
     ProviderSpec(
         provider_type="tinyfish",
         label="TinyFish",
-        description="Ranked web results with titles, URLs and snippets. TinyFish may log queries and use them to improve its service.",
+        description="Ranked web results with titles, URLs and snippets (US results by default). TinyFish may log queries and use them to improve its service.",
         fields=API_KEY_AND_BASE_URL,
         tier=ProviderTier.COMMUNITY,
         maintainer=_MAINTAINER,
