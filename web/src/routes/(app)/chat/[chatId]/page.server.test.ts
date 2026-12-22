@@ -8,7 +8,7 @@ const messages = [
 ]
 
 vi.mock('$lib/server/db/chats.js', () => ({
-    chatRepository: { get: vi.fn(async () => chat) },
+    chatRepository: { get: vi.fn(async () => chat), getLastReadSeq: vi.fn(async () => 0) },
     chatMessageRepository: {
         getByChatId: vi.fn(async () => messages),
         getActivePath: vi.fn(async () => messages),

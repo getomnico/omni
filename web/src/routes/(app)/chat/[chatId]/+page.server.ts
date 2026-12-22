@@ -139,6 +139,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         fetch,
     )
     const projects = await new ProjectRepository().getByUserId(locals.user.id)
+    const lastReadSeq = await chatRepository.getLastReadSeq(chat.id)
     const activePathMessages = await chatMessageRepository.getActivePath(chat.id)
     const activePathToolCallIds = collectActiveUnansweredToolCallIds(activePathMessages)
     const allPendingApprovals = await toolApprovalRepository.getPendingForChatAll(
@@ -180,6 +181,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         messages.find((message) => message.message.role === 'user')?.contentText ?? null
 
     return {
+        lastReadSeq,
         user: locals.user!,
         chat: { ...chat, title: chatDisplayTitle(chat.title, firstUserText) },
         messages,

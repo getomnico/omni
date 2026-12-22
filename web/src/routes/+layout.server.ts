@@ -5,6 +5,7 @@ import { serverExtensions } from '$lib/server/extensions/registry.js'
 import type { LayoutServerLoad } from './$types.js'
 
 export const load: LayoutServerLoad = async ({ cookies, locals }) => ({
+    signedIn: locals.user?.isActive === true,
     sidebarWidth: parseSidebarWidth(cookies.get(SIDEBAR_WIDTH_COOKIE_NAME)),
     extensionData: locals.user
         ? await loadLayoutExtensionData(
