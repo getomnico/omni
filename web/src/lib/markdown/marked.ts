@@ -1,7 +1,10 @@
-import { Marked, type RendererObject } from 'marked'
+import { Marked, Renderer, type RendererObject } from 'marked'
 
 export const MARKDOWN_LINK_TARGET = '_blank'
 export const MARKDOWN_LINK_REL = 'noopener noreferrer'
+// A table sits in a scroll box, so a wide one scrolls on its own and a narrow
+// one still fills the width: a table element itself cannot scroll.
+export const MARKDOWN_TABLE_SCROLL_CLASS = 'omni-table-scroll'
 
 const HTML_ATTRIBUTE_CHARACTERS = /[&<>"']/g
 const HTML_ATTRIBUTE_ENTITIES: Record<string, string> = {
@@ -87,10 +90,14 @@ export function sanitizeRawHtml(html: string): string {
         )
 }
 
-function createRenderer(): RendererObject {
+function createRenderer(keepRawHtml: boolean): RendererObject {
     return {
         html({ text }): string {
-            return sanitizeRawHtml(text)
+            return keepRawHtml ? text : sanitizeRawHtml(text)
+        },
+        table(token): string {
+            const table = Renderer.prototype.table.call(this, token)
+            return `<div class="${MARKDOWN_TABLE_SCROLL_CLASS}">${table}</div>`
         },
         link({ href, title, tokens }): string {
             const text = this.parser.parseInline(tokens)
@@ -111,7 +118,15 @@ function createRenderer(): RendererObject {
     }
 }
 
+type MarkdownParserOptions = {
+    /**
+     * Passes raw HTML through. Only for output shown in a sandboxed iframe
+     * without scripts, like the Markdown artifact viewer, where it cannot run.
+     */
+    keepRawHtml?: boolean
+}
+
 /** A Markdown parser for untrusted text: see sanitizeRawHtml and encodeMarkdownUrl. */
-export function createMarkdownParser(): Marked {
-    return new Marked({ renderer: createRenderer() })
+export function createMarkdownParser({ keepRawHtml = false }: MarkdownParserOptions = {}): Marked {
+    return new Marked({ renderer: createRenderer(keepRawHtml) })
 }

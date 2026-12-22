@@ -206,12 +206,9 @@
     }
 }
 
-/* A wide table scrolls on its own, so the text around it keeps its place.
-   Unlayered, so it wins over the typography plugin's `width: 100%`. */
-.prose table:not(.not-prose *) {
-    display: block;
-    width: max-content;
-    max-width: 100%;
+/* A wide table scrolls on its own, so the text around it keeps its place;
+   the box comes from the Markdown renderer (MARKDOWN_TABLE_SCROLL_CLASS). */
+.omni-table-scroll {
     overflow-x: auto;
 }
 

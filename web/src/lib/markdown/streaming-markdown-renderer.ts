@@ -4,6 +4,7 @@ import {
     encodeMarkdownUrl,
     MARKDOWN_LINK_REL,
     MARKDOWN_LINK_TARGET,
+    MARKDOWN_TABLE_SCROLL_CLASS,
     sanitizeRawHtml,
 } from './marked'
 
@@ -258,11 +259,13 @@ export class StreamingMarkdownRenderer {
             }
 
             if (token.type === 'table') {
-                const slot = this.ensureElement(parent, outputIndex, 'table', 'table')
+                const scroll = this.ensureElement(parent, outputIndex, 'div', 'table-scroll')
+                scroll.element.className = MARKDOWN_TABLE_SCROLL_CLASS
+                const slot = this.ensureElement(scroll.element, 0, 'table', 'table')
                 this.patchTable(
                     slot.element,
                     token as Tokens.Table,
-                    slot.created ? animate : animate && !slot.replaced,
+                    animate && !scroll.replaced && !slot.replaced,
                 )
                 outputIndex++
                 continue
