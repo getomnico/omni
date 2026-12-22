@@ -15,9 +15,14 @@ from .embedding_queue import (
 )
 from .embeddings import Embedding, EmbeddingsRepository
 from .messages import MessagesRepository
-from .model_providers import ModelProviderRecord, ModelProvidersRepository, ModelsRepository
+from .model_providers import (
+    ModelProviderRecord,
+    ModelProvidersRepository,
+    ModelsRepository,
+)
 from .models import (
     Chat,
+    ChatListItem,
     ChatMessage,
     ChatSearchHit,
     ModelRecord,
@@ -56,6 +61,7 @@ __all__ = [
     "User",
     "Chat",
     "ChatMessage",
+    "ChatListItem",
     "ChatSearchHit",
     "UsersRepository",
     "ChatsRepository",
