@@ -110,11 +110,6 @@ MODEL_ROUTING_SHADOW_MODE = (
     get_optional_env("MODEL_ROUTING_SHADOW_MODE", "false").lower() == "true"
 )
 
-MEMORY_PROVIDER: str = get_optional_env("MEMORY_PROVIDER", "mem0")
-MEM0_HISTORY_DB_PATH: str = get_optional_env(
-    "MEM0_HISTORY_DB_PATH", "/tmp/mem0_history.db"
-)
-
 # Usage rollup: raw token_usage_events are added into hourly, daily and monthly
 # totals, then aged out. Days and months are counted in USAGE_TIMEZONE.
 USAGE_ROLLUP_INTERVAL_SECONDS = int(

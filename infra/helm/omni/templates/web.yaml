@@ -26,8 +26,6 @@
   value: {{ .Values.config.aiAnswerEnabled | quote }}
 - name: AGENTS_ENABLED
   value: {{ .Values.config.agentsEnabled | quote }}
-- name: MEMORY_ENABLED
-  value: {{ .Values.config.memoryEnabled | quote }}
 - name: DOCLING_ENABLED
   value: {{ include "omni.docling.enabled" . | quote }}
 - name: BODY_SIZE_LIMIT

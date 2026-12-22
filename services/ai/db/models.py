@@ -194,7 +194,6 @@ class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
     memory_mode_default: MemoryMode = MemoryMode.OFF
-    memory_llm_id: str | None = None
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
@@ -207,7 +206,6 @@ class GlobalConfiguration:
         raw_memory_mode = _read_configuration_string(
             values.get("memory_mode_default"), "mode"
         )
-        memory_llm_id = _read_configuration_string(values.get("memory_llm_id"))
 
         try:
             docling_quality_preset = (
@@ -230,7 +228,6 @@ class GlobalConfiguration:
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
             memory_mode_default=memory_mode_default or MemoryMode.OFF,
-            memory_llm_id=memory_llm_id,
         )
 
 

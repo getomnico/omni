@@ -5,7 +5,6 @@ config:
   appUrl: https://omni.example.com
   aiAnswerEnabled: true
   agentsEnabled: true
-  memoryEnabled: true
   storage:
     backend: s3
     s3Bucket: omni-files
