@@ -26,7 +26,7 @@
     })
 </script>
 
-<div class="text-muted-foreground flex h-8 items-center gap-1.5 text-sm">
+<div class="not-prose text-muted-foreground flex h-8 items-center gap-1.5 text-sm">
     <Brain class="size-4" aria-hidden="true" />
     {#if href}
         <!-- eslint-disable svelte/no-navigation-without-resolve -- resolved above, plus a query -->
