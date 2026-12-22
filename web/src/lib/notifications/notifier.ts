@@ -5,7 +5,8 @@
  */
 
 import { toast } from 'svelte-sonner'
-import { runNotification, type FinishedRun, type RunNotification } from './run-notification'
+import type { ChatRunFinished } from '$lib/types/chat-activity'
+import { runNotification, type RunNotification } from './run-notification'
 
 const CHOICE_KEY = 'omni-run-notifications'
 const OFFERED_KEY = 'omni-run-notifications-offered'
@@ -135,7 +136,7 @@ async function show(
 
 /** Shows one notification for a finished run, however many tabs are open. */
 export async function notifyRunFinished(
-    run: FinishedRun,
+    run: ChatRunFinished,
     openChat: (chatId: string) => void,
 ): Promise<void> {
     const notification = runNotification(run)

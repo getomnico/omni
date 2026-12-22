@@ -1,4 +1,5 @@
 import { env } from '$env/dynamic/private'
+import { z } from 'zod'
 import type { StreamStatus } from '$lib/types/stream-status'
 
 export async function getChatStreamStatus(chatId: string): Promise<StreamStatus> {
@@ -27,4 +28,14 @@ export async function getChatStreamStatus(chatId: string): Promise<StreamStatus>
         pendingOAuth,
         pendingSteering,
     }
+}
+
+const runningChatsSchema = z.object({ chat_ids: z.array(z.string()) })
+
+export async function getRunningChatIds(userId: string): Promise<string[]> {
+    const response = await fetch(`${env.AI_SERVICE_URL}/users/${userId}/running-chats`)
+    if (!response.ok) {
+        throw new Error(`AI running chats failed with status ${response.status}`)
+    }
+    return runningChatsSchema.parse(await response.json()).chat_ids
 }

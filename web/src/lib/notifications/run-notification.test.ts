@@ -15,7 +15,7 @@ describe('runNotification', () => {
     })
 
     it('names an untitled chat', () => {
-        expect(runNotification({ chatId: 'c1', title: null, outcome: 'completed' })?.title).toBe(
+        expect(runNotification({ chatId: 'c1', title: '', outcome: 'completed' })?.title).toBe(
             'New chat',
         )
     })
