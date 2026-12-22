@@ -161,7 +161,7 @@ web_search_providers.register(
     ProviderSpec(
         provider_type="tinyfish",
         label="TinyFish",
-        description="Ranked web results with titles, URLs and snippets from TinyFish Search.",
+        description="Ranked web results with titles, URLs and snippets. TinyFish may log queries and use them to improve its service.",
         fields=API_KEY_AND_BASE_URL,
         tier=ProviderTier.COMMUNITY,
         maintainer=_MAINTAINER,
@@ -176,7 +176,7 @@ web_fetch_providers.register(
     ProviderSpec(
         provider_type="tinyfish",
         label="TinyFish",
-        description="Page text as markdown through TinyFish Fetch.",
+        description="Page text as markdown. TinyFish may log fetched URLs and use them to improve its service.",
         fields=API_KEY_AND_BASE_URL,
         tier=ProviderTier.COMMUNITY,
         maintainer=_MAINTAINER,
