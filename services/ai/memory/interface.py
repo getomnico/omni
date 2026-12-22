@@ -66,6 +66,7 @@ class MemoryProvider(Protocol):
         kind: MemoryKind | None = None,
         limit: int = DEFAULT_LIST_LIMIT,
         offset: int = 0,
+        text: str | None = None,
     ) -> list[Memory]:
         """Entries for the settings page, newest first."""
         ...

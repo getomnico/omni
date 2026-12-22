@@ -156,6 +156,8 @@ class SaveMemoryRequest:
     memory_id: str | None = None
     expires_at: datetime | None = None
     clear_expiry: bool = False
+    # Refuse the write instead of replacing an entry that has the same subject.
+    create_only: bool = False
 
 
 @dataclass(frozen=True)

@@ -197,8 +197,12 @@ class MemoriesRepository:
         kind: MemoryKind | None,
         limit: int,
         offset: int,
+        text: str | None = None,
     ) -> list[Memory]:
-        """Entries for the settings page, newest first. No location means all of the user's."""
+        """Entries for the settings page, newest first. No location means all of the user's.
+
+        `text` keeps entries whose subject or content contains it, ignoring case.
+        """
         pool = await self._get_pool()
         rows = await pool.fetch(
             f"""
@@ -207,6 +211,11 @@ class MemoriesRepository:
             WHERE user_id = $1
               AND ($2::text IS NULL OR {_location_matches(2, 3)})
               AND ($4::text IS NULL OR kind = $4::text)
+              AND (
+                    $7::text IS NULL
+                    OR strpos(lower(subject), lower($7)) > 0
+                    OR strpos(lower(content), lower($7)) > 0
+                  )
               AND {_LIVE}
             ORDER BY updated_at DESC, id DESC
             LIMIT $5 OFFSET $6
@@ -217,6 +226,7 @@ class MemoriesRepository:
             kind.value if kind else None,
             limit,
             offset,
+            text,
         )
         return [_memory_from_row(row) for row in rows]
 
@@ -563,6 +573,9 @@ async def _save_locked(conn: Conn, request: SaveMemoryRequest) -> SaveMemoryResu
         target = await _find_by_subject(
             conn, request.user_id, request.location, request.kind, subject
         )
+
+    if target is not None and request.create_only:
+        raise MemorySubjectConflictError(target)
 
     if target is not None:
         clash = await _find_by_subject(

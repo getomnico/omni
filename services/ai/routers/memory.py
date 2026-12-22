@@ -1,33 +1,116 @@
-"""Memory management endpoints — session-scoped proxy over MemoryProvider.
+"""Memory management endpoints for the web app.
 
-The browser never talks to the memory backend directly: every call
-goes through the AI service, which enforces that callers can only read
-or delete their own memories. The user identity is taken from the
-`x-user-id` header the web app attaches (mirrors the agents router).
-
-Namespace keys:
-- `user:<user_id>` for chat memory.
-- `agent:<agent_id>` for agent memory (org agents and personal agents share
-  the same key shape — the agent id is unique across both types).
+The user identity is taken from the `x-user-id` header the web app attaches,
+never from the request body, so callers can only reach their own entries.
 """
 
-import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 
-from anthropic.types import MessageParam
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from memory import (
-    DEFAULT_LIST_LIMIT,
-    MemoryProvider,
-    MemoryRecord,
-    agent_key,
-    user_key,
+from memory.interface import MemoryProvider
+from memory.types import (
+    CoreMemoryFullError,
+    Memory,
+    MemoryAuthor,
+    MemoryKind,
+    MemoryLocation,
+    MemoryNotFoundError,
+    MemoryRevision,
+    MemoryScope,
+    MemorySource,
+    MemoryStoreError,
+    MemorySubjectConflictError,
+    MemoryView,
+    NotesFullError,
+    SaveMemoryRequest,
 )
-from state import AppState
 
 router = APIRouter(prefix="/memories", tags=["memory"])
-logger = logging.getLogger(__name__)
+
+MAX_PAGE_SIZE = 1000
+ALL_ENTRIES = MemoryView.everything()
+
+
+class MemoryResponse(BaseModel):
+    id: str
+    scope: MemoryScope
+    project_id: str | None
+    kind: MemoryKind
+    subject: str
+    content: str
+    source: MemorySource
+    source_chat_id: str | None
+    expires_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_memory(cls, memory: Memory) -> "MemoryResponse":
+        return cls(
+            id=memory.id,
+            scope=memory.location.scope,
+            project_id=memory.location.project_id,
+            kind=memory.kind,
+            subject=memory.subject,
+            content=memory.content,
+            source=memory.source,
+            source_chat_id=memory.source_chat_id,
+            expires_at=memory.expires_at,
+            created_at=memory.created_at,
+            updated_at=memory.updated_at,
+        )
+
+
+class MemoryListResponse(BaseModel):
+    memories: list[MemoryResponse]
+    has_more: bool
+
+
+class RevisionResponse(BaseModel):
+    id: str
+    subject: str
+    content: str
+    source: MemorySource
+    source_chat_id: str | None
+    written_at: datetime
+    replaced_at: datetime
+
+    @classmethod
+    def from_revision(cls, revision: MemoryRevision) -> "RevisionResponse":
+        return cls(
+            id=revision.id,
+            subject=revision.subject,
+            content=revision.content,
+            source=revision.source,
+            source_chat_id=revision.source_chat_id,
+            written_at=revision.written_at,
+            replaced_at=revision.replaced_at,
+        )
+
+
+class RevisionListResponse(BaseModel):
+    revisions: list[RevisionResponse]
+
+
+class CreateMemoryBody(BaseModel):
+    kind: MemoryKind
+    subject: str
+    content: str
+    project_id: str | None = None
+
+
+class UpdateMemoryBody(BaseModel):
+    kind: MemoryKind
+    subject: str
+    content: str
+
+
+class DeletedResponse(BaseModel):
+    deleted: int
 
 
 def _require_user_id(request: Request) -> str:
@@ -37,141 +120,178 @@ def _require_user_id(request: Request) -> str:
     return user_id
 
 
-def _require_memory_provider(request: Request) -> MemoryProvider:
-    app_state: AppState = request.app.state
-    provider = app_state.memory_provider
-    if provider is None:
-        raise HTTPException(status_code=503, detail="Memory service not configured")
-    return provider
+def _provider(request: Request) -> MemoryProvider:
+    return request.app.state.memory_provider
 
 
-def _record_to_response(record: MemoryRecord) -> dict:
-    """Render a MemoryRecord for the public API.
+def _location(
+    scope: MemoryScope | None, project_id: str | None
+) -> MemoryLocation | None:
+    if project_id is not None:
+        if scope == MemoryScope.USER:
+            raise HTTPException(
+                status_code=422, detail="project_id does not apply to user scope"
+            )
+        return MemoryLocation.project(project_id)
+    if scope == MemoryScope.PROJECT:
+        raise HTTPException(
+            status_code=422, detail="project_id is required for project scope"
+        )
+    return MemoryLocation.user() if scope == MemoryScope.USER else None
 
-    Older clients expect the mem0-shaped fields (id/memory/created_at).
-    We keep that surface and surface the metadata bag flat alongside.
-    """
-    return {
-        "id": record.id,
-        "memory": record.text,
-        "key": record.key,
-        "created_at": record.created_at.isoformat() if record.created_at else None,
-        **record.metadata,
-    }
+
+def _user_author(user_id: str) -> MemoryAuthor:
+    return MemoryAuthor(user_id=user_id, source=MemorySource.USER)
 
 
-@router.get("")
+@contextmanager
+def _store_errors() -> Iterator[None]:
+    """Turn a refused write into a response the settings page can show as it is."""
+    try:
+        yield
+    except MemoryNotFoundError as e:
+        raise HTTPException(status_code=404, detail="Memory not found") from e
+    except MemorySubjectConflictError as e:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You already have an entry called {e.existing.subject!r}.",
+        ) from e
+    except CoreMemoryFullError as e:
+        raise HTTPException(
+            status_code=409,
+            detail="Always remembered is full. Shorten or delete an entry, or save this as a note.",
+        ) from e
+    except NotesFullError as e:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Notes are full ({e.limit} entries). Delete one first.",
+        ) from e
+    except MemoryStoreError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+@router.get("", response_model=MemoryListResponse)
 async def list_memories(
     request: Request,
-    limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=500),
+    kind: MemoryKind | None = None,
+    scope: MemoryScope | None = None,
+    project_id: str | None = None,
+    q: str | None = None,
+    limit: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
-):
-    """Return memories stored for the caller, paginated."""
+) -> MemoryListResponse:
     user_id = _require_user_id(request)
-    provider = _require_memory_provider(request)
-    records = await provider.list(key=user_key(user_id), limit=limit, offset=offset)
-    return {"memories": [_record_to_response(r) for r in records]}
+    entries = await _provider(request).list_entries(
+        user_id,
+        location=_location(scope, project_id),
+        kind=kind,
+        # One extra row tells whether there is another page.
+        limit=limit + 1,
+        offset=offset,
+        text=q.strip() or None if q else None,
+    )
+    return MemoryListResponse(
+        memories=[MemoryResponse.from_memory(m) for m in entries[:limit]],
+        has_more=len(entries) > limit,
+    )
 
 
-@router.delete("")
-async def delete_all_memories(request: Request):
-    """Delete every memory stored for the caller."""
+@router.post("", response_model=MemoryResponse, status_code=201)
+async def create_memory(request: Request, body: CreateMemoryBody) -> MemoryResponse:
     user_id = _require_user_id(request)
-    provider = _require_memory_provider(request)
-    await provider.delete_all(key=user_key(user_id))
-    return {"status": "deleted"}
+    location = (
+        MemoryLocation.project(body.project_id)
+        if body.project_id is not None
+        else MemoryLocation.user()
+    )
+    with _store_errors():
+        result = await _provider(request).save(
+            SaveMemoryRequest(
+                user_id=user_id,
+                view=ALL_ENTRIES,
+                location=location,
+                kind=body.kind,
+                subject=body.subject,
+                content=body.content,
+                author=_user_author(user_id),
+                create_only=True,
+            )
+        )
+    return MemoryResponse.from_memory(result.memory)
 
 
-def _require_admin(request: Request) -> None:
-    user_id = request.headers.get("x-user-id")
-    role = request.headers.get("x-user-role")
-    if not user_id or role != "admin":
-        raise HTTPException(status_code=403, detail="Admin access required")
-
-
-@router.delete("/agent/{agent_id}")
-async def delete_agent_memories(
+@router.delete("", response_model=DeletedResponse)
+async def delete_all_memories(
     request: Request,
-    agent_id: str = Path(..., description="Agent id whose memory namespace to purge"),
-):
-    """Purge every memory stored under `agent:<agent_id>`.
-
-    Called by the web layer when an agent (org or personal) is deleted,
-    and available to admins for manual cleanup.
-    """
-    _require_admin(request)
-    provider = _require_memory_provider(request)
-    namespace = agent_key(agent_id)
-    await provider.delete_all(key=namespace)
-    logger.info(f"Purged agent memory namespace: {namespace}")
-    return {"status": "deleted", "namespace": namespace}
-
-
-class SeedAgentMemoryRequest(BaseModel):
-    name: str
-    instructions: str
-    schedule_type: str
-    schedule_value: str
-
-
-@router.post("/agent/{agent_id}/seed")
-async def seed_agent_memory(
-    request: Request,
-    agent_id: str = Path(..., description="Agent id to seed memory for"),
-    body: SeedAgentMemoryRequest = ...,
-):
-    """Replace agent memory with a seed record derived from its instructions.
-
-    Called by the web layer on agent create/update. Deletes the existing
-    namespace first so stale memories from a previous instructions version
-    do not linger.
-    """
-    _require_admin(request)
-    provider = _require_memory_provider(request)
-
-    namespace = agent_key(agent_id)
-
-    # Delete existing memories so stale facts don't persist after edits.
-    await provider.delete_all(key=namespace)
-
-    messages: list[MessageParam] = [
-        {"role": "user", "content": f"Agent task: {body.instructions}"},
-        {
-            "role": "assistant",
-            "content": (
-                f"I am the '{body.name}' agent. "
-                f"My task: {body.instructions}. "
-                f"Schedule: {body.schedule_type} {body.schedule_value}."
-            ),
-        },
-    ]
-    await provider.add(messages=messages, key=namespace)
-    logger.info(f"Seeded agent memory namespace: {namespace}")
-    return {"status": "seeded", "namespace": namespace}
-
-
-@router.delete("/{memory_id}")
-async def delete_memory(
-    request: Request,
-    memory_id: str = Path(..., description="Memory id to delete"),
-):
-    """Delete a single memory. Callers can only delete their own memories —
-    verified by listing and matching the id against their set before
-    issuing the delete to the provider.
-    """
+    scope: MemoryScope | None = None,
+    project_id: str | None = None,
+) -> DeletedResponse:
+    """Delete every entry, or every entry of one scope or project."""
     user_id = _require_user_id(request)
-    provider = _require_memory_provider(request)
+    deleted = await _provider(request).delete_all(user_id, _location(scope, project_id))
+    return DeletedResponse(deleted=deleted)
 
-    # Use a high limit so the ownership check is exhaustive; a user with
-    # more than this many memories effectively bypasses the page check
-    # but the upper bound is well above any realistic memory count.
-    owned = await provider.list(key=user_key(user_id), limit=10_000)
-    owned_ids = {r.id for r in owned}
-    if memory_id not in owned_ids:
-        # Do not leak whether the id exists under another user.
+
+@router.get("/{memory_id}", response_model=MemoryResponse)
+async def get_memory(request: Request, memory_id: str) -> MemoryResponse:
+    user_id = _require_user_id(request)
+    memory = await _provider(request).get(user_id, memory_id, ALL_ENTRIES)
+    if memory is None:
         raise HTTPException(status_code=404, detail="Memory not found")
+    return MemoryResponse.from_memory(memory)
 
-    ok = await provider.delete(memory_id=memory_id)
-    if not ok:
-        raise HTTPException(status_code=502, detail="Memory service delete failed")
-    return {"status": "deleted"}
+
+@router.put("/{memory_id}", response_model=MemoryResponse)
+async def update_memory(
+    request: Request, memory_id: str, body: UpdateMemoryBody
+) -> MemoryResponse:
+    user_id = _require_user_id(request)
+    provider = _provider(request)
+    current = await provider.get(user_id, memory_id, ALL_ENTRIES)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    with _store_errors():
+        result = await provider.save(
+            SaveMemoryRequest(
+                user_id=user_id,
+                view=ALL_ENTRIES,
+                location=current.location,
+                kind=body.kind,
+                subject=body.subject,
+                content=body.content,
+                author=_user_author(user_id),
+                memory_id=memory_id,
+            )
+        )
+    return MemoryResponse.from_memory(result.memory)
+
+
+@router.delete("/{memory_id}", response_model=DeletedResponse)
+async def delete_memory(request: Request, memory_id: str) -> DeletedResponse:
+    user_id = _require_user_id(request)
+    if not await _provider(request).delete(user_id, memory_id, ALL_ENTRIES):
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return DeletedResponse(deleted=1)
+
+
+@router.get("/{memory_id}/revisions", response_model=RevisionListResponse)
+async def list_revisions(request: Request, memory_id: str) -> RevisionListResponse:
+    user_id = _require_user_id(request)
+    revisions = await _provider(request).list_revisions(user_id, memory_id, ALL_ENTRIES)
+    return RevisionListResponse(
+        revisions=[RevisionResponse.from_revision(r) for r in revisions]
+    )
+
+
+@router.post(
+    "/{memory_id}/revisions/{revision_id}/restore", response_model=MemoryResponse
+)
+async def restore_revision(
+    request: Request, memory_id: str, revision_id: str
+) -> MemoryResponse:
+    user_id = _require_user_id(request)
+    with _store_errors():
+        result = await _provider(request).restore_revision(
+            user_id, memory_id, revision_id, ALL_ENTRIES, _user_author(user_id)
+        )
+    return MemoryResponse.from_memory(result.memory)
