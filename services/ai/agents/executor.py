@@ -1,6 +1,5 @@
 """Non-interactive agent executor — mirrors the chat loop but without streaming/approval."""
 
-import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -45,13 +44,11 @@ from db import (
     MessagesRepository,
     SkillsRepository,
 )
-from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.groups import GroupRepository
 from db.models import Source, UserConfiguration, filter_sources_for_user
 from db.users import UsersRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
-from memory import MemoryMode, agent_key, resolve_memory_mode
 from prompts import build_agent_system_prompt
 from providers import LLMProvider, ProviderError
 from provider_cache import ResolvedModel
@@ -517,30 +514,6 @@ async def _run_agent_loop(
             agent_user_name = agent_user.full_name
             agent_user_configuration = agent_user.configuration
 
-    # Memory: resolve effective mode and fetch prior-run memories. Both
-    # personal and org agents share the `agent:<id>` namespace; the
-    # difference is only in how the effective mode is computed.
-    memory_provider = app_state.memory_provider
-    memory_namespace: str | None = None
-    effective_mode = MemoryMode.OFF
-    memories: list[str] = []
-    if memory_provider is not None:
-        config_repo = ConfigurationRepository()
-        org_default = (await config_repo.get_global_configuration()).memory_mode_default
-        if is_org_agent:
-            effective_mode = org_default
-        elif agent_user_configuration is not None:
-            effective_mode = resolve_memory_mode(
-                agent_user_configuration.memory_mode, org_default
-            )
-        memory_namespace = agent_key(agent.id)
-
-        if effective_mode == MemoryMode.FULL and agent.instructions:
-            hits = await memory_provider.search(
-                query=agent.instructions, key=memory_namespace, limit=5
-            )
-            memories = [h.record.text for h in hits if h.record.text]
-
     # Build system prompt
     active_sources = [s for s in (sources or []) if s.is_active and not s.is_deleted]
     system_prompt = build_agent_system_prompt(
@@ -550,7 +523,6 @@ async def _run_agent_loop(
         loaded_source_ids=set(),
         user_name=agent_user_name if not is_org_agent else None,
         user_email=agent_user_email if not is_org_agent else None,
-        memories=memories if memories else None,
         user_configuration=agent_user_configuration,
         include_web_search=app_state.web_search_provider is not None,
         include_fetch_web_page=app_state.web_fetch_provider is not None,
@@ -914,30 +886,6 @@ async def _run_agent_loop(
     summary_tracker.save()
 
     summary = "".join(summary_blocks).strip()
-
-    # Memory write (fire-and-forget) — only in 'full' mode
-    if (
-        memory_provider is not None
-        and memory_namespace is not None
-        and effective_mode == MemoryMode.FULL
-        and summary
-    ):
-        try:
-            turn: list[MessageParam] = [
-                {
-                    "role": "user",
-                    "content": f"Agent task: {agent.instructions}",
-                },
-                {
-                    "role": "assistant",
-                    "content": f"Agent run summary: {summary}",
-                },
-            ]
-            asyncio.create_task(
-                memory_provider.add(messages=turn, key=memory_namespace)
-            )
-        except Exception as e:
-            logger.warning(f"Memory write setup failed for agent {agent.id}: {e}")
 
     logger.info(f"Agent {agent.id} run {run.id} completed successfully")
     return AgentExecutionResult(summary=summary)

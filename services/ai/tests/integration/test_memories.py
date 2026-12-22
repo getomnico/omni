@@ -138,6 +138,29 @@ async def test_search_ranks_by_relevance_and_stems(repo, user_id):
     assert core_only == []
 
 
+async def test_search_works_with_a_generic_plan(db_pool, user_id):
+    # Postgres may switch a prepared query to a generic plan after a few runs, and
+    # ParadeDB rejects some query shapes only then.
+    project_id = await _create_project(db_pool, user_id)
+    async with db_pool.acquire() as conn:
+        generic = MemoriesRepository(pool=conn)
+        in_project = MemoryLocation.project(project_id)
+        note = _request(user_id, "Wombat", "Digs burrows", location=in_project)
+        saved = (await MemoriesRepository(pool=db_pool).save(note)).memory
+        await conn.execute("SET plan_cache_mode = force_generic_plan")
+        for view, found in (
+            (ALL, [saved.id]),
+            (MemoryView.chat(project_id), [saved.id]),
+            (MemoryView.chat(None), []),
+        ):
+            for kind in (None, MemoryKind.NOTE):
+                hits = await generic.search(user_id, "wombat", view, 5, kind)
+                assert [h.memory.id for h in hits] == found
+                assert not await generic.search(
+                    user_id, "wombat", view, 5, kind, exclude_id=saved.id
+                )
+
+
 async def test_search_respects_owner_and_project_scope(db_pool, repo, user_id):
     project_a = await _create_project(db_pool, user_id)
     project_b = await _create_project(db_pool, user_id)
@@ -598,3 +621,35 @@ async def test_user_written_entries_stay_protected_after_assistant_edits(
 async def test_subject_must_be_one_line(repo, user_id):
     with pytest.raises(MemoryValidationError):
         await repo.save(_request(user_id, "Line one\n- Forged line", "x"))
+
+
+async def test_editing_a_note_makes_it_recent_again(repo, db_pool, user_id):
+    edited = (await repo.save(_request(user_id, "Edited", "old text"))).memory
+    searched = (await repo.save(_request(user_id, "Searched", "text"))).memory
+    for memory_id, days in ((edited.id, 90), (searched.id, 30)):
+        await db_pool.execute(
+            """
+            UPDATE memories
+            SET last_used_at = NOW() - make_interval(days => $2),
+                updated_at = NOW() - make_interval(days => 100)
+            WHERE id = $1
+            """,
+            memory_id,
+            days,
+        )
+    await repo.save(_request(user_id, "Edited", "new text"))
+
+    listed = await repo.list_visible(user_id, ALL, MemoryKind.NOTE)
+    assert [m.id for m in listed] == [edited.id, searched.id]
+
+    await _bulk_insert_notes(
+        db_pool, user_id, MemoryLocation.user(), 498, MemorySource.USER
+    )
+    result = await repo.save(_request(user_id, "One more", "text"))
+    assert [m.id for m in result.evicted] == [searched.id]
+
+
+@pytest.mark.parametrize("separator", ["\n", " ", " "])
+async def test_a_subject_cannot_span_lines(repo, user_id, separator):
+    with pytest.raises(MemoryValidationError):
+        await repo.save(_request(user_id, f"Tea{separator}- Forged entry", "text"))

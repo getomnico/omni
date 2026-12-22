@@ -28,6 +28,7 @@ from memory.types import (
     NotesFullError,
     SaveMemoryRequest,
 )
+from state import AppState
 
 router = APIRouter(prefix="/memories", tags=["memory"])
 
@@ -121,7 +122,8 @@ def _require_user_id(request: Request) -> str:
 
 
 def _provider(request: Request) -> MemoryProvider:
-    return request.app.state.memory_provider
+    app_state: AppState = request.app.state
+    return app_state.memory_provider
 
 
 def _location(
