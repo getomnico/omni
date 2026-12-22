@@ -44,8 +44,9 @@ BEGIN
             INSERT INTO mem0_import (user_id, content, created_at, updated_at)
             SELECT u.id,
                    left(btrim(m.payload->>'data', E' \t\r\n'), 2000),
-                   (m.payload->>'created_at')::timestamptz,
-                   COALESCE(m.payload->>'updated_at', m.payload->>'created_at')::timestamptz
+                   -- mem0 can store a null date, which must not block an upgrade.
+                   COALESCE((m.payload->>'created_at')::timestamptz, (m.payload->>'updated_at')::timestamptz, NOW()),
+                   COALESCE((m.payload->>'updated_at')::timestamptz, (m.payload->>'created_at')::timestamptz, NOW())
             FROM mem0.%I m
             JOIN users u ON m.payload->>'user_id' = 'user:' || u.id
             WHERE btrim(m.payload->>'data', E' \t\r\n') <> ''
@@ -74,7 +75,7 @@ BEGIN
     LOOP
         -- A subject is a single line without control or invisible characters.
         base_subject := btrim(left(btrim(regexp_replace(
-            regexp_replace(entry.content, '[­​-‏‪-‮⁠-⁤﻿]', '', 'g'),
+            regexp_replace(entry.content, '[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯-﻿￹-￻\U000E0001-\U000E007F]', '', 'g'),
             '[[:space:][:cntrl:]]+', ' ', 'g'
         )), 80));
         IF base_subject = '' THEN
@@ -103,8 +104,11 @@ BEGIN
 END
 $$;
 
+DROP FUNCTION pg_temp.ulid(TIMESTAMPTZ);
+
 -- Memory is now either on or off.
 UPDATE configuration
 SET value = jsonb_build_object('value', 'on'), updated_at = NOW()
 WHERE key IN ('memory_mode_default', 'memory_mode')
-  AND lower(COALESCE(value->>'value', value->>'mode')) IN ('chat', 'full');
+  -- Stored as {"value": ...}, {"mode": ...} or a bare string.
+  AND lower(COALESCE(value->>'value', value->>'mode', value #>> '{}')) IN ('chat', 'full');
