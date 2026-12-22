@@ -172,7 +172,7 @@ async def test_the_org_and_user_settings_decide(
     try:
         await _turn(app, llm, chat_id)
     finally:
-        await db_pool.execute(set_org, "off")
+        await db_pool.execute(set_org, "on")
     assert ("save_memory" in str(llm.calls[0]["tools"])) is offered
 
 

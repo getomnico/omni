@@ -1,7 +1,7 @@
 export type MemoryMode = 'off' | 'on'
 
 /** What a workspace that never chose gets. */
-export const DEFAULT_WORKSPACE_MEMORY_MODE: MemoryMode = 'off'
+export const DEFAULT_WORKSPACE_MEMORY_MODE: MemoryMode = 'on'
 
 /** Reads a stored mode. `chat` and `full` are earlier spellings of `on`. */
 export function parseMemoryMode(value: unknown): MemoryMode | null {
