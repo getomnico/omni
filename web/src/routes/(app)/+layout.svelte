@@ -70,6 +70,7 @@
         artifactPaneState.closeFinishedHandler?.()
     }
     import { applyTheme } from '$lib/themes/engine'
+    import { onDesktopNotificationClick, trackViewedChat } from '$lib/notifications/notifier'
 
     interface Props {
         data: LayoutData
@@ -165,6 +166,13 @@
             updatedAt: new Date(chat.updatedAt),
         }
     }
+
+    const openChat = (chatId: string) => void goto(resolve('/(app)/chat/[chatId]', { chatId }))
+    onMount(() => onDesktopNotificationClick(openChat))
+    $effect(() => {
+        const chatId = page.params.chatId
+        if (chatId) return trackViewedChat(chatId)
+    })
 
     afterNavigate(({ to }) => {
         if (to) rememberAppPage(to.url)
