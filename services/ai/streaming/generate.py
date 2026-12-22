@@ -34,7 +34,6 @@ from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
 from db.tool_approvals import ToolApproval, ToolApprovalStatus, ToolApprovalType
 from extensions import enforce_usage_gates
-from memory import MemoryMode
 from prompts import with_message_context
 from provider_health import record_call_failure
 from providers import LLMProvider, ProviderError
@@ -44,6 +43,7 @@ from services.citations import (
     CitationProcessor,
     CitationStreamProcessor,
 )
+from services.chat_memories import ChatMemory, notify_chat_finished
 from services.compaction import DEFAULT_OUTPUT_RESERVE_TOKENS, ConversationCompactor
 from services.usage import UsageContext, UsagePurpose, UsageTracker
 from streaming.persist import (
@@ -167,6 +167,7 @@ async def event_stream_with_context_retry(
     model_context_window_tokens: int | None = None,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
     agent_run_id: str | None = None,
+    memory_block: str | None = None,
 ) -> AsyncGenerator[MessageStreamEvent | CompactionStart | CompactionEnd, None]:
     """Stream events from the LLM provider with one automatic compaction retry
     on context-overflow errors.
@@ -186,7 +187,7 @@ async def event_stream_with_context_retry(
         )
         await enforce_usage_gates(usage_ctx)
         tracker = UsageTracker(usage_ctx)
-        provider_messages = with_message_context(conversation_messages)
+        provider_messages = with_message_context(conversation_messages, memory_block)
         provider_system_prompt = system_prompt
         citable_index: dict[int, CitableRef] = {}
         if not llm_provider.supports_citations:
@@ -818,9 +819,8 @@ async def prepare_and_stream_chat(
     always_on_handlers: list[ToolHandler],
     connector_handler: ConnectorToolHandler | None,
     loaded_toolsets: set[str],
-    memory_provider=None,
-    memory_write_key: str | None = None,
-    effective_mode=MemoryMode.OFF,
+    memory: ChatMemory | None = None,
+    project_id: str | None = None,
     approvals_repo=None,
     pending_interventions: list[ToolApproval] | None = None,
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
@@ -926,9 +926,8 @@ async def prepare_and_stream_chat(
                 ),
                 summarizer_context_window_tokens=summarizer_context.tokens,
                 model_context_window_tokens=prepared.model_context.tokens,
-                memory_provider=memory_provider,
-                memory_write_key=memory_write_key,
-                effective_mode=effective_mode,
+                memory=memory,
+                project_id=project_id,
                 approvals_repo=approvals_repo,
                 pending_interventions=pending_interventions,
                 original_user_query=original_user_query,
@@ -990,9 +989,8 @@ async def stream_generator(
     latest_compaction_summary: str | None = None,
     summarizer_context_window_tokens: int = 0,
     model_context_window_tokens: int | None = None,
-    memory_provider=None,
-    memory_write_key: str | None = None,
-    effective_mode=MemoryMode.OFF,
+    memory: ChatMemory | None = None,
+    project_id: str | None = None,
     approvals_repo=None,
     pending_interventions: list[ToolApproval] | None = None,
     original_user_query: str | None = None,
@@ -1246,6 +1244,7 @@ async def stream_generator(
             user_email=user_email,
             user_groups=user_groups,
             user_configuration=user_configuration,
+            project_id=project_id,
             original_user_query=original_user_query_final,
             skip_permission_check=tool_skip_perm,
         )
@@ -1350,6 +1349,7 @@ async def stream_generator(
                     model_context_window_tokens=model_context_window_tokens,
                     usage_purpose=usage_purpose,
                     agent_run_id=agent_run_id,
+                    memory_block=memory.block if memory else None,
                 )
                 active_stream = stream
 
@@ -2018,51 +2018,16 @@ async def stream_generator(
             for frame in _drain_progress(subagents):
                 yield frame
 
-        # ----- Memory write (fire-and-forget) ----------------------------------
-        if (
-            memory_provider is not None
-            and memory_write_key
-            and effective_mode >= MemoryMode.CHAT
-        ):
-            try:
-                last_user_content = None
-                for msg in reversed(conversation_messages):
-                    m = msg if isinstance(msg, dict) else dict(msg)
-                    if m.get("role") == "user":
-                        raw = m.get("content", "")
-                        if isinstance(raw, list):
-                            raw = " ".join(
-                                b.get("text", "")
-                                for b in raw
-                                if isinstance(b, dict) and b.get("type") == "text"
-                            )
-                        if not raw:
-                            continue
-                        last_user_content = raw
-                        break
-                if last_user_content and assistant_message:
-                    assistant_content = "".join(
-                        b.get("text", "")
-                        for b in assistant_message.get("content", [])
-                        if isinstance(b, dict) and b.get("type") == "text"
-                    )
-                    if assistant_content:
-                        turn: list[MessageParam] = [
-                            {"role": "user", "content": last_user_content},
-                            {"role": "assistant", "content": assistant_content},
-                        ]
-                        asyncio.create_task(
-                            memory_provider.add(messages=turn, key=memory_write_key)
-                        )
-            except Exception as e:
-                logger.warning(f"Memory write setup failed for chat {chat_id}: {e}")
-
         if hit_iteration_limit:
             error = IterationLimitError()
             yield save_error_sse(error)
             yield stream_error_sse(error)
             return
 
+        if memory is not None:
+            await notify_chat_finished(
+                memory.provider, chat_user_id, chat_id, project_id
+            )
         yield end_of_stream(EndOfStreamReason.COMPLETED, message="Stream ended")
 
     except asyncio.CancelledError:

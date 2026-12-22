@@ -244,7 +244,6 @@ def _build_app(llm: _RecordingLLM, model_id: str) -> FastAPI:
     app.state.recording_searcher_client = recording_client
     app.state.content_storage = None
     app.state.redis_client = None
-    app.state.memory_provider = None
     app.include_router(chat_router)
     return app
 

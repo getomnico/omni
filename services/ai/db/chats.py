@@ -6,10 +6,12 @@ from asyncpg import Pool
 from .models import Chat, ChatListItem, ChatSearchHit
 from .connection import get_db_pool
 
-
 _CHAT_COLUMNS = (
     "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at"
 )
+
+# In chats.memory_snapshot while a turn is rendering the block, followed by an id.
+_SNAPSHOT_CLAIM = "rendering:"
 
 # Messages don't touch chats.updated_at, so a chat's last activity is its newest message.
 _CHAT_ACTIVITY_SQL = """GREATEST(
@@ -270,6 +272,62 @@ class ChatsRepository:
         async with pool.acquire() as conn:
             status = await conn.execute(query, chat_id, model_id)
         return status == "UPDATE 1"
+
+    async def get_memory_snapshot(self, chat_id: str) -> str | None:
+        """The chat's stored memory block, or None if it has to be rendered."""
+        pool = await self._get_pool()
+        snapshot = await pool.fetchval(
+            "SELECT memory_snapshot FROM chats WHERE id = $1", chat_id
+        )
+        if snapshot is None or snapshot.startswith(_SNAPSHOT_CLAIM):
+            return None
+        return snapshot
+
+    async def claim_memory_snapshot(
+        self, chat_id: str, project_id: str | None
+    ) -> str | None:
+        """Mark the block as being rendered, before the memory it shows is read.
+
+        Clearing snapshots or moving the chat to another project removes the mark.
+        Without it, a block rendered just before an entry is deleted could be stored
+        just after, and the chat would show the deleted entry from then on.
+
+        None if the chat has a block by now, or is no longer in that project.
+        """
+        pool = await self._get_pool()
+        return await pool.fetchval(
+            """
+            UPDATE chats SET memory_snapshot = $3
+            WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2
+              AND (memory_snapshot IS NULL OR starts_with(memory_snapshot, $4))
+            RETURNING memory_snapshot
+            """,
+            chat_id,
+            project_id,
+            f"{_SNAPSHOT_CLAIM}{ULID()}",
+            _SNAPSHOT_CLAIM,
+        )
+
+    async def store_memory_snapshot(self, chat_id: str, claim: str, block: str) -> bool:
+        """Store a rendered block. False if its claim is gone, so it may be out of date."""
+        pool = await self._get_pool()
+        status = await pool.execute(
+            "UPDATE chats SET memory_snapshot = $3 WHERE id = $1 AND memory_snapshot = $2",
+            chat_id,
+            claim,
+            block,
+        )
+        return status == "UPDATE 1"
+
+    async def clear_memory_snapshots(self, user_id: str) -> None:
+        pool = await self._get_pool()
+        await pool.execute(
+            """
+            UPDATE chats SET memory_snapshot = NULL
+            WHERE user_id = $1 AND memory_snapshot IS NOT NULL
+            """,
+            user_id,
+        )
 
     async def update_title(self, chat_id: str, title: str) -> Optional[Chat]:
         """Update the title of a chat"""

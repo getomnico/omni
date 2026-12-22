@@ -1,8 +1,10 @@
 """Render the always-loaded memory block a chat sees on its first turn.
 
-The caller wraps the result in the untrusted-memory fence; this module only
-produces the text inside it.
+`build_memory_block` produces the text inside the untrusted-memory fence, and
+`fence_memory` adds the fence when the text goes to the model.
 """
+
+from datetime import UTC
 
 from .types import Memory, MemoryScope
 
@@ -12,16 +14,39 @@ BLOCK_MAX_CHARS = 10_000
 # Room for the "and N more" line and the blank lines between sections.
 _RESERVED_CHARS = 64
 
-_SEARCH_HINT = (
-    "Notes are listed by subject only. Call search_memory to read a note, "
-    "or to look for one that is not listed."
+NOTHING_SAVED = "Nothing is saved yet."
+
+_TOOLSET_HINT = (
+    "To read a note, look for one that is not listed, or delete an entry, load the "
+    'memory toolset (load_tool_set with toolset "memory"), then call search_memory '
+    "or delete_memory."
 )
+
+
+def fence_memory(text: str) -> str:
+    """Wrap memory text for the model as untrusted content.
+
+    Memories can hold text from any connector, so they are treated as written by
+    an attacker. With angle brackets escaped, none of it can close the fence or
+    pass for a <sent_at> or other tag of ours. `&` is left alone so that an
+    entry the model reads and saves again keeps its text.
+    """
+    safe = text.replace("<", "&lt;").replace(">", "&gt;")
+    return f"<untrusted-memory>\n{safe}\n</untrusted-memory>"
+
+
+def describe_expiry(entry: Memory) -> list[str]:
+    """When the entry stops being true. A chat can outlive an entry in its block."""
+    if entry.expires_at is None:
+        return []
+    return [f"expires {entry.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"]
 
 
 def _core_line(entry: Memory) -> str:
     # One line per entry, so content cannot pose as another entry or a header.
     content = " ".join(entry.content.split())
-    return f"- {entry.subject} [id {entry.id}]: {content}"
+    details = ", ".join([f"id {entry.id}", *describe_expiry(entry)])
+    return f"- {entry.subject} [{details}]: {content}"
 
 
 def _note_line(entry: Memory) -> str:
@@ -64,11 +89,11 @@ def build_memory_block(
         )
 
     if total_notes > 0:
-        header = "Notes, most recently used first:"
+        header = "Notes, subjects only, most recently used first:"
         used = (
             sum(len(s) + 2 for s in sections)
             + len(header)
-            + len(_SEARCH_HINT)
+            + len(_TOOLSET_HINT)
             + _RESERVED_CHARS
         )
         lines: list[str] = []
@@ -82,6 +107,6 @@ def build_memory_block(
         if hidden > 0:
             lines.append(f"- and {hidden} more")
         sections.append("\n".join([header, *lines]))
-        sections.append(_SEARCH_HINT)
 
+    sections.append(_TOOLSET_HINT)
     return "\n\n".join(sections)

@@ -104,7 +104,6 @@ SUBAGENT_REPLY_WAIT_SECONDS = int(
 )
 CONNECTOR_MANAGER_URL = get_required_env("CONNECTOR_MANAGER_URL")
 SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
-MEMORY_ENABLED = get_optional_env("MEMORY_ENABLED", "false").lower() == "true"
 
 # Route manual chats too, on their first message, and only log the decision.
 MODEL_ROUTING_SHADOW_MODE = (

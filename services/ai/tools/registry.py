@@ -36,6 +36,8 @@ class ToolContext:
     user_email: str | None = None
     user_groups: list[str] | None = None
     user_configuration: UserConfiguration | None = None
+    # The project the chat belongs to, if any.
+    project_id: str | None = None
     original_user_query: str | None = None
     skip_permission_check: bool = False
     # Set per call by the agent loop.
