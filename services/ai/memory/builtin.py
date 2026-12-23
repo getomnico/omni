@@ -2,9 +2,11 @@
 
 import logging
 from dataclasses import replace
+from datetime import timedelta
 
 from db.chats import ChatsRepository
 from db.memories import MemoriesRepository
+from db.memory_reviews import MemoryReviewsRepository
 
 from .block import BLOCK_MAX_CHARS, build_memory_block
 from .interface import DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
@@ -25,11 +27,17 @@ logger = logging.getLogger(__name__)
 
 SIMILAR_ON_SAVE = 3
 
+# A chat is reviewed for things to remember once nobody has written in it for this long.
+REVIEW_QUIET_PERIOD = timedelta(minutes=10)
+# A chat that never goes quiet is reviewed whenever this many user messages wait.
+REVIEW_MAX_MESSAGES = 10
+
 
 class PostgresMemoryProvider:
     def __init__(self, repository: MemoriesRepository | None = None):
         self.repository = repository or MemoriesRepository()
         self.chats = ChatsRepository(self.repository.pool)
+        self.reviews = MemoryReviewsRepository(self.repository.pool)
 
     async def build_block(self, user_id: str, project_id: str | None) -> str | None:
         view = MemoryView.chat(project_id)
@@ -139,10 +147,21 @@ class PostgresMemoryProvider:
     async def sweep_expired(self) -> int:
         return await self.repository.delete_expired()
 
+    async def on_turn_started(
+        self, user_id: str, chat_id: str, project_id: str | None, message_seq: int
+    ) -> None:
+        # Queued before the reply, so a turn that is stopped or crashes is reviewed too.
+        await self.reviews.add(user_id, chat_id, message_seq - 1, REVIEW_QUIET_PERIOD)
+        await self.reviews.postpone(chat_id, REVIEW_QUIET_PERIOD, REVIEW_MAX_MESSAGES)
+
+    async def on_turn_without_memory(self, user_id: str, chat_id: str) -> None:
+        # Otherwise this turn would be read if memory is back on before the review runs.
+        await self.reviews.drop(chat_id)
+
     async def on_chat_finished(
         self, user_id: str, chat_id: str, project_id: str | None
     ) -> None:
-        return None
+        await self.reviews.postpone(chat_id, REVIEW_QUIET_PERIOD, REVIEW_MAX_MESSAGES)
 
     async def on_chat_deleted(self, user_id: str, chat_id: str) -> None:
         return None

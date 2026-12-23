@@ -9,6 +9,7 @@ import logging
 from dataclasses import dataclass
 
 from db import ChatsRepository
+from db.models import Chat, ChatMessage
 from memory import MemoryProvider
 from memory.block import NOTHING_SAVED
 
@@ -44,6 +45,37 @@ async def open_chat_memory(
     # Memory or the chat's project kept changing, so the next turn renders it again.
     block = await provider.build_block(user_id, project_id) or NOTHING_SAVED
     return ChatMemory(provider=provider, block=block)
+
+
+async def notify_turn_started(
+    provider: MemoryProvider,
+    chat: Chat,
+    chat_messages: list[ChatMessage],
+    memory_on: bool,
+) -> None:
+    """Tell the provider a turn starts. Its failure must not fail the turn."""
+    try:
+        if memory_on:
+            await provider.on_turn_started(
+                chat.user_id, chat.id, chat.project_id, _question_seq(chat_messages)
+            )
+        else:
+            await provider.on_turn_without_memory(chat.user_id, chat.id)
+    except Exception:
+        logger.exception("Memory hook failed before a turn of chat %s", chat.id)
+
+
+def _question_seq(chat_messages: list[ChatMessage]) -> int:
+    """Of the last message a person wrote. Tool results are stored as user messages too."""
+    for message in reversed(chat_messages):
+        if message.message["role"] != "user":
+            continue
+        content = message.message["content"]
+        if isinstance(content, str) or any(
+            block["type"] != "tool_result" for block in content
+        ):
+            return message.message_seq_num
+    raise ValueError("The chat has no user message")
 
 
 async def notify_chat_finished(

@@ -52,5 +52,5 @@ class TestGlobalConfiguration:
         assert configuration.docling_quality_preset == DoclingQualityPreset.QUALITY
         assert configuration.memory_mode_default == MemoryMode.ON
 
-    def test_memory_is_off_until_the_org_turns_it_on(self):
-        assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.OFF
+    def test_memory_is_on_until_the_org_turns_it_off(self):
+        assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.ON
