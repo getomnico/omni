@@ -25,7 +25,7 @@
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import { marked } from 'marked'
-    import { onDestroy, onMount } from 'svelte'
+    import { onDestroy, onMount, tick, untrack } from 'svelte'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -80,6 +80,8 @@
     } from '$lib/utils/citation-documents'
     import SourcesSheet from '$lib/components/sources-sheet.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
+    import { fade } from 'svelte/transition'
+    import { chatActivity } from '$lib/stores/chat-activity.svelte'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
@@ -115,6 +117,10 @@
     let { data }: PageProps = $props()
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
+    // Replies the user had not seen when they came to the chat, or that arrived
+    // while the tab was hidden. The divider goes above the first of them.
+    let newMessageIds = $state.raw(assistantIdsAfter(data.messages, data.unreadAfterId))
+    let newDividerRef: HTMLDivElement | null = $state(null)
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
     let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
     const subagents = new SubagentRunsState()
@@ -187,6 +193,8 @@
             errorDetail = null
             stopThinkingText()
             chatMessages = [...data.messages]
+            newMessageIds = assistantIdsAfter(data.messages, data.unreadAfterId)
+            void scrollToNewMessages()
             pendingSteeringMessages = []
             branchSelections = {}
             activeStreamingMessageId = null
@@ -326,6 +334,37 @@
     }
 
     type StreamErrorPayload = ChatStreamError
+
+    function assistantIdsAfter(messages: ChatMessage[], messageId: string | null): Set<string> {
+        const seen = messages.find((m) => m.id === messageId)
+        if (!seen) return new Set()
+        return new Set(
+            messages
+                .filter(
+                    (m) => m.message.role === 'assistant' && m.messageSeqNum > seen.messageSeqNum,
+                )
+                .map((m) => m.id),
+        )
+    }
+
+    function markReadIfVisible(chatId: string) {
+        if (document.visibilityState === 'visible') void chatActivity.markRead(chatId)
+    }
+
+    async function scrollToNewMessages() {
+        await tick()
+        if (!newDividerRef || !chatContainerRef) return
+        const offset =
+            newDividerRef.getBoundingClientRect().top - chatContainerRef.getBoundingClientRect().top
+        chatContainerRef.scrollTop += offset
+    }
+
+    let openChatId = $derived(data.chat.id)
+    $effect(() => {
+        const chatId = openChatId
+        untrack(() => markReadIfVisible(chatId))
+        return () => markReadIfVisible(chatId)
+    })
 
     async function resumeActiveStreamIfNeeded() {
         if (isStreaming || eventSource) return
@@ -580,6 +619,11 @@
         responseFor: (widgetId, formId) =>
             widgetResponses.get(widgetFormKey(widgetId, formId)) ?? null,
     })
+    let firstNewMessageIndex = $derived(
+        processedMessages.findIndex(
+            (m) => m.role === 'assistant' && m.sourceMessageIds.some((id) => newMessageIds.has(id)),
+        ),
+    )
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
     let assistantMessageIds = $derived(
         processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
@@ -1465,6 +1509,8 @@
             closeArtifactPaneFinished,
         )
 
+        void scrollToNewMessages()
+
         if ((page.state as any).stream || data.approvedOAuth) {
             streamResponse(data.chat.id)
         } else {
@@ -1480,6 +1526,33 @@
             updateScrollState()
         })
         if (chatContentRef) resizeObserver.observe(chatContentRef)
+
+        const unsubscribeRunFinished = chatActivity.onRunFinished((run) => {
+            if (run.chatId === data.chat.id) markReadIfVisible(run.chatId)
+        })
+
+        let seenBeforeHidden: Set<string> | null = null
+        const handleReadState = () => {
+            if (document.visibilityState === 'hidden') {
+                seenBeforeHidden = new Set(chatMessages.map((m) => m.id))
+                // A reply still being written has not been seen.
+                const writing = isStreaming
+                    ? chatMessages.findLast((m) => m.message.role === 'assistant')
+                    : undefined
+                if (writing) seenBeforeHidden.delete(writing.id)
+                void chatActivity.markRead(data.chat.id)
+                return
+            }
+            if (seenBeforeHidden) {
+                const seen = seenBeforeHidden
+                const arrived = chatMessages.filter(
+                    (m) => m.message.role === 'assistant' && !seen.has(m.id),
+                )
+                if (arrived.length > 0) newMessageIds = new Set(arrived.map((m) => m.id))
+            }
+            markReadIfVisible(data.chat.id)
+        }
+        document.addEventListener('visibilitychange', handleReadState)
 
         // When returning to a backgrounded/frozen tab, the SSE connection is
         // often dead without an 'error' event firing. If we're still streaming,
@@ -1512,6 +1585,8 @@
             chatContainerRef?.removeEventListener('scroll', handleScroll)
             resizeObserver.disconnect()
             document.removeEventListener('visibilitychange', handleVisibility)
+            document.removeEventListener('visibilitychange', handleReadState)
+            unsubscribeRunFinished()
             window.removeEventListener('keydown', handleKeyDown)
         }
     })
@@ -2437,6 +2512,7 @@
         const attachmentIds = readyAttachments.map((u) => u.id)
 
         isSending = true
+        newMessageIds = new Set()
 
         let response: Response
         try {
@@ -3068,6 +3144,19 @@
                 {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
+                    {#if i === firstNewMessageIndex}
+                        <div
+                            bind:this={newDividerRef}
+                            transition:fade={{ duration: 150 }}
+                            role="separator"
+                            aria-label="New messages"
+                            data-testid="new-messages-divider"
+                            class="text-foreground mt-4 -mb-4 flex items-center gap-3 text-xs font-medium">
+                            <div class="bg-input h-px flex-1"></div>
+                            New
+                            <div class="bg-input h-px flex-1"></div>
+                        </div>
+                    {/if}
                     {#if message.role === 'user'}
                         <!-- User Message -->
                         {#if i === lastUserMessageIndex}

@@ -98,6 +98,7 @@ from streaming.persist import (
     persist_and_transform,
     sse_event,
 )
+from streaming.activity import list_running_chats
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -795,6 +796,16 @@ async def stream_status(
     }
 
 
+@router.get("/users/{user_id}/running-chats")
+async def running_chats(
+    request: Request, user_id: str = Path(..., description="User ID")
+):
+    redis_client = request.app.state.redis_client
+    if redis_client is None:
+        raise HTTPException(status_code=500, detail="Redis client is not initialized")
+    return {"chat_ids": await list_running_chats(redis_client, user_id, run_lock_key)}
+
+
 # ---------------------------------------------------------------------------
 # Route: steering enqueue
 # ---------------------------------------------------------------------------
@@ -1450,7 +1461,9 @@ class StreamChatHandler:
         await redis_client.delete(stream_key(chat_id))
         await redis_client.delete(cancel_key(chat_id))
         task = asyncio.create_task(
-            run_producer(redis_client, chat_id, gen, messages_repo, parent_id)
+            run_producer(
+                redis_client, chat_id, chat.user_id, gen, messages_repo, parent_id
+            )
         )
         set_producer_task(chat_id, task)
 
