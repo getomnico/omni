@@ -72,6 +72,7 @@
         artifactPaneState.closeFinishedHandler?.()
     }
     import { applyTheme } from '$lib/themes/engine'
+    import { trackViewedChat } from '$lib/notifications/notifier'
 
     interface Props {
         data: LayoutData
@@ -191,6 +192,11 @@
             updatedAt: new Date(chat.updatedAt),
         }
     }
+
+    $effect(() => {
+        const chatId = page.params.chatId
+        if (chatId) return trackViewedChat(chatId)
+    })
 
     afterNavigate(({ to }) => {
         if (to) rememberAppPage(to.url)

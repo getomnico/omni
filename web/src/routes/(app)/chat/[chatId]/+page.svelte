@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import type {
@@ -2512,6 +2513,7 @@
         const attachmentIds = readyAttachments.map((u) => u.id)
 
         isSending = true
+        offerNotifications()
         newMessageIds = new Set()
 
         let response: Response
