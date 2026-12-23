@@ -29,6 +29,7 @@ from services import (
     shutdown_providers,
     start_batch_processor,
 )
+from services.memory_review import run_memory_reviews
 from services.memory_sweep import run_memory_sweep
 from services.usage_rollup import run_usage_rollup
 from state import AppState
@@ -68,6 +69,9 @@ async def startup_event():
         await start_batch_processor(app.state)
         asyncio.create_task(run_usage_rollup())
         asyncio.create_task(run_memory_sweep(app.state.memory_provider))
+        asyncio.create_task(
+            run_memory_reviews(app.state.memory_provider, app.state.provider_cache)
+        )
 
         if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
             from agents.queue_worker import run_agent_queue_worker

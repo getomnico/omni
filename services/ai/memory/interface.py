@@ -98,6 +98,19 @@ class MemoryProvider(Protocol):
         """Delete entries past their expiry. Returns how many were deleted."""
         ...
 
+    async def on_turn_started(
+        self, user_id: str, chat_id: str, project_id: str | None, message_seq: int
+    ) -> None:
+        """Called as a turn of a chat with memory on starts.
+
+        `message_seq` is the `message_seq_num` of the user message it answers.
+        """
+        ...
+
+    async def on_turn_without_memory(self, user_id: str, chat_id: str) -> None:
+        """Called instead of `on_turn_started` when memory is off."""
+        ...
+
     async def on_chat_finished(
         self, user_id: str, chat_id: str, project_id: str | None
     ) -> None:
