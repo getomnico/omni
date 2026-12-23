@@ -10,18 +10,44 @@
         <main>
             <h1>Sign in to Omni</h1>
             <p class="error" data-param="error"></p>
-            <p data-hide-if="waiting">
-                Omni opens your browser so you can sign in with your Omni Cloud account.
-            </p>
-            <p data-show-if="waiting">
-                Finish signing in in your browser. This window updates on its own.
-            </p>
-            <button type="button" data-action="sign-in" data-hide-if="waiting">Sign in</button>
-            <button type="button" data-action="sign-in" data-show-if="waiting" class="secondary">
-                Open the browser again
-            </button>
+            <div data-hide-if="waiting">
+                <div data-hide-if="checking">
+                    <p>Omni opens your browser so you can sign in.</p>
+                    <button type="button" data-action="sign-in">Sign in with Omni Cloud</button>
+                    <div class="divider"><span>or use your own server</span></div>
+                    <form id="server-form" class="server">
+                        <label for="server">Server address</label>
+                        <div class="field">
+                            <input
+                                id="server"
+                                name="server"
+                                type="text"
+                                inputmode="url"
+                                autocomplete="url"
+                                autocapitalize="off"
+                                spellcheck="false"
+                                placeholder="omni.example.com"
+                                required
+                            />
+                            <button type="submit" class="secondary">Sign in</button>
+                        </div>
+                    </form>
+                </div>
+                <div data-show-if="checking">
+                    <div class="spinner"></div>
+                    <p class="below-spinner">Checking the server…</p>
+                </div>
+            </div>
+            <div data-show-if="waiting">
+                <p>Finish signing in in your browser. This window updates on its own.</p>
+                <div class="actions">
+                    <button type="button" id="reopen" class="secondary">Open the browser again</button>
+                    <button type="button" data-action="cancel-sign-in" class="secondary">Cancel</button>
+                </div>
+            </div>
         </main>
         <script src="bridge.js"></script>
         <script src="page.js"></script>
+        <script src="signin.js"></script>
     </body>
 </html>

@@ -1,5 +1,5 @@
-//! The Omni desktop app: a window onto an Omni Cloud workspace, plus local folders and commands
-//! the workspace can use through the device channel.
+//! The Omni desktop app: a window onto an Omni workspace, on Omni Cloud or the user's own server,
+//! plus local folders and commands the workspace can use through the device channel.
 
 mod account;
 mod cloud;
@@ -34,19 +34,17 @@ fn linux_workarounds() {
 }
 
 fn mode(env: &HashMap<String, String>, settings: &std::path::Path, api: CloudApi) -> Mode {
-    match manual_workspace(env, settings) {
-        Ok(Some(url)) => Mode::Manual { url },
-        Err(message) => Mode::ConfigError {
-            message,
-            settings_path: settings.to_path_buf(),
-        },
-        Ok(None) => match CloudConfig::from_env(env) {
-            Ok(config) => Mode::Cloud { config, api },
-            Err(message) => Mode::ConfigError {
-                message,
-                settings_path: settings.to_path_buf(),
-            },
-        },
+    let config_error = |message| Mode::ConfigError {
+        message,
+        settings_path: settings.to_path_buf(),
+    };
+    let server = match manual_workspace(env, settings) {
+        Ok(server) => server,
+        Err(message) => return config_error(message),
+    };
+    match CloudConfig::from_env(env) {
+        Ok(cloud) => Mode::Ready { cloud, api, server },
+        Err(message) => config_error(message),
     }
 }
 

@@ -1,5 +1,5 @@
-//! Omni Cloud: where it is, the browser sign-in that returns a device token, and the calls the app
-//! makes with that token.
+//! Where the app signs in: Omni Cloud or a server the user names. The browser sign-in that
+//! returns a device token, and the calls the app makes with that token.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -31,6 +31,50 @@ pub fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
+/// The origin of a server address the user typed or set in OMNI_WORKSPACE_URL or settings.json.
+/// A bare host name means https, or http for this computer. Plain http is only for this computer.
+pub fn parse_server_address(raw: &str) -> Result<Url, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("Enter your Omni server's address.".into());
+    }
+    let parse = |with_scheme: String| {
+        Url::parse(&with_scheme)
+            .ok()
+            .filter(|u| u.host_str().is_some())
+            .ok_or_else(|| format!("{raw} isn't a web address."))
+    };
+    let url = if raw.contains("://") {
+        parse(raw.to_owned())?
+    } else {
+        let url = parse(format!("https://{raw}"))?;
+        if url.host_str().is_some_and(is_loopback_host) {
+            parse(format!("http://{raw}"))?
+        } else {
+            url
+        }
+    };
+    // Not names under .localhost: some systems ask DNS for them, so they may not be this computer.
+    let local = url.host_str().is_some_and(is_loopback_host);
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err(format!(
+            "{raw} must use https. Plain http only works for this computer."
+        ));
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(format!(
+            "Enter only the server's address, such as https://omni.example.com, not {raw}."
+        ));
+    }
+    Url::parse(&url.origin().ascii_serialization())
+        .map_err(|_| format!("{raw} isn't a web address."))
+}
+
 impl CloudConfig {
     pub fn from_env(env: &HashMap<String, String>) -> Result<CloudConfig, String> {
         let raw = env
@@ -52,12 +96,52 @@ impl CloudConfig {
     }
 }
 
-/// A workspace on Omni Cloud.
+/// The workspace that answered a sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloudWorkspace {
+pub struct Workspace {
     /// Its origin, such as https://acme.cloud.getomni.co, without a trailing slash.
     pub origin: String,
-    pub slug: String,
+    /// Its name on Omni Cloud, or None for a server that isn't on Omni Cloud.
+    pub slug: Option<String>,
+}
+
+/// Who may answer a sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExpectedIssuer {
+    /// Any workspace on Omni Cloud, since Omni Cloud picks it.
+    Cloud { base_domain: String },
+    /// Only the server the user chose, at exactly this origin.
+    Server { origin: String, base_domain: String },
+}
+
+impl ExpectedIssuer {
+    fn accept(&self, iss: Option<&str>) -> Result<Workspace, String> {
+        match self {
+            ExpectedIssuer::Cloud { base_domain } => parse_issuer(iss, base_domain)
+                .ok_or_else(|| "Omni couldn't tell which workspace answered. Try again.".into()),
+            ExpectedIssuer::Server {
+                origin,
+                base_domain,
+            } => {
+                let iss =
+                    iss.ok_or("This server didn't say who it is. Ask your admin to update Omni.")?;
+                if iss.trim_end_matches('/') == origin {
+                    return Ok(Workspace {
+                        origin: origin.clone(),
+                        slug: parse_issuer(Some(origin), base_domain).and_then(|w| w.slug),
+                    });
+                }
+                // The state matched, so this is the chosen server, set up under another address.
+                Err(match Url::parse(iss).ok().filter(|u| u.has_host()) {
+                    Some(url) => format!(
+                        "This server's address is {}. Sign in with that address instead.",
+                        url.origin().ascii_serialization()
+                    ),
+                    None => "This server gave an address Omni can't use. Ask your admin to check its APP_URL.".into(),
+                })
+            }
+        }
+    }
 }
 
 pub struct Pkce {
@@ -102,8 +186,10 @@ pub struct AuthorizeParams<'a> {
     pub platform: &'a str,
 }
 
-pub fn authorize_url(cloud_url: &Url, params: &AuthorizeParams<'_>) -> Url {
-    let mut url = cloud_url.join("/desktop").expect("a valid path");
+/// Omni Cloud's /desktop page picks the workspace and sends the browser on to its
+/// /desktop/authorize, which a server the user names offers directly.
+pub fn authorize_url(endpoint: &Url, params: &AuthorizeParams<'_>) -> Url {
+    let mut url = endpoint.clone();
     let device_name: String = params.device_name.chars().take(100).collect();
     url.query_pairs_mut()
         .append_pair("redirect_uri", params.redirect_uri)
@@ -126,7 +212,7 @@ fn is_slug(slug: &str) -> bool {
 
 /// The workspace that answered, from the redirect's iss. It must be exactly https://<slug>.<base
 /// domain>. With the base domain localhost, for development, http and a port are allowed too.
-pub fn parse_issuer(iss: Option<&str>, base_domain: &str) -> Option<CloudWorkspace> {
+pub fn parse_issuer(iss: Option<&str>, base_domain: &str) -> Option<Workspace> {
     let iss = iss?;
     let url = Url::parse(iss).ok()?;
     let origin = url.origin().ascii_serialization();
@@ -142,18 +228,15 @@ pub fn parse_issuer(iss: Option<&str>, base_domain: &str) -> Option<CloudWorkspa
     }
     let host = url.host_str()?;
     let slug = host.strip_suffix(&format!(".{base_domain}"))?;
-    is_slug(slug).then(|| CloudWorkspace {
+    is_slug(slug).then(|| Workspace {
         origin,
-        slug: slug.to_owned(),
+        slug: Some(slug.to_owned()),
     })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInResult {
-    Ok {
-        code: String,
-        workspace: CloudWorkspace,
-    },
+    Ok { code: String, workspace: Workspace },
     Failed(String),
 }
 
@@ -161,7 +244,7 @@ pub enum SignInResult {
 pub fn read_callback(
     params: &HashMap<String, String>,
     expected_state: &str,
-    base_domain: &str,
+    issuer: &ExpectedIssuer,
 ) -> Option<SignInResult> {
     if params.get("state").map(String::as_str) != Some(expected_state) {
         return None;
@@ -175,12 +258,12 @@ pub fn read_callback(
     let Some(code) = params.get("code").filter(|c| !c.is_empty()) else {
         return failed("Sign-in failed. Try again.");
     };
-    match parse_issuer(params.get("iss").map(String::as_str), base_domain) {
-        Some(workspace) => Some(SignInResult::Ok {
+    match issuer.accept(params.get("iss").map(String::as_str)) {
+        Ok(workspace) => Some(SignInResult::Ok {
             code: code.clone(),
             workspace,
         }),
-        None => failed("Omni couldn't tell which workspace answered. Try again."),
+        Err(message) => failed(&message),
     }
 }
 
@@ -213,7 +296,7 @@ pub struct Loopback {
 }
 
 impl Loopback {
-    pub async fn start(state: String, base_domain: String) -> std::io::Result<Loopback> {
+    pub async fn start(state: String, issuer: ExpectedIssuer) -> std::io::Result<Loopback> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let (result_tx, result) = oneshot::channel();
@@ -262,7 +345,7 @@ impl Loopback {
                     continue;
                 };
                 let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
-                match read_callback(&params, &state, &base_domain) {
+                match read_callback(&params, &state, &issuer) {
                     None => {
                         let body = page(
                             "This sign-in doesn't match",
@@ -321,6 +404,14 @@ pub struct DesktopSession {
     pub token: String,
     pub cookie_name: String,
     pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preflight {
+    Offered,
+    /// No desktop sign-in there: an older Omni, or not Omni at all.
+    Missing,
+    Failed(StatusCode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -442,6 +533,21 @@ impl CloudApi {
         Ok(())
     }
 
+    /// Whether a server offers the desktop sign-in. Without the sign-in parameters, a server that
+    /// has it answers 400; one on an older version of Omni has no such page. A redirect counts as
+    /// offered, since a sign-in proxy in front of the server may send the browser elsewhere first.
+    pub async fn desktop_sign_in_preflight(&self, origin: &Url) -> Result<Preflight, CloudError> {
+        let url = origin.join("/desktop/authorize").expect("a valid path");
+        let status = self.no_redirects.get(url).send().await?.status();
+        Ok(match status {
+            StatusCode::BAD_REQUEST => Preflight::Offered,
+            s if s.is_redirection() => Preflight::Offered,
+            StatusCode::NOT_FOUND => Preflight::Missing,
+            s if s.is_success() => Preflight::Missing,
+            s => Preflight::Failed(s),
+        })
+    }
+
     /// What Omni Cloud says about a workspace. Asking also starts a wake if it's asleep.
     pub async fn workspace_state(
         &self,
@@ -525,7 +631,7 @@ mod tests {
     #[test]
     fn builds_the_authorize_url() {
         let url = authorize_url(
-            &Url::parse("https://app.cloud.getomni.co").unwrap(),
+            &Url::parse("https://app.cloud.getomni.co/desktop").unwrap(),
             &AuthorizeParams {
                 redirect_uri: "http://127.0.0.1:5555/callback",
                 challenge: "abc",
@@ -546,9 +652,9 @@ mod tests {
         let base = "cloud.getomni.co";
         assert_eq!(
             parse_issuer(Some("https://acme.cloud.getomni.co"), base),
-            Some(CloudWorkspace {
+            Some(Workspace {
                 origin: "https://acme.cloud.getomni.co".into(),
-                slug: "acme".into()
+                slug: Some("acme".into())
             })
         );
         assert!(parse_issuer(Some("https://acme.cloud.getomni.co/"), base).is_some());
@@ -573,8 +679,92 @@ mod tests {
     }
 
     #[test]
+    fn server_addresses() {
+        let ok = |raw: &str| parse_server_address(raw).map(|u| u.to_string());
+        assert_eq!(ok("omni.example.com").unwrap(), "https://omni.example.com/");
+        assert_eq!(
+            ok(" https://Omni.Example.com/ ").unwrap(),
+            "https://omni.example.com/"
+        );
+        assert_eq!(
+            ok("https://omni.example.com:8443").unwrap(),
+            "https://omni.example.com:8443/"
+        );
+        assert_eq!(
+            ok("http://localhost:3000").unwrap(),
+            "http://localhost:3000/"
+        );
+        assert_eq!(
+            ok("http://127.0.0.1:3000").unwrap(),
+            "http://127.0.0.1:3000/"
+        );
+        assert_eq!(ok("localhost:3000").unwrap(), "http://localhost:3000/");
+        assert_eq!(
+            ok("https://localhost:3000").unwrap(),
+            "https://localhost:3000/"
+        );
+        for bad in [
+            "",
+            "http://omni.example.com",
+            "ftp://omni.example.com",
+            "https://omni.example.com/chat",
+            "https://user:pw@omni.example.com",
+            "https://omni.example.com/?x=1",
+            "http://localhost.evil.com",
+            "http://acme.localhost:3000",
+            "not a url at all",
+        ] {
+            assert!(parse_server_address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_named_server_must_answer_as_itself() {
+        let issuer = ExpectedIssuer::Server {
+            origin: "https://omni.example.com".into(),
+            base_domain: "cloud.getomni.co".into(),
+        };
+        assert_eq!(
+            issuer.accept(Some("https://omni.example.com")),
+            Ok(Workspace {
+                origin: "https://omni.example.com".into(),
+                slug: None
+            })
+        );
+        assert!(issuer.accept(Some("https://omni.example.com/")).is_ok());
+        for bad in [
+            "http://omni.example.com",
+            "https://omni.example.com:8443",
+            "https://omni.example.com/path",
+            "https://evil.com",
+            "https://acme.cloud.getomni.co",
+        ] {
+            assert!(issuer.accept(Some(bad)).is_err(), "{bad}");
+        }
+        assert!(issuer.accept(None).is_err());
+        assert_eq!(
+            issuer.accept(Some("https://other.example.com/x")),
+            Err("This server's address is https://other.example.com. Sign in with that address instead.".into())
+        );
+        let cloud_workspace = ExpectedIssuer::Server {
+            origin: "https://acme.cloud.getomni.co".into(),
+            base_domain: "cloud.getomni.co".into(),
+        };
+        assert_eq!(
+            cloud_workspace
+                .accept(Some("https://acme.cloud.getomni.co"))
+                .unwrap()
+                .slug
+                .as_deref(),
+            Some("acme")
+        );
+    }
+
+    #[test]
     fn reads_the_callback() {
-        let base = "cloud.getomni.co";
+        let base = &ExpectedIssuer::Cloud {
+            base_domain: "cloud.getomni.co".into(),
+        };
         let ok = params(&[
             ("state", "s1"),
             ("code", "c1"),
@@ -598,9 +788,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_loopback_listener_waits_for_the_matching_state() {
-        let listener = Loopback::start("good".into(), "cloud.getomni.co".into())
-            .await
-            .unwrap();
+        let issuer = ExpectedIssuer::Cloud {
+            base_domain: "cloud.getomni.co".into(),
+        };
+        let listener = Loopback::start("good".into(), issuer).await.unwrap();
         let base = listener.redirect_uri.clone();
         let client = Client::builder().no_proxy().build().unwrap();
         let wrong = client

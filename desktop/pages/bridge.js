@@ -7,7 +7,7 @@
     const folders = (request) => invoke('folders_action', { request });
 
     window.omniShell = {
-        action: (action) => invoke('shell_action', { action }),
+        action: (action, server) => invoke('shell_action', { action, server: server ?? null }),
     };
 
     window.omniFolders = {

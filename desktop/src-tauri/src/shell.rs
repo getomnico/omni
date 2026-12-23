@@ -16,8 +16,9 @@ use url::Url;
 
 use crate::account::{Account, AccountError, AccountStore};
 use crate::cloud::{
-    AuthorizeParams, CloudApi, CloudConfig, CloudError, Loopback, SignInResult, WorkspaceState,
-    authorize_url, create_pkce, create_state, desktop_platform, is_loopback_host,
+    AuthorizeParams, CloudApi, CloudConfig, CloudError, ExpectedIssuer, Loopback, Preflight,
+    SignInResult, WorkspaceState, authorize_url, create_pkce, create_state, desktop_platform,
+    parse_server_address,
 };
 use crate::local::service::{ChannelTarget, LocalFiles};
 use crate::navigation::{
@@ -37,30 +38,46 @@ const BRIDGE_SCRIPT: &str = include_str!("workspace_bridge.js");
 
 /// How the app finds its workspace.
 pub enum Mode {
-    /// Signed in through Omni Cloud with a device token.
-    Cloud { config: CloudConfig, api: CloudApi },
-    /// A workspace address set by hand: no sign-in, the workspace's own login applies.
-    Manual { url: Url },
-    /// The address set by hand isn't usable.
+    /// Signs in through the browser, to Omni Cloud or to a server the user names, and gets a
+    /// device token either way.
+    Ready {
+        cloud: CloudConfig,
+        api: CloudApi,
+        /// The server address from OMNI_WORKSPACE_URL or settings.json, offered on the sign-in page.
+        server: Option<Url>,
+    },
+    /// The address set by hand, or OMNI_CLOUD_URL, isn't usable.
     ConfigError {
         message: String,
         settings_path: PathBuf,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SignInTarget {
+    Cloud,
+    /// A server's origin, checked by parse_server_address.
+    Server(Url),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellAction {
-    SignIn,
+    SignInCloud,
+    /// The address as the user typed it.
+    SignInServer(String),
+    CancelSignIn,
     SignOut,
     Retry,
 }
 
 impl ShellAction {
-    pub fn parse(raw: &str) -> Option<ShellAction> {
-        match raw {
-            "sign-in" => Some(ShellAction::SignIn),
-            "sign-out" => Some(ShellAction::SignOut),
-            "retry" => Some(ShellAction::Retry),
+    pub fn parse(raw: &str, server: Option<String>) -> Option<ShellAction> {
+        match (raw, server) {
+            ("sign-in", None) => Some(ShellAction::SignInCloud),
+            ("sign-in-server", Some(server)) => Some(ShellAction::SignInServer(server)),
+            ("cancel-sign-in", None) => Some(ShellAction::CancelSignIn),
+            ("sign-out", None) => Some(ShellAction::SignOut),
+            ("retry", None) => Some(ShellAction::Retry),
             _ => None,
         }
     }
@@ -81,6 +98,8 @@ struct State {
     /// Ends a sign-in still waiting for the browser.
     pending_sign_in: Option<tokio::sync::oneshot::Sender<()>>,
     last_renewed: Option<Instant>,
+    /// Filled in on the sign-in page, so the user doesn't type it again.
+    server_address: Option<String>,
 }
 
 pub struct Shell {
@@ -99,31 +118,22 @@ pub struct Shell {
     pub on_menu_change: Box<dyn Fn(&AppHandle) + Send + Sync>,
 }
 
-/// A workspace address from OMNI_WORKSPACE_URL or settings.json: https, or http on this computer.
-pub fn parse_workspace_url(raw: &str) -> Result<Url, String> {
-    let url = Url::parse(raw).map_err(|_| format!("Not a valid URL: {raw}"))?;
-    let local = url.host_str().is_some_and(is_loopback_host);
-    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
-        return Err(format!(
-            "Workspace address must use https (http is only allowed for localhost): {raw}"
-        ));
-    }
-    Ok(url)
-}
-
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsFile {
     workspace_url: Option<String>,
 }
 
-/// The env var wins over the settings file so a developer can point one run elsewhere.
+/// The server to sign in to, set by hand. The env var wins over the settings file so a developer
+/// can point one run elsewhere.
 pub fn manual_workspace(
     env: &HashMap<String, String>,
     settings: &std::path::Path,
 ) -> Result<Option<Url>, String> {
     if let Some(raw) = env.get("OMNI_WORKSPACE_URL").filter(|v| !v.is_empty()) {
-        return parse_workspace_url(raw).map(Some);
+        return parse_server_address(raw)
+            .map(Some)
+            .map_err(|err| format!("OMNI_WORKSPACE_URL: {err}"));
     }
     let raw = match std::fs::read(settings) {
         Ok(raw) => raw,
@@ -134,8 +144,9 @@ pub fn manual_workspace(
         .map_err(|err| format!("{} must contain a JSON object: {err}", settings.display()))?;
     parsed
         .workspace_url
-        .map(|raw| parse_workspace_url(&raw))
+        .map(|raw| parse_server_address(&raw))
         .transpose()
+        .map_err(|err| format!("workspaceUrl in {}: {err}", settings.display()))
 }
 
 fn bundled_url(page: &str, query: &[(&str, &str)]) -> Url {
@@ -208,9 +219,20 @@ impl Shell {
         on_menu_change: Box<dyn Fn(&AppHandle) + Send + Sync>,
     ) -> Arc<Shell> {
         let accounts = AccountStore::new(&dir);
-        let account = matches!(mode, Mode::Cloud { .. })
-            .then(|| accounts.load())
-            .flatten();
+        let (account, server_address) = match &mode {
+            Mode::Ready { server, .. } => {
+                let server = server.as_ref().map(|u| u.origin().ascii_serialization());
+                let account = accounts.load();
+                let address = server.or_else(|| {
+                    account
+                        .as_ref()
+                        .filter(|a| a.slug.is_none())
+                        .map(|a| a.origin.clone())
+                });
+                (account, address)
+            }
+            Mode::ConfigError { .. } => (None, None),
+        };
         Arc::new(Shell {
             app,
             mode,
@@ -218,6 +240,7 @@ impl Shell {
             window_state: WindowStateStore::new(&dir),
             state: Mutex::new(State {
                 account,
+                server_address,
                 ..Default::default()
             }),
             generation: AtomicU64::new(0),
@@ -277,13 +300,6 @@ impl Shell {
     /// Opens the window for the first time, or again on macOS after the last one was closed.
     pub fn open_main_window(self: &Arc<Self>) {
         match &self.mode {
-            Mode::Manual { url } => {
-                if let Some(window) =
-                    self.window_for(Some(url.origin().ascii_serialization()), None)
-                {
-                    let _ = window.navigate(url.clone());
-                }
-            }
             Mode::ConfigError {
                 message,
                 settings_path,
@@ -291,7 +307,7 @@ impl Shell {
                 let path = settings_path.display().to_string();
                 self.show_page("setup.html", &[("settingsPath", &path), ("error", message)]);
             }
-            Mode::Cloud { .. } => {
+            Mode::Ready { .. } => {
                 let account = self.state().account.clone();
                 match account {
                     Some(account) => {
@@ -508,7 +524,12 @@ impl Shell {
     }
 
     fn show_sign_in(self: &Arc<Self>, query: &[(&str, &str)]) {
-        self.show_page("signin.html", query);
+        let address = self.state().server_address.clone();
+        let mut query = query.to_vec();
+        if let Some(address) = address.as_deref() {
+            query.push(("server", address));
+        }
+        self.show_page("signin.html", &query);
     }
 
     fn show_status(self: &Arc<Self>, status: StatusPage<'_>) {
@@ -531,8 +552,28 @@ impl Shell {
     pub fn handle_action(self: &Arc<Self>, action: ShellAction) {
         let shell = self.clone();
         match action {
-            ShellAction::SignIn => {
-                tauri::async_runtime::spawn(async move { shell.sign_in().await });
+            ShellAction::SignInCloud => {
+                tauri::async_runtime::spawn(
+                    async move { shell.sign_in(SignInTarget::Cloud).await },
+                );
+            }
+            ShellAction::SignInServer(raw) => {
+                self.state().server_address = Some(raw.trim().to_owned());
+                match parse_server_address(&raw) {
+                    Ok(origin) => {
+                        tauri::async_runtime::spawn(async move {
+                            shell.sign_in(SignInTarget::Server(origin)).await
+                        });
+                    }
+                    Err(message) => self.show_sign_in(&[("error", &message)]),
+                }
+            }
+            ShellAction::CancelSignIn => {
+                if let Some(cancel) = self.state().pending_sign_in.take() {
+                    let _ = cancel.send(());
+                }
+                self.bump();
+                self.show_sign_in(&[]);
             }
             ShellAction::SignOut => {
                 tauri::async_runtime::spawn(async move { shell.sign_out().await });
@@ -549,32 +590,82 @@ impl Shell {
         }
     }
 
-    async fn sign_in(self: &Arc<Self>) {
-        let Mode::Cloud { config, api } = &self.mode else {
+    async fn sign_in(self: &Arc<Self>, target: SignInTarget) {
+        let Mode::Ready { cloud, api, .. } = &self.mode else {
             return;
         };
         if let Some(cancel) = self.state().pending_sign_in.take() {
             let _ = cancel.send(());
         }
         let generation = self.bump();
+        let (endpoint, issuer, waiting) = match &target {
+            SignInTarget::Cloud => (
+                cloud.url.join("/desktop").expect("a valid path"),
+                ExpectedIssuer::Cloud {
+                    base_domain: cloud.base_domain.clone(),
+                },
+                "cloud",
+            ),
+            SignInTarget::Server(origin) => {
+                self.show_sign_in(&[("checking", "1")]);
+                let host = origin.origin().ascii_serialization();
+                let offered = api.desktop_sign_in_preflight(origin).await;
+                if !self.current(generation) {
+                    return;
+                }
+                match offered {
+                    Ok(Preflight::Offered) => {}
+                    Ok(Preflight::Failed(status)) => {
+                        let message = format!(
+                            "{host} answered with an error ({status}). Try again later, or ask your admin."
+                        );
+                        return self.show_sign_in(&[("error", &message)]);
+                    }
+                    Ok(Preflight::Missing) => {
+                        let message = format!(
+                            "{host} doesn't offer the desktop app's sign-in. Check the address. If it's right, ask your admin to update Omni."
+                        );
+                        return self.show_sign_in(&[("error", &message)]);
+                    }
+                    Err(err) => {
+                        tracing::warn!("The server couldn't be reached: {err}");
+                        let message = format!(
+                            "Omni couldn't reach {host}. Check the address and your connection."
+                        );
+                        return self.show_sign_in(&[("error", &message)]);
+                    }
+                }
+                (
+                    origin.join("/desktop/authorize").expect("a valid path"),
+                    ExpectedIssuer::Server {
+                        origin: origin.origin().ascii_serialization(),
+                        base_domain: cloud.base_domain.clone(),
+                    },
+                    "server",
+                )
+            }
+        };
         let pkce = create_pkce();
         let state = create_state();
-        let listener = match Loopback::start(state.clone(), config.base_domain.clone()).await {
+        let listener = match Loopback::start(state.clone(), issuer).await {
             Ok(listener) => listener,
             Err(err) => {
                 tracing::error!("The sign-in listener couldn't start: {err}");
                 return self.show_sign_in(&[("error", "Sign-in failed. Try again.")]);
             }
         };
+        if !self.current(generation) {
+            return;
+        }
         let (cancel, cancelled) = tokio::sync::oneshot::channel();
         self.state().pending_sign_in = Some(cancel);
-        self.show_sign_in(&[("waiting", "1")]);
+        self.show_sign_in(&[("waiting", waiting)]);
         let device_name = hostname::get()
             .ok()
             .and_then(|h| h.into_string().ok())
             .unwrap_or_else(|| "Omni desktop".into());
         let url = authorize_url(
-            &config.url,
+            &endpoint,
             &AuthorizeParams {
                 redirect_uri: &listener.redirect_uri,
                 challenge: &pkce.challenge,
@@ -615,6 +706,16 @@ impl Shell {
                 return;
             }
         };
+        // Cancelled, or another sign-in started, while the code was exchanged: drop this device.
+        if !self.current(generation) {
+            if let Err(err) = api
+                .revoke_device(&workspace.origin, &device.device_token)
+                .await
+            {
+                tracing::warn!("A cancelled sign-in's device couldn't be revoked: {err}");
+            }
+            return;
+        }
         let account = Account {
             origin: workspace.origin,
             slug: workspace.slug,
@@ -638,59 +739,74 @@ impl Shell {
         self.connect(account).await;
     }
 
-    /// Checks the workspace with Omni Cloud, waits while it wakes, then opens it.
+    /// Checks a Cloud workspace with Omni Cloud and waits while it wakes, then opens the workspace.
     async fn connect(self: &Arc<Self>, account: Account) {
-        let Mode::Cloud { config, api } = &self.mode else {
+        let Mode::Ready { cloud, api, .. } = &self.mode else {
             return;
         };
         let generation = self.bump();
-        let mut shown = "";
-        let opening = format!("Opening {}", account.slug);
+        let opening = format!("Opening {}", account_name(&account));
         self.show_status(StatusPage {
             title: &opening,
             spinner: true,
             ..Default::default()
         });
+        if let Some(slug) = account.slug.as_deref()
+            && !self.wait_until_awake(cloud, api, slug, generation).await
+        {
+            return;
+        }
+        self.open_workspace(&account, generation, "/").await;
+    }
+
+    /// False when the workspace can't be opened now, or another sign-in or connect took over.
+    async fn wait_until_awake(
+        self: &Arc<Self>,
+        cloud: &CloudConfig,
+        api: &CloudApi,
+        slug: &str,
+        generation: u64,
+    ) -> bool {
+        let mut shown = "";
         loop {
-            let state = match api.workspace_state(&config.url, &account.slug).await {
+            let state = match api.workspace_state(&cloud.url, slug).await {
                 Ok(state) => state,
                 Err(err) => {
                     tracing::warn!("Omni Cloud couldn't be reached: {err}");
-                    if !self.current(generation) {
-                        return;
+                    if self.current(generation) {
+                        self.show_status(StatusPage {
+                            title: "Can't reach Omni Cloud",
+                            message: Some("Check your connection. If it works, Omni Cloud may be down; try again in a few minutes."),
+                            retry: true,
+                            ..Default::default()
+                        });
                     }
-                    return self.show_status(StatusPage {
-                        title: "Can't reach Omni Cloud",
-                        message: Some("Check your connection. If it works, Omni Cloud may be down; try again in a few minutes."),
-                        retry: true,
-                        ..Default::default()
-                    });
+                    return false;
                 }
             };
             if !self.current(generation) {
-                return;
+                return false;
             }
             match state {
-                WorkspaceState::Ready => break,
+                WorkspaceState::Ready => return true,
                 WorkspaceState::Unavailable => {
                     let message = format!(
-                        "{} isn't available. If you think this is a mistake, contact Omni support.",
-                        account.slug
+                        "{slug} isn't available. If you think this is a mistake, contact Omni support."
                     );
-                    return self.show_status(StatusPage {
+                    self.show_status(StatusPage {
                         title: "Workspace unavailable",
                         message: Some(&message),
                         retry: true,
                         sign_out: true,
                         ..Default::default()
                     });
+                    return false;
                 }
                 WorkspaceState::Waking => {
                     if shown != "waking" {
                         shown = "waking";
                         let message = format!(
-                            "{} went to sleep while nobody was using it. It's starting again, and this window updates on its own.",
-                            account.slug
+                            "{slug} went to sleep while nobody was using it. It's starting again, and this window updates on its own."
                         );
                         self.show_status(StatusPage {
                             title: "Waking your workspace",
@@ -701,12 +817,11 @@ impl Shell {
                     }
                     tokio::time::sleep(WAKE_POLL).await;
                     if !self.current(generation) {
-                        return;
+                        return false;
                     }
                 }
             }
         }
-        self.open_workspace(&account, generation, "/").await;
     }
 
     fn renew_session(self: &Arc<Self>, path: String) {
@@ -733,7 +848,7 @@ impl Shell {
 
     /// Gets a session with the device token, puts it in the window's cookies and loads path in the workspace.
     async fn open_workspace(self: &Arc<Self>, account: &Account, generation: u64, path: &str) {
-        let Mode::Cloud { config, api } = &self.mode else {
+        let Mode::Ready { cloud, api, .. } = &self.mode else {
             return;
         };
         let issued = match api
@@ -766,7 +881,7 @@ impl Shell {
         if !self.current(generation) {
             return;
         }
-        // The address was checked against the Cloud domain when this device signed in.
+        // The address was checked when this device signed in: the server answered as itself.
         let Ok(origin_url) = Url::parse(&account.origin) else {
             return;
         };
@@ -790,7 +905,7 @@ impl Shell {
         if let Ok(target) = origin_url.join(path) {
             let _ = window.navigate(target);
         }
-        self.connect_local_files(account, config.url.clone(), api.clone());
+        self.connect_local_files(account, cloud.url.clone(), api.clone());
     }
 
     /// Opens the device channel for local folders. The workspace was just seen awake.
@@ -802,11 +917,17 @@ impl Shell {
             origin: account.origin.clone(),
             device_token: account.device_token.clone(),
             client: self.client.clone(),
+            // Only Cloud workspaces sleep. A server of the user's own that's down is retried.
             is_asleep: Box::new(move || {
                 let api = api.clone();
                 let cloud_url = cloud_url.clone();
                 let slug = slug.clone();
-                Box::pin(async move { api.workspace_asleep(&cloud_url, &slug).await })
+                Box::pin(async move {
+                    match slug {
+                        Some(slug) => api.workspace_asleep(&cloud_url, &slug).await,
+                        None => false,
+                    }
+                })
             }),
             on_revoked: Box::new(move || {
                 let Some(shell) = weak.upgrade() else { return };
@@ -819,7 +940,14 @@ impl Shell {
 
     fn signed_out(self: &Arc<Self>, error: Option<&str>) {
         self.local.disconnect();
-        let account = self.state().account.take();
+        let account = {
+            let mut state = self.state();
+            let account = state.account.take();
+            if let Some(account) = account.as_ref().filter(|a| a.slug.is_none()) {
+                state.server_address = Some(account.origin.clone());
+            }
+            account
+        };
         if let Some(account) = account {
             self.accounts.clear(&account);
         }
@@ -831,7 +959,7 @@ impl Shell {
     }
 
     pub async fn sign_out(self: &Arc<Self>) {
-        let Mode::Cloud { api, .. } = &self.mode else {
+        let Mode::Ready { api, .. } = &self.mode else {
             return;
         };
         let Some(account) = self.state().account.clone() else {
@@ -855,6 +983,17 @@ impl Shell {
         self.signed_out((!revoked).then_some(
             "You're signed out here, but Omni couldn't reach your workspace. Remove this device in Settings → Desktop devices.",
         ));
+    }
+}
+
+/// The Cloud workspace's name, or the server's host.
+fn account_name(account: &Account) -> String {
+    match &account.slug {
+        Some(slug) => slug.clone(),
+        None => Url::parse(&account.origin)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_else(|| account.origin.clone()),
     }
 }
 
@@ -898,11 +1037,25 @@ mod tests {
     }
 
     #[test]
+    fn shell_actions() {
+        assert_eq!(
+            ShellAction::parse("sign-in", None),
+            Some(ShellAction::SignInCloud)
+        );
+        assert_eq!(
+            ShellAction::parse("sign-in-server", Some("omni.example.com".into())),
+            Some(ShellAction::SignInServer("omni.example.com".into()))
+        );
+        assert_eq!(ShellAction::parse("sign-in-server", None), None);
+        assert_eq!(ShellAction::parse("sign-out", Some("x".into())), None);
+        assert_eq!(
+            ShellAction::parse("cancel-sign-in", None),
+            Some(ShellAction::CancelSignIn)
+        );
+    }
+
+    #[test]
     fn manual_workspace_addresses() {
-        assert!(parse_workspace_url("https://omni.example.com").is_ok());
-        assert!(parse_workspace_url("http://localhost:3000").is_ok());
-        assert!(parse_workspace_url("http://omni.example.com").is_err());
-        assert!(parse_workspace_url("nope").is_err());
         let env = HashMap::from([(
             "OMNI_WORKSPACE_URL".to_owned(),
             "http://127.0.0.1:3000".to_owned(),
