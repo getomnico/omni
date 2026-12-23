@@ -180,6 +180,16 @@ export class ChatRepository {
         return await query
     }
 
+    async getSummary(userId: string, chatId: string): Promise<ChatSummary | null> {
+        const [chat] = await this.db
+            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
+            .from(chats)
+            .where(and(eq(chats.id, chatId), eq(chats.userId, userId), eq(chats.isDeleted, false)))
+            .limit(1)
+
+        return chat ?? null
+    }
+
     async updateTitle(chatId: string, title: string): Promise<Chat | null> {
         const [updatedChat] = await this.db
             .update(chats)

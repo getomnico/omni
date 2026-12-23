@@ -41,7 +41,7 @@ def test_chat_prompt_orders_project_sections_before_memories():
         _sources(),
         project_instructions="Be terse.",
         project_context_lines=["Spec [_ref:01HYYYYYY]"],
-        memories_enabled=True,
+        memory_enabled=True,
     )
     instructions_at = prompt.index("# Project instructions")
     context_at = prompt.index("# Project context")
@@ -146,3 +146,12 @@ def test_with_message_context_leaves_the_input_untouched():
         "text": "<sent_at>Wednesday, December 09, 2026 20:32 Asia/Kolkata</sent_at>",
     }
     assert prompts.SENT_AT_KEY not in rendered[0]
+
+
+def test_project_id_is_in_the_prompt_for_chat_history_filters() -> None:
+    prompt = prompts.build_chat_system_prompt(
+        _sources(), project_id="01PROJECTAAAAAAAAAAAAAAAAA"
+    )
+
+    assert "project_id=01PROJECTAAAAAAAAAAAAAAAAA" in prompt
+    assert "project_id=" not in prompts.build_chat_system_prompt(_sources())

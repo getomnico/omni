@@ -1,3 +1,5 @@
+import type { InviteEmailParams } from './types'
+
 export function generateMagicLinkHtml(
     magicLinkUrl: string,
     email: string,
@@ -347,6 +349,80 @@ export function generatePasswordResetHtml(
 </body>
 </html>
 `
+}
+
+function inviteBody(params: InviteEmailParams): string {
+    return params.setsPassword
+        ? `${params.invitedBy} added ${params.email} to Omni at ${params.appUrl}. Use the button below to choose a password and sign in. The link works once and expires in ${params.expiresInDays} days.`
+        : `${params.invitedBy} added ${params.email} to Omni at ${params.appUrl}. Use the button below to sign in.`
+}
+
+export function generateInviteHtml(params: InviteEmailParams): string {
+    const url = escapeHtml(params.url)
+    const button = params.setsPassword ? 'Choose a password' : 'Sign in to Omni'
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>You've been added to Omni</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #1a1a1a;
+            max-width: 560px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            background-color: #ffffff;
+        }
+        .title { font-size: 22px; font-weight: 600; margin: 0 0 20px; }
+        .body-text { color: #374151; font-size: 15px; margin: 0 0 20px; }
+        .button {
+            display: inline-block;
+            background-color: #0a0a0a;
+            color: #ffffff !important;
+            padding: 12px 24px;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 15px;
+        }
+        .link { word-break: break-all; font-size: 13px; color: #6b7280; }
+        .footer {
+            margin-top: 32px;
+            padding-top: 16px;
+            border-top: 1px solid #e5e5e5;
+            font-size: 13px;
+            color: #6b7280;
+        }
+    </style>
+</head>
+<body>
+    <p class="title">You've been added to Omni</p>
+    <p class="body-text">${escapeHtml(inviteBody(params))}</p>
+    <p><a href="${url}" class="button">${button}</a></p>
+    <p class="body-text">If the button doesn't work, copy this link into your browser:</p>
+    <p class="link">${url}</p>
+    <div class="footer">
+        <p>If you weren't expecting this, you can ignore this email.</p>
+    </div>
+</body>
+</html>
+`
+}
+
+export function generateInviteText(params: InviteEmailParams): string {
+    return `
+You've been added to Omni
+
+${inviteBody(params)}
+
+${params.url}
+
+If you weren't expecting this, you can ignore this email.
+`.trim()
 }
 
 export function generatePasswordResetText(

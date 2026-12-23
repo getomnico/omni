@@ -458,7 +458,7 @@ class TestStopClosesTheAgentLoop:
         redis = _BlockingXaddRedis(redis_client)
         await redis_client.set(cancel_key(chat_id), "1")
         producer = asyncio.create_task(
-            run_producer(redis, chat_id, agent_loop(), None, None)
+            run_producer(redis, chat_id, "user-stop", agent_loop(), None, None)
         )
         await asyncio.wait_for(redis.blocked.wait(), timeout=5)
         producer.cancel()

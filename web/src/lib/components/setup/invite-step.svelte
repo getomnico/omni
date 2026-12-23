@@ -12,9 +12,11 @@
 
     let { data, done }: SetupStepProps = $props()
 
+    /** `password` is set only when no invite email went out. */
     interface AddedUser {
         email: string
-        password: string
+        password: string | null
+        inviteFailed: boolean
     }
 
     const step = $derived(data as InviteStepData)
@@ -26,12 +28,16 @@
 
     function parseAdded(value: unknown): AddedUser | null {
         if (typeof value !== 'object' || value === null) return null
-        if (!('email' in value) || !('password' in value)) return null
-        const { email, password } = value
-        return typeof email === 'string' && typeof password === 'string'
-            ? { email, password }
-            : null
+        if (!('email' in value) || typeof value.email !== 'string') return null
+        if ('invited' in value && value.invited === true) {
+            return { email: value.email, password: null, inviteFailed: false }
+        }
+        if (!('password' in value) || typeof value.password !== 'string') return null
+        const inviteFailed = 'inviteFailed' in value && value.inviteFailed === true
+        return { email: value.email, password: value.password, inviteFailed }
     }
+
+    const hasPasswords = $derived(added.some((user) => user.password !== null))
 
     function parseError(value: unknown): string {
         if (typeof value === 'object' && value !== null && 'error' in value) {
@@ -56,6 +62,11 @@
             const result = deserialize(await response.text())
             const user = result.type === 'success' ? parseAdded(result.data) : null
             if (user) {
+                if (user.inviteFailed) {
+                    toast.error(
+                        "Couldn't send the invite email. Share the sign-in details instead.",
+                    )
+                }
                 added = [user, ...added]
                 email = ''
                 await invalidateAll()
@@ -67,10 +78,10 @@
         }
     }
 
-    async function copyDetails(user: AddedUser) {
+    async function copyDetails(user: AddedUser, password: string) {
         try {
             await copyTextToClipboard(
-                `Sign in to Omni at ${step.appUrl}\nEmail: ${user.email}\nTemporary password: ${user.password}`,
+                `Sign in to Omni at ${step.appUrl}\nEmail: ${user.email}\nTemporary password: ${password}`,
             )
             toast.success('Copied')
         } catch {
@@ -84,7 +95,9 @@
         <Field
             label="Email"
             id="invite-email"
-            help="Each person gets a temporary password, which they change when they first sign in."
+            help={step.emailEnabled
+                ? 'We email each person a link to choose a password. The link expires in 7 days.'
+                : 'Each person gets a temporary password, which they change when they first sign in.'}
             error={error ?? undefined}>
             {#snippet children({ describedBy, invalid })}
                 <div class="flex max-w-md gap-2">
@@ -112,21 +125,31 @@
     {#if added.length > 0}
         <Section
             title="Added users"
-            description="Send each person their sign-in details. Passwords aren't shown again after you leave this page.">
+            description={hasPasswords
+                ? "Send each person their sign-in details. Passwords aren't shown again after you leave this page."
+                : 'Each person has an email with a link to choose a password and sign in.'}>
             <List>
                 {#each added as user (user.email)}
+                    {@const password = user.password}
                     <ListRow title={user.email}>
                         {#snippet meta()}
-                            Temporary password <span class="font-mono">{user.password}</span>
+                            {#if password}
+                                Temporary password <span class="font-mono">{password}</span>
+                            {:else}
+                                Invite sent
+                            {/if}
                         {/snippet}
                         {#snippet trailing()}
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                aria-label="Copy sign-in details for {user.email}"
-                                onclick={() => copyDetails(user)}>
-                                Copy details
-                            </Button>
+                            {#if password}
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    class="cursor-pointer"
+                                    aria-label="Copy sign-in details for {user.email}"
+                                    onclick={() => copyDetails(user, password)}>
+                                    Copy details
+                                </Button>
+                            {/if}
                         {/snippet}
                     </ListRow>
                 {/each}

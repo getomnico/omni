@@ -30,8 +30,8 @@ describe('user configuration schema helpers', () => {
     })
 
     it('extracts only known memory modes', () => {
-        expect(extractUserMemoryMode({ value: 'chat' })).toBe('chat')
-        expect(extractUserMemoryMode({ mode: 'full' })).toBe('full')
+        expect(extractUserMemoryMode({ value: 'chat' })).toBe('on')
+        expect(extractUserMemoryMode({ mode: 'full' })).toBe('on')
         expect(extractUserMemoryMode({ value: 'invalid' })).toBeNull()
     })
 })

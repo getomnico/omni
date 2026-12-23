@@ -7,14 +7,9 @@ import os
 import uvicorn
 from fastapi import FastAPI
 
-from config import (
-    MEMORY_ENABLED,
-    MEMORY_PROVIDER,
-    PORT,
-)
+from config import PORT
 from extensions import start_extensions, stop_extensions
 from logger import setup_logging
-from memory.providers import build_memory_provider
 from routers import (
     agents_router,
     chat_router,
@@ -34,6 +29,8 @@ from services import (
     shutdown_providers,
     start_batch_processor,
 )
+from services.memory_review import run_memory_reviews
+from services.memory_sweep import run_memory_sweep
 from services.usage_rollup import run_usage_rollup
 from state import AppState
 from telemetry import init_telemetry
@@ -71,6 +68,10 @@ async def startup_event():
         await start_extensions(app.state)
         await start_batch_processor(app.state)
         asyncio.create_task(run_usage_rollup())
+        asyncio.create_task(run_memory_sweep(app.state.memory_provider))
+        asyncio.create_task(
+            run_memory_reviews(app.state.memory_provider, app.state.provider_cache)
+        )
 
         if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
             from agents.queue_worker import run_agent_queue_worker
@@ -78,25 +79,6 @@ async def startup_event():
 
             asyncio.create_task(run_agent_schedule_materializer(app.state))
             asyncio.create_task(run_agent_queue_worker(app.state))
-
-        if MEMORY_ENABLED:
-            try:
-                app.state.memory_provider = await build_memory_provider(
-                    MEMORY_PROVIDER, app.state
-                )
-                if app.state.memory_provider is not None:
-                    logger.info(f"Memory provider initialized: {MEMORY_PROVIDER}")
-                else:
-                    logger.warning(f"Memory provider {MEMORY_PROVIDER!r} returned None")
-            except ValueError:
-                # Unknown provider name — fail fast at startup.
-                raise
-            except Exception as e:
-                app.state.memory_provider = None
-                logger.warning(f"Memory initialization failed: {e}")
-        else:
-            app.state.memory_provider = None
-            logger.info("MEMORY_ENABLED=false — memory feature disabled")
     except Exception as e:
         logger.error(f"Failed to initialize services: {e}")
         raise e

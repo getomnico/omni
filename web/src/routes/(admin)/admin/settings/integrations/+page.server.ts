@@ -115,7 +115,6 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     const windshiftConfig = (savedWindshiftConfig?.config ?? {}) as {
         base_url?: string
     }
-    let windshiftRegistered = false
     let windshiftManifestBaseUrl: string | null = null
 
     let connectors: ConnectorCatalogEntry[] = []
@@ -162,7 +161,6 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
         for (const connector of connectors) {
             if (connector.source_type === 'windshift') {
-                windshiftRegistered = true
                 const oauth = connector.manifest.oauth
                 if (oauth?.auth_endpoint) {
                     windshiftManifestBaseUrl = oauthServiceBaseUrl(oauth.auth_endpoint)
@@ -265,10 +263,9 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
         oauthProviders.sort((a, b) => a.displayName.localeCompare(b.displayName))
 
-        availableIntegrations = Array.from(integrationMap.values())
-            // Windshift is a personal OAuth source. Users connect it on the personal Integrations page.
-            .filter((integration) => integration.id !== 'windshift')
-            .sort(compareConnectorsForDisplay)
+        availableIntegrations = Array.from(integrationMap.values()).sort(
+            compareConnectorsForDisplay,
+        )
     } catch (error) {
         locals.logger.error('Failed to fetch connector manager data', error)
     }
@@ -331,7 +328,6 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         oauthRedirectUri: callbackUrl(),
         mcpTab,
         windshiftConfig,
-        windshiftRegistered,
         // Effective URL when the connector is serving via env-var fallback
         // (deployments that predate the UI setting).
         windshiftEffectiveBaseUrl: windshiftConfig.base_url ?? windshiftManifestBaseUrl,

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
     import { onMount, tick } from 'svelte'
@@ -163,6 +164,7 @@
             return
         }
 
+        offerNotifications()
         isSearching = true
 
         try {

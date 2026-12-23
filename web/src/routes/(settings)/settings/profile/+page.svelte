@@ -4,12 +4,13 @@
     import { enhance } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
     import { ChevronDown, MessageSquare, Monitor, Moon, Search, Sun } from '@lucide/svelte'
-    import { tick } from 'svelte'
+    import { onMount, tick } from 'svelte'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import * as Command from '$lib/components/ui/command/index.js'
     import * as Popover from '$lib/components/ui/popover/index.js'
     import * as Select from '$lib/components/ui/select/index.js'
+    import * as Switch from '$lib/components/ui/switch/index.js'
     import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
     import {
         PageContainer,
@@ -21,6 +22,12 @@
     import { getPreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import type { InputMode } from '$lib/components/user-input.svelte'
     import type { ThemePreference } from '$lib/preferences/user-preferences'
+    import {
+        notificationAvailability,
+        notificationsEnabled,
+        setNotificationsEnabled,
+        type NotificationAvailability,
+    } from '$lib/notifications/notifier'
     import { themeStore } from '$lib/themes/store.svelte'
     import { formatProviderName } from '$lib/utils/providers.js'
     import type { PageProps } from './$types'
@@ -77,6 +84,27 @@
         { value: 'dark', label: 'Dark', icon: Moon },
         { value: 'system', label: 'System', icon: Monitor },
     ]
+
+    // Only the browser knows these, so the row renders once mounted.
+    let notifications = $state<NotificationAvailability | null>(null)
+    let notify = $state(false)
+    onMount(() => {
+        notifications = notificationAvailability()
+        notify = notificationsEnabled()
+    })
+
+    const notificationDescriptions: Record<NotificationAvailability, string> = {
+        ready: 'When Omni finishes in a chat you are not looking at. This device only.',
+        ask: 'When Omni finishes in a chat you are not looking at. Your browser will ask to allow it.',
+        blocked: 'Blocked by your browser. Allow notifications for this site to turn them on.',
+        unsupported: "This browser can't show notifications for this site.",
+    }
+
+    async function saveNotifications(checked: boolean) {
+        notify = await setNotificationsEnabled(checked)
+        notifications = notificationAvailability()
+        if (notify === checked) toast.success('Saved')
+    }
 
     function pickTimezone(option: string) {
         timezone = option
@@ -245,6 +273,21 @@
                                 {/each}
                             </Select.Content>
                         </Select.Root>
+                    </SettingRow>
+                {/if}
+
+                {#if notifications}
+                    <SettingRow
+                        label="Notifications"
+                        for="run-notifications"
+                        description={notificationDescriptions[notifications]}>
+                        <Switch.Root
+                            id="run-notifications"
+                            class="cursor-pointer"
+                            checked={notify}
+                            disabled={notifications === 'blocked' ||
+                                notifications === 'unsupported'}
+                            onCheckedChange={saveNotifications} />
                     </SettingRow>
                 {/if}
 

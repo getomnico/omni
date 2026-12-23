@@ -33,11 +33,13 @@
     } from '@lucide/svelte'
     import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
     import { page } from '$app/state'
-    import { copyTextToClipboard } from '$lib/utils'
+    import { cn, copyTextToClipboard } from '$lib/utils'
     import { toast } from 'svelte-sonner'
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { rememberAppPage } from '$lib/utils/last-app-page'
+    import { chatActivity } from '$lib/stores/chat-activity.svelte'
+    import ChatActivityIndicator from '$lib/components/chat-activity-indicator.svelte'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
@@ -59,6 +61,7 @@
     import { MediaQuery } from 'svelte/reactivity'
     import { IsMobile } from '$lib/hooks/is-mobile.svelte'
     import { trackVisualViewportHeight } from '$lib/viewport'
+    import { trackViewedChat } from '$lib/notifications/notifier'
     import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
 
     let artifactPaneWidth = $state(50)
@@ -104,6 +107,9 @@
     let lastRecentChatSnapshot = ''
     let sidebarContentEl = $state<HTMLElement | null>(null)
     let fillingSidebar = false
+    // Running chats the list was already refreshed for, so one beyond its pages
+    // doesn't trigger a refresh on every change.
+    const seenUnlisted = new Set<string>()
 
     let deleteTargetChat = $state<ChatSummary | null>(null)
     let deleteTargetTitle = $state('')
@@ -161,6 +167,27 @@
         groupChatsByDate(recentChats, new Date(), data.user.configuration.timezone),
     )
 
+    // A chat that finished, or one started elsewhere, needs its title and place
+    // in the list refreshed.
+    onMount(() => chatActivity.onRunFinished(() => void invalidate('app:recent_chats')))
+    $effect(() => {
+        const running = [...chatActivity.running]
+        untrack(() => {
+            const listed = new Set([...data.starredChats, ...recentChats].map((chat) => chat.id))
+            const unlisted = running.filter((id) => !listed.has(id) && !seenUnlisted.has(id))
+            if (unlisted.length === 0) return
+            for (const id of unlisted) seenUnlisted.add(id)
+            void invalidate('app:recent_chats')
+        })
+    })
+
+    function activityState(chatId: string): 'running' | 'unread' | null {
+        if (chatActivity.running.has(chatId)) return 'running'
+        // The open chat is being read, even before the server has heard.
+        if (chatActivity.unread.has(chatId) && page.params.chatId !== chatId) return 'unread'
+        return null
+    }
+
     function deserializeChat(chat: SerializedChat): ChatSummary {
         return {
             ...chat,
@@ -168,6 +195,11 @@
             updatedAt: new Date(chat.updatedAt),
         }
     }
+
+    $effect(() => {
+        const chatId = page.params.chatId
+        if (chatId) return trackViewedChat(chatId)
+    })
 
     afterNavigate(({ to }) => {
         if (to) rememberAppPage(to.url)
@@ -679,18 +711,27 @@
 {/snippet}
 
 {#snippet chatItem(chat: ChatSummary)}
+    {@const activity = activityState(chat.id)}
     <SidebarMenuItem>
         <SidebarMenuButton isActive={page.params.chatId === chat.id}>
             {#snippet child({ props })}
                 <a
                     href="/chat/{chat.id}"
                     {...props}
+                    class={cn(
+                        props.class as string,
+                        activity && 'no-hover:group-has-data-[sidebar=menu-action]/menu-item:pr-16',
+                        activity === 'unread' && 'text-foreground font-semibold',
+                    )}
                     title={chatLabel(chat)}
                     aria-current={page.params.chatId === chat.id ? 'page' : undefined}>
                     <span class="truncate">{chatLabel(chat)}</span>
                 </a>
             {/snippet}
         </SidebarMenuButton>
+        {#if activity}
+            <ChatActivityIndicator state={activity} />
+        {/if}
         <DropdownMenu.Root
             onOpenChangeComplete={(open) => {
                 if (!open) runPendingChatAction()

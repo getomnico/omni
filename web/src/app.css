@@ -8,6 +8,7 @@
 
 /* Controls revealed on hover must stay visible where nothing hovers (touch). */
 @custom-variant can-hover (@media (hover: hover) and (pointer: fine));
+@custom-variant no-hover (@media not ((hover: hover) and (pointer: fine)));
 
 :root {
     --radius: 0.625rem;

@@ -1,7 +1,9 @@
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use shared::embedding_queue::EmbeddingQueue;
     use shared::test_environment::TestEnvironment;
+    use shared::test_utils::store_encrypted_embedding_provider_config;
     use sqlx::PgPool;
     use ulid::Ulid;
 
@@ -353,5 +355,160 @@ mod tests {
 
         let stats = queue.get_queue_stats().await.unwrap();
         assert_eq!(stats.pending, 0);
+    }
+
+    fn ensure_encryption_env() {
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe {
+            std::env::set_var(
+                "ENCRYPTION_KEY",
+                "test_master_key_that_is_long_enough_32_chars",
+            )
+        };
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("ENCRYPTION_SALT", "test_salt_16_chars") };
+    }
+
+    async fn insert_embedding(pool: &PgPool, doc_id: &str, model_name: &str) {
+        sqlx::query(
+            r#"
+            INSERT INTO embeddings (id, document_id, chunk_index, chunk_start_offset, chunk_end_offset, embedding, model_name, dimensions)
+            VALUES ($1, $2, 0, 0, 10, '[0.1,0.2,0.3]'::vector, $3, 3)
+            "#,
+        )
+        .bind(Ulid::new().to_string())
+        .bind(doc_id)
+        .bind(model_name)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn embedding_task_keys(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT deduplication_key FROM tasks WHERE task_type = 'document_embedding' ORDER BY deduplication_key",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// omni-web stores the whole provider config encrypted, so the model can't
+    /// be read with `config->>'model'`. Reading it that way compared every
+    /// embedding with NULL and requeued every unchanged document on each sync.
+    #[tokio::test]
+    async fn test_missing_current_embeddings_reads_model_from_encrypted_config() {
+        ensure_encryption_env();
+        let env = TestEnvironment::new().await.unwrap();
+        let pool = env.db_pool.pool().clone();
+        let queue = EmbeddingQueue::new(pool.clone());
+        store_encrypted_embedding_provider_config(
+            &pool,
+            &json!({
+                "model": "text-embedding-3-small",
+                "apiKey": "sk-test",
+                "apiUrl": "https://api.openai.com/v1",
+                "maxModelLen": 8192,
+            }),
+        )
+        .await
+        .unwrap();
+
+        let embedded_with_current_model = create_document(&pool).await;
+        insert_embedding(
+            &pool,
+            &embedded_with_current_model,
+            "text-embedding-3-small",
+        )
+        .await;
+        let embedded_with_previous_model = create_document(&pool).await;
+        insert_embedding(&pool, &embedded_with_previous_model, "test-model").await;
+        let not_embedded = create_document(&pool).await;
+
+        let queued = queue
+            .enqueue_batch_missing_current_embeddings(vec![
+                embedded_with_current_model.clone(),
+                embedded_with_previous_model.clone(),
+                not_embedded.clone(),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(queued.len(), 2);
+        let mut expected = vec![embedded_with_previous_model, not_embedded];
+        expected.sort();
+        assert_eq!(embedding_task_keys(&pool).await, expected);
+    }
+
+    /// omni-ai trims the configured model before writing it to
+    /// `embeddings.model_name`, so the comparison has to as well.
+    #[tokio::test]
+    async fn test_missing_current_embeddings_trims_configured_model() {
+        ensure_encryption_env();
+        let env = TestEnvironment::new().await.unwrap();
+        let pool = env.db_pool.pool().clone();
+        let queue = EmbeddingQueue::new(pool.clone());
+        store_encrypted_embedding_provider_config(
+            &pool,
+            &json!({ "model": "  text-embedding-3-small \n", "apiKey": "sk-test" }),
+        )
+        .await
+        .unwrap();
+
+        let doc_id = create_document(&pool).await;
+        insert_embedding(&pool, &doc_id, "text-embedding-3-small").await;
+
+        let queued = queue
+            .enqueue_batch_missing_current_embeddings(vec![doc_id])
+            .await
+            .unwrap();
+
+        assert!(queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_missing_current_embeddings_fails_on_undecryptable_config() {
+        ensure_encryption_env();
+        let env = TestEnvironment::new().await.unwrap();
+        let pool = env.db_pool.pool().clone();
+        let queue = EmbeddingQueue::new(pool.clone());
+        sqlx::query(
+            r#"
+            UPDATE embedding_providers
+            SET config = '{"version": 1, "encrypted_data": {"data": "AAAAAAAAAAAAAAAAAAAAAA==", "nonce": "AAAAAAAAAAAAAAAA", "salt": "AAAAAAAAAAAAAAAAAAAAAA=="}}'
+            WHERE is_current = TRUE
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let doc_id = create_document(&pool).await;
+        let result = queue
+            .enqueue_batch_missing_current_embeddings(vec![doc_id])
+            .await;
+
+        assert!(result.is_err());
+        assert!(embedding_task_keys(&pool).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_missing_current_embeddings_skipped_without_active_provider() {
+        let env = TestEnvironment::new().await.unwrap();
+        let pool = env.db_pool.pool().clone();
+        let queue = EmbeddingQueue::new(pool.clone());
+        sqlx::query("UPDATE embedding_providers SET is_current = FALSE")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let doc_id = create_document(&pool).await;
+        let queued = queue
+            .enqueue_batch_missing_current_embeddings(vec![doc_id])
+            .await
+            .unwrap();
+
+        assert!(queued.is_empty());
+        assert!(embedding_task_keys(&pool).await.is_empty());
     }
 }

@@ -19,8 +19,6 @@ config:
   sessionDurationDays: 7
   aiAnswerEnabled: false
   agentsEnabled: false
-  memoryEnabled: false
-  memoryProvider: mem0
   # Set to true to show the Document Conversion settings when you run Docling
   # outside this chart (set config.docling.url too). It is turned on for you
   # when docling.enabled is true.
