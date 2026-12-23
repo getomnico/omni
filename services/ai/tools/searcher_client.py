@@ -69,10 +69,6 @@ class SearcherError(httpx.HTTPStatusError):
     pass
 
 
-class AllProjectsScope(BaseModel):
-    kind: Literal["all_projects"] = "all_projects"
-
-
 class ProjectScope(BaseModel):
     kind: Literal["project"] = "project"
     project_id: str
@@ -83,7 +79,7 @@ class OutsideOtherProjectsScope(BaseModel):
     current_project_id: str | None = None
 
 
-ChatSearchScope = AllProjectsScope | ProjectScope | OutsideOtherProjectsScope
+ChatSearchScope = ProjectScope | OutsideOtherProjectsScope
 
 
 class ChatSearchRequest(BaseModel):

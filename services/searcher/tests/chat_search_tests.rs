@@ -6,8 +6,9 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use common::SearcherTestFixture;
+use omni_searcher::chat_search::{ChatSearchRepository, ChatSearchRequest};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt;
 use ulid::Ulid;
 
@@ -89,7 +90,7 @@ async fn finds_only_the_users_live_chats_by_title_and_message() -> Result<()> {
         .execute(pool)
         .await?;
 
-    let body = json!({"user_id": user, "query": "xylophone"});
+    let body = json!({"user_id": user, "query": "xylophone", "scope": {"kind": "all_projects"}});
     assert_eq!(
         found(&fixture, body.clone()).await?,
         sorted(&[&by_message, &by_title])
@@ -121,8 +122,15 @@ async fn finds_only_the_users_live_chats_by_title_and_message() -> Result<()> {
         }
     }
 
-    let (status, _) = search(&fixture, json!({"user_id": " ", "query": "x"})).await?;
+    let scope = json!({"kind": "all_projects"});
+    let (status, _) = search(
+        &fixture,
+        json!({"user_id": " ", "query": "x", "scope": scope}),
+    )
+    .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = search(&fixture, json!({"user_id": user, "query": "x"})).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
 
@@ -140,7 +148,7 @@ async fn titles_sharing_a_few_letters_do_not_crowd_out_matches() -> Result<()> {
     let titled = create_chat(pool, &user, "Kestrel's budget", &["Numbers inside."]).await?;
     let weather = create_chat(pool, &user, "Weather", &["Sunny."]).await?;
 
-    let query = |query: &str| json!({"user_id": user, "query": query, "limit": 10});
+    let query = |query: &str| json!({"user_id": user, "query": query, "limit": 10, "scope": {"kind": "all_projects"}});
     for text in ["Kestrel", "kestrel?"] {
         assert_eq!(
             found(&fixture, query(text)).await?,
@@ -194,7 +202,8 @@ async fn filters_by_project_activity_and_excluded_chat() -> Result<()> {
         .await?;
 
     let with = |extra: Value| {
-        let mut body = json!({"user_id": user, "query": "zeppelin"});
+        let mut body =
+            json!({"user_id": user, "query": "zeppelin", "scope": {"kind": "all_projects"}});
         body.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -224,15 +233,34 @@ async fn filters_by_project_activity_and_excluded_chat() -> Result<()> {
         ),
         (json!({"until": "2026-06-01T00:00:00Z"}), sorted(&[&old])),
     ];
-    // The same statement again and again, so that Postgres settles on a plan.
-    for _ in 0..7 {
-        for (extra, expected) in &cases {
-            assert_eq!(
-                &found(&fixture, with(extra.clone())).await?,
-                expected,
-                "{extra}"
-            );
-        }
+    for (extra, expected) in &cases {
+        assert_eq!(
+            &found(&fixture, with(extra.clone())).await?,
+            expected,
+            "{extra}"
+        );
+    }
+
+    // sqlx reuses prepared statements, and ParadeDB rejects some conditions once Postgres
+    // plans them generically.
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("plan_cache_mode", "force_generic_plan")]);
+    let generic_pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let generic = ChatSearchRepository::new(&generic_pool);
+    for (extra, expected) in &cases {
+        let request: ChatSearchRequest = serde_json::from_value(with(extra.clone()))?;
+        let mut ids: Vec<String> = generic
+            .search(&request)
+            .await?
+            .into_iter()
+            .map(|result| result.chat_id)
+            .collect();
+        ids.sort();
+        assert_eq!(&ids, expected, "generic plan: {extra}");
     }
     Ok(())
 }

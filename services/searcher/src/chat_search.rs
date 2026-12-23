@@ -29,7 +29,7 @@ pub struct ChatSearchRequest {
     pub query: String,
     pub limit: Option<i64>,
     pub exclude_chat_id: Option<String>,
-    #[serde(default)]
+    /// Required, so that a caller cannot reach every project by leaving it out.
     pub scope: ChatScope,
     /// Inclusive bound on the chat's last activity.
     #[serde(default, with = "time::serde::rfc3339::option")]
@@ -40,15 +40,18 @@ pub struct ChatSearchRequest {
 }
 
 /// Which projects' chats a search covers.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatScope {
-    #[default]
     AllProjects,
     /// Only the chats of one project.
-    Project { project_id: String },
+    Project {
+        project_id: String,
+    },
     /// Chats in no project, plus those of the current chat's project, if any.
-    OutsideOtherProjects { current_project_id: Option<String> },
+    OutsideOtherProjects {
+        current_project_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize)]
