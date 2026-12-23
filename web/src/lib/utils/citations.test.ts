@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { TextCitationParam } from '@anthropic-ai/sdk/resources'
-import { normalizeCitation, citationIdFromCitation, sourceIdentityFromCitation } from './citations'
+import {
+    normalizeCitation,
+    citationIdFromCitation,
+    opensStoredPreview,
+    sourceIdentityFromCitation,
+} from './citations'
 
 // ---------------------------------------------------------------------------
 // citationIdFromCitation
@@ -238,13 +243,13 @@ describe('normalizeCitation', () => {
         const n = normalizeCitation(c)
         expect(n.title).toBe('Example Doc')
         expect(n.href).toBe('https://example.com/doc')
-        expect(n.isImap).toBe(false)
+        expect(n.isEmail).toBe(false)
         expect(n.locationLabel).toBeNull()
         expect(n.iconHint).toBe('https://example.com/doc')
         expect(n.sourceName).toBe('Web')
     })
 
-    it('search_result_location with imap → not navigable, isImap=true, sourceName=IMAP', () => {
+    it('search_result_location with imap → not navigable, sourceName=IMAP', () => {
         const c = {
             type: 'search_result_location' as const,
             source: 'imap:account / Inbox / 2026-01-01 / subject',
@@ -257,7 +262,6 @@ describe('normalizeCitation', () => {
         const n = normalizeCitation(c)
         expect(n.title).toBe('Email')
         expect(n.href).toBeNull()
-        expect(n.isImap).toBe(true)
         expect(n.sourceName).toBe('IMAP')
     })
 
@@ -331,7 +335,7 @@ describe('normalizeCitation', () => {
         const n = normalizeCitation(c)
         expect(n.title).toBe('Web Result')
         expect(n.href).toBe('https://web.example.com/r')
-        expect(n.isImap).toBe(false)
+        expect(n.isEmail).toBe(false)
         expect(n.locationLabel).toBeNull()
         expect(n.sourceName).toBe('Web')
         expect(n.iconHint).toBe('https://web.example.com/r')
@@ -360,7 +364,7 @@ describe('normalizeCitation', () => {
         const n = normalizeCitation(c)
         expect(n.title).toBe('Ref Doc')
         expect(n.href).toBeNull()
-        expect(n.isImap).toBe(false)
+        expect(n.isEmail).toBe(false)
         expect(n.locationLabel).toBe('Document excerpt')
         expect(n.sourceName).toBe('Files')
     })
@@ -417,7 +421,7 @@ describe('normalizeCitation', () => {
         const n = normalizeCitation(c)
         expect(n.title).toBe('Block Doc')
         expect(n.href).toBeNull()
-        expect(n.isImap).toBe(false)
+        expect(n.isEmail).toBe(false)
         expect(n.locationLabel).toBe('Document excerpt')
         expect(n.sourceName).toBe('Files')
     })
@@ -449,7 +453,7 @@ describe('normalizeCitation', () => {
             expect(n.sourceId).toBeTruthy()
             expect(n.title).toBeTruthy()
             expect(typeof n.citedText).toBe('string')
-            expect(typeof n.isImap).toBe('boolean')
+            expect(typeof n.isEmail).toBe('boolean')
             expect(typeof n.sourceName).toBe('string')
         }
     })
@@ -469,6 +473,7 @@ describe('normalizeCitation', () => {
             source: 'https://app.fireflies.ai/view/abc',
             sourceType: 'fireflies',
             date: '2026-06-26T10:00:00+00:00',
+            contentType: 'meeting_transcript',
         })
         expect(n.href).toBe('https://app.fireflies.ai/view/abc')
         expect(n.sourceName).toBe('Fireflies')
@@ -477,7 +482,7 @@ describe('normalizeCitation', () => {
         expect(n.sourceId).toBe(JSON.stringify(['indexed_document', 'DOC_READ']))
     })
 
-    it('marks a read email as IMAP without a link', () => {
+    it('marks a read email as an email without a link', () => {
         const c = {
             type: 'char_location' as const,
             document_index: 0,
@@ -492,9 +497,10 @@ describe('normalizeCitation', () => {
             source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
             sourceType: 'imap',
             date: null,
+            contentType: 'email_thread',
         })
         expect(n.href).toBeNull()
-        expect(n.isImap).toBe(true)
+        expect(n.isEmail).toBe(true)
         expect(n.iconHint).toBe('imap:Work / INBOX / 2026-01-15 / Quarterly numbers')
     })
 })
@@ -553,3 +559,68 @@ function citationForType(type: TextCitationParam['type']): TextCitationParam {
     }
     throw new Error(`unexpected type: ${type}`)
 }
+
+// ---------------------------------------------------------------------------
+// opensStoredPreview
+// ---------------------------------------------------------------------------
+
+describe('opensStoredPreview', () => {
+    const imapCitation: TextCitationParam = {
+        type: 'search_result_location',
+        source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
+        title: 'Quarterly numbers',
+        cited_text: 'Revenue grew',
+        start_block_index: 0,
+        end_block_index: 0,
+        search_result_index: 0,
+    }
+    const imapDocument = {
+        documentId: '01JEMAIL',
+        url: null,
+        source: imapCitation.source,
+        sourceType: 'imap',
+        date: null,
+        contentType: 'email_thread',
+    }
+
+    it('previews a cited email and carries the document it resolved to', () => {
+        const n = normalizeCitation(imapCitation, imapDocument)
+        expect(n.documentId).toBe('01JEMAIL')
+        expect(opensStoredPreview(n)).toBe(true)
+    })
+
+    it('opens the webmail link instead when the email has one', () => {
+        const n = normalizeCitation(imapCitation, {
+            ...imapDocument,
+            url: 'https://mail.example.com/?uid=1',
+        })
+        expect(opensStoredPreview(n)).toBe(false)
+    })
+
+    it('tells an email by its content type, not by the app it came from', () => {
+        const gmail = normalizeCitation(imapCitation, {
+            ...imapDocument,
+            sourceType: 'gmail',
+            contentType: 'email',
+        })
+        expect(opensStoredPreview(gmail)).toBe(true)
+
+        // Chats saved before search results carried a content type.
+        const unknown = normalizeCitation(imapCitation, { ...imapDocument, contentType: null })
+        expect(unknown.isEmail).toBe(false)
+        expect(opensStoredPreview(unknown)).toBe(false)
+    })
+
+    it('does not preview other sources without a link', () => {
+        const n = normalizeCitation({
+            type: 'char_location',
+            document_index: 0,
+            document_title: 'upload.pdf',
+            start_char_index: 0,
+            end_char_index: 10,
+            cited_text: 'c',
+        })
+        expect(n.href).toBeNull()
+        expect(opensStoredPreview(n)).toBe(false)
+    })
+})

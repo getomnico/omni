@@ -19,12 +19,13 @@ type TitleEvent = {
 }
 
 /** An Omni extension of the SDK SearchResultBlockParam that includes the
- *  internal source_type, document_id and date fields, which the AI service
- *  attaches for rendering but strips before forwarding to external LLM APIs. */
+ *  internal source_type, document_id, date and content_type fields, which the AI
+ *  service attaches for rendering but strips before forwarding to external LLM APIs. */
 type OmniSearchResultBlockParam = SearchResultBlockParam & {
     source_type?: string | null
     document_id?: string
     date?: string
+    content_type?: string
 }
 
 /** Any content block inside a tool_result's content array. */
@@ -507,6 +508,12 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                                                             : {}),
                                                         ...(searchResult.date
                                                             ? { date: searchResult.date }
+                                                            : {}),
+                                                        ...(searchResult.content_type
+                                                            ? {
+                                                                  content_type:
+                                                                      searchResult.content_type,
+                                                              }
                                                             : {}),
                                                         content: [], // Redact the highlights
                                                     }),

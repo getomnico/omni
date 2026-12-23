@@ -384,6 +384,8 @@ class SearchToolHandler:
             )
             if content_date:
                 search_result["date"] = content_date.isoformat()
+            if doc.content_type:
+                search_result["content_type"] = doc.content_type
             content_blocks.append(search_result)
 
         return ToolResult(content=content_blocks)

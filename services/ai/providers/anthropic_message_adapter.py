@@ -35,6 +35,9 @@ class OmniSearchResultBlockParam(SearchResultBlockParam, total=False):
     document_id: str
     # ISO-8601 time the document's content last changed, shown next to the source.
     date: str
+    # The indexed document's content type (e.g. "email_thread"), so the chat UI
+    # renders a source by what it is, not by the connector it came from.
+    content_type: str
 
 
 class OmniDocumentBlockParam(DocumentBlockParam, total=False):
@@ -45,9 +48,10 @@ class OmniDocumentBlockParam(DocumentBlockParam, total=False):
     url: str
     source_type: str
     date: str
+    content_type: str
 
 
-_OMNI_DOCUMENT_FIELDS = ("document_id", "url", "source_type", "date")
+_OMNI_DOCUMENT_FIELDS = ("document_id", "url", "source_type", "date", "content_type")
 
 type OmniContentBlockParam = (
     ContentBlockParam | OmniSearchResultBlockParam | OmniDocumentBlockParam

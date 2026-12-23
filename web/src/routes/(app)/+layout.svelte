@@ -51,26 +51,27 @@
 
     import { themeStore } from '$lib/themes/store.svelte'
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
+    import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
+    import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
     import {
         ResizablePaneGroup,
         ResizablePane,
         ResizableHandle,
     } from '$lib/components/ui/resizable'
-    import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
+    import { artifactPaneState, type PaneContent } from '$lib/stores/artifact-pane.svelte'
     import { applyTheme } from '$lib/themes/engine'
     import { MediaQuery } from 'svelte/reactivity'
     import { IsMobile } from '$lib/hooks/is-mobile.svelte'
     import { trackVisualViewportHeight } from '$lib/viewport'
     import { trackViewedChat } from '$lib/notifications/notifier'
-    import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
 
     let artifactPaneWidth = $state(50)
     // Closing is derived: once the page turns the pane off, the store still
-    // keeps the last artifact (for the slide-out), so `closing` flips true.
+    // keeps the last content (for the slide-out), so `closing` flips true.
     // The wrapper listens for the flex-grow transition end and calls
-    // `onPaneClosed`, which clears the artifact (unmount).
+    // `onPaneClosed`, which clears the content (unmount).
     let artifactPaneClosing = $derived(
-        !artifactPaneState.open && artifactPaneState.artifact !== null,
+        !artifactPaneState.open && artifactPaneState.content !== null,
     )
 
     function onPaneClosed() {
@@ -671,28 +672,39 @@
                     {@render children()}
                 </main>
             </ResizablePane>
-            {#if artifactPaneState.artifact && !isMobile.current}
-                {@const artifact = artifactPaneState.artifact}
+            {#if artifactPaneState.content && !isMobile.current}
+                {@const content = artifactPaneState.content}
                 <ResizableHandle withHandle />
                 <ArtifactResizablePane
-                    {artifact}
                     initialWidth={artifactPaneWidth}
                     closing={artifactPaneClosing}
                     onWidthChange={(size) => (artifactPaneWidth = size)}
-                    onClose={() => artifactPaneState.closeHandler?.()}
-                    onClosed={onPaneClosed} />
+                    onClosed={onPaneClosed}>
+                    {@render paneContent(content)}
+                </ArtifactResizablePane>
             {/if}
         </ResizablePaneGroup>
     </div>
     <!-- A phone has no room for a side pane, so the viewer covers the chat instead. -->
-    {#if artifactPaneState.artifact && artifactPaneState.open && isMobile.current}
+    {#if artifactPaneState.content && artifactPaneState.open && isMobile.current}
         <div class="bg-background h-app fixed inset-x-0 top-0 z-50">
-            <ArtifactPane
-                artifact={artifactPaneState.artifact}
-                onClose={() => artifactPaneState.closeHandler?.()} />
+            {@render paneContent(artifactPaneState.content)}
         </div>
     {/if}
 </SidebarProvider>
+
+{#snippet paneContent(content: PaneContent)}
+    {#if content.kind === 'artifact'}
+        <ArtifactPane
+            artifact={content.artifact}
+            onClose={() => artifactPaneState.closeHandler?.()} />
+    {:else}
+        <CitationPreviewPane
+            citation={content.citation}
+            userConfiguration={data.user.configuration}
+            onClose={() => artifactPaneState.closeHandler?.()} />
+    {/if}
+{/snippet}
 
 {#snippet navItem(href: string, label: string, Icon: Component)}
     <SidebarMenuItem>

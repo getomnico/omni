@@ -270,6 +270,7 @@ class TestReadDocumentByExternalId:
             "Renewal Review",
             "Pricing stays flat.",
             permissions={"public": True, "users": [], "groups": []},
+            content_type="meeting_transcript",
             content_id=content_id,
             url="https://app.fireflies.ai/view/abc",
             metadata={"updated_at": "2026-06-26T10:00:00Z"},
@@ -295,6 +296,7 @@ class TestReadDocumentByExternalId:
         assert block["url"] == "https://app.fireflies.ai/view/abc"
         assert block["source_type"] == "fireflies"
         assert block["date"] == "2026-06-26T10:00:00+00:00"
+        assert block["content_type"] == "meeting_transcript"
 
     @pytest.mark.asyncio
     async def test_external_id_respects_permissions(self, db_pool, test_user_id):

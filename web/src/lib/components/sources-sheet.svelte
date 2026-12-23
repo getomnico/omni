@@ -5,15 +5,27 @@
     import { List, ListRow } from '$lib/components/app'
     import SourceLogo from '$lib/components/app/source-logo.svelte'
     import type { UserConfiguration } from '$lib/types/configuration'
-    import type { NormalizedCitation } from '$lib/utils/citations'
+    import { opensStoredPreview, type NormalizedCitation } from '$lib/utils/citations'
     import { formatDate } from '$lib/utils/datetime'
 
     type Props = {
         sources: NormalizedCitation[]
         userConfiguration?: UserConfiguration | null
+        /** Called when a cited email, which has no link, is clicked. */
+        onPreviewCitation?: (citation: NormalizedCitation) => void
     }
 
-    let { sources, userConfiguration = null }: Props = $props()
+    let { sources, userConfiguration = null, onPreviewCitation }: Props = $props()
+
+    function previewHandler(source: NormalizedCitation): (() => void) | undefined {
+        if (!onPreviewCitation || !opensStoredPreview(source)) return undefined
+        const preview = onPreviewCitation
+        return () => {
+            // The sheet is modal and would cover the pane the preview opens in.
+            open = false
+            preview(source)
+        }
+    }
     let open = $state(false)
 
     // IMAP sources are labelled "imap:{account} / {folder} / {YYYY-MM-DD} / {subject}".
@@ -24,7 +36,7 @@
     }
 
     function metaLine(source: NormalizedCitation): string {
-        const parts = source.isImap ? ['Email', ...imapLocation(source)] : [source.sourceName]
+        const parts = [source.isEmail ? 'Email' : source.sourceName, ...imapLocation(source)]
         if (source.date) parts.push(formatDate(source.date, userConfiguration))
         return parts.join(' · ')
     }
@@ -54,11 +66,12 @@
                         title={source.title}
                         meta={metaLine(source)}
                         href={source.href ?? undefined}
-                        external>
+                        external
+                        onclick={previewHandler(source)}>
                         {#snippet icon()}
                             {#if source.iconSrc}
                                 <SourceLogo src={source.iconSrc} />
-                            {:else if source.isImap}
+                            {:else if source.isEmail}
                                 <Mail class="text-muted-foreground size-5" />
                             {:else if source.sourceName === 'Web'}
                                 <Globe class="text-muted-foreground size-5" />
