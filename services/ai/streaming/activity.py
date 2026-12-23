@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 # entries whose run lock has expired.
 _RUNNING_SET_TTL = 24 * 60 * 60
 
+# Losing an unread mark only costs an indicator, so these are allowed to expire.
+_UNREAD_TTL = 30 * 24 * 60 * 60
+
 # A follow-up run can take the lock as soon as the last one releases it, and its
 # entry must survive the older run's cleanup.
 _UNLIST_SCRIPT = """
@@ -43,6 +46,14 @@ def _events_channel(user_id: str) -> str:
 
 def _running_key(user_id: str) -> str:
     return f"chat:running:{user_id}"
+
+
+def _unread_key(user_id: str) -> str:
+    """Hash of chat id to the last message the user saw before an unread reply.
+
+    omni-web reads and clears it (``web/src/lib/server/chat-events.ts``).
+    """
+    return f"chat:unread:{user_id}"
 
 
 def outcome_after(outcome: RunOutcome, event_str: str) -> RunOutcome:
@@ -83,11 +94,16 @@ async def publish_run_finished(
     chat_id: str,
     run_lock_key: str,
     outcome: RunOutcome,
+    unread_after: str | None,
 ) -> None:
     try:
         await redis_client.eval(
             _UNLIST_SCRIPT, 2, _running_key(user_id), run_lock_key, chat_id
         )
+        if unread_after is not None:
+            # NX: an earlier reply that is still unread keeps the older position.
+            await redis_client.hsetnx(_unread_key(user_id), chat_id, unread_after)
+            await redis_client.expire(_unread_key(user_id), _UNREAD_TTL)
         await redis_client.publish(
             _events_channel(user_id),
             json.dumps(

@@ -9,6 +9,7 @@ import { SourcesRepository } from '$lib/server/repositories/sources.js'
 import { serverExtensions } from '$lib/server/extensions/registry.js'
 import { loadChatPageExtensionData } from '$lib/server/extensions/chat-page.js'
 import { chatDisplayTitle } from '$lib/utils/chat-title.js'
+import { getUnreadAfter } from '$lib/server/chat-events.js'
 import { error } from '@sveltejs/kit'
 import type { ChatMessage } from '$lib/server/db/schema.js'
 
@@ -139,7 +140,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         fetch,
     )
     const projects = await new ProjectRepository().getByUserId(locals.user.id)
-    const lastReadSeq = await chatRepository.getLastReadSeq(chat.id)
+    const unreadAfterId = await getUnreadAfter(locals.user.id, chat.id)
     const activePathMessages = await chatMessageRepository.getActivePath(chat.id)
     const activePathToolCallIds = collectActiveUnansweredToolCallIds(activePathMessages)
     const allPendingApprovals = await toolApprovalRepository.getPendingForChatAll(
@@ -181,7 +182,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         messages.find((message) => message.message.role === 'user')?.contentText ?? null
 
     return {
-        lastReadSeq,
+        unreadAfterId,
         user: locals.user!,
         chat: { ...chat, title: chatDisplayTitle(chat.title, firstUserText) },
         messages,

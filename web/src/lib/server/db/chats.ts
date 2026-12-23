@@ -3,7 +3,7 @@ import { eq, desc, and, sql, getTableColumns } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
-import { chats, chatMessages, chatReads } from './schema'
+import { chats, chatMessages } from './schema'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
@@ -188,63 +188,6 @@ export class ChatRepository {
             .limit(1)
 
         return chat ?? null
-    }
-
-    async getLastReadSeq(chatId: string): Promise<number> {
-        const [row] = await this.db
-            .select({ lastReadSeq: chatReads.lastReadSeq })
-            .from(chatReads)
-            .where(eq(chatReads.chatId, chatId))
-            .limit(1)
-
-        return row?.lastReadSeq ?? 0
-    }
-
-    /**
-     * Marks the stored messages as read and returns false when there was nothing new.
-     * omni-ai stores a reply as soon as the model starts it, so while the chat is
-     * running a trailing assistant message stays unread.
-     */
-    async markRead(chatId: string, { running }: { running: boolean }): Promise<boolean> {
-        const rows = await this.db.execute(sql`
-            INSERT INTO chat_reads (chat_id, last_read_seq)
-            SELECT chat_id,
-                   message_seq_num
-                       - CASE WHEN ${running}::boolean AND message->>'role' = 'assistant' THEN 1 ELSE 0 END
-            FROM chat_messages
-            WHERE chat_id = ${chatId}
-            ORDER BY message_seq_num DESC
-            LIMIT 1
-            ON CONFLICT (chat_id) DO UPDATE SET last_read_seq = EXCLUDED.last_read_seq
-            WHERE chat_reads.last_read_seq < EXCLUDED.last_read_seq
-            RETURNING chat_id
-        `)
-
-        return rows.length > 0
-    }
-
-    /** Chats with a reply from the assistant that their owner has not read. */
-    async getUnreadIds(userId: string): Promise<string[]> {
-        const rows = await this.db.execute<{ id: string }>(sql`
-            SELECT c.id
-            FROM chats c
-            LEFT JOIN chat_reads r ON r.chat_id = c.id
-            -- LIMIT keeps this one index probe per chat. As a plain EXISTS the planner
-            -- reads every message of every user instead.
-            JOIN LATERAL (
-                SELECT 1
-                FROM chat_messages cm
-                WHERE cm.chat_id = c.id
-                  AND cm.message_seq_num > COALESCE(r.last_read_seq, 0)
-                  AND cm.message->>'role' = 'assistant'
-                ORDER BY cm.message_seq_num
-                LIMIT 1
-            ) reply ON TRUE
-            WHERE c.user_id = ${userId}
-              AND c.is_deleted = FALSE
-        `)
-
-        return rows.map((row) => row.id)
     }
 
     async updateTitle(chatId: string, title: string): Promise<Chat | null> {

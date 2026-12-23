@@ -120,7 +120,7 @@
     let chatMessages = $state<ChatMessage[]>([...data.messages])
     // Replies the user had not seen when they came to the chat, or that arrived
     // while the tab was hidden. The divider goes above the first of them.
-    let newMessageIds = $state.raw(assistantIdsAfter(data.messages, data.lastReadSeq))
+    let newMessageIds = $state.raw(assistantIdsAfter(data.messages, data.unreadAfterId))
     let newDividerRef: HTMLDivElement | null = $state(null)
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
     let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
@@ -194,7 +194,7 @@
             errorDetail = null
             stopThinkingText()
             chatMessages = [...data.messages]
-            newMessageIds = assistantIdsAfter(data.messages, data.lastReadSeq)
+            newMessageIds = assistantIdsAfter(data.messages, data.unreadAfterId)
             void scrollToNewMessages()
             pendingSteeringMessages = []
             branchSelections = {}
@@ -336,10 +336,14 @@
 
     type StreamErrorPayload = ChatStreamError
 
-    function assistantIdsAfter(messages: ChatMessage[], seq: number): Set<string> {
+    function assistantIdsAfter(messages: ChatMessage[], messageId: string | null): Set<string> {
+        const seen = messages.find((m) => m.id === messageId)
+        if (!seen) return new Set()
         return new Set(
             messages
-                .filter((m) => m.message.role === 'assistant' && m.messageSeqNum > seq)
+                .filter(
+                    (m) => m.message.role === 'assistant' && m.messageSeqNum > seen.messageSeqNum,
+                )
                 .map((m) => m.id),
         )
     }
