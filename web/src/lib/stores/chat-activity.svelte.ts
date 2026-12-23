@@ -13,10 +13,11 @@ function replace(target: SvelteSet<string>, ids: string[]) {
     for (const id of next) target.add(id)
 }
 
-/** Which of the user's chats are running or have unread replies, kept live. */
+/** Which of the user's chats are running, waiting on them or unread, kept live. */
 class ChatActivity {
     readonly running = new SvelteSet<string>()
     readonly unread = new SvelteSet<string>()
+    readonly waiting = new SvelteSet<string>()
 
     #runFinishedListeners = new Set<(run: ChatRunFinished) => void>()
 
@@ -35,6 +36,7 @@ class ChatActivity {
                 const snapshot = chatActivitySnapshotSchema.parse(JSON.parse(event.data))
                 replace(this.running, snapshot.running)
                 replace(this.unread, snapshot.unread)
+                replace(this.waiting, snapshot.waiting)
             })
             source.addEventListener('run_finished', (event) => {
                 const run = chatRunFinishedSchema.parse(JSON.parse(event.data))

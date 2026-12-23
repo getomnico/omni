@@ -181,8 +181,10 @@
         })
     })
 
-    function activityState(chatId: string): 'running' | 'unread' | null {
+    function activityState(chatId: string): 'running' | 'waiting' | 'unread' | null {
         if (chatActivity.running.has(chatId)) return 'running'
+        // Stays on the open chat too: it is blocked until the user responds.
+        if (chatActivity.waiting.has(chatId)) return 'waiting'
         // The open chat is being read, even before the server has heard.
         if (chatActivity.unread.has(chatId) && page.params.chatId !== chatId) return 'unread'
         return null

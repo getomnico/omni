@@ -124,3 +124,35 @@ async def test_an_unread_chat_keeps_its_oldest_unread_position(redis_client):
         "first-prompt"
     )
     assert await redis_client.ttl("chat:unread:user-unread") > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("redis_keys")
+async def test_a_chat_waits_for_the_user_until_its_next_run(redis_client):
+    waiting_key = "chat:waiting:user-waiting"
+
+    async def agent_loop(reason):
+        yield end_of_stream(reason)
+
+    async def run(reason):
+        await run_producer(
+            redis_client,
+            "chat-waiting",
+            "user-waiting",
+            agent_loop(reason),
+            None,
+            None,
+        )
+
+    await run(EndOfStreamReason.APPROVAL_REQUIRED)
+    assert await redis_client.smembers(waiting_key) == {"chat-waiting"}
+    assert await redis_client.ttl(waiting_key) > 0
+
+    async with redis_client.pubsub() as pubsub:
+        await pubsub.subscribe("chat:events:user-waiting")
+        next_run = asyncio.create_task(run(EndOfStreamReason.COMPLETED))
+        assert (await _next_event(pubsub))["type"] == "run_started"
+        assert await redis_client.smembers(waiting_key) == set()
+        await next_run
+
+    assert await redis_client.smembers(waiting_key) == set()
