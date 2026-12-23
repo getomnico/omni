@@ -88,3 +88,44 @@ button.secondary {
         transform: rotate(360deg);
     }
 }
+.divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 28px 0 16px;
+    color: var(--muted);
+    font-size: 13px;
+}
+.divider::before,
+.divider::after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid color-mix(in srgb, var(--muted) 40%, transparent);
+}
+.server {
+    text-align: left;
+}
+.server label {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 6px;
+}
+.field {
+    display: flex;
+    gap: 8px;
+}
+.field input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--muted);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 14px;
+    background: transparent;
+    color: var(--fg);
+}
+.below-spinner {
+    margin-top: 16px;
+}
