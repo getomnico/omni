@@ -220,7 +220,7 @@
         {#if empty && !filtered}
             <EmptyState
                 title="Nothing remembered yet"
-                description="Omni saves what you ask it to remember. You can also add things yourself.">
+                description="Omni saves what you ask it to remember, and useful facts you mention once a chat goes quiet. You can also add things yourself.">
                 {#snippet action()}
                     <Button class="cursor-pointer" onclick={() => (editing = { memory: null })}>
                         Add memory

@@ -189,7 +189,7 @@ def _text(text: str, *, is_error: bool = False) -> ToolResult:
     return ToolResult(content=[{"type": "text", "text": text}], is_error=is_error)
 
 
-def _parse_expiry(raw: str, user_configuration: UserConfiguration | None) -> datetime:
+def parse_expiry(raw: str, user_configuration: UserConfiguration | None) -> datetime:
     """A date keeps the entry through that day. Times without a zone are the user's."""
     timezone = user_configuration.timezone if user_configuration else None
     zone = ZoneInfo(timezone) if timezone else UTC
@@ -316,9 +316,7 @@ class MemoryToolHandler:
         expires_at: datetime | None = None
         if params.expires_at and not clear_expiry:
             try:
-                expires_at = _parse_expiry(
-                    params.expires_at, context.user_configuration
-                )
+                expires_at = parse_expiry(params.expires_at, context.user_configuration)
             except ValueError:
                 return _text(
                     "Not saved. expires_at must be a date (YYYY-MM-DD), an ISO 8601 "

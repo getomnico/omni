@@ -72,7 +72,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
-from services.chat_memories import ChatMemory, open_chat_memory
+from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
 from services.model_routing import (
     NoModelConfiguredError,
@@ -1082,6 +1082,12 @@ class StreamChatHandler:
                     chat.user_id,
                     chat.project_id,
                 )
+            await notify_turn_started(
+                request.app.state.memory_provider,
+                chat,
+                chat_messages,
+                memory_on=memory is not None,
+            )
 
             loaded_toolsets = set()
 
