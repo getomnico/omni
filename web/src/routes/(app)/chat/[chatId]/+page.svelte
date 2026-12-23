@@ -14,8 +14,6 @@
         ThumbsUp,
         ThumbsDown,
         Check,
-        CircleAlert,
-        CircleAlertIcon,
         FileText,
         Pencil,
         ChevronLeft,
@@ -25,8 +23,8 @@
         ChevronsUpDown,
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
-    import { marked } from 'marked'
-    import { onDestroy, onMount, tick, untrack } from 'svelte'
+    import { onDestroy, onMount, untrack } from 'svelte'
+    import { MediaQuery } from 'svelte/reactivity'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -81,6 +79,7 @@
     import {
         buildCitationDocumentIndex,
         resolveCitationDocument,
+        type CitationDocumentIndex,
     } from '$lib/utils/citation-documents'
     import SourcesSheet from '$lib/components/sources-sheet.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
@@ -98,13 +97,11 @@
         withoutUnreadableImages,
     } from '$lib/attachments/images'
     import { InlineAlert } from '$lib/components/app'
+    import { apiErrorMessage } from '$lib/api-error'
     import { describeChatError, TOKEN_ALLOWANCE_SCOPE } from '$lib/utils/chat-provider-error'
-    import type { Attachment } from 'svelte/attachments'
-    import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
-    import { getDocumentIconPath, getSourceDisplayName, inferSourceFromUrl } from '$lib/utils/icons'
+    import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
     import { SourceType } from '$lib/types'
-    import MarkdownMessage from '$lib/components/markdown-message.svelte'
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
     import { z } from 'zod'
@@ -198,7 +195,6 @@
             stopThinkingText()
             chatMessages = [...data.messages]
             newMessageIds = assistantIdsAfter(data.messages, data.unreadAfterId)
-            void scrollToNewMessages()
             pendingSteeringMessages = []
             branchSelections = {}
             activeStreamingMessageId = null
@@ -212,6 +208,45 @@
             artifactPaneOpen = false
             lastOpenedArtifact = null
         }
+
+        // The page stays mounted when the sidebar switches chats; everything the
+        // previous chat left behind must go, and the new chat may still be answering.
+        if (composerChatId !== null && composerChatId !== data.chat.id) {
+            streamStatusChecked = false
+            bottomPadding = null
+            loadComposerFor(data.chat.id)
+            if (!keepActiveStream) {
+                if ((page.state as { stream?: boolean }).stream) {
+                    streamResponse(data.chat.id)
+                } else {
+                    void resumeActiveStreamIfNeeded()
+                }
+            }
+            jumpToLatest()
+        }
+    })
+
+    // The chat the composer's contents belong to; null until mounted.
+    let composerChatId: string | null = null
+
+    const draftKey = (chatId: string) => `omni-chat-draft:${chatId}`
+
+    // Switching chats takes the composer's text along only as that chat's draft.
+    // Drafts live in sessionStorage, which survives a reload or a discarded tab.
+    function loadComposerFor(chatId: string) {
+        composerChatId = chatId
+        userMessage = sessionStorage.getItem(draftKey(chatId)) ?? ''
+        mentionedDocs = []
+        pendingUploads.forEach(revokePreview)
+        pendingUploads = []
+        editingMessageId = null
+    }
+
+    $effect(() => {
+        const text = userMessage
+        if (composerChatId === null) return
+        if (text.trim()) sessionStorage.setItem(draftKey(composerChatId), text)
+        else sessionStorage.removeItem(draftKey(composerChatId))
     })
 
     let userMessage = $state('')
@@ -296,6 +331,7 @@
     }
     let chatContainerRef: HTMLDivElement
     let chatContentRef: HTMLDivElement
+    let composerRef: HTMLDivElement
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
     let userInputRef: ReturnType<typeof UserInput>
 
@@ -303,6 +339,14 @@
     $effect(() => {
         void chatFolder.load(data.chat.id)
     })
+
+    const coarsePointer = new MediaQuery('pointer: coarse')
+
+    // On a phone, focusing the composer opens the keyboard over the answer
+    // that just arrived, so there the user taps into it when they want to reply.
+    function focusComposer() {
+        if (!coarsePointer.current) userInputRef?.focus()
+    }
 
     let isStreaming = $state(false)
     let stopInProgress = $state(false)
@@ -323,7 +367,13 @@
     // Re-opens the active chat's stream from streamLastEventId; set by streamResponse.
     let reconnectStream: (() => void) | null = null
     const MAX_RECONNECT_ATTEMPTS = 6
-    const STREAM_STALL_MS = 20000
+    // omni-ai sends a heartbeat every 15 s. While the page is in use, only a gap
+    // of two missed heartbeats means a dead socket: a slow mobile network can
+    // delay one, and a needless reconnect makes the answer replay.
+    const STREAM_STALL_MS = 35000
+    // On returning to a backgrounded tab the socket is often dead without saying
+    // so; there, one missed heartbeat is enough reason to reconnect.
+    const STREAM_RESUME_STALL_MS = 20000
     // 'start' asks omni-ai to answer the chat (it starts a run if none is
     // active); 'resume' only attaches to the run that is, or just was, active.
     type StreamMode = 'start' | 'resume'
@@ -360,14 +410,6 @@
         if (document.visibilityState === 'visible') void chatActivity.markRead(chatId)
     }
 
-    async function scrollToNewMessages() {
-        await tick()
-        if (!newDividerRef || !chatContainerRef) return
-        const offset =
-            newDividerRef.getBoundingClientRect().top - chatContainerRef.getBoundingClientRect().top
-        chatContainerRef.scrollTop += offset
-    }
-
     let openChatId = $derived(data.chat.id)
     $effect(() => {
         const chatId = openChatId
@@ -377,17 +419,26 @@
 
     async function resumeActiveStreamIfNeeded() {
         if (isStreaming || eventSource) return
+        const chatId = data.chat.id
         try {
-            const status = await fetchChatStreamStatus(data.chat.id)
+            const status = await fetchChatStreamStatus(chatId)
+            // Another chat may be open by now, or a stream started meanwhile.
+            if (data.chat.id !== chatId || isStreaming || eventSource) return
             if (status?.running) {
-                streamResponse(data.chat.id, 'resume')
+                streamResponse(chatId, 'resume')
             } else if (status?.pendingSteering) {
-                streamResponse(data.chat.id)
+                streamResponse(chatId)
             }
         } catch (err) {
             console.warn('Failed to check chat stream status', err)
+        } finally {
+            if (data.chat.id === chatId) streamStatusChecked = true
         }
     }
+
+    // Set once we know whether omni-ai is answering this chat, so that a last
+    // message without a response can be told apart from one still starting.
+    let streamStatusChecked = $state(false)
 
     // Used when the stream can no longer say how the run ended (its buffer
     // expired, or it had already finished): the database has the outcome.
@@ -620,7 +671,17 @@
     let minChatBottomPadding = $state<number | null>(null)
     let bottomPadding = $state<number | null>(null)
 
-    let processedMessages = $derived(processMessages(chatMessages))
+    let processedMessages = $derived(processMessagesStable(chatMessages))
+    let awaitingResponse = $derived(
+        streamStatusChecked &&
+            !isStreaming &&
+            !isSending &&
+            !pendingApproval &&
+            !oauthBlockerActive &&
+            !error &&
+            pendingSteeringMessages.length === 0 &&
+            processedMessages.at(-1)?.role === 'user',
+    )
     let widgetForms = $derived(collectWidgetForms(processedMessages))
     let widgetResponses = $derived(collectWidgetResponses(processedMessages))
     setWidgetHost({
@@ -700,7 +761,10 @@
         const content = message.content
             .map((block) => {
                 if (block.type === 'text') {
-                    return (block as TextMessageContent).text
+                    // Citation markers only mean something to the renderer.
+                    return stripThinkingContent(block.text, 'thinking')
+                        .replace(/\s*\{omni-cit:[^}]+\}/g, '')
+                        .trim()
                 } else if (block.type === 'tool') {
                     const toolBlock = block as ToolMessageContent
 
@@ -748,11 +812,13 @@
         try {
             const response = await fetch(`/api/chat/${stopChatId}/stop`, { method: 'POST' })
             if (!response.ok) {
-                console.error('Failed to stop stream')
+                console.error('Failed to stop stream', { status: response.status })
+                toast.error("Couldn't stop the response. Try again.")
                 stopInProgress = false
             }
         } catch (err) {
             console.error('Failed to stop stream:', err)
+            toast.error("Couldn't stop the response. Check your connection and try again.")
             stopInProgress = false
         }
     }
@@ -804,10 +870,25 @@
         return res
     }
 
-    // chatMessages changes per message, not per streamed delta, so this stays cheap.
-    let citationDocumentIndex = $derived(
-        buildCitationDocumentIndex(getDisplayPath(chatMessages).map((message) => message.message)),
-    )
+    // The index only reads tool calls, tool results and mentions. Streamed text
+    // replaces chatMessages but keeps those blocks, so it reuses the last index:
+    // a new one re-mounts the citation cards of every answer in the chat.
+    let citationIndexCache: { blocks: ContentBlockParam[]; index: CitationDocumentIndex } | null =
+        null
+    let citationDocumentIndex = $derived.by(() => {
+        const messages = getDisplayPath(chatMessages).map((message) => message.message)
+        const blocks = messages.flatMap((message) =>
+            Array.isArray(message.content)
+                ? (message.content as ContentBlockParam[]).filter((block) => block.type !== 'text')
+                : [],
+        )
+        if (citationIndexCache && sameItems(citationIndexCache.blocks, blocks)) {
+            return citationIndexCache.index
+        }
+        const index = buildCitationDocumentIndex(messages)
+        citationIndexCache = { blocks, index }
+        return index
+    })
 
     function resolveCitation(citation: TextCitationParam): NormalizedCitation {
         return normalizeCitation(citation, resolveCitationDocument(citationDocumentIndex, citation))
@@ -1462,6 +1543,68 @@
         return result
     }
 
+    type ProcessedRowInputs = {
+        index: number
+        sources: (ChatMessage | undefined)[]
+        siblings: string
+        message: ProcessedMessage
+    }
+    let processedRowCache = new Map<string, ProcessedRowInputs>()
+    let processedRowContext: unknown[] = []
+
+    /**
+     * processMessages, but a display row whose inputs did not change keeps the
+     * object from the previous run. Every streamed delta replaces chatMessages;
+     * with fresh rows throughout, every earlier answer would re-render (and
+     * re-parse its markdown) once per token.
+     *
+     * A row's inputs are its source messages and its branch position. Tool
+     * results can update a row other than their own, and OAuth state feeds every
+     * row, so any change to those starts all rows afresh; neither happens per token.
+     */
+    function processMessagesStable(messages: ChatMessage[]): ProcessedMessage[] {
+        const fresh = processMessages(messages)
+        const byId = new Map(messages.map((message) => [message.id, message]))
+        const context: unknown[] = [
+            oauthEventByToolCallId,
+            data.pendingOAuth,
+            data.chat.id,
+            ...messages.filter(hasToolResult),
+        ]
+        const contextUnchanged = sameItems(context, processedRowContext)
+
+        // Not a SvelteMap: it is filled while processedMessages is derived, and
+        // nothing reads it reactively.
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity
+        const cache = new Map<string, ProcessedRowInputs>()
+        const rows = fresh.map((message, index) => {
+            const sources = message.sourceMessageIds.map((id) => byId.get(id))
+            const siblings = `${message.parentMessageId}:${message.siblingIndex}:${message.siblingIds?.join(',')}`
+            const cached = processedRowCache.get(message.renderKey)
+            const reusable =
+                contextUnchanged &&
+                cached !== undefined &&
+                cached.index === index &&
+                cached.siblings === siblings &&
+                sameItems(cached.sources, sources)
+            const row = reusable ? cached.message : message
+            cache.set(message.renderKey, { index, sources, siblings, message: row })
+            return row
+        })
+        processedRowCache = cache
+        processedRowContext = context
+        return rows
+    }
+
+    function hasToolResult(message: ChatMessage): boolean {
+        const content = message.message.content
+        return Array.isArray(content) && content.some((block) => block.type === 'tool_result')
+    }
+
+    function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+        return a.length === b.length && a.every((item, index) => item === b[index])
+    }
+
     function isUserMessage(message: MessageParam) {
         // Tool results, even though found in messages with role 'user', are shown as assistant messages
         const toolResults = Array.isArray(message.content)
@@ -1482,7 +1625,7 @@
     }
 
     function recalcBottomPadding() {
-        if (!lastUserMessageRef || !chatContainerRef || !chatContentRef) return
+        if (!lastUserMessageRef || !chatContainerRef || !chatContentRef || !composerRef) return
         const containerHeight = chatContainerRef.clientHeight
         const userMsgTop = lastUserMessageRef.offsetTop - chatContainerRef.offsetTop - 24
         minChatBottomPadding ??= Number.parseFloat(getComputedStyle(chatContentRef).paddingBottom)
@@ -1490,10 +1633,38 @@
             throw new Error('Chat bottom padding is not a valid computed value')
         }
         const currentPadding = bottomPadding ?? minChatBottomPadding
-        const contentHeight = chatContainerRef.scrollHeight - currentPadding
+        // Measured from the elements, not scrollHeight: that never reports less
+        // than the viewport, so a short chat would get a padding that changes
+        // what it measures, and the next pass a different one.
+        const contentHeight =
+            chatContentRef.offsetTop -
+            chatContainerRef.offsetTop +
+            chatContentRef.offsetHeight -
+            currentPadding +
+            composerRef.offsetHeight
         // Pad so that max scroll aligns the last user message near the top of the viewport (with some breathing room).
         const requiredPadding = userMsgTop + containerHeight - contentHeight
         bottomPadding = requiredPadding > minChatBottomPadding ? requiredPadding : null
+    }
+
+    // Opens a chat at its latest message, as chat apps do, or at its "New" line
+    // when it has unread answers.
+    function jumpToLatest() {
+        requestAnimationFrame(() => {
+            recalcBottomPadding()
+            requestAnimationFrame(() => {
+                if (!chatContainerRef) return
+                if (newDividerRef) {
+                    chatContainerRef.scrollTop +=
+                        newDividerRef.getBoundingClientRect().top -
+                        chatContainerRef.getBoundingClientRect().top
+                } else {
+                    chatContainerRef.scrollTop = chatContainerRef.scrollHeight
+                    isAwayFromBottom = false
+                }
+                updateScrollState()
+            })
+        })
     }
 
     function updateScrollState() {
@@ -1524,9 +1695,9 @@
             closeArtifactPaneFinished,
         )
 
-        void scrollToNewMessages()
+        loadComposerFor(data.chat.id)
 
-        if ((page.state as any).stream || data.approvedOAuth) {
+        if ((page.state as { stream?: boolean }).stream || data.approvedOAuth) {
             streamResponse(data.chat.id)
         } else {
             void resumeActiveStreamIfNeeded()
@@ -1535,12 +1706,16 @@
         const handleScroll = () => updateScrollState()
         chatContainerRef?.addEventListener('scroll', handleScroll)
         updateScrollState()
+        jumpToLatest()
 
+        // The container too: it changes height when the on-screen keyboard
+        // opens or the phone rotates, and the padding depends on it.
         const resizeObserver = new ResizeObserver(() => {
             recalcBottomPadding()
             updateScrollState()
         })
         if (chatContentRef) resizeObserver.observe(chatContentRef)
+        if (chatContainerRef) resizeObserver.observe(chatContainerRef)
 
         const unsubscribeRunFinished = chatActivity.onRunFinished((run) => {
             if (run.chatId === data.chat.id) markReadIfVisible(run.chatId)
@@ -1579,7 +1754,7 @@
             // The socket is usually dead on return without ever firing 'error'
             // (it can even still report readyState OPEN). Reconnect if it isn't
             // open or no event/heartbeat arrived within the stall window.
-            const stalled = Date.now() - lastStreamEventAt > STREAM_STALL_MS
+            const stalled = Date.now() - lastStreamEventAt > STREAM_RESUME_STALL_MS
             const notOpen = !eventSource || eventSource.readyState !== EventSource.OPEN
             if (stalled || notOpen) reconnectStream?.()
         }
@@ -1630,6 +1805,9 @@
         let streamCompleted = false
         let messageEventsReceived = 0
         let pauseEventReceived = false
+        // An event that could not be applied leaves the shown answer incomplete;
+        // once the stream ends, the saved messages replace it.
+        let eventApplyFailed = false
         const pendingToolResults: Array<{
             block: ToolResultBlockParam
             targetMessageId: string | null
@@ -1912,6 +2090,7 @@
                     scrollUserMessageToTop()
                 } catch (err) {
                     console.error('Failed to reconcile queued steering message:', err)
+                    eventApplyFailed = true
                 }
             })
 
@@ -2091,6 +2270,7 @@
                     updateScrollState()
                 } catch (err) {
                     console.error('Failed to parse SSE data:', event.data, err)
+                    eventApplyFailed = true
                 } finally {
                     messageEventsReceived += 1
                 }
@@ -2145,7 +2325,7 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 eventSource?.close()
                 eventSource = null
                 activeStreamChatId = null
@@ -2159,6 +2339,8 @@
                     } else {
                         error = 'Failed to generate response. Please try again.'
                     }
+                } else if (eventApplyFailed) {
+                    void reloadPersistedMessages(chatId)
                 }
                 void resumePendingSteeringAfterTerminal(chatId)
             })
@@ -2219,11 +2401,12 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 eventSource?.close()
                 eventSource = null
                 activeStreamChatId = null
                 clearReconnectState()
+                if (eventApplyFailed) void reloadPersistedMessages(chatId)
                 if (streamRunId === streamRunCounter && data.chat.id === chatId) {
                     void resumePendingSteeringAfterTerminal(chatId)
                 }
@@ -2263,7 +2446,7 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 activeStreamChatId = null
                 clearReconnectState()
                 void resumePendingSteeringAfterTerminal(chatId)
@@ -2357,6 +2540,7 @@
                     status: response.status,
                     responseText,
                 })
+                toast.error("Couldn't send your decision. Try again.")
                 return
             }
 
@@ -2422,6 +2606,7 @@
             }
         } catch (err) {
             console.error('Error submitting approval:', err, { decision, approvalId })
+            toast.error("Couldn't send your decision. Check your connection and try again.")
         }
     }
 
@@ -2483,12 +2668,22 @@
         }
     }
 
+    // A send whose response got lost may still have saved the message. Sending
+    // the same draft again reuses its id, which the server and omni-ai dedupe,
+    // so the retry cannot add the message twice.
+    let unconfirmedSend: { id: string; draft: string } | null = null
+
+    function composerMessageId(draft: string): string {
+        if (unconfirmedSend?.draft !== draft) unconfirmedSend = { id: ulid(), draft }
+        return unconfirmedSend.id
+    }
+
     /**
      * Sends the composer's contents, or, given `widgetText`, a message from a
      * widget (a follow-up button or form answers) that leaves the composer as is.
      */
     async function handleSubmit(
-        clientMessageId = ulid(),
+        clientMessageId: string | null = null,
         widgetText: string | null = null,
     ): Promise<boolean> {
         if (isSending) return false
@@ -2527,6 +2722,15 @@
         const parentId = displayPath.length > 0 ? displayPath[displayPath.length - 1].id : undefined
 
         const attachmentIds = readyAttachments.map((u) => u.id)
+        const requestMessageId =
+            clientMessageId ??
+            composerMessageId(
+                JSON.stringify([
+                    userMsg,
+                    attachmentIds,
+                    submitMentionedDocs.map((doc) => doc.document_id),
+                ]),
+            )
 
         isSending = true
         offerNotifications()
@@ -2545,12 +2749,13 @@
                     parentId,
                     attachmentIds,
                     mentionedDocuments: submitMentionedDocs,
-                    clientMessageId,
+                    clientMessageId: requestMessageId,
                 }),
             })
         } catch (err) {
             isSending = false
             console.error('Failed to send message to chat session', err)
+            toast.error('Message not sent. Check your connection and try again.')
             return false
         }
 
@@ -2562,7 +2767,7 @@
                 } | null
                 if (body?.retryAfterRun) {
                     return new Promise((resolve) =>
-                        setTimeout(() => resolve(handleSubmit(clientMessageId, widgetText)), 150),
+                        setTimeout(() => resolve(handleSubmit(requestMessageId, widgetText)), 150),
                     )
                 } else {
                     void resumeActiveStreamIfNeeded()
@@ -2571,7 +2776,9 @@
                     )
                 }
             } else {
-                console.error('Failed to send message to chat session')
+                const message = await apiErrorMessage(response)
+                console.error('Failed to send message to chat session', message)
+                toast.error('Message not sent', { description: message })
             }
             return false
         }
@@ -2583,6 +2790,7 @@
             queued?: boolean
             persisted?: boolean
         }
+        if (fromComposer) unconfirmedSend = null
         if (responseBody.persisted) {
             if (fromComposer) {
                 userMessage = ''
@@ -2662,7 +2870,10 @@
                 ]
             }
         } else {
-            chatMessages = [...chatMessages, newUserMessage]
+            // A resent draft that the first attempt had saved comes back with its id.
+            if (!chatMessages.some((message) => message.id === newUserMessage.id)) {
+                chatMessages = [...chatMessages, newUserMessage]
+            }
             selectBranch(newUserMessage.parentId, newUserMessage.id)
             // A new message moves the chat past any paused tool calls, and the
             // server expires their approvals, so their cards must go too.
@@ -2679,67 +2890,8 @@
         return true
     }
 
-    const attachInlineCitations: Attachment = (container: Element) => {
-        const inlineCitations = container.querySelectorAll('.inline-citation')
-        let lastChild
-        for (const child of container.childNodes) {
-            if (child instanceof HTMLElement && !child.classList.contains('inline-citation')) {
-                lastChild = child
-            }
-        }
-
-        if (lastChild) {
-            // Add all citations to the last child
-            for (const inlineCitation of inlineCitations) {
-                container.removeChild(inlineCitation)
-                lastChild.appendChild(inlineCitation)
-            }
-        }
-
-        return () => {}
-    }
-
-    // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
-    function sanitizeCitedText(text: string) {
-        // Remove markdown formatting
-        let sanitized = text
-            // Remove bold/italic markers
-            .replace(/\*\*([^*]+)\*\*/g, '$1') // **bold**
-            .replace(/\*([^*]+)\*/g, '$1') // *italic*
-            .replace(/__([^_]+)__/g, '$1') // __bold__
-            .replace(/_([^_]+)_/g, '$1') // _italic_
-            // Remove links [text](url)
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-            // Remove inline code
-            .replace(/`([^`]+)`/g, '$1')
-            // Remove headers
-            .replace(/^#+\s+/gm, '')
-            // Replace multiple ellipses with single ellipsis
-            .replace(/\.{2,}/g, '... ')
-            // Reduce consecutive whitespace to single space
-            .replace(/\s+/g, ' ')
-            // Trim
-            .trim()
-
-        // Truncate to 80 chars with ellipsis
-        if (sanitized.length > 80) {
-            sanitized = sanitized.substring(0, 80) + '...'
-        }
-
-        return sanitized
-    }
-
     function formatMessageTimestamp(date: Date): string {
         return formatChatTimestamp(date, data.user.configuration)
-    }
-
-    function extractDomain(url: string): string {
-        try {
-            const urlObj = new URL(url)
-            return urlObj.hostname
-        } catch {
-            return ''
-        }
     }
 </script>
 
@@ -2750,12 +2902,12 @@
 {#snippet branchNavigation(message: ProcessedMessage)}
     <div
         data-testid={`branch-nav-${message.origMessageId}`}
-        class="text-muted-foreground flex items-center gap-0.5 text-xs opacity-0 transition-opacity group-hover:opacity-100">
+        class="text-muted-foreground can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 flex items-center gap-0.5 text-xs transition-opacity">
         <Button
             data-testid="branch-prev"
             size="icon"
             variant="ghost"
-            class="h-6 w-6 cursor-pointer"
+            class="h-6 w-6 cursor-pointer pointer-coarse:size-8"
             disabled={message.siblingIndex === 0}
             onclick={() => switchBranch(message.parentMessageId ?? null, 'prev')}>
             <ChevronLeft class="h-3.5 w-3.5" />
@@ -2766,7 +2918,7 @@
             data-testid="branch-next"
             size="icon"
             variant="ghost"
-            class="h-6 w-6 cursor-pointer"
+            class="h-6 w-6 cursor-pointer pointer-coarse:size-8"
             disabled={message.siblingIndex === (message.siblingIds?.length ?? 1) - 1}
             onclick={() => switchBranch(message.parentMessageId ?? null, 'next')}>
             <ChevronRight class="h-3.5 w-3.5" />
@@ -2779,7 +2931,8 @@
         <span
             class={cn(
                 'text-muted-foreground text-xs',
-                !alwaysVisible && 'opacity-0 transition-opacity group-hover:opacity-100',
+                !alwaysVisible &&
+                    'can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 transition-opacity',
             )}>
             {formatMessageTimestamp(message.createdAt)}
         </span>
@@ -2805,13 +2958,15 @@
 
 {#snippet userMessageContent(message: ProcessedMessage, queued = false)}
     {#if editingMessageId === message.origMessageId}
-        <div class="w-full max-w-[80%]">
+        <div class="w-full sm:max-w-[80%]">
+            <!-- 16px on phones: iOS zooms into smaller text fields. -->
             <textarea
-                class="border-border bg-card w-full resize-none rounded-2xl border px-6 py-4 text-sm focus:outline-none"
+                class="border-border bg-card w-full resize-none rounded-2xl border px-4 py-3 text-base focus:outline-none sm:px-6 sm:py-4 sm:text-sm"
                 rows={3}
                 bind:value={editingContent}
                 onkeydown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    // As in the composer: on-screen keyboards have no Shift+Enter.
+                    if (e.key === 'Enter' && !e.shiftKey && !coarsePointer.current) {
                         e.preventDefault()
                         handleEdit(message.origMessageId, editingContent)
                     }
@@ -2882,12 +3037,14 @@
                     ) ?? null}
                     {queued} />
             {:else if firstText}
+                <!-- Shown as typed: as markdown, single line breaks would vanish and
+                     a "#" or "_" in plain text would change its look. -->
                 <div
                     class={cn(
                         queued ? 'bg-chat-queued-message/40' : 'bg-muted',
-                        'text-foreground w-fit rounded-xl px-4 py-2.5 text-base leading-7',
+                        'text-foreground w-fit max-w-full rounded-xl px-4 py-2.5 text-base leading-7 break-words whitespace-pre-wrap',
                     )}>
-                    {@html marked.parse(firstText.text)}
+                    {firstText.text}
                 </div>
             {/if}
             <div
@@ -2907,7 +3064,7 @@
                     <Button
                         size="icon"
                         variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                        class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
                         aria-label="Retry message"
                         data-testid={`retry-message-${message.origMessageId}`}
                         onclick={() => handleEdit(message.origMessageId, firstText?.text ?? '')}>
@@ -2917,7 +3074,8 @@
                         <Button
                             size="icon"
                             variant="ghost"
-                            class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                            class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
+                            aria-label="Edit message"
                             onclick={() => {
                                 editingMessageId = message.origMessageId
                                 editingContent = firstText?.text ?? ''
@@ -2928,7 +3086,8 @@
                     <Button
                         size="icon"
                         variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                        class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
+                        aria-label="Copy message"
                         onclick={() => copyMessageToClipboard(message)}>
                         {#if copiedMessageId === message.id}
                             <Check class="h-3.5 w-3.5 text-green-600" />
@@ -2951,9 +3110,10 @@
                     {#snippet child({ props })}
                         <Button
                             {...props}
-                            class="cursor-pointer"
+                            class="cursor-pointer pointer-coarse:size-10"
                             size="icon-sm"
                             variant="ghost"
+                            aria-label="Copy message"
                             onclick={() => copyMessageToClipboard(message)}>
                             {#if copiedMessageId === message.id}
                                 <Check class="text-success-foreground size-4" />
@@ -2976,12 +3136,13 @@
                             <Button
                                 {...props}
                                 class={cn(
-                                    'cursor-pointer',
+                                    'cursor-pointer pointer-coarse:size-10',
                                     messageFeedback[message.origMessageId] === 'upvote' &&
                                         'text-success-foreground',
                                 )}
                                 size="icon-sm"
                                 variant="ghost"
+                                aria-label="Good response"
                                 onclick={() => handleFeedback(message.origMessageId, 'upvote')}>
                                 <ThumbsUp class="size-4" />
                             </Button>
@@ -3001,12 +3162,13 @@
                             <Button
                                 {...props}
                                 class={cn(
-                                    'cursor-pointer',
+                                    'cursor-pointer pointer-coarse:size-10',
                                     messageFeedback[message.origMessageId] === 'downvote' &&
                                         'text-danger-foreground',
                                 )}
                                 size="icon-sm"
                                 variant="ghost"
+                                aria-label="Bad response"
                                 onclick={() => handleFeedback(message.origMessageId, 'downvote')}>
                                 <ThumbsDown class="size-4" />
                             </Button>
@@ -3025,7 +3187,7 @@
                         {#snippet child({ props })}
                             <Button
                                 {...props}
-                                class="cursor-pointer"
+                                class="cursor-pointer pointer-coarse:size-10"
                                 size="icon-sm"
                                 variant="ghost"
                                 disabled={isSending || isStreaming || retrying}
@@ -3096,11 +3258,11 @@
         </div>
         <div
             bind:this={chatContainerRef}
-            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto pt-6">
+            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain pt-6">
             <div
                 bind:this={chatContentRef}
                 data-testid="chat-content"
-                class="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col px-6 pb-8"
+                class="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-4 pb-8 sm:px-6"
                 style:padding-bottom={bottomPadding !== null ? `${bottomPadding}px` : undefined}>
                 {#if data.agent}
                     <div
@@ -3283,7 +3445,7 @@
                                 class={cn(
                                     '-mt-1 -ml-2 flex items-center gap-1',
                                     i !== processedMessages.length - 1 &&
-                                        'opacity-0 transition-opacity group-hover:opacity-100',
+                                        'can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 transition-opacity',
                                 )}>
                                 {#if message.siblingIds && message.siblingIds.length > 1}
                                     {@render branchNavigation(message)}
@@ -3324,6 +3486,25 @@
                         {:else if isStreaming}
                             <ThinkingIndicator text={thinkingText} />
                         {/if}
+                    </div>
+                {:else if awaitingResponse}
+                    <!-- The request that should start this reply was lost, e.g. the
+                    tab closed or the connection dropped right after sending. -->
+                    <div class="mt-8">
+                        <InlineAlert
+                            tone="info"
+                            title="No response yet"
+                            description="The last message has not been answered.">
+                            {#snippet action()}
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    class="cursor-pointer"
+                                    onclick={() => streamResponse(data.chat.id)}>
+                                    Get response
+                                </Button>
+                            {/snippet}
+                        </InlineAlert>
                     </div>
                 {/if}
 
@@ -3371,11 +3552,15 @@
             {/snippet}
 
             <!-- Input -->
-            <div class="sticky bottom-0 isolate z-20 flex flex-col items-center">
+            <!-- mt-auto keeps the composer at the bottom of a chat shorter than the screen, where sticky alone would not move it. -->
+            <div
+                bind:this={composerRef}
+                class="sticky bottom-0 isolate z-20 mt-auto flex flex-col items-center">
                 <div
-                    class="from-background pointer-events-none h-6 w-full bg-gradient-to-t to-transparent">
+                    class="from-background pointer-events-none h-4 w-full bg-gradient-to-t to-transparent sm:h-6">
                 </div>
-                <div class="bg-background flex w-full flex-col items-center pb-4">
+                <div
+                    class="bg-background flex w-full flex-col items-center pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-4">
                     {#if isAwayFromBottom}
                         <div
                             class="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-3 flex justify-center">
@@ -3383,7 +3568,7 @@
                                 type="button"
                                 variant="outline"
                                 size="icon"
-                                class="bg-popover pointer-events-auto size-8 cursor-pointer rounded-full shadow-md"
+                                class="bg-popover pointer-events-auto size-8 cursor-pointer rounded-full shadow-md pointer-coarse:size-10"
                                 aria-label="Scroll to bottom"
                                 title="Scroll to bottom"
                                 onclick={scrollToBottom}>
@@ -3391,7 +3576,7 @@
                             </Button>
                         </div>
                     {/if}
-                    <div class="w-full max-w-3xl px-6">
+                    <div class="w-full max-w-3xl px-3 sm:px-6">
                         <input
                             bind:this={uploadInputEl}
                             type="file"

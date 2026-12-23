@@ -32,6 +32,7 @@
     } from '@lucide/svelte'
     import { onMount, type Snippet } from 'svelte'
     import { lastAppPage } from '$lib/utils/last-app-page'
+    import { trackVisualViewportHeight } from '$lib/viewport'
 
     interface Props {
         title: string
@@ -185,12 +186,15 @@
     let backHref = $state('/')
     onMount(() => {
         backHref = lastAppPage()
+        return trackVisualViewportHeight()
     })
 
     const sectionTabs = provideSettingsTabs(() => tabs)
 </script>
 
-<Sidebar.Provider>
+<!-- One fixed-height shell whose content scrolls inside it: a page taller than the
+     viewport would scroll the document too, and drag the header out of view. -->
+<Sidebar.Provider class="h-app min-h-0 overflow-hidden">
     <SidebarNavigationClose />
     <CommandPalette bind:open={paletteOpen} {isAdmin} />
     <AppSidebar {email} {isAdmin}>
@@ -233,7 +237,7 @@
     </AppSidebar>
 
     <!-- Main content area -->
-    <div class="relative flex max-h-[100svh] min-h-screen w-full min-w-0 flex-col">
+    <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
         <header
             class="bg-background sticky top-0 z-50 flex h-14 shrink-0 items-center px-4 md:hidden">
             <Sidebar.Trigger class="size-11 cursor-pointer" />

@@ -179,7 +179,7 @@
     <div class="space-y-1">
         {#each items as item (workItemKey(item))}
             {#if item.type === 'text'}
-                <div class="min-w-0 overflow-x-auto [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1">
+                <div class="min-w-0 break-words [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1">
                     <MarkdownMessage
                         content={stripThinkingContent(item.block.text, 'thinking')}
                         citations={item.block.citations}
@@ -332,7 +332,8 @@
     {#if block.type === 'tool'}
         {@render inlineBlock(block)}
     {:else}
-        <div class="min-w-0 overflow-x-auto">
+        <!-- Only tables and code blocks scroll sideways (see app.css), never the whole answer. -->
+        <div class="min-w-0 break-words">
             <MarkdownMessage
                 content={stripThinkingContent(block.text, 'thinking')}
                 citations={block.citations}

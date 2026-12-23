@@ -4,6 +4,7 @@
     import * as Select from '$lib/components/ui/select'
     import { ArrowRight, ArrowUp, Loader2, Square, Search, FileText, Plus } from '@lucide/svelte'
     import { onDestroy, tick } from 'svelte'
+    import { MediaQuery } from 'svelte/reactivity'
     import { cn } from '$lib/utils'
     import type { Component, Snippet } from 'svelte'
     import * as Tooltip from '$lib/components/ui/tooltip'
@@ -195,8 +196,10 @@
         ),
     )
 
+    const coarsePointer = new MediaQuery('pointer: coarse')
+
     export function focus() {
-        inputRef?.focus()
+        inputRef?.focus({ preventScroll: true })
     }
 
     export function focusAtEnd() {
@@ -222,6 +225,9 @@
         if (canSubmit !== undefined) return canSubmit
         return value.trim().length > 0 || mentionedDocs.length > 0
     })
+    // While a response streams, Stop stays available; a typed follow-up adds Send next to it.
+    let showStop = $derived(isStreaming)
+    let showSend = $derived(!isStreaming || (allowSubmitWhileStreaming && effectiveEligibility))
 
     // @-mention state
     let mentionActive = $state(false)
@@ -258,17 +264,32 @@
     function textWithoutMentionChips(): string {
         if (!inputRef) return ''
         if (inputMode === 'search') return inputRef.innerText
-        // Clone to avoid live DOM manipulation. Convert browser-created line
-        // breaks before reading textContent, since textContent ignores <br>.
-        const clone = inputRef.cloneNode(true) as HTMLElement
-        const chips = clone.querySelectorAll('[data-document-id]')
-        for (const chip of chips) {
-            chip.remove()
+        return editorText(inputRef)
+    }
+
+    // The editor is plaintext-only, so typing and pasting leave text nodes with
+    // "\n". Browsers without it write <br> and <div>/<p> lines instead, which
+    // textContent would glue together without a line break.
+    function editorText(root: Node): string {
+        let text = ''
+        const walk = (node: Node) => {
+            for (const child of node.childNodes) {
+                if (child.nodeType === Node.TEXT_NODE) {
+                    text += child.textContent ?? ''
+                } else if (child instanceof HTMLElement) {
+                    if (child.dataset.documentId !== undefined) continue
+                    if (child.tagName === 'BR') {
+                        text += '\n'
+                        continue
+                    }
+                    const isLine = child.tagName === 'DIV' || child.tagName === 'P'
+                    if (isLine && text.length > 0 && !text.endsWith('\n')) text += '\n'
+                    walk(child)
+                }
+            }
         }
-        for (const lineBreak of clone.querySelectorAll('br')) {
-            lineBreak.replaceWith(document.createTextNode('\n'))
-        }
-        return clone.textContent ?? ''
+        walk(root)
+        return text
     }
 
     // Sync externally controlled value/mentionedDocs to the live DOM.
@@ -283,7 +304,9 @@
             return
         }
         const hasChips = inputRef.querySelector('[data-document-id]')
-        if (!hasChips && value !== inputRef.innerText) {
+        // Compared with the text as the editor reads it: innerText renders line
+        // breaks differently, and rewriting the DOM would throw the caret to the start.
+        if (!hasChips && value !== textWithoutMentionChips()) {
             if (value) {
                 inputRef.innerText = value
             } else {
@@ -500,6 +523,19 @@
             return
         }
 
+        // On-screen keyboards have no Shift+Enter, so there Enter starts a new
+        // line and the send button (or Ctrl/Cmd+Enter) sends. A search is one
+        // line, so Enter runs it.
+        if (
+            event.key === 'Enter' &&
+            inputMode === 'chat' &&
+            coarsePointer.current &&
+            !event.metaKey &&
+            !event.ctrlKey
+        ) {
+            return
+        }
+
         if (
             event.key === 'Enter' &&
             !event.shiftKey &&
@@ -592,7 +628,7 @@
 
     function focusEditorFromShell(event: MouseEvent) {
         const target = event.target as HTMLElement
-        if (target.closest('button, a, [role=combobox], [contenteditable=true]')) return
+        if (inputRef.contains(target) || target.closest('button, a, [role=combobox]')) return
         event.preventDefault()
         inputRef.focus()
     }
@@ -679,7 +715,8 @@
         data-mode={inputMode}
         ontransitionend={handleShellTransitionEnd}
         class={cn(
-            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-96 min-h-28 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2.5 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0 data-[mode=search]:p-2',
+            // Smaller on phones, where the on-screen keyboard takes half the screen.
+            'omni-composer-shell bg-card border-input ease-standard relative isolate flex max-h-[60dvh] min-h-0 w-full cursor-text flex-col overflow-hidden rounded-2xl border p-2.5 shadow-sm transition-[height,border-color,background-color] duration-200 data-[mode=search]:h-12 data-[mode=search]:min-h-0 data-[mode=search]:p-2 sm:max-h-96 sm:min-h-28',
             isDragging && 'border-primary bg-muted/50',
         )}
         onmousedown={focusEditorFromShell}
@@ -724,9 +761,9 @@
                     'col-start-1 row-start-1 cursor-text text-base leading-6 focus:outline-none',
                     inputMode === 'search'
                         ? 'max-h-6 min-h-6 [scrollbar-width:none] overflow-x-auto overflow-y-hidden whitespace-nowrap'
-                        : 'max-h-60 min-h-12 overflow-y-auto',
+                        : 'max-h-[30dvh] min-h-6 overflow-y-auto break-words whitespace-pre-wrap sm:max-h-60 sm:min-h-12',
                 )}
-                contenteditable="true"
+                contenteditable="plaintext-only"
                 role="textbox"
                 aria-label={ariaLabel ?? placeholder}
                 aria-multiline={inputMode === 'chat'}>
@@ -735,7 +772,8 @@
         <div
             inert={inputMode === 'search'}
             class={cn(
-                'ease-standard mt-auto flex h-8 w-full shrink-0 items-center gap-1 pr-10 transition-[opacity,visibility] duration-100',
+                'ease-standard mt-auto flex h-8 w-full shrink-0 items-center gap-1 transition-[opacity,visibility] duration-100 pointer-coarse:h-9',
+                showStop && showSend ? 'pr-19 pointer-coarse:pr-21' : 'pr-10 pointer-coarse:pr-11',
                 inputMode === 'search' ? 'invisible opacity-0' : 'delay-100',
             )}>
             {#if onAttachClick}
@@ -748,7 +786,7 @@
                                     type="button"
                                     size="icon-sm"
                                     variant="ghost"
-                                    class="text-muted-foreground cursor-pointer"
+                                    class="text-muted-foreground cursor-pointer pointer-coarse:size-9"
                                     onclick={(e) => {
                                         e.stopPropagation()
                                         onAttachClick()
@@ -804,12 +842,12 @@
                                 </Select.Item>
                                 <Select.Separator />
                             {/if}
-                            {#each groupedModels as [provider, providerModels]}
+                            {#each groupedModels as [provider, providerModels] (provider)}
                                 <Select.Group>
                                     <Select.GroupHeading>
                                         {formatProviderName(provider)}
                                     </Select.GroupHeading>
-                                    {#each providerModels as model}
+                                    {#each providerModels as model (model.id)}
                                         <Select.Item
                                             class="cursor-pointer"
                                             value={model.id}
@@ -826,30 +864,35 @@
         </div>
         <div
             class={cn(
-                'ease-standard absolute right-2 bottom-2 z-10 flex transition-transform duration-200',
+                'ease-standard absolute right-2 bottom-2 z-10 flex gap-1 transition-transform duration-200',
                 inputMode === 'search' ? 'translate-y-px' : '-translate-x-0.5 -translate-y-0.5',
             )}>
-            {#if isStreaming && (!allowSubmitWhileStreaming || !effectiveEligibility)}
+            {#if showStop}
                 {#if stopInProgress}
                     <Button
                         size="icon"
-                        class="omni-composer-send size-8 cursor-pointer rounded-md"
+                        class="omni-composer-send size-8 cursor-pointer rounded-md pointer-coarse:size-9"
                         disabled>
                         <Loader2 class="size-4 animate-spin" />
                     </Button>
                 {:else}
                     <Button
                         size="icon"
-                        class="omni-composer-send bg-foreground text-background hover:bg-foreground/90 size-8 cursor-pointer rounded-md"
+                        variant={showSend ? 'outline' : 'default'}
+                        class={cn(
+                            'omni-composer-send size-8 cursor-pointer rounded-md pointer-coarse:size-9',
+                            !showSend && 'bg-foreground text-background hover:bg-foreground/90',
+                        )}
                         onclick={handleStopClick}
                         aria-label="Stop response">
                         <Square class="size-4 fill-current" />
                     </Button>
                 {/if}
-            {:else}
+            {/if}
+            {#if showSend}
                 <Button
                     size="icon"
-                    class="omni-composer-send relative size-8 cursor-pointer rounded-md disabled:opacity-40"
+                    class="omni-composer-send relative size-8 cursor-pointer rounded-md disabled:opacity-40 pointer-coarse:size-9"
                     onclick={handleSubmitClick}
                     aria-label={inputMode === 'search' ? 'Search' : 'Send'}
                     disabled={!effectiveEligibility ||
@@ -891,10 +934,10 @@
                 }}
                 onFocusOutside={(e) => e.preventDefault()}>
                 <div class="py-2">
-                    {#each effectivePopoverItems as item, i}
+                    {#each effectivePopoverItems as item, i (i)}
                         <button
                             class={cn(
-                                'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
+                                'hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground w-full cursor-pointer px-4 py-2.5 text-left text-sm transition-colors focus:outline-none',
                                 mentionActive &&
                                     i === mentionHighlightIndex &&
                                     'bg-accent text-accent-foreground',
