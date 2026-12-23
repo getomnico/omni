@@ -64,7 +64,7 @@ This builds the installers for the platform you're on: AppImage and deb on Linux
 - It stays on the workspace's origin. Other links, and anything opened with `window.open`, go to the system browser, and only https links (or links on the workspace) are opened.
 - The workspace page has no access to the app's commands. Tauri only lets the app's own bundled pages call them, and each command also checks which window is asking. So a script injected into the workspace gets nothing more than it would in a browser.
 - `window.omniDesktop` is a plain object the app adds to the workspace page. It has the app version and platform, `openExternal(url)` (it calls `window.open`, which the app sends to the system browser; connector sign-in uses it because providers refuse embedded windows), and `files.listFolders()` and `files.pickFolder()` for local folders. Both folder calls go to the workspace's own API, and the workspace asks the app over the device channel.
-- It can use the clipboard and show notifications. All other permission requests, including camera and microphone, are refused.
+- It can use the clipboard and show notifications, including a native one when an agent run finishes. All other permission requests, including camera and microphone, are refused.
 - Downloads go to the Downloads folder, never overwrite a file, and are shown in the file manager when done.
 - The app doesn't use the workspace's service worker, and its webview's own drag and drop handling is off so files can be dropped onto the page.
 - Window size and position are remembered. Opening the app a second time focuses the existing window.

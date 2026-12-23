@@ -123,8 +123,18 @@
         },
     });
 
+    // The app refuses this address and shows a native notification for it. WebView2 runs
+    // beforeunload handlers before the app can refuse a navigation, so Windows opens it instead.
+    const notifications = Object.freeze({
+        show: ({ chatId, title, body }) => {
+            const address = `omni-notify://show?${new URLSearchParams({ chatId, title, body })}`;
+            if (PLATFORM === 'windows') nativeOpen(address, '_blank', 'noopener');
+            else window.location.assign(address);
+        },
+    });
+
     // A workspace opened by address, without signing in through Omni Cloud, has no device to share folders.
-    const bridge = { version: VERSION, platform: PLATFORM, openExternal };
+    const bridge = { version: VERSION, platform: PLATFORM, openExternal, notifications };
     if (DEVICE_ID !== null) Object.assign(bridge, { deviceId: DEVICE_ID, files });
     Object.defineProperty(window, 'omniDesktop', {
         value: Object.freeze(bridge),

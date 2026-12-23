@@ -7,6 +7,7 @@ mod ipc;
 pub mod local;
 mod menu;
 mod navigation;
+mod notifications;
 mod shell;
 mod updater;
 mod window_state;
