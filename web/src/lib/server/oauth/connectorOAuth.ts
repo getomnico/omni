@@ -21,6 +21,7 @@ import type { RemoteMcpIpPolicy } from '../mcp/client'
 import { OAuthStateManager } from './state'
 import type { OAuthError, OAuthTokens } from './types'
 import { IntegrationType } from '$lib/types'
+import { fetchConnectorCatalog, type ConnectorCatalogEntry } from '../connector-catalog'
 
 export type OAuthTokenEndpointAuthMethod = 'client_secret_post' | 'client_secret_basic' | 'none'
 
@@ -261,22 +262,44 @@ export function oauthServiceBaseUrl(authEndpoint: string): string {
     }
 }
 
-/// Fetch a connector manifest from connector-manager by source_type. Returns
-/// the manifest's oauth block, or null if the connector either isn't
-/// registered or doesn't declare an OAuth config.
+/// The OAuth block of the connector that owns a source type. Connectors
+/// come from the connector catalog, so the block is there whether or not the
+/// connector runs; remote MCP servers come from their live registration.
+/// Null when the source type is unknown or declares no OAuth config.
 export async function getOAuthManifestForSourceType(
     sourceType: string,
 ): Promise<OAuthManifestConfig | null> {
-    const cfg = getConfig()
-    const resp = await fetch(`${cfg.services.connectorManagerUrl}/connectors`)
-    if (!resp.ok) return null
-    const body: unknown = await resp.json().catch(() => null)
-    if (!Array.isArray(body)) return null
-    const entry = body.find(
-        (value): value is Record<string, unknown> =>
-            isRecord(value) && value.source_type === sourceType,
+    const entries = await oauthManifestEntries()
+    return oauthManifestFromResponse(
+        entries.find((entry) => isRecord(entry) && entry.source_type === sourceType),
     )
-    return oauthManifestFromResponse(entry)
+}
+
+async function oauthManifestEntries(): Promise<unknown[]> {
+    const [catalog, live] = await Promise.all([catalogEntriesOrEmpty(), liveRemoteMcpEntries()])
+    return [...catalog, ...live]
+}
+
+async function catalogEntriesOrEmpty(): Promise<ConnectorCatalogEntry[]> {
+    try {
+        return await fetchConnectorCatalog()
+    } catch (err) {
+        logger.warn('Failed to fetch the connector catalog', err)
+        return []
+    }
+}
+
+async function liveRemoteMcpEntries(): Promise<Record<string, unknown>[]> {
+    const resp = await fetch(`${getConfig().services.connectorManagerUrl}/connectors`)
+    if (!resp.ok) return []
+    const body: unknown = await resp.json().catch(() => null)
+    if (!Array.isArray(body)) return []
+    return body.filter(
+        (value): value is Record<string, unknown> =>
+            isRecord(value) &&
+            isRecord(value.manifest) &&
+            value.manifest.integration_type === IntegrationType.REMOTE_MCP,
+    )
 }
 
 function normalizeOAuthUrl(value: unknown): URL | null {
@@ -1449,12 +1472,7 @@ async function manifestForFlow(
 }
 
 async function getOAuthManifestForProvider(provider: string): Promise<OAuthManifestConfig | null> {
-    const cfg = getConfig()
-    const resp = await fetch(`${cfg.services.connectorManagerUrl}/connectors`)
-    if (!resp.ok) return null
-    const body: unknown = await resp.json().catch(() => null)
-    if (!Array.isArray(body)) return null
-    for (const entry of body) {
+    for (const entry of await oauthManifestEntries()) {
         const oauth = oauthManifestFromResponse(entry)
         if (oauth?.provider === provider) return oauth
     }

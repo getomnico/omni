@@ -64,14 +64,8 @@ from db.tool_approvals import (
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
-from memory import (
-    MemoryMode,
-    agent_key,
-    resolve_memory_mode,
-    user_key,
-)
+from memory import MemoryMode, resolve_memory_mode
 from prompts import (
-    attach_memories,
     build_agent_chat_system_prompt,
     build_chat_system_prompt,
     local_folder_section,
@@ -80,7 +74,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
-from services.chat_memories import recall_memories
+from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
 from services.model_routing import (
     NoModelConfiguredError,
@@ -106,6 +100,7 @@ from streaming.persist import (
     persist_and_transform,
     sse_event,
 )
+from streaming.activity import list_running_chats
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -153,6 +148,7 @@ from tools.meta_handler import (
     OnLoad,
     loaded_tools_from_history,
 )
+from tools.memory_handler import SAVE_MEMORY, MemoryToolHandler
 from tools.omni_tool_result import OAuthRequiredPayload
 from tools.sandbox_handler import SandboxToolHandler
 from tools.widget_handler import WidgetToolHandler
@@ -160,7 +156,7 @@ from tools.search_handler import fetch_operator_values
 from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
-from tools.toolsets import Toolset, build_builtin_toolsets
+from tools.toolsets import Toolset, build_builtin_toolsets, memory_toolset
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -321,6 +317,8 @@ async def _build_registry(
     chat: Chat,
     is_admin: bool,
     loaded_toolsets: set[str],
+    memory_enabled: bool,
+    for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
     registry = ToolRegistry()
@@ -352,6 +350,14 @@ async def _build_registry(
         search_operators = connector_handler.search_operators
 
     builtin_toolsets = await build_builtin_toolsets(request.app.state)
+    if memory_enabled:
+        memory_provider = request.app.state.memory_provider
+        # Sub-agents can look things up but not change what is remembered.
+        builtin_toolsets.append(memory_toolset(memory_provider, read_only=for_subagent))
+        if not for_subagent:
+            save_memory_handler = MemoryToolHandler(memory_provider, [SAVE_MEMORY])
+            registry.register(save_memory_handler)
+            always_on_handlers.append(save_memory_handler)
 
     meta_handler = MetaToolHandler(
         connector_handler=connector_handler,
@@ -503,6 +509,7 @@ async def _build_delegate_handler(
     *,
     chat_model: ResolvedModel,
     is_admin: bool,
+    memory_enabled: bool,
     user_name: str | None,
     user_email: str | None,
     user_configuration: UserConfiguration | None,
@@ -520,7 +527,12 @@ async def _build_delegate_handler(
         async with shared_lock:
             if shared is None:
                 shared = await _build_registry(
-                    request, chat, is_admin=is_admin, loaded_toolsets=set()
+                    request,
+                    chat,
+                    is_admin=is_admin,
+                    loaded_toolsets=set(),
+                    memory_enabled=memory_enabled,
+                    for_subagent=True,
                 )
             result = shared
         registry = result.registry
@@ -810,6 +822,16 @@ async def stream_status(
     }
 
 
+@router.get("/users/{user_id}/running-chats")
+async def running_chats(
+    request: Request, user_id: str = Path(..., description="User ID")
+):
+    redis_client = request.app.state.redis_client
+    if redis_client is None:
+        raise HTTPException(status_code=500, detail="Redis client is not initialized")
+    return {"chat_ids": await list_running_chats(redis_client, user_id, run_lock_key)}
+
+
 # ---------------------------------------------------------------------------
 # Route: steering enqueue
 # ---------------------------------------------------------------------------
@@ -936,10 +958,7 @@ class StreamChatHandler:
         chat_messages = await messages_repo.get_active_path(chat_id)
 
         # Shared state scoped to this request
-        memory_provider = None
-        effective_mode = MemoryMode.OFF
-        recalled_memories: dict[str, list[str]] = {}
-        memory_write_key: str | None = None
+        memory: ChatMemory | None = None
         pending_interventions: list[ToolApproval] = []
 
         if chat.agent_id:
@@ -999,36 +1018,12 @@ class StreamChatHandler:
                 s for s in build_result.sources if s.is_active and not s.is_deleted
             ]
 
-            memory_provider = request.app.state.memory_provider
-            effective_mode = MemoryMode.OFF
-            if memory_provider is not None:
-                config_repo = ConfigurationRepository()
-                org_default = (
-                    await config_repo.get_global_configuration()
-                ).memory_mode_default
-                if is_org_agent:
-                    effective_mode = org_default
-                elif user_configuration is not None:
-                    effective_mode = resolve_memory_mode(
-                        user_configuration.memory_mode, org_default
-                    )
-                memory_namespace = agent_key(agent.id)
-                if effective_mode >= MemoryMode.CHAT:
-                    recalled_memories = await recall_memories(
-                        chat_id,
-                        chat_messages,
-                        memory_provider,
-                        memory_namespace,
-                        redis_client,
-                    )
-
             system_prompt = build_agent_chat_system_prompt(
                 agent,
                 runs,
                 active_sources,
                 user_name=user_name,
                 user_email=user_email,
-                memories_enabled=effective_mode >= MemoryMode.CHAT,
                 user_configuration=user_configuration,
                 include_web_search=getattr(
                     request.app.state, "web_search_provider", None
@@ -1041,14 +1036,10 @@ class StreamChatHandler:
             )
 
             messages: list[MessageParam] = [
-                attach_memories(
-                    stamp_sent_at(
-                        cast(MessageParam, dict(msg.message)),
-                        msg.created_at,
-                        user_configuration,
-                    ),
-                    recalled_memories.get(msg.id, []),
-                    trusted=True,
+                stamp_sent_at(
+                    cast(MessageParam, dict(msg.message)),
+                    msg.created_at,
+                    user_configuration,
                 )
                 for msg in chat_messages
             ]
@@ -1101,6 +1092,29 @@ class StreamChatHandler:
                 for msg in chat_messages
             ]
 
+            global_configuration = (
+                await ConfigurationRepository().get_global_configuration()
+            )
+            if (
+                resolve_memory_mode(
+                    user_configuration.memory_mode if user_configuration else None,
+                    global_configuration.memory_mode_default,
+                )
+                == MemoryMode.ON
+            ):
+                memory = await open_chat_memory(
+                    request.app.state.memory_provider,
+                    chat_id,
+                    chat.user_id,
+                    chat.project_id,
+                )
+            await notify_turn_started(
+                request.app.state.memory_provider,
+                chat,
+                chat_messages,
+                memory_on=memory is not None,
+            )
+
             loaded_toolsets = set()
 
             build_result = await _build_registry(
@@ -1108,6 +1122,7 @@ class StreamChatHandler:
                 chat,
                 is_admin=is_admin,
                 loaded_toolsets=loaded_toolsets,
+                memory_enabled=memory is not None,
             )
             if build_result.connector_handler is not None:
                 loaded_toolsets.update(
@@ -1173,35 +1188,6 @@ class StreamChatHandler:
                 s for s in build_result.sources if s.is_active and not s.is_deleted
             ]
 
-            memory_provider = request.app.state.memory_provider
-            effective_mode = MemoryMode.OFF
-            if memory_provider is not None and chat.user_id:
-                memory_write_key = user_key(chat.user_id)
-                config_repo = ConfigurationRepository()
-                org_default = (
-                    await config_repo.get_global_configuration()
-                ).memory_mode_default
-                user_memory_mode = (
-                    user_configuration.memory_mode if user_configuration else None
-                )
-                effective_mode = resolve_memory_mode(user_memory_mode, org_default)
-                if effective_mode >= MemoryMode.CHAT:
-                    recalled_memories = await recall_memories(
-                        chat_id,
-                        chat_messages,
-                        memory_provider,
-                        user_key(chat.user_id),
-                        redis_client,
-                    )
-                    messages = [
-                        attach_memories(
-                            message,
-                            recalled_memories.get(msg.id, []),
-                            trusted=False,
-                        )
-                        for message, msg in zip(messages, chat_messages, strict=True)
-                    ]
-
             loaded_source_ids = _loaded_source_ids(
                 loaded_toolsets, build_result.connector_handler
             )
@@ -1214,7 +1200,7 @@ class StreamChatHandler:
                 loaded_source_ids=loaded_source_ids,
                 user_name=user_name,
                 user_email=user_email,
-                memories_enabled=effective_mode >= MemoryMode.CHAT,
+                memory_enabled=memory is not None,
                 user_configuration=user_configuration,
                 include_web_search=getattr(
                     request.app.state, "web_search_provider", None
@@ -1235,6 +1221,7 @@ class StreamChatHandler:
                     if build_result.local_tool_handler is not None
                     else None
                 ),
+                project_id=chat.project_id,
             )
 
         # ---- Common setup (repair, compaction, etc.) ----
@@ -1438,6 +1425,7 @@ class StreamChatHandler:
                 chat,
                 chat_model=llm_provider,
                 is_admin=is_admin,
+                memory_enabled=memory is not None,
                 user_name=user_name,
                 user_email=user_email,
                 user_configuration=user_configuration,
@@ -1477,9 +1465,8 @@ class StreamChatHandler:
             always_on_handlers=build_result.always_on_handlers,
             connector_handler=build_result.connector_handler,
             loaded_toolsets=loaded_toolsets,
-            memory_provider=memory_provider,
-            memory_write_key=memory_write_key,
-            effective_mode=effective_mode,
+            memory=memory,
+            project_id=chat.project_id,
             approvals_repo=approvals_repo,
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
@@ -1509,7 +1496,9 @@ class StreamChatHandler:
         await redis_client.delete(stream_key(chat_id))
         await redis_client.delete(cancel_key(chat_id))
         task = asyncio.create_task(
-            run_producer(redis_client, chat_id, gen, messages_repo, parent_id)
+            run_producer(
+                redis_client, chat_id, chat.user_id, gen, messages_repo, parent_id
+            )
         )
         set_producer_task(chat_id, task)
 

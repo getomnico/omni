@@ -25,7 +25,7 @@ export interface DeviceOwner {
     deviceId: string
     user: Pick<
         typeof user.$inferSelect,
-        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword'
+        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword' | 'authMethod'
     >
 }
 
@@ -73,6 +73,7 @@ export class DeviceRepository {
                     role: user.role,
                     isActive: user.isActive,
                     mustChangePassword: user.mustChangePassword,
+                    authMethod: user.authMethod,
                 },
             })
             .from(devices)

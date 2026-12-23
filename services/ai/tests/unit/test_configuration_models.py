@@ -18,7 +18,7 @@ class TestUserConfiguration:
 
         assert configuration is not None
         assert configuration.timezone == "Asia/Bahrain"
-        assert configuration.memory_mode == MemoryMode.CHAT
+        assert configuration.memory_mode == MemoryMode.ON
 
     def test_from_rows_normalizes_legacy_timezone_aliases(self):
         configuration = UserConfiguration.from_rows(
@@ -45,11 +45,12 @@ class TestGlobalConfiguration:
                 {"key": "docling_enabled", "value": '{"enabled": true}'},
                 {"key": "docling_quality_preset", "value": '{"preset": "quality"}'},
                 {"key": "memory_mode_default", "value": '{"value": "full"}'},
-                {"key": "memory_llm_id", "value": '{"value": "model-1"}'},
             ]
         )
 
         assert configuration.docling_enabled is True
         assert configuration.docling_quality_preset == DoclingQualityPreset.QUALITY
-        assert configuration.memory_mode_default == MemoryMode.FULL
-        assert configuration.memory_llm_id == "model-1"
+        assert configuration.memory_mode_default == MemoryMode.ON
+
+    def test_memory_is_on_until_the_org_turns_it_off(self):
+        assert GlobalConfiguration.from_rows([]).memory_mode_default == MemoryMode.ON

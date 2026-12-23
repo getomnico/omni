@@ -19,6 +19,9 @@ vi.mock('$lib/server/password-utils', () => ({
     hashPassword: vi.fn(async () => 'hash'),
     generateSecurePassword: () => 'generated-password',
 }))
+vi.mock('$lib/server/config', () => ({ app: { publicUrl: 'https://omni.example.com' } }))
+vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: vi.fn(async () => null) }))
+vi.mock('$lib/server/invites', () => ({ sendInvite: vi.fn(async () => 'no_email') }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
     ...(await importOriginal<typeof import('$lib/server/extensions/events')>()),
     emitEvent: vi.fn(),
@@ -27,6 +30,7 @@ vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
 const { actions } = await import('./+page.server')
 const { emitEvent } = await import('$lib/server/extensions/events')
 const { userRepository } = await import('$lib/server/db/users')
+const { sendInvite } = await import('$lib/server/invites')
 
 type ActionEvent = Parameters<typeof actions.createUser>[0]
 
@@ -109,5 +113,63 @@ describe('user management events', () => {
             email: 'member@example.com',
             isActive: false,
         })
+    })
+})
+
+describe('adding users', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    it('emails an invite and keeps the temporary password off screen', async () => {
+        vi.mocked(sendInvite).mockResolvedValueOnce('sent')
+
+        const result = await actions.createUser(makeEvent({ email: 'new@example.com' }))
+
+        expect(result).toEqual({
+            success: true,
+            action: 'createUser',
+            email: 'new@example.com',
+            invited: true,
+        })
+        expect(sendInvite).toHaveBeenCalledWith(
+            undefined,
+            'https://omni.example.com',
+            'admin@example.com',
+        )
+    })
+
+    it('shows the temporary password when email is not set up', async () => {
+        const result = await actions.createUser(makeEvent({ email: 'new@example.com' }))
+
+        expect(result).toMatchObject({
+            invited: false,
+            inviteFailed: false,
+            password: 'generated-password',
+        })
+    })
+
+    it('shows the temporary password when the invite email fails', async () => {
+        vi.mocked(sendInvite).mockResolvedValueOnce('failed')
+
+        const result = await actions.createUser(makeEvent({ email: 'new@example.com' }))
+
+        expect(result).toMatchObject({ inviteFailed: true, password: 'generated-password' })
+    })
+
+    it('resends an invite only to people who never signed in', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue({
+            ...target,
+            lastActiveAt: new Date(),
+        } as never)
+        const signedIn = await actions.resendInvite(makeEvent({ userId: 'user-2' }))
+        expect(signedIn).toMatchObject({ status: 400 })
+        expect(sendInvite).not.toHaveBeenCalled()
+
+        vi.mocked(userRepository.findById).mockResolvedValue({
+            ...target,
+            lastActiveAt: null,
+        } as never)
+        vi.mocked(sendInvite).mockResolvedValueOnce('sent')
+        const pending = await actions.resendInvite(makeEvent({ userId: 'user-2' }))
+        expect(pending).toEqual({ success: true, action: 'resendInvite' })
     })
 })

@@ -75,6 +75,7 @@
         render_widget: { loading: 'Building widget', loaded: 'Built widget' },
         search_people: { loading: 'Searching people', loaded: 'Searched people' },
         search_chats: { loading: 'Searching chats', loaded: 'Searched chats' },
+        list_chats: { loading: 'Listing chats', loaded: 'Listed chats' },
         read_chat: { loading: 'Reading chat', loaded: 'Read chat' },
         tool_search: { loading: 'Searching tools', loaded: 'Searched tools' },
         load_tool: { loading: 'Loading tool', loaded: 'Loaded tool' },
@@ -339,7 +340,7 @@
         <Accordion.Item value={accordionKey} class="border-0 [&>h3]:m-0">
             <Accordion.Trigger
                 class="text-muted-foreground hover:text-foreground inline-flex !h-8 !w-fit max-w-full flex-none cursor-pointer !items-center justify-start !gap-1.5 border-0 px-0 !py-1.5 text-sm font-normal whitespace-nowrap hover:no-underline [&:hover>svg]:opacity-100 [&>svg]:opacity-0{isRunning
-                    ? ' tool-row-shimmer'
+                    ? ' text-shimmer'
                     : ''}">
                 <div class="flex min-w-0 flex-1 items-center gap-2">
                     {#if isSearch && toolName === 'web_search'}
@@ -368,7 +369,7 @@
                             class="omni-logo-dark !m-0 size-4 shrink-0 rounded-sm" />
                     {:else if isSearch}
                         <Search class="size-4 shrink-0" />
-                    {:else if toolName === 'search_chats'}
+                    {:else if toolName === 'search_chats' || toolName === 'list_chats'}
                         <Search class="size-4 shrink-0" />
                     {:else if toolName === 'run_python'}
                         <FileCode class="size-4 shrink-0" />
@@ -603,49 +604,5 @@
 <style>
     :global(.tool-message-accordion [data-slot='accordion-content'][data-state='closed']) {
         display: none;
-    }
-
-    :global {
-        /* A running tool call stands in for the standalone loading indicator,
-           so it gets the same shine sweep while it is in progress. */
-        .tool-row-shimmer {
-            position: relative;
-            overflow: hidden;
-        }
-
-        .tool-row-shimmer::after {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 50%;
-            height: 100%;
-            background: linear-gradient(
-                120deg,
-                transparent 0%,
-                rgba(255, 255, 255, 0.6) 50%,
-                transparent 100%
-            );
-            animation: tool-row-shine-sweep 2s ease-in-out infinite;
-            pointer-events: none;
-        }
-
-        .dark .tool-row-shimmer::after {
-            background: linear-gradient(
-                120deg,
-                transparent 0%,
-                rgba(255, 255, 255, 0.3) 50%,
-                transparent 100%
-            );
-        }
-
-        @keyframes tool-row-shine-sweep {
-            0% {
-                left: -100%;
-            }
-            100% {
-                left: 200%;
-            }
-        }
     }
 </style>

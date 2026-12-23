@@ -13,6 +13,7 @@ original text.
 """
 
 import asyncio
+import base64
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -64,10 +65,13 @@ class TestBatchProcessorChunkIndexTranslation:
     EmbeddingBatchProcessor yields offsets that slice clean chunk content."""
 
     @staticmethod
-    async def _process_content(content: str) -> list[dict]:
+    async def _process_content(
+        content: str, provider: SentenceChunkingProvider | None = None
+    ) -> list[dict]:
         # Callers patch bp.EMBEDDING_MAX_MODEL_LEN to 200 so that the
         # sentence-aligned windows are capped at window_size = 200 * 3 = 600.
-        provider = SentenceChunkingProvider(chunk_max_chars=250)
+        if provider is None:
+            provider = SentenceChunkingProvider(chunk_max_chars=250)
 
         state = AppState()
         state.embedding_provider = provider
@@ -99,7 +103,9 @@ class TestBatchProcessorChunkIndexTranslation:
 
         return embeddings_repo.replace_for_document_if_claimed.await_args.args[1]
 
-    async def test_heartbeat_loss_stops_batch_regardless_of_current_status(self, monkeypatch):
+    async def test_heartbeat_loss_stops_batch_regardless_of_current_status(
+        self, monkeypatch
+    ):
         monkeypatch.setattr(bp, "HEARTBEAT_INTERVAL", 0)
         processor = EmbeddingBatchProcessor(
             documents_repo=AsyncMock(),
@@ -112,9 +118,7 @@ class TestBatchProcessorChunkIndexTranslation:
         item.id = "task-1"
         lease_lost = asyncio.Event()
         heartbeat_task = asyncio.create_task(
-            processor._heartbeat_claim(
-                [item], "claim-token", lease_lost, {item.id}
-            )
+            processor._heartbeat_claim([item], "claim-token", lease_lost, {item.id})
         )
         try:
             await asyncio.sleep(0)
@@ -166,3 +170,33 @@ class TestBatchProcessorChunkIndexTranslation:
                     f"stored chunk ends mid-sentence at {end}: "
                     f"...{content[end - 40 : end]!r}"
                 )
+
+    async def test_text_without_sentence_breaks_is_sent_in_capped_windows(
+        self, monkeypatch
+    ):
+        """An email body carrying raw base64 has no sentence boundary, so it
+        used to reach the provider as one multi-megabyte window."""
+        monkeypatch.setattr(bp, "EMBEDDING_MAX_MODEL_LEN", 200)
+        window_size = bp.EMBEDDING_MAX_MODEL_LEN * 3
+        content = (
+            "Sehr geehrte Damen und Herren. "
+            + base64.encodebytes(bytes(i % 251 for i in range(30_000))).decode()
+            + "\nMit freundlichen Grüßen."
+        )
+
+        provider = SentenceChunkingProvider(chunk_max_chars=250)
+        rows = await TestBatchProcessorChunkIndexTranslation._process_content(
+            content, provider
+        )
+
+        assert len(provider.calls) > len(content) // window_size
+        for piece, _ in provider.calls:
+            assert len(piece) <= window_size
+        for row in rows:
+            start, end = row["chunk_start_offset"], row["chunk_end_offset"]
+            assert 0 <= start < end <= len(content)
+            assert end - start <= 250
+        stored = "".join(
+            content[row["chunk_start_offset"] : row["chunk_end_offset"]] for row in rows
+        )
+        assert stored == content

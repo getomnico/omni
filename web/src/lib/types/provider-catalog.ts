@@ -45,6 +45,8 @@ export interface ConfiguredProvider {
     providerType: string
     label: string
     isCurrent: boolean
+    /** Set by the deployment; shown without edit or remove. */
+    managed: boolean
     publicConfig: ProviderConfigValues
     storedSecrets: string[]
 }

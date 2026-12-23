@@ -211,10 +211,12 @@
           "type": "boolean"
         },
         "memoryEnabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "memoryProvider": {
-          "type": "string"
+          "type": "string",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "doclingEnabled": {
           "type": "boolean"

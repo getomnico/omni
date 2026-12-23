@@ -3,14 +3,18 @@
 Tests the embedding processor with real database and a mocked embedding provider.
 """
 
+import base64
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
+import respx
 import ulid
 
 from embeddings import Chunk
 from embeddings.batch_processor import EmbeddingBatchProcessor
+from embeddings.openai import OpenAIEmbeddingProvider
 from processing import Chunker
 from state import AppState
 from tests.helpers import (
@@ -438,23 +442,163 @@ async def test_online_stores_clean_char_chunks_for_large_document(
     assert spans[0][0] == 0
     assert spans[-1][1] == len(content)
     for i in range(len(spans) - 1):
-        assert spans[i][1] == spans[i + 1][0], (
-            f"chunks overlap or gap: {spans[i]} then {spans[i + 1]}"
-        )
+        assert (
+            spans[i][1] == spans[i + 1][0]
+        ), f"chunks overlap or gap: {spans[i]} then {spans[i + 1]}"
         assert spans[i][0] < spans[i][1]
 
     chunk_texts = [content[start:end] for start, end in spans]
     assert "".join(chunk_texts) == content
 
     for text in chunk_texts:
-        assert text.rstrip().endswith((".", "!", "?", "。")), (
-            f"stored chunk does not end at a sentence boundary: {text[-60:]!r}"
-        )
+        assert text.rstrip().endswith(
+            (".", "!", "?", "。")
+        ), f"stored chunk does not end at a sentence boundary: {text[-60:]!r}"
         assert len(text) <= 250
 
     for emb in embeddings:
         assert emb.model_name == "test-embedding-model"
         assert _embedding_dimensions(emb.embedding) == 8
+
+
+class _OpenAIEmbeddingsApiWithLimits:
+    """Stands in for OpenAI's embeddings endpoint and rejects requests the way
+    it does. Tokens are counted as one per character, which never undercounts
+    the ASCII content these tests send."""
+
+    MAX_INPUTS = 2048
+    MAX_REQUEST_TOKENS = 300_000
+    MAX_INPUT_TOKENS = 8192
+
+    def __init__(self):
+        self.requests: list[list[str]] = []
+
+    @staticmethod
+    def _rejected(message: str) -> httpx.Response:
+        return httpx.Response(
+            400, json={"error": {"message": message, "type": "invalid_request_error"}}
+        )
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        inputs = json.loads(request.content)["input"]
+        self.requests.append(inputs)
+        if len(inputs) > self.MAX_INPUTS:
+            return self._rejected(f"{len(inputs)} inputs, max {self.MAX_INPUTS}")
+        requested = sum(len(text) for text in inputs)
+        if requested > self.MAX_REQUEST_TOKENS:
+            return self._rejected(
+                f"Requested {requested} tokens, max 300000 tokens per request"
+            )
+        for index, text in enumerate(inputs):
+            if len(text) > self.MAX_INPUT_TOKENS:
+                return self._rejected(
+                    f"Invalid 'input[{index}]': maximum input length is 8192 tokens."
+                )
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"index": index, "embedding": [0.01] * 8}
+                    for index in range(len(inputs))
+                ],
+                "usage": {"prompt_tokens": requested, "total_tokens": requested},
+            },
+        )
+
+
+@pytest.fixture
+async def openai_processor_with_api_limits(
+    db_pool, documents_repo, queue_repo, embeddings_repo, monkeypatch
+):
+    """Processor running the real OpenAI provider and chunking against an API
+    that enforces OpenAI's request limits, with the production window size."""
+    import db.connection
+    import embeddings.batch_processor as bp
+
+    monkeypatch.setattr(bp, "EMBEDDING_MAX_MODEL_LEN", 8192)
+    monkeypatch.setattr(db.connection, "_db_pool", db_pool)
+
+    api = _OpenAIEmbeddingsApiWithLimits()
+    provider = OpenAIEmbeddingProvider(
+        api_key="sk-test",
+        model="text-embedding-3-small",
+        base_url="https://api.openai.test/v1",
+        max_model_len=8192,
+    )
+    processor = EmbeddingBatchProcessor(
+        documents_repo=documents_repo,
+        queue_repo=queue_repo,
+        embeddings_repo=embeddings_repo,
+        app_state=_build_app_state(db_pool, provider, provider_type="openai"),
+    )
+    with respx.mock:
+        respx.post("https://api.openai.test/v1/embeddings").mock(side_effect=api)
+        yield processor, api
+    await provider.client.close()
+
+
+async def _embed_one_document(db_pool, processor, content: str) -> tuple[str, str]:
+    user_id = await create_test_user(db_pool)
+    source_id = await create_test_source(db_pool, user_id)
+    doc_id = await create_test_document(db_pool, source_id, content)
+    queue_id = await enqueue_document(db_pool, doc_id)
+    await processor._process_online_batch()
+    return doc_id, queue_id
+
+
+@pytest.mark.integration
+async def test_openai_embeds_email_with_inline_base64_within_request_limits(
+    db_pool, openai_processor_with_api_limits, queue_repo, embeddings_repo
+):
+    """An email body with 400k characters of raw base64 and no sentence break
+    used to go out as one request of about 700k tokens and dead-letter."""
+    processor, api = openai_processor_with_api_limits
+    content = (
+        "Sehr geehrte Damen und Herren. "
+        + base64.encodebytes(bytes(i % 251 for i in range(300_000))).decode()
+        + "\nMit freundlichen Grüßen."
+    )
+
+    doc_id, queue_id = await _embed_one_document(db_pool, processor, content)
+
+    task = await queue_repo.get_by_id(queue_id)
+    assert task.status == "completed", task.error_message
+    for inputs in api.requests:
+        assert sum(len(text) for text in inputs) <= api.MAX_REQUEST_TOKENS
+        assert max(len(text) for text in inputs) <= api.MAX_INPUT_TOKENS
+
+    stored = await embeddings_repo.get_for_document(doc_id)
+    assert len(stored) == sum(len(inputs) for inputs in api.requests)
+    assert stored[0].chunk_start_offset == 0
+    assert stored[-1].chunk_end_offset == len(content)
+    assert all(e.model_name == "text-embedding-3-small" for e in stored)
+
+
+@pytest.mark.integration
+async def test_openai_embeds_whitespace_only_pdf_within_input_limit(
+    db_pool, openai_processor_with_api_limits, queue_repo, embeddings_repo
+):
+    """A PDF converted to a header plus 40k characters of layout whitespace
+    used to go out as a single input that exceeded 8192 tokens."""
+    processor, api = openai_processor_with_api_limits
+    blank_pages = (" " * 70 + "\n" + " " * 52 + "\x0c\n") * 320
+    content = (
+        "# Biolan-Komposttoilette-Eco-Manual_de.pdf\n\n"
+        "| Property | Value |\n|---|---|\n| Pages | 12 |\n\n" + blank_pages
+    )
+
+    doc_id, queue_id = await _embed_one_document(db_pool, processor, content)
+
+    task = await queue_repo.get_by_id(queue_id)
+    assert task.status == "completed", task.error_message
+    sent = [text for inputs in api.requests for text in inputs]
+    assert max(len(text) for text in sent) <= api.MAX_INPUT_TOKENS
+    assert all(any(ch.isalnum() for ch in text) for text in sent)
+
+    stored = await embeddings_repo.get_for_document(doc_id)
+    assert len(stored) == len(sent)
+    first_chunk = content[stored[0].chunk_start_offset : stored[0].chunk_end_offset]
+    assert "Biolan-Komposttoilette" in first_chunk
 
 
 # =============================================================================

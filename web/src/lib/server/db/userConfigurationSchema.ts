@@ -1,4 +1,4 @@
-import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
+import { parseMemoryMode, type UserMemoryMode } from '$lib/types/configuration'
 
 export type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
 
@@ -12,7 +12,6 @@ export const USER_CONFIGURATION_KEYS = {
 export type UserConfigurationKey =
     (typeof USER_CONFIGURATION_KEYS)[keyof typeof USER_CONFIGURATION_KEYS]
 
-const USER_MEMORY_MODES = new Set<UserMemoryMode>(['off', 'chat', 'full'])
 const TIMEZONE_ALIASES: Record<string, string> = {
     'africa/asmera': 'Africa/Asmara',
     'africa/timbuktu': 'Africa/Bamako',
@@ -208,13 +207,11 @@ export function extractUserTimezone(raw: unknown): string | null {
 }
 
 export function extractUserMemoryMode(raw: unknown): UserMemoryMode | null {
-    const value = extractStringValue(raw, ['mode'])
-    if (!value || !USER_MEMORY_MODES.has(value as UserMemoryMode)) return null
-    return value as UserMemoryMode
+    return parseMemoryMode(extractStringValue(raw, ['mode']))
 }
 
 export function assertUserMemoryMode(mode: string): asserts mode is UserMemoryMode {
-    if (!USER_MEMORY_MODES.has(mode as UserMemoryMode)) {
+    if (mode !== 'off' && mode !== 'on') {
         throw new Error('Invalid memory mode')
     }
 }

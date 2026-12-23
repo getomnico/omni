@@ -7,7 +7,11 @@ import * as table from '$lib/server/db/schema'
 import { ulid } from 'ulid'
 import { createLogger } from '$lib/server/logger.js'
 import { getUserConfiguration } from '$lib/server/db/userConfiguration.js'
-import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
+import {
+    parseMemoryMode,
+    type UserConfiguration,
+    type UserMemoryMode,
+} from '$lib/types/configuration'
 
 const API_KEY_PREFIX = 'omni_'
 const MAX_KEYS_PER_USER = 25
@@ -29,7 +33,7 @@ export function hashApiKey(key: string): string {
 export async function validateApiKey(key: string): Promise<{
     user: Pick<
         typeof table.user.$inferSelect,
-        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword'
+        'id' | 'email' | 'role' | 'isActive' | 'mustChangePassword' | 'authMethod'
     > & { configuration: UserConfiguration; memoryMode: UserMemoryMode | null }
     allowedSources: string[] | null
     scope: 'public' | 'user' | 'admin'
@@ -45,6 +49,7 @@ export async function validateApiKey(key: string): Promise<{
                 role: table.user.role,
                 isActive: table.user.isActive,
                 mustChangePassword: table.user.mustChangePassword,
+                authMethod: table.user.authMethod,
                 memoryMode: table.configuration.value,
             },
         })
@@ -103,12 +108,11 @@ export async function validateApiKey(key: string): Promise<{
 }
 
 function extractMemoryMode(raw: unknown): UserMemoryMode | null {
-    if (raw === 'off' || raw === 'chat' || raw === 'full') return raw
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        const v = (raw as Record<string, unknown>).value ?? (raw as Record<string, unknown>).mode
-        if (v === 'off' || v === 'chat' || v === 'full') return v
+        const record = raw as Record<string, unknown>
+        return parseMemoryMode(record.value ?? record.mode)
     }
-    return null
+    return parseMemoryMode(raw)
 }
 
 export async function createApiKey(

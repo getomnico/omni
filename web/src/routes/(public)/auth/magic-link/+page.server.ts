@@ -1,7 +1,7 @@
 import { error, redirect } from '@sveltejs/kit'
 import { MagicLinkService } from '$lib/server/magicLinks'
 import { DomainService } from '$lib/server/domains'
-import { createUserSession } from '$lib/server/auth'
+import { completeLocalSignIn, SECOND_FACTOR_PATH } from '$lib/server/two-factor/challenge'
 import { db } from '$lib/server/db'
 import { magicLinks } from '$lib/server/db/schema'
 import { eq } from 'drizzle-orm'
@@ -17,7 +17,7 @@ import { createUser } from '$lib/server/users'
 import type { PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
-    const { url, cookies } = event
+    const { url } = event
     const token = url.searchParams.get('token')
 
     if (!token) {
@@ -37,27 +37,18 @@ export const load: PageServerLoad = async (event) => {
         return { expired: true }
     }
 
-    // If user exists, create session and redirect
     if (verificationResult.user) {
         const existingUser = verificationResult.user
-        const sessionResult = await createUserSession(existingUser.id)
-        if (sessionResult.success && sessionResult.session) {
+        const next = await completeLocalSignIn(event, existingUser.id, 'magic_link')
+        if (next !== SECOND_FACTOR_PATH) {
             emitEvent('auth.login', {
                 ...requestContext(event, userActor(existingUser)),
                 method: 'magic_link',
                 success: true,
                 userId: existingUser.id,
             })
-            cookies.set('session', sessionResult.session.token, {
-                httpOnly: true,
-                secure: true,
-                sameSite: 'lax',
-                path: '/',
-                maxAge: 60 * 60 * 24 * 30, // 30 days
-            })
-
-            throw redirect(302, '/dashboard')
         }
+        throw redirect(302, next)
     }
 
     // If user needs to be registered, check if their domain is approved
@@ -104,25 +95,14 @@ export const load: PageServerLoad = async (event) => {
         const userId = newUser.id
         const actor = userActor(newUser)
 
-        // Create session for the new user
-        const sessionResult = await createUserSession(userId)
-        if (sessionResult.success && sessionResult.session) {
-            emitEvent('auth.login', {
-                ...requestContext(event, actor),
-                method: 'magic_link',
-                success: true,
-                userId,
-            })
-            cookies.set('session', sessionResult.session.token, {
-                httpOnly: true,
-                secure: true,
-                sameSite: 'lax',
-                path: '/',
-                maxAge: 60 * 60 * 24 * 30, // 30 days
-            })
-
-            throw redirect(302, '/dashboard')
-        }
+        const next = await completeLocalSignIn(event, userId, 'magic_link')
+        emitEvent('auth.login', {
+            ...requestContext(event, actor),
+            method: 'magic_link',
+            success: true,
+            userId,
+        })
+        throw redirect(302, next)
     }
 
     throw error(500, 'Failed to process magic link')

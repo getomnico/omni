@@ -7,6 +7,11 @@ import { hashPassword, generateSecurePassword } from '$lib/server/password-utils
 import { userRepository } from '$lib/server/db/users'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
+import { twoFactorRepository } from '$lib/server/db/two-factor'
+import { resetTwoFactor } from '$lib/server/two-factor'
+import { getEmailProvider } from '$lib/server/email/factory'
+import { app } from '$lib/server/config'
+import { sendInvite } from '$lib/server/invites'
 import type { PageServerLoad, Actions } from './$types'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -31,15 +36,39 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         usersQuery = usersQuery.where(or(like(table.user.email, `%${searchQuery}%`)))
     }
 
-    const users = await usersQuery.orderBy(table.user.createdAt)
+    const [rows, withSecondFactor, emailProvider] = await Promise.all([
+        usersQuery.orderBy(table.user.createdAt),
+        twoFactorRepository.listUserIdsWithSecondFactor(),
+        getEmailProvider(),
+    ])
+    const users = rows.map((row) => ({ ...row, twoFactor: withSecondFactor.has(row.id) }))
 
     return {
         users,
         searchQuery,
+        emailEnabled: emailProvider !== null,
     }
 }
 
 export const actions: Actions = {
+    resetTwoFactor: async ({ request, locals }) => {
+        const { user: currentUser } = requireAdmin(locals)
+        const userId = (await request.formData()).get('userId')
+        if (typeof userId !== 'string' || !userId) {
+            return fail(400, { error: 'User ID is required' })
+        }
+        if (userId === currentUser.id) {
+            return fail(400, {
+                error: 'Manage your own two-step verification in Security settings',
+            })
+        }
+        if (!(await userRepository.findById(userId))) {
+            return fail(404, { error: 'User not found' })
+        }
+        await resetTwoFactor(userId)
+        return { success: true, action: 'resetTwoFactor' }
+    },
+
     createUser: async (event) => {
         const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
@@ -73,7 +102,7 @@ export const actions: Actions = {
             const password = generateSecurePassword()
             const passwordHash = await hashPassword(password)
             const newUserEmail = email.toLowerCase()
-            await createUser({
+            const created = await createUser({
                 email: newUserEmail,
                 role: role as UserRole,
                 method: 'admin',
@@ -84,16 +113,42 @@ export const actions: Actions = {
                 request: requestInfo(event),
             })
 
+            const invite = await sendInvite(created, app.publicUrl, currentUser.email)
+            if (invite === 'sent') {
+                return { success: true, action: 'createUser', email: newUserEmail, invited: true }
+            }
+            // Without email, the admin shares the temporary password themselves.
             return {
                 success: true,
                 action: 'createUser',
-                password,
                 email: newUserEmail,
+                invited: false,
+                inviteFailed: invite === 'failed',
+                password,
             }
         } catch (error) {
             console.error('Error creating user:', error)
             return fail(500, { error: 'Failed to create user', field: 'general' })
         }
+    },
+
+    resendInvite: async ({ request, locals }) => {
+        const { user: currentUser } = requireAdmin(locals)
+        const userId = (await request.formData()).get('userId')
+        if (typeof userId !== 'string' || !userId) {
+            return fail(400, { error: 'User ID is required' })
+        }
+        const targetUser = await userRepository.findById(userId)
+        if (!targetUser) return fail(404, { error: 'User not found' })
+        if (targetUser.lastActiveAt) {
+            return fail(400, { error: 'This person has already signed in' })
+        }
+        const invite = await sendInvite(targetUser, app.publicUrl, currentUser.email)
+        if (invite === 'no_email') {
+            return fail(400, { error: "Email isn't set up, so Omni can't send invites" })
+        }
+        if (invite === 'failed') return fail(502, { error: "Couldn't send the invite email" })
+        return { success: true, action: 'resendInvite' }
     },
 
     resetPassword: async ({ request, locals }) => {

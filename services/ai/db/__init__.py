@@ -23,6 +23,7 @@ from .model_providers import (
 )
 from .models import (
     Chat,
+    ChatListItem,
     ChatMessage,
     ChatSearchHit,
     ModelRecord,
@@ -63,6 +64,7 @@ __all__ = [
     "User",
     "Chat",
     "ChatMessage",
+    "ChatListItem",
     "ChatSearchHit",
     "UsersRepository",
     "ChatsRepository",

@@ -18,7 +18,7 @@ import pytest_asyncio
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from omni_connector.testing import OmniTestHarness, SeedHelper
@@ -72,22 +72,24 @@ class MockPaperlessAPI:
         custom_fields: list[dict[str, Any]] | None = None,
         notes: list[dict[str, Any]] | None = None,
     ) -> None:
-        self.documents.append({
-            "id": doc_id,
-            "title": title,
-            "content": content,
-            "created": "2024-06-01T10:00:00Z",
-            "added": "2024-06-01T10:00:00Z",
-            "modified": "2024-06-02T12:00:00Z",
-            "original_file_name": f"doc_{doc_id}.pdf",
-            "correspondent": correspondent,
-            "document_type": document_type,
-            "tags": tags or [],
-            "storage_path": None,
-            "archive_serial_number": doc_id,
-            "custom_fields": custom_fields or [],
-            "notes": notes or [],
-        })
+        self.documents.append(
+            {
+                "id": doc_id,
+                "title": title,
+                "content": content,
+                "created": "2024-06-01T10:00:00Z",
+                "added": "2024-06-01T10:00:00Z",
+                "modified": "2024-06-02T12:00:00Z",
+                "original_file_name": f"doc_{doc_id}.pdf",
+                "correspondent": correspondent,
+                "document_type": document_type,
+                "tags": tags or [],
+                "storage_path": None,
+                "archive_serial_number": doc_id,
+                "custom_fields": custom_fields or [],
+                "notes": notes or [],
+            }
+        )
 
     def create_app(self) -> Starlette:
         mock = self
@@ -101,18 +103,18 @@ class MockPaperlessAPI:
             return None
 
         def _paginated(items: list[dict[str, Any]], request: Request) -> JSONResponse:
-            return JSONResponse({
-                "count": len(items),
-                "next": None,
-                "previous": None,
-                "results": items,
-            })
+            return JSONResponse(
+                {
+                    "count": len(items),
+                    "next": None,
+                    "previous": None,
+                    "results": items,
+                }
+            )
 
-        async def api_root(request: Request) -> JSONResponse:
-            err = _check_auth(request)
-            if err:
-                return err
-            return JSONResponse({"documents": "/api/documents/"})
+        async def api_root(request: Request) -> RedirectResponse:
+            # Mirrors paperless-ngx, which redirects /api/ before any authentication.
+            return RedirectResponse("schema/view/", status_code=302)
 
         async def list_documents(request: Request) -> JSONResponse:
             err = _check_auth(request)

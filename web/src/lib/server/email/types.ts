@@ -1,6 +1,10 @@
 import {
+    generateInviteHtml,
+    generateInviteText,
     generateMagicLinkHtml,
     generateMagicLinkText,
+    generatePasswordResetHtml,
+    generatePasswordResetText,
     generateTestEmailHtml,
     generateTestEmailText,
 } from './templates'
@@ -19,6 +23,17 @@ export interface SendEmailParams {
     subject: string
     html: string
     text?: string
+}
+
+export interface InviteEmailParams {
+    email: string
+    /** Where the invitee goes next: the choose-a-password link, or the sign-in page. */
+    url: string
+    appUrl: string
+    invitedBy: string
+    /** True when the link lets them choose their first password. */
+    setsPassword: boolean
+    expiresInDays: number
 }
 
 export abstract class EmailProvider {
@@ -51,6 +66,28 @@ export abstract class EmailProvider {
             subject,
             html: generateMagicLinkHtml(magicLinkUrl, email, isNewUser),
             text: generateMagicLinkText(magicLinkUrl, email, isNewUser),
+        })
+    }
+
+    async sendPasswordReset(
+        email: string,
+        resetUrl: string,
+        expiresInMinutes: number,
+    ): Promise<EmailResult> {
+        return this.sendAndLog({
+            to: email,
+            subject: 'Reset your Omni password',
+            html: generatePasswordResetHtml(resetUrl, email, expiresInMinutes),
+            text: generatePasswordResetText(resetUrl, email, expiresInMinutes),
+        })
+    }
+
+    async sendInvite(params: InviteEmailParams): Promise<EmailResult> {
+        return this.sendAndLog({
+            to: params.email,
+            subject: `${params.invitedBy} added you to Omni`,
+            html: generateInviteHtml(params),
+            text: generateInviteText(params),
         })
     }
 

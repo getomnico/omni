@@ -4,18 +4,15 @@
     import { enhance } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
     import { ChevronDown, MessageSquare, Monitor, Moon, Search, Sun } from '@lucide/svelte'
-    import { tick } from 'svelte'
+    import { onMount, tick } from 'svelte'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import * as Command from '$lib/components/ui/command/index.js'
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Input } from '$lib/components/ui/input'
     import * as Popover from '$lib/components/ui/popover/index.js'
     import * as Select from '$lib/components/ui/select/index.js'
+    import * as Switch from '$lib/components/ui/switch/index.js'
     import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
     import {
-        Field,
-        InlineAlert,
         PageContainer,
         PageHeader,
         Section,
@@ -25,6 +22,12 @@
     import { getPreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import type { InputMode } from '$lib/components/user-input.svelte'
     import type { ThemePreference } from '$lib/preferences/user-preferences'
+    import {
+        notificationAvailability,
+        notificationsEnabled,
+        setNotificationsEnabled,
+        type NotificationAvailability,
+    } from '$lib/notifications/notifier'
     import { themeStore } from '$lib/themes/store.svelte'
     import { formatProviderName } from '$lib/utils/providers.js'
     import type { PageProps } from './$types'
@@ -82,21 +85,26 @@
         { value: 'system', label: 'System', icon: Monitor },
     ]
 
-    let passwordOpen = $state(false)
-    let passwordSaving = $state(false)
-    let passwordError = $state<string | null>(null)
-    let currentPassword = $state('')
-    let newPassword = $state('')
-    let confirmPassword = $state('')
-
-    $effect(() => {
-        if (!passwordOpen) {
-            passwordError = null
-            currentPassword = ''
-            newPassword = ''
-            confirmPassword = ''
-        }
+    // Only the browser knows these, so the row renders once mounted.
+    let notifications = $state<NotificationAvailability | null>(null)
+    let notify = $state(false)
+    onMount(() => {
+        notifications = notificationAvailability()
+        notify = notificationsEnabled()
     })
+
+    const notificationDescriptions: Record<NotificationAvailability, string> = {
+        ready: 'When Omni finishes in a chat you are not looking at. This device only.',
+        ask: 'When Omni finishes in a chat you are not looking at. Your browser will ask to allow it.',
+        blocked: 'Blocked by your browser. Allow notifications for this site to turn them on.',
+        unsupported: "This browser can't show notifications for this site.",
+    }
+
+    async function saveNotifications(checked: boolean) {
+        notify = await setNotificationsEnabled(checked)
+        notifications = notificationAvailability()
+        if (notify === checked) toast.success('Saved')
+    }
 
     function pickTimezone(option: string) {
         timezone = option
@@ -139,13 +147,11 @@
                 <SettingRow label="Role">
                     <span class="text-sm capitalize">{data.user.role}</span>
                 </SettingRow>
-                {#if data.canChangePassword}
-                    <SettingRow label="Password">
-                        <Button variant="outline" size="sm" onclick={() => (passwordOpen = true)}>
-                            Change password
-                        </Button>
-                    </SettingRow>
-                {/if}
+                <SettingRow label="Password and sign-in">
+                    <Button variant="outline" size="sm" href="/settings/security">
+                        Security settings
+                    </Button>
+                </SettingRow>
             </SettingRows>
         </Section>
 
@@ -270,6 +276,21 @@
                     </SettingRow>
                 {/if}
 
+                {#if notifications}
+                    <SettingRow
+                        label="Notifications"
+                        for="run-notifications"
+                        description={notificationDescriptions[notifications]}>
+                        <Switch.Root
+                            id="run-notifications"
+                            class="cursor-pointer"
+                            checked={notify}
+                            disabled={notifications === 'blocked' ||
+                                notifications === 'unsupported'}
+                            onCheckedChange={saveNotifications} />
+                    </SettingRow>
+                {/if}
+
                 <SettingRow label="Appearance" description="System follows your device setting.">
                     <ToggleGroup.Root
                         type="single"
@@ -293,80 +314,3 @@
         </Section>
     </div>
 </PageContainer>
-
-<Dialog.Root bind:open={passwordOpen}>
-    <Dialog.Content size="md">
-        <Dialog.Header>
-            <Dialog.Title>Change password</Dialog.Title>
-            <Dialog.Description>Use at least 8 characters.</Dialog.Description>
-        </Dialog.Header>
-        <form
-            id="change-password-form"
-            method="POST"
-            action="/change-password"
-            class="space-y-4"
-            use:enhance={() => {
-                passwordSaving = true
-                passwordError = null
-                return async ({ result }) => {
-                    passwordSaving = false
-                    if (result.type === 'success') {
-                        passwordOpen = false
-                        toast.success('Password changed')
-                    } else if (result.type === 'failure') {
-                        const error = result.data?.error
-                        passwordError =
-                            typeof error === 'string' ? error : "Couldn't change the password"
-                    } else {
-                        passwordError = "Couldn't change the password"
-                    }
-                }
-            }}>
-            {#if passwordError}
-                <InlineAlert tone="danger" title={passwordError} />
-            {/if}
-            <Field label="Current password" id="currentPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="currentPassword"
-                        name="currentPassword"
-                        type="password"
-                        autocomplete="current-password"
-                        aria-describedby={describedBy}
-                        bind:value={currentPassword}
-                        required />
-                {/snippet}
-            </Field>
-            <Field label="New password" id="newPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="newPassword"
-                        name="newPassword"
-                        type="password"
-                        autocomplete="new-password"
-                        aria-describedby={describedBy}
-                        bind:value={newPassword}
-                        required />
-                {/snippet}
-            </Field>
-            <Field label="Confirm new password" id="confirmPassword">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="confirmPassword"
-                        name="confirmPassword"
-                        type="password"
-                        autocomplete="new-password"
-                        aria-describedby={describedBy}
-                        bind:value={confirmPassword}
-                        required />
-                {/snippet}
-            </Field>
-        </form>
-        <Dialog.Footer>
-            <Button variant="outline" onclick={() => (passwordOpen = false)}>Cancel</Button>
-            <Button type="submit" form="change-password-form" loading={passwordSaving}>
-                Change password
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>

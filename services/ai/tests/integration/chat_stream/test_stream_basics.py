@@ -9,7 +9,7 @@ import time
 import pytest
 import routers.chat as chat_module
 from db import MessagesRepository
-from streaming.run import cancel_key, stream_key
+from streaming.run import cancel_key, run_lock_key, stream_key
 from tests.helpers import (
     GatedRecordingLLM,
     assert_sse_wire,
@@ -22,7 +22,6 @@ from tests.integration.chat_stream.support import (
     _build_chat_app,
     _client,
 )
-
 
 pytestmark = pytest.mark.integration
 
@@ -267,6 +266,11 @@ class TestMultiTurn:
         app = _build_chat_app(llm, redis_client, model_id)
         async with _client(app) as client:
             events = await collect_sse_events(client, chat_id)
+            # The client gets the last event just before the run lets go of its
+            # lock, and a request in between replays the run that just ended.
+            async with asyncio.timeout(5):
+                while await redis_client.exists(run_lock_key(chat_id)):
+                    await asyncio.sleep(0.01)
             reloaded_events = await collect_sse_events(client, chat_id)
 
         assert [e[0] for e in events][-1] == "stream_error"

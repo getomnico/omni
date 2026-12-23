@@ -165,7 +165,12 @@
         description="How Omni sends invitations and sign-in links. Only one provider is used at a time." />
 
     <div class="space-y-10">
-        {#if !hasCurrent}
+        {#if !hasCurrent && data.envDefault}
+            <InlineAlert
+                tone="info"
+                title="Using the default sender"
+                description={`Email is sent from ${data.envDefault.fromEmail} through ${data.envDefault.host}, as set in the server's environment. Connect a provider to use your own.`} />
+        {:else if !hasCurrent}
             <InlineAlert
                 tone="info"
                 title="Email isn't set up"

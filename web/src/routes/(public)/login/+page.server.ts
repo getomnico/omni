@@ -1,12 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit'
-import {
-    validateSessionToken,
-    setSessionTokenCookie,
-    createSession,
-    generateSessionToken,
-} from '$lib/server/auth.js'
-import { sha256 } from '@oslojs/crypto/sha2'
-import { encodeHexLowerCase } from '@oslojs/encoding'
+import { completeLocalSignIn, SECOND_FACTOR_PATH } from '$lib/server/two-factor/challenge'
+import { getEmailProvider } from '$lib/server/email/factory'
 import { userRepository } from '$lib/server/db/users'
 import { SystemFlags } from '$lib/server/system-flags'
 import {
@@ -36,7 +30,7 @@ function readRedirectTo(url: URL): string | null {
     return value
 }
 
-export const load: PageServerLoad = async ({ cookies, locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
     const redirectTo = readRedirectTo(url)
     if (locals.user) {
         throw redirect(302, redirectTo ?? '/')
@@ -65,6 +59,16 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
     const passwordAuthEnabled = await isPasswordAuthEnabled()
     // SSO sign-in only returns to absolute same-origin URLs.
     const ssoRedirectUri = redirectTo ? new URL(redirectTo, url.origin).toString() : null
+    const methods = {
+        ssoRedirectUri,
+        googleAuthEnabled,
+        oktaAuthEnabled,
+        entraAuthEnabled,
+        passwordAuthEnabled,
+        // Passkeys are a local sign-in method, so they follow the password switch.
+        passkeyAuthEnabled: passwordAuthEnabled,
+        forgotPasswordEnabled: passwordAuthEnabled && (await getEmailProvider()) !== null,
+    }
 
     // Handle OAuth error messages from URL parameters
     const error = url.searchParams.get('error')
@@ -115,16 +119,12 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
             case 'session_expired':
                 errorMessage = 'Your session has expired. Please sign in again.'
                 break
+            case 'two_factor_expired':
+                errorMessage = 'Two-step verification timed out. Please sign in again.'
+                break
         }
 
-        return {
-            error: errorMessage,
-            googleAuthEnabled,
-            oktaAuthEnabled,
-            entraAuthEnabled,
-            passwordAuthEnabled,
-            ssoRedirectUri,
-        }
+        return { error: errorMessage, ...methods }
     }
 
     // Handle success messages
@@ -134,37 +134,31 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
     if (welcome) {
         return {
             success: 'Welcome to Omni! Your account has been created successfully.',
-            googleAuthEnabled,
-            oktaAuthEnabled,
-            entraAuthEnabled,
-            passwordAuthEnabled,
-            ssoRedirectUri,
+            ...methods,
         }
     }
 
     if (linked) {
         return {
             success: `Your ${linked} account has been successfully linked.`,
-            googleAuthEnabled,
-            oktaAuthEnabled,
-            entraAuthEnabled,
-            passwordAuthEnabled,
-            ssoRedirectUri,
+            ...methods,
         }
     }
 
-    return {
-        googleAuthEnabled,
-        oktaAuthEnabled,
-        entraAuthEnabled,
-        passwordAuthEnabled,
-        ssoRedirectUri,
+    if (url.searchParams.get('invite') === 'done') {
+        return { success: 'Your password is set. Sign in to get started.', ...methods }
     }
+
+    if (url.searchParams.get('reset') === 'done') {
+        return { success: 'Your password has been changed. Sign in with the new one.', ...methods }
+    }
+
+    return methods
 }
 
 export const actions: Actions = {
     default: async (event) => {
-        const { request, cookies } = event
+        const { request } = event
         const emitFailure = (reason: LoginFailureReason, attemptedEmail: string | null) =>
             emitEvent('auth.login', {
                 ...requestContext(event, anonymousActor),
@@ -217,6 +211,7 @@ export const actions: Actions = {
             })
         }
 
+        let next: string
         try {
             const foundUser = await userRepository.findByEmail(email)
 
@@ -228,7 +223,9 @@ export const actions: Actions = {
                 })
             }
 
-            const validPassword = await verify(foundUser.passwordHash, password)
+            // Users who sign in another way (SSO, sign-in tokens) have no password to check.
+            const validPassword =
+                !!foundUser.passwordHash && (await verify(foundUser.passwordHash, password))
             if (!validPassword) {
                 emitFailure('invalid_password', email)
                 return fail(400, {
@@ -245,17 +242,15 @@ export const actions: Actions = {
                 })
             }
 
-            // Create session
-            const sessionToken = generateSessionToken()
-            const session = await createSession(sessionToken, foundUser.id)
-
-            setSessionTokenCookie(cookies, sessionToken, session.expiresAt)
-            emitEvent('auth.login', {
-                ...requestContext(event, userActor(foundUser)),
-                method: 'password',
-                success: true,
-                userId: foundUser.id,
-            })
+            next = await completeLocalSignIn(event, foundUser.id, 'password')
+            if (next !== SECOND_FACTOR_PATH) {
+                emitEvent('auth.login', {
+                    ...requestContext(event, userActor(foundUser)),
+                    method: 'password',
+                    success: true,
+                    userId: foundUser.id,
+                })
+            }
         } catch (error) {
             console.error('Login error:', error)
             emitFailure('error', email)
@@ -265,6 +260,6 @@ export const actions: Actions = {
             })
         }
 
-        throw redirect(302, readRedirectTo(event.url) ?? '/')
+        throw redirect(302, next === '/' ? (readRedirectTo(event.url) ?? next) : next)
     },
 }

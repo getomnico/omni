@@ -23,6 +23,7 @@
         Cpu,
         FileText,
         Laptop,
+        LockKeyhole,
         Mail,
         Plug,
         Shield,
@@ -36,26 +37,23 @@
         title: string
         email: string
         isAdmin: boolean
-        memoryEnabled: boolean
         doclingEnabled: boolean
         agentsEnabled: boolean
         children: Snippet
     }
 
-    let { title, email, isAdmin, memoryEnabled, doclingEnabled, agentsEnabled, children }: Props =
-        $props()
+    let { title, email, isAdmin, doclingEnabled, agentsEnabled, children }: Props = $props()
 
     const personalNavItems = $derived<AdminNavItem[]>([
         { id: 'profile', href: '/settings/profile', label: 'Profile', icon: User },
+        { id: 'security', href: '/settings/security', label: 'Security', icon: LockKeyhole },
         {
             id: 'my-integrations',
             href: '/settings/integrations',
             label: 'Connections',
             icon: Plug,
         },
-        ...(memoryEnabled
-            ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain }]
-            : []),
+        { id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain },
         { id: 'my-usage', href: '/settings/usage', label: 'Usage', icon: ChartColumn },
         {
             id: 'desktop-devices',
@@ -132,9 +130,7 @@
                   },
               ]
             : []),
-        ...(memoryEnabled
-            ? [{ id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain }]
-            : []),
+        { id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain },
         ...(agentsEnabled
             ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org agents', icon: Bot }]
             : []),

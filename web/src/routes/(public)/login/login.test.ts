@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('$lib/server/auth.js', () => ({
-    validateSessionToken: vi.fn(),
-    setSessionTokenCookie: vi.fn(),
-    generateSessionToken: () => 'token',
-    createSession: vi.fn(async () => ({ id: 'session-1', expiresAt: new Date() })),
+vi.mock('$lib/server/two-factor/challenge', () => ({
+    SECOND_FACTOR_PATH: '/login/two-factor',
+    completeLocalSignIn: vi.fn(async () => '/'),
 }))
+vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: vi.fn(async () => null) }))
 vi.mock('$lib/server/db/users', () => ({ userRepository: { findByEmail: vi.fn() } }))
 vi.mock('$lib/server/system-flags', () => ({ SystemFlags: { isInitialized: vi.fn() } }))
 vi.mock('$lib/server/db/auth-providers', () => ({
@@ -26,6 +25,7 @@ const { actions } = await import('./+page.server')
 const { emitEvent } = await import('$lib/server/extensions/events')
 const { userRepository } = await import('$lib/server/db/users')
 const { verify } = await import('@node-rs/argon2')
+const { completeLocalSignIn } = await import('$lib/server/two-factor/challenge')
 
 const foundUser = {
     id: 'user-1',
@@ -80,6 +80,19 @@ describe('password login', () => {
         })
     })
 
+    it('sends a user with a second factor to the two-step page without signing them in yet', async () => {
+        vi.mocked(userRepository.findByEmail).mockResolvedValue(foundUser as never)
+        vi.mocked(verify).mockResolvedValue(true)
+        vi.mocked(completeLocalSignIn).mockResolvedValueOnce('/login/two-factor')
+
+        await expect(actions.default(makeEvent())).rejects.toMatchObject({
+            status: 302,
+            location: '/login/two-factor',
+        })
+        expect(completeLocalSignIn).toHaveBeenCalledWith(expect.anything(), 'user-1', 'password')
+        expect(emitEvent).not.toHaveBeenCalled()
+    })
+
     it('emits a failed auth.login with an anonymous actor on a wrong password', async () => {
         vi.mocked(userRepository.findByEmail).mockResolvedValue(foundUser as never)
         vi.mocked(verify).mockResolvedValue(false)
@@ -96,6 +109,22 @@ describe('password login', () => {
             reason: 'invalid_password',
             attemptedEmail: 'user@example.com',
         })
+    })
+
+    it('refuses a user with no password without checking it', async () => {
+        vi.mocked(userRepository.findByEmail).mockResolvedValue({
+            ...foundUser,
+            passwordHash: '',
+        } as never)
+
+        const result = await actions.default(makeEvent())
+
+        expect(result).toMatchObject({ status: 400 })
+        expect(verify).not.toHaveBeenCalled()
+        expect(emitEvent).toHaveBeenCalledWith(
+            'auth.login',
+            expect.objectContaining({ success: false, reason: 'invalid_password' }),
+        )
     })
 
     it('returns to a same-site redirect_to path and ignores others', async () => {

@@ -72,6 +72,7 @@ describe('ProviderCatalog SSR', () => {
                 providerType: 'exa',
                 label: 'Exa',
                 isCurrent: true,
+                managed: false,
                 publicConfig: {},
                 storedSecrets: ['apiKey'],
             },
@@ -82,6 +83,27 @@ describe('ProviderCatalog SSR', () => {
 
         expect(body).toContain('Current')
         expect(body).not.toContain('aria-label="Connect Exa"')
+    })
+
+    it('shows a managed provider without actions and keeps its type available', () => {
+        const providers: ConfiguredProvider[] = [
+            {
+                id: 'p1',
+                providerType: 'exa',
+                label: 'Included search',
+                isCurrent: true,
+                managed: true,
+                publicConfig: {},
+                storedSecrets: ['apiKey'],
+            },
+        ]
+        const { body } = render(ProviderCatalog, {
+            props: { groups: [group({ providers })] },
+        })
+
+        expect(body).toContain('Included')
+        expect(body).not.toContain('aria-label="Actions for Included search"')
+        expect(body).toContain('aria-label="Connect Exa"')
     })
 
     it('titles each section by group when there is more than one', () => {

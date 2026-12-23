@@ -63,6 +63,7 @@ export interface DeviceAuthentication {
         role: string
         isActive: boolean
         mustChangePassword: boolean
+        authMethod: string
         configuration: UserConfiguration
         memoryMode: UserMemoryMode | null
     }
@@ -234,7 +235,7 @@ export const handleDesktopDeviceAuth: Handle = async ({ event, resolve }) => {
     // Only failed attempts count: a working device posts a result for every
     // local tool call, which can pass any small per-minute limit.
     const rateLimitKey = `${event.getClientAddress()}:desktop-device-auth`
-    if (isRateLimited(rateLimitKey, DEVICE_AUTH_FAILURE_LIMIT, 60)) {
+    if (await isRateLimited(rateLimitKey, DEVICE_AUTH_FAILURE_LIMIT)) {
         return json({ error: 'Too many requests' }, { status: 429 })
     }
 
@@ -258,11 +259,16 @@ export async function issueDesktopSession(
     userId: string,
 ): Promise<{ token: string; session: Session } | null> {
     const token = generateSessionToken()
-    const session = await createSession(token, userId, deviceId)
+    const session = await createSession(
+        token,
+        userId,
+        { method: 'desktop', secondFactor: false, userAgent: null, ip: null },
+        deviceId,
+    )
 
     // A revoke that ran while the session was being created would have missed it.
     if (await deviceRepository.isRevoked(deviceId)) {
-        await invalidateSession(session.id)
+        await invalidateSession(session)
         return null
     }
 

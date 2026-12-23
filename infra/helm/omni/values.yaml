@@ -19,8 +19,6 @@ config:
   sessionDurationDays: 7
   aiAnswerEnabled: false
   agentsEnabled: false
-  memoryEnabled: false
-  memoryProvider: mem0
   # Set to true to show the Document Conversion settings when you run Docling
   # outside this chart (set config.docling.url too). It is turned on for you
   # when docling.enabled is true.
@@ -373,7 +371,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -388,7 +386,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -408,7 +406,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -423,7 +421,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -437,7 +435,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -451,7 +449,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -465,7 +463,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -480,7 +478,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -494,7 +492,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -508,7 +506,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -522,7 +520,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -536,7 +534,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -550,7 +548,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -564,7 +562,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -578,7 +576,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -594,7 +592,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 1Gi
@@ -608,7 +606,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 512Mi
@@ -622,7 +620,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -636,7 +634,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -650,7 +648,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -665,7 +663,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi

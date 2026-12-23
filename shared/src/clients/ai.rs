@@ -28,7 +28,7 @@ pub struct EmbeddingResponse {
 pub struct TextEmbedding {
     pub chunk_embeddings: Vec<Vec<f32>>,
     pub chunk_spans: Vec<(i32, i32)>, // character start/end offsets
-    pub model_name: Option<String>,   // name of the model used for embeddings
+    pub model_name: String,           // name of the model used for embeddings
 }
 
 /// What a `/prompt` call is for, so the AI service can record its token usage.
@@ -114,7 +114,7 @@ impl AIClient {
                         result.push(TextEmbedding {
                             chunk_embeddings: text_embeddings.clone(),
                             chunk_spans,
-                            model_name: Some(embedding_response.model_name.clone()),
+                            model_name: embedding_response.model_name.clone(),
                         });
                     }
 

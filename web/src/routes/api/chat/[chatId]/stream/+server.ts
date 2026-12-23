@@ -359,7 +359,31 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                     }
 
                     while (true) {
-                        const { done, value } = await reader.read()
+                        let chunk: ReadableStreamReadResult<Uint8Array>
+                        try {
+                            chunk = await reader.read()
+                        } catch (error) {
+                            if (!abortController.signal.aborted) {
+                                // Ending the response, rather than reporting an error,
+                                // lets the browser reconnect from its last event id:
+                                // the run goes on in omni-ai's buffer.
+                                logger.warn(
+                                    'Lost the omni-ai chat stream; the browser will reconnect',
+                                    {
+                                        chatId,
+                                        error:
+                                            error instanceof Error ? error.message : String(error),
+                                    },
+                                )
+                            }
+                            try {
+                                controller.close()
+                            } catch {
+                                // The browser may have disconnected first.
+                            }
+                            break
+                        }
+                        const { done, value } = chunk
 
                         if (done) {
                             try {

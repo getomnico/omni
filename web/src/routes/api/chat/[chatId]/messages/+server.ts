@@ -11,6 +11,7 @@ import type {
     ToolUseBlockParam,
 } from '@anthropic-ai/sdk/resources/messages'
 import { z } from 'zod'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { isValid, ulid } from 'ulid'
 
 const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/i
@@ -167,6 +168,9 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
         return json({ error: 'User not authenticated' }, { status: 401 })
     }
 
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
+
     let rawBody: unknown
     try {
         rawBody = await request.json()
@@ -231,11 +235,7 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
     while (true) {
         let steeringDecision: SteeringDecision
         try {
-            const steeringResponse = await postSteeringMessage(
-                chatId,
-                clientMessageId,
-                userMessage,
-            )
+            const steeringResponse = await postSteeringMessage(chatId, clientMessageId, userMessage)
             steeringDecision = await parseSteeringResponse(steeringResponse, clientMessageId)
         } catch (error) {
             logger.error('Failed to reach AI service for steering message', { chatId, error })

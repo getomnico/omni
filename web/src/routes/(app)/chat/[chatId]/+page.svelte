@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import type {
@@ -6,10 +7,6 @@
         MessageStreamEvent,
         SearchResultBlockParam,
         TextBlockParam,
-        ToolUseBlock,
-        TextDelta,
-        CitationsDelta,
-        InputJSONDelta,
         TextCitationParam,
     } from '@anthropic-ai/sdk/resources/messages'
     import {
@@ -29,7 +26,7 @@
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import { marked } from 'marked'
-    import { onDestroy, onMount } from 'svelte'
+    import { onDestroy, onMount, tick, untrack } from 'svelte'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -52,6 +49,13 @@
     import type { ArtifactData } from '$lib/utils/artifacts'
     import { collectPanelArtifacts } from '$lib/utils/artifacts'
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
+    import {
+        applyStreamedAssistantBlock,
+        endOfStreamReason,
+        upsertToolResult,
+        type StreamedAssistantBlock,
+        type StreamedBlockSlots,
+    } from '$lib/utils/streamed-content'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
@@ -80,6 +84,8 @@
     } from '$lib/utils/citation-documents'
     import SourcesSheet from '$lib/components/sources-sheet.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
+    import { fade } from 'svelte/transition'
+    import { chatActivity } from '$lib/stores/chat-activity.svelte'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
@@ -92,7 +98,7 @@
         withoutUnreadableImages,
     } from '$lib/attachments/images'
     import { InlineAlert } from '$lib/components/app'
-    import { describeChatError } from '$lib/utils/chat-provider-error'
+    import { describeChatError, TOKEN_ALLOWANCE_SCOPE } from '$lib/utils/chat-provider-error'
     import type { Attachment } from 'svelte/attachments'
     import * as HoverCard from '$lib/components/ui/hover-card'
     import { copyTextToClipboard } from '$lib/utils'
@@ -115,6 +121,10 @@
     let { data }: PageProps = $props()
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
+    // Replies the user had not seen when they came to the chat, or that arrived
+    // while the tab was hidden. The divider goes above the first of them.
+    let newMessageIds = $state.raw(assistantIdsAfter(data.messages, data.unreadAfterId))
+    let newDividerRef: HTMLDivElement | null = $state(null)
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
     let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
     const subagents = new SubagentRunsState()
@@ -187,6 +197,8 @@
             errorDetail = null
             stopThinkingText()
             chatMessages = [...data.messages]
+            newMessageIds = assistantIdsAfter(data.messages, data.unreadAfterId)
+            void scrollToNewMessages()
             pendingSteeringMessages = []
             branchSelections = {}
             activeStreamingMessageId = null
@@ -312,6 +324,9 @@
     let reconnectStream: (() => void) | null = null
     const MAX_RECONNECT_ATTEMPTS = 6
     const STREAM_STALL_MS = 20000
+    // 'start' asks omni-ai to answer the chat (it starts a run if none is
+    // active); 'resume' only attaches to the run that is, or just was, active.
+    type StreamMode = 'start' | 'resume'
 
     function clearReconnectState() {
         reconnectAttempts = 0
@@ -329,16 +344,65 @@
 
     type StreamErrorPayload = ChatStreamError
 
+    function assistantIdsAfter(messages: ChatMessage[], messageId: string | null): Set<string> {
+        const seen = messages.find((m) => m.id === messageId)
+        if (!seen) return new Set()
+        return new Set(
+            messages
+                .filter(
+                    (m) => m.message.role === 'assistant' && m.messageSeqNum > seen.messageSeqNum,
+                )
+                .map((m) => m.id),
+        )
+    }
+
+    function markReadIfVisible(chatId: string) {
+        if (document.visibilityState === 'visible') void chatActivity.markRead(chatId)
+    }
+
+    async function scrollToNewMessages() {
+        await tick()
+        if (!newDividerRef || !chatContainerRef) return
+        const offset =
+            newDividerRef.getBoundingClientRect().top - chatContainerRef.getBoundingClientRect().top
+        chatContainerRef.scrollTop += offset
+    }
+
+    let openChatId = $derived(data.chat.id)
+    $effect(() => {
+        const chatId = openChatId
+        untrack(() => markReadIfVisible(chatId))
+        return () => markReadIfVisible(chatId)
+    })
+
     async function resumeActiveStreamIfNeeded() {
         if (isStreaming || eventSource) return
         try {
             const status = await fetchChatStreamStatus(data.chat.id)
-            if (status?.running || status?.pendingSteering) {
+            if (status?.running) {
+                streamResponse(data.chat.id, 'resume')
+            } else if (status?.pendingSteering) {
                 streamResponse(data.chat.id)
             }
         } catch (err) {
             console.warn('Failed to check chat stream status', err)
         }
+    }
+
+    // Used when the stream can no longer say how the run ended (its buffer
+    // expired, or it had already finished): the database has the outcome.
+    async function reloadPersistedMessages(chatId: string) {
+        await invalidate(`app:chat:${chatId}`)
+        if (data.chat.id !== chatId || isStreaming || eventSource) return
+        chatMessages = [...data.messages]
+        // Queued messages the run saved without the stream reporting it.
+        pendingSteeringMessages = pendingSteeringMessages.filter(
+            (pending) => !data.messages.some((m) => m.id === pending.message.id),
+        )
+        uploadFilenames = { ...data.uploadFilenames }
+        uploadContentTypes = { ...data.uploadContentTypes }
+        pendingApproval = pendingApprovalFromData()
+        oauthBlockerActive = data.pendingOAuth !== null
     }
 
     async function resumePendingSteeringAfterTerminal(chatId: string) {
@@ -564,6 +628,11 @@
         responseFor: (widgetId, formId) =>
             widgetResponses.get(widgetFormKey(widgetId, formId)) ?? null,
     })
+    let firstNewMessageIndex = $derived(
+        processedMessages.findIndex(
+            (m) => m.role === 'assistant' && m.sourceMessageIds.some((id) => newMessageIds.has(id)),
+        ),
+    )
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
     let assistantMessageIds = $derived(
         processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
@@ -1455,6 +1524,8 @@
             closeArtifactPaneFinished,
         )
 
+        void scrollToNewMessages()
+
         if ((page.state as any).stream || data.approvedOAuth) {
             streamResponse(data.chat.id)
         } else {
@@ -1470,6 +1541,33 @@
             updateScrollState()
         })
         if (chatContentRef) resizeObserver.observe(chatContentRef)
+
+        const unsubscribeRunFinished = chatActivity.onRunFinished((run) => {
+            if (run.chatId === data.chat.id) markReadIfVisible(run.chatId)
+        })
+
+        let seenBeforeHidden: Set<string> | null = null
+        const handleReadState = () => {
+            if (document.visibilityState === 'hidden') {
+                seenBeforeHidden = new Set(chatMessages.map((m) => m.id))
+                // A reply still being written has not been seen.
+                const writing = isStreaming
+                    ? chatMessages.findLast((m) => m.message.role === 'assistant')
+                    : undefined
+                if (writing) seenBeforeHidden.delete(writing.id)
+                void chatActivity.markRead(data.chat.id)
+                return
+            }
+            if (seenBeforeHidden) {
+                const seen = seenBeforeHidden
+                const arrived = chatMessages.filter(
+                    (m) => m.message.role === 'assistant' && !seen.has(m.id),
+                )
+                if (arrived.length > 0) newMessageIds = new Set(arrived.map((m) => m.id))
+            }
+            markReadIfVisible(data.chat.id)
+        }
+        document.addEventListener('visibilitychange', handleReadState)
 
         // When returning to a backgrounded/frozen tab, the SSE connection is
         // often dead without an 'error' event firing. If we're still streaming,
@@ -1502,11 +1600,13 @@
             chatContainerRef?.removeEventListener('scroll', handleScroll)
             resizeObserver.disconnect()
             document.removeEventListener('visibilitychange', handleVisibility)
+            document.removeEventListener('visibilitychange', handleReadState)
+            unsubscribeRunFinished()
             window.removeEventListener('keydown', handleKeyDown)
         }
     })
 
-    function streamResponse(chatId: string) {
+    function streamResponse(chatId: string, mode: StreamMode = 'start') {
         const streamRunId = ++streamRunCounter
         const isCurrentStream = () =>
             streamRunId === streamRunCounter && activeStreamChatId === chatId
@@ -1523,6 +1623,10 @@
             number,
             { id: string; name: string; inputJson: string }
         >()
+        const blockSlots: StreamedBlockSlots = new Map()
+        // Once a response opens, omni-ai has started or joined the run, so a
+        // reconnect must resume it instead of asking for a new answer.
+        let runAttached = mode === 'resume'
         let streamCompleted = false
         let messageEventsReceived = 0
         let pauseEventReceived = false
@@ -1539,14 +1643,10 @@
         }
 
         const collectStreamingResponse = (
-            block:
-                | ToolUseBlock
-                | TextBlockParam
-                | TextDelta
-                | InputJSONDelta
-                | ToolResultBlockParam
-                | CitationsDelta,
-            blockIdx?: number, // This should be defined for all block types above except ToolResultBlockParam (since this one doesn't come from the LLM)
+            block: StreamedAssistantBlock | ToolResultBlockParam,
+            // The provider's content-block index. Tool results don't come from
+            // the model and have none.
+            blockIdx?: number,
             targetMessageIdOverride?: string | null,
         ) => {
             const targetMessageId =
@@ -1592,109 +1692,7 @@
                 ]
             }
 
-            const existingBlocks = Array.isArray(lastMessage.message.content)
-                ? ([...lastMessage.message.content] as ContentBlockParam[])
-                : []
-            if (block.type === 'text') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for text block')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: block.text,
-                        citations: block.citations ? [...block.citations] : undefined,
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling text block, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        text: existingBlock.text + block.text,
-                        citations: block.citations
-                            ? [...(existingBlock.citations ?? []), ...block.citations]
-                            : existingBlock.citations,
-                    }
-                }
-            } else if (block.type === 'text_delta') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for text_delta')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: block.text,
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling text_delta, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        text: existingBlock.text + block.text,
-                    }
-                }
-            } else if (block.type === 'citations_delta') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for citations_delta')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: '',
-                        citations: [block.citation],
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling citations_delta, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        citations: [...(existingBlock.citations ?? []), block.citation],
-                    }
-                }
-            } else if (block.type === 'tool_use') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for tool_use block')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'tool_use',
-                        id: block.id,
-                        name: block.name,
-                        input: block.input,
-                    })
-                } else {
-                    const existingToolUseIdx = existingBlocks.findIndex(
-                        (b) => b.type === 'tool_use' && b.id === block.id,
-                    )
-
-                    if (existingToolUseIdx !== -1) {
-                        const existingToolUse = existingBlocks[existingToolUseIdx] as ToolUseBlock
-                        existingBlocks[existingToolUseIdx] = {
-                            ...existingToolUse,
-                            input: block.input,
-                        }
-                    } else {
-                        existingBlocks.push({
-                            type: 'tool_use',
-                            id: block.id,
-                            name: block.name,
-                            input: block.input,
-                        })
-                    }
-                }
-            } else if (block.type === 'tool_result') {
+            if (block.type === 'tool_result') {
                 if (lastMessage.message.role === 'user') {
                     const blocks = lastMessage.message.content
                     if (Array.isArray(blocks)) {
@@ -1702,7 +1700,7 @@
                             ...lastMessage,
                             message: {
                                 ...lastMessage.message,
-                                content: [...blocks, block],
+                                content: upsertToolResult(blocks, block),
                             },
                         })
                     }
@@ -1740,7 +1738,10 @@
                                 ...existingToolResult,
                                 message: {
                                     ...existingToolResult.message,
-                                    content: [...existingToolResult.message.content, block],
+                                    content: upsertToolResult(
+                                        existingToolResult.message.content,
+                                        block,
+                                    ),
                                 },
                             },
                             ...chatMessages.slice(existingToolResultIndex + 1),
@@ -1793,11 +1794,22 @@
                 return
             }
 
+            if (blockIdx === undefined) {
+                throw new Error(`A streamed ${block.type} block has no content-block index`)
+            }
+            const existingBlocks = Array.isArray(lastMessage.message.content)
+                ? (lastMessage.message.content as ContentBlockParam[])
+                : []
             replaceLastMessage({
                 ...lastMessage,
                 message: {
                     ...lastMessage.message,
-                    content: existingBlocks,
+                    content: applyStreamedAssistantBlock(
+                        existingBlocks,
+                        block,
+                        blockIdx,
+                        blockSlots,
+                    ),
                 },
             })
         }
@@ -1820,6 +1832,11 @@
             // Each (re)connect gets a fresh stall window so the watchdog below
             // doesn't fire while a new connection is still being established.
             lastStreamEventAt = Date.now()
+
+            eventSource.addEventListener('open', () => {
+                if (!isCurrentStream()) return
+                runAttached = true
+            })
 
             eventSource.addEventListener('message_id', (event) => {
                 if (!isCurrentStream()) return
@@ -1852,7 +1869,7 @@
                 eventSource = null
                 activeStreamChatId = null
                 clearReconnectState()
-                invalidateAll()
+                void reloadPersistedMessages(chatId)
                 subagents.refresh()
                 void resumePendingSteeringAfterTerminal(chatId)
             })
@@ -1970,6 +1987,9 @@
                             missingStreamMessageId('message_start')
                             return
                         }
+                        // Content-block indexes restart with every message.
+                        blockSlots.clear()
+                        toolUseStateByIndex.clear()
                         // On a reload/reconnect replay, the assistant row was already
                         // persisted at the original message_start and loaded from the DB,
                         // so it is already in chatMessages. Re-appending it would derive
@@ -2056,8 +2076,8 @@
                                     },
                                     data.index,
                                 )
-                            } catch (err) {
-                                // Ignore JSON parse errors for partial input
+                            } catch {
+                                // Partial input JSON doesn't parse until the call is complete.
                             }
                         }
                     } else if (data.type == 'tool_result') {
@@ -2115,7 +2135,7 @@
                 }
             })
 
-            eventSource.addEventListener('end_of_stream', () => {
+            eventSource.addEventListener('end_of_stream', (event) => {
                 if (!isCurrentStream()) return
                 const wasStopping = stopInProgress
                 streamCompleted = true
@@ -2132,7 +2152,13 @@
                 clearReconnectState()
 
                 if (messageEventsReceived === 0 && !pauseEventReceived && !error && !wasStopping) {
-                    error = 'Failed to generate response. Please try again.'
+                    if (endOfStreamReason(event.data) === 'no_new_message') {
+                        // The run this stream was meant for had already
+                        // finished and saved its answer.
+                        void reloadPersistedMessages(chatId)
+                    } else {
+                        error = 'Failed to generate response. Please try again.'
+                    }
                 }
                 void resumePendingSteeringAfterTerminal(chatId)
             })
@@ -2249,8 +2275,11 @@
 
         streamLastEventId = null
         lastStreamEventAt = Date.now()
-        reconnectStream = () => openStream(streamLastEventId)
-        openStream(null)
+        // Without an event id yet, a reconnect replays the run from its start
+        // ("0"). Asking with no id at all would make omni-ai answer the chat
+        // again: start a new run, or report that nothing is left to answer.
+        reconnectStream = () => openStream(streamLastEventId ?? (runAttached ? '0' : null))
+        openStream(mode === 'resume' ? '0' : null)
 
         // Safety net for the case where the browser never fires an 'error' event
         // after a freeze or half-open connection: if the stream goes silent, force
@@ -2333,7 +2362,6 @@
 
             const responseBody = (await response.json()) as {
                 denialMessageId?: string | null
-                resume?: boolean
             }
             const approvalItems = items.filter((approval) => !approval.agent_run_id)
             if (decision === 'denied' && responseBody.denialMessageId) {
@@ -2388,7 +2416,7 @@
             pendingApproval =
                 remaining.length > 0 ? { ...remaining[0], approvals: remaining } : null
 
-            if (responseBody.resume && remaining.length === 0) {
+            if (remaining.length === 0) {
                 // Re-trigger stream to resume execution
                 streamResponse(data.chat.id)
             }
@@ -2501,6 +2529,8 @@
         const attachmentIds = readyAttachments.map((u) => u.id)
 
         isSending = true
+        offerNotifications()
+        newMessageIds = new Set()
 
         let response: Response
         try {
@@ -3146,6 +3176,19 @@
                 {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
+                    {#if i === firstNewMessageIndex}
+                        <div
+                            bind:this={newDividerRef}
+                            transition:fade={{ duration: 150 }}
+                            role="separator"
+                            aria-label="New messages"
+                            data-testid="new-messages-divider"
+                            class="text-foreground mt-4 -mb-4 flex items-center gap-3 text-xs font-medium">
+                            <div class="bg-input h-px flex-1"></div>
+                            New
+                            <div class="bg-input h-px flex-1"></div>
+                        </div>
+                    {/if}
                     {#if message.role === 'user'}
                         <!-- User Message -->
                         {#if i === lastUserMessageIndex}
@@ -3196,6 +3239,7 @@
                                 {@const failure = describeChatError(
                                     message.error.message,
                                     message.error,
+                                    { isAdmin: data.user.role === 'admin' },
                                 )}
                                 {@render errorAlert(
                                     failure,
@@ -3208,7 +3252,10 @@
                                           : retryLastUserMessage,
                                     message.error.kind ? 'Continue' : 'Retry',
                                     streamErrorDetail(message.error),
-                                    !message.error.kind && !message.error.usageDenied,
+                                    !message.error.kind &&
+                                        (!message.error.usageDenied ||
+                                            message.error.usageDenied.scope ===
+                                                TOKEN_ALLOWANCE_SCOPE),
                                 )}
                             {/if}
                             {#if error && i === processedMessages.length - 1}

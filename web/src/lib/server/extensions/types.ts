@@ -9,6 +9,21 @@ export interface ChatPageLoadContext {
     messageIds: string[]
 }
 
+export interface LayoutLoadContext {
+    userId: string
+    role: string
+}
+
+/** Sign-in providers an extension can mark as locked on the Authentication page. */
+export type LockableSignInProvider = 'okta' | 'entra'
+
+/** Why a feature can't be used here, and where an admin can change that. */
+export interface FeatureLock {
+    /** One short sentence, e.g. "Available on paid plans." */
+    reason: string
+    action: { label: string; href: string }
+}
+
 export interface OmniServerExtension {
     id: string
     /**
@@ -29,4 +44,16 @@ export interface OmniServerExtension {
      * component with the same id in `OmniExtension.setupSteps`.
      */
     setupSteps?: SetupStepDefinition[]
+    /**
+     * Loads this extension's data for every page of a signed-in user. The
+     * result reaches the `sidebar.footer` slot as `extensionData`. Keep it
+     * cheap: it runs on each full page load. A throw or timeout is logged
+     * and the extension gets undefined.
+     */
+    layoutLoad?: (ctx: LayoutLoadContext) => Promise<unknown>
+    /**
+     * Sign-in providers that admins can see but not set up or turn on. The
+     * Authentication page shows each one greyed out with its reason and action.
+     */
+    lockedSignInProviders?: () => Promise<Partial<Record<LockableSignInProvider, FeatureLock>>>
 }

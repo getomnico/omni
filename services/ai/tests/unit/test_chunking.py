@@ -2,7 +2,9 @@
 """
 Unit tests for the chunking functions.
 """
+import base64
 import re
+from itertools import pairwise
 
 import pytest
 from tokenizers import Tokenizer
@@ -258,9 +260,9 @@ class TestCharacterBasedChunking:
         for chunk in chunks:
             stripped = chunk.strip()
             assert stripped, f"chunk is whitespace only: {chunk!r}"
-            assert not re.fullmatch(r"[.!?]+", stripped), (
-                f"terminal punctuation stranded in its own chunk: {chunk!r}"
-            )
+            assert not re.fullmatch(
+                r"[.!?]+", stripped
+            ), f"terminal punctuation stranded in its own chunk: {chunk!r}"
 
     def test_chunk_sentences_by_chars_boundaries_do_not_split_words(self):
         """Char fallback splits of an over-long run should fall between words
@@ -286,6 +288,117 @@ class TestCharacterBasedChunking:
                     f"chunk boundary splits a word at {end}: "
                     f"{text[end - 20 : end + 20]!r}"
                 )
+
+
+def _mime_base64(n_bytes: int) -> str:
+    """Attachment data as it appears inline in a raw email body: base64 wrapped
+    at 76 characters, with no sentence punctuation anywhere."""
+    return base64.encodebytes(bytes(i % 251 for i in range(n_bytes))).decode()
+
+
+# A PDF whose text layer converts to little more than layout whitespace.
+BLANK_PDF_PAGES = (" " * 70 + "\n" + " " * 52 + "\x0c\n") * 320
+WHITESPACE_PDF = (
+    "# Biolan-Komposttoilette-Eco-Manual_de.pdf\n\n"
+    "| Property | Value |\n|---|---|\n| Pages | 12 |\n\n" + BLANK_PDF_PAGES
+)
+
+OVERSIZED_INPUTS = {
+    "inline_base64": "Sehr geehrte Damen und Herren. "
+    + _mime_base64(60_000)
+    + "\nMit freundlichen Grüßen.",
+    "whitespace_pdf": WHITESPACE_PDF,
+    "punctuation_only": "-" * 9_000,
+    "single_unbroken_word": "x" * 9_000,
+    "prose_then_whitespace_then_prose": "Erster Satz. " * 40
+    + " " * 20_000
+    + "Letzter Satz. " * 40,
+    "leading_whitespace": "\n" * 30_000 + "Hallo Welt. Zweiter Satz.",
+}
+
+
+@pytest.mark.unit
+class TestOversizedRunsStayWithinLimits:
+    """Runs without sentence punctuation must still respect the window and
+    chunk size limits: every window is one provider call and every chunk one
+    provider input, and both are capped by the embedding API."""
+
+    WINDOW_SIZE = 2_400
+    MAX_CHARS = 500
+
+    @pytest.mark.parametrize("name", sorted(OVERSIZED_INPUTS))
+    def test_windows_never_exceed_window_size(self, name):
+        text = OVERSIZED_INPUTS[name]
+        windows = Chunker.window_spans(text, self.WINDOW_SIZE)
+
+        assert windows
+        for start, end in windows:
+            assert 0 <= start < end <= len(text)
+            assert (
+                end - start <= self.WINDOW_SIZE
+            ), f"{name}: window {start}-{end} has {end - start} chars"
+        for (_, previous_end), (next_start, _) in pairwise(windows):
+            assert previous_end <= next_start, f"{name}: windows overlap"
+
+    @pytest.mark.parametrize("name", sorted(OVERSIZED_INPUTS))
+    def test_chunks_never_exceed_max_chars(self, name):
+        text = OVERSIZED_INPUTS[name]
+        spans = Chunker.chunk_sentences_by_chars(text, self.MAX_CHARS)
+
+        assert spans
+        for start, end in spans:
+            assert 0 <= start < end <= len(text)
+            assert (
+                end - start <= self.MAX_CHARS
+            ), f"{name}: chunk {start}-{end} has {end - start} chars"
+
+    @pytest.mark.parametrize(
+        "name", sorted(set(OVERSIZED_INPUTS) - {"punctuation_only"})
+    )
+    def test_blank_runs_are_not_embedded(self, name):
+        text = OVERSIZED_INPUTS[name]
+        spans = Chunker.window_spans(text, self.WINDOW_SIZE)
+        spans += Chunker.chunk_sentences_by_chars(text, self.MAX_CHARS)
+
+        for start, end in spans:
+            assert any(
+                ch.isalnum() for ch in text[start:end]
+            ), f"{name}: span {start}-{end} has no letters or digits"
+
+    def test_inline_base64_keeps_every_character(self):
+        """Base64 lines all carry letters and digits, so splitting them into
+        windows must not lose any of the text."""
+        text = OVERSIZED_INPUTS["inline_base64"]
+        windows = Chunker.window_spans(text, self.WINDOW_SIZE)
+
+        assert len(windows) > len(text) // self.WINDOW_SIZE
+        assert windows[0][0] == 0
+        assert windows[-1][1] == len(text)
+        for (_, previous_end), (next_start, _) in pairwise(windows):
+            assert previous_end == next_start
+        assert windows[0] == (0, len("Sehr geehrte Damen und Herren. "))
+
+    def test_whitespace_only_text_is_not_embedded(self):
+        """A converted PDF that is all layout whitespace after its header used
+        to fold every blank piece into the first chunk, which OpenAI rejected
+        with "maximum input length is 8192 tokens"."""
+        spans = Chunker.chunk_sentences_by_chars(WHITESPACE_PDF, 1536)
+
+        assert len(WHITESPACE_PDF) > 20 * 1536
+        first_chunk = WHITESPACE_PDF[spans[0][0] : spans[0][1]]
+        assert "Biolan-Komposttoilette-Eco-Manual_de.pdf" in first_chunk
+        for start, end in spans:
+            assert end - start <= 1536
+            assert any(ch.isalnum() for ch in WHITESPACE_PDF[start:end])
+
+    def test_long_whitespace_stretch_between_sentences_is_skipped(self):
+        text = OVERSIZED_INPUTS["prose_then_whitespace_then_prose"]
+        windows = Chunker.window_spans(text, self.WINDOW_SIZE)
+
+        covered = "".join(text[start:end] for start, end in windows)
+        assert covered.count("Erster Satz.") == 40
+        assert covered.count("Letzter Satz.") == 40
+        assert len(covered) < len(text) - 15_000
 
 
 @pytest.mark.unit
@@ -337,9 +450,7 @@ class TestLongDocumentTwoLevelChunking:
         chunker embedded. The offset arithmetic itself is not the bug."""
         text = " ".join(s for _ in range(4) for s in self.SENTENCES)
 
-        for offset, window_end in Chunker.window_spans(
-            text, self.WINDOW_SIZE
-        ):
+        for offset, window_end in Chunker.window_spans(text, self.WINDOW_SIZE):
             piece = text[offset:window_end]
             window_spans = Chunker.chunk_sentences_by_chars(piece, self.MAX_CHARS)
             for start, end in window_spans:
@@ -356,13 +467,13 @@ class TestLongDocumentTwoLevelChunking:
 
         for start, end in spans:
             if start > 0:
-                assert text[:start].rstrip().endswith((".", "!", "?")), (
-                    f"chunk starts mid-sentence at {start}: {text[start:start + 40]!r}"
-                )
+                assert (
+                    text[:start].rstrip().endswith((".", "!", "?"))
+                ), f"chunk starts mid-sentence at {start}: {text[start:start + 40]!r}"
             if end < len(text):
-                assert text[:end].rstrip().endswith((".", "!", "?")), (
-                    f"chunk ends mid-sentence at {end}: ...{text[end - 40 : end]!r}"
-                )
+                assert (
+                    text[:end].rstrip().endswith((".", "!", "?"))
+                ), f"chunk ends mid-sentence at {end}: ...{text[end - 40 : end]!r}"
 
     def test_long_document_chunk_offsets_do_not_split_words(self):
         """Window seams must not cut through a word in the source document, since
@@ -372,13 +483,13 @@ class TestLongDocumentTwoLevelChunking:
 
         for start, end in spans:
             if start > 0:
-                assert not (text[start - 1].isalnum() and text[start].isalnum()), (
-                    f"chunk starts mid-word at {start}: {text[start - 20 : start + 20]!r}"
-                )
+                assert not (
+                    text[start - 1].isalnum() and text[start].isalnum()
+                ), f"chunk starts mid-word at {start}: {text[start - 20 : start + 20]!r}"
             if end < len(text):
-                assert not (text[end - 1].isalnum() and text[end].isalnum()), (
-                    f"chunk ends mid-word at {end}: {text[end - 20 : end + 20]!r}"
-                )
+                assert not (
+                    text[end - 1].isalnum() and text[end].isalnum()
+                ), f"chunk ends mid-word at {end}: {text[end - 20 : end + 20]!r}"
 
 
 if __name__ == "__main__":

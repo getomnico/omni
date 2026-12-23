@@ -6,11 +6,16 @@ declare global {
         read_only: boolean
     }
 
+    interface OmniDesktopNotifications {
+        show(notification: { chatId: string; title: string; body: string }): void
+    }
+
     interface Window {
         /** Present only inside the Omni desktop app. */
         omniDesktop?: {
             /** Opens an https link on this workspace in the system browser. */
             openExternal(url: string): void | Promise<void>
+            notifications?: OmniDesktopNotifications
             /** Folders on this computer that the app shares with the workspace. */
             files?: {
                 listFolders(): Promise<LocalFolderRoot[]>

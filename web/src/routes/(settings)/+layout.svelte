@@ -21,7 +21,6 @@
     title="Settings"
     email={data.user.email}
     isAdmin={data.user.role === 'admin'}
-    memoryEnabled={data.memoryEnabled}
     doclingEnabled={data.doclingEnabled}
     agentsEnabled={data.agentsEnabled}>
     {@render children()}

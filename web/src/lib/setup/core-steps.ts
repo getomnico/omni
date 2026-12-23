@@ -45,6 +45,8 @@ export interface AppsStepData {
 export interface InviteStepData {
     /** The address people open to sign in. */
     appUrl: string
+    /** True when Omni can email invites, so no temporary passwords are shown. */
+    emailEnabled: boolean
 }
 
 export interface PersonalApp {

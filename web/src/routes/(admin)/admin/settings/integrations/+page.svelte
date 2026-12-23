@@ -26,7 +26,6 @@
     import notionLogo from '$lib/images/icons/notion.svg'
     import linearLogo from '$lib/images/icons/linear.svg'
     import githubLogo from '$lib/images/icons/github.svg'
-    import windshiftLogo from '$lib/images/icons/windshift.png'
     import nextcloudLogo from '$lib/images/icons/nextcloud.svg'
     import { connectorFallbackIcon, connectorIcon } from '$lib/connectors/icons'
     import { getSourceIconPath } from '$lib/utils/icons'
@@ -40,7 +39,11 @@
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
     import { getSourceNoun } from '$lib/utils/sources'
-    import { sourceRowState } from '$lib/utils/source-status'
+    import {
+        ENABLE_CONNECTORS_DOCS_URL,
+        sourceRowState,
+        type SourceBadge,
+    } from '$lib/utils/source-status'
     import { invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
@@ -83,6 +86,7 @@
         data.connectorCards.slice(halfway),
     ])
     let activeOAuthProvider = $state<OAuthProvider | null>(null)
+    const windshiftConfigured = $derived(Boolean(data.windshiftEffectiveBaseUrl))
     const googleAdsOAuthConfigured = $derived(
         data.oauthProviders.some(
             (provider) => provider.provider === 'google_ads' && provider.configured,
@@ -163,6 +167,15 @@
         return (
             data.connectorCards.find((card) => card.oauthProvider === provider)?.oauthScopes ?? []
         )
+    }
+
+    // Setup always offers delegation. The Google connector decides at launch
+    // whether it supports it, so an org-wide source can end up without it.
+    const DWD_UNAVAILABLE_BADGE: SourceBadge = {
+        tone: 'warning',
+        label: 'Delegation off',
+        tooltip:
+            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or have people connect their own accounts.",
     }
 
     function usesDomainWideDelegation(sourceType: string): boolean {
@@ -263,12 +276,23 @@
                                 sync,
                                 documentCount: documentCounts[source.id] ?? null,
                                 noun,
+                                connectorStopped:
+                                    data.connectorRunState?.stoppedSourceTypes.includes(
+                                        source.sourceType,
+                                    ) ?? false,
+                                startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
+                                createdAt: source.createdAt,
                             })}
-                            {@const canConfigure =
+                            {@const dwdUnavailable =
+                                !data.googleDwdEnabled &&
+                                usesDomainWideDelegation(source.sourceType)}
+                            {@const badge = dwdUnavailable ? DWD_UNAVAILABLE_BADGE : state.badge}
+                            {@const canConfigure = !isPushed && !dwdUnavailable}
+                            {@const canSync =
+                                source.isActive &&
+                                !isSyncDisabled &&
                                 !isPushed &&
-                                (data.googleDwdEnabled ||
-                                    !usesDomainWideDelegation(source.sourceType))}
-                            {@const canSync = source.isActive && !isSyncDisabled && !isPushed}
+                                !state.connectorWait}
                             <ListRow
                                 title={source.name}
                                 meta={state.meta}
@@ -283,15 +307,24 @@
                                     )}
                                 {/snippet}
                                 {#snippet status()}
-                                    {#if state.badge}
+                                    {#if badge}
                                         <StatusBadge
-                                            tone={state.badge.tone}
-                                            label={state.badge.label}
-                                            tooltip={state.badge.tooltip}
-                                            spinning={state.badge.spinning} />
+                                            tone={badge.tone}
+                                            label={badge.label}
+                                            tooltip={badge.tooltip}
+                                            spinning={badge.spinning} />
                                     {/if}
                                 {/snippet}
                                 {#snippet trailing()}
+                                    {#if state.connectorWait === 'not_running'}
+                                        <a
+                                            href={ENABLE_CONNECTORS_DOCS_URL}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline">
+                                            How to enable it
+                                        </a>
+                                    {/if}
                                     {#if canSync}
                                         <Tooltip.Provider>
                                             <Tooltip.Root>
@@ -328,35 +361,6 @@
                 {/if}
             </Section>
 
-            {#if data.windshiftRegistered}
-                <Section
-                    title="Windshift server"
-                    description="Windshift is a personal source: people connect it from Connections. Set the server URL here.">
-                    <List label="Windshift server">
-                        <ListRow
-                            title="Windshift"
-                            meta={data.windshiftConfig.base_url ??
-                                data.windshiftEffectiveBaseUrl ??
-                                'Not configured'}>
-                            {#snippet icon()}
-                                <SourceLogo src={windshiftLogo} size={5} />
-                            {/snippet}
-                            {#snippet trailing()}
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    aria-label={data.windshiftConfig.base_url
-                                        ? 'Edit Windshift server'
-                                        : 'Set up Windshift server'}
-                                    onclick={() => (activeSetup = 'windshift')}>
-                                    {data.windshiftConfig.base_url ? 'Edit' : 'Set up'}
-                                </Button>
-                            {/snippet}
-                        </ListRow>
-                    </List>
-                </Section>
-            {/if}
-
             <Section
                 id="available-sources"
                 title="Available sources"
@@ -365,7 +369,11 @@
                     {#each availableColumns as column, index (index)}
                         <List label={`Available sources, part ${index + 1}`}>
                             {#each column as card (card.id)}
-                                <ListRow title={card.name} meta={card.description}>
+                                <ListRow
+                                    title={card.name}
+                                    meta={card.id === 'windshift' && data.windshiftEffectiveBaseUrl
+                                        ? data.windshiftEffectiveBaseUrl
+                                        : card.description}>
                                     {#snippet icon()}
                                         {@render connectorLogo(
                                             connectorIcon(card.id),
@@ -373,13 +381,27 @@
                                         )}
                                     {/snippet}
                                     {#snippet trailing()}
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            aria-label={`Add ${card.name}`}
-                                            disabled={!card.org.available}
-                                            title={card.org.available ? undefined : card.org.reason}
-                                            onclick={() => setUpOrg(card)}>Add</Button>
+                                        {#if card.id === 'windshift'}
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                aria-label={windshiftConfigured
+                                                    ? 'Edit Windshift server URL'
+                                                    : 'Add Windshift'}
+                                                onclick={() => setUpOrg(card)}>
+                                                {windshiftConfigured ? 'Edit' : 'Add'}
+                                            </Button>
+                                        {:else}
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                aria-label={`Add ${card.name}`}
+                                                disabled={!card.org.available}
+                                                title={card.org.available
+                                                    ? undefined
+                                                    : card.org.reason}
+                                                onclick={() => setUpOrg(card)}>Add</Button>
+                                        {/if}
                                     {/snippet}
                                 </ListRow>
                             {/each}
@@ -413,7 +435,7 @@
 
 <WindshiftServerSetup
     open={activeSetup === 'windshift'}
-    baseUrl={data.windshiftConfig.base_url ?? ''}
+    baseUrl={data.windshiftEffectiveBaseUrl ?? ''}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
 

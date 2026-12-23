@@ -548,6 +548,79 @@ async fn test_semantic_search() -> Result<()> {
     Ok(())
 }
 
+/// omni-web stores the embedding provider config encrypted, and the searcher
+/// has no key to read it. Semantic search and the RAG context have to match
+/// stored vectors by the model omni-ai names for the query embedding.
+#[tokio::test]
+async fn test_semantic_search_matches_the_query_embedding_model() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    sqlx::query(
+        r#"
+        UPDATE embedding_providers
+        SET config = '{"version": 1, "encrypted_data": {"data": "AAAAAAAAAAAAAAAAAAAAAA==", "nonce": "AAAAAAAAAAAAAAAA", "salt": "AAAAAAAAAAAAAAAAAAAAAA=="}}'
+        WHERE is_current = TRUE
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    let query = "zebra migration patterns";
+    insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "current-model-doc",
+        "Current Model Doc",
+        "Herds cross the plains every spring.",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    let retired_doc_id = insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "retired-model-doc",
+        "Retired Model Doc",
+        "Vectors from a provider that has since been replaced.",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    sqlx::query("UPDATE embeddings SET model_name = 'retired-model' WHERE document_id = $1")
+        .bind(&retired_doc_id)
+        .execute(pool)
+        .await?;
+
+    let (status, response) = fixture.search(query, Some("semantic"), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result_titles(&response), vec!["Current Model Doc"]);
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/search/ai-answer")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"query": query, "user_id": TEST_USER_ID}).to_string(),
+        ))?;
+    let response = fixture.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let prompts = fixture
+        .test_env
+        .mock_ai_server
+        .prompt_requests
+        .lock()
+        .unwrap();
+    let prompt = prompts[0]["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("Content: Herds cross the plains every spring."),
+        "semantic RAG context is missing: {prompt}"
+    );
+    assert!(!prompt.contains("Retired Model Doc"), "{prompt}");
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_hybrid_search() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;

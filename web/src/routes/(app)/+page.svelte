@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
     import { onMount, tick } from 'svelte'
@@ -166,6 +167,8 @@
             isSearching = false
             return
         }
+
+        offerNotifications()
 
         try {
             const response = await fetch(`/api/chat`, {

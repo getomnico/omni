@@ -257,7 +257,9 @@ impl Scheduler {
                     debug!("Concurrency limit reached, will retry on next tick");
                     break;
                 }
-                Err(SyncError::SyncAlreadyRunning(_)) => continue,
+                Err(SyncError::SyncAlreadyRunning(_) | SyncError::ConnectorNotConfigured(_)) => {
+                    continue;
+                }
                 Err(SyncError::SyncModeUnavailable { .. }) => {
                     self.mark_slot_unhealthy(
                         &source.id,
@@ -424,6 +426,14 @@ impl Scheduler {
                 Err(SyncError::ConcurrencyLimitReached) => {
                     debug!("Concurrency limit reached, will retry on next tick");
                     break;
+                }
+                // The connector has been asked for. No backoff, so the sync
+                // starts on the first tick after it registers.
+                Err(SyncError::ConnectorNotConfigured(source_type)) => {
+                    debug!(
+                        "Source {} is waiting for its connector ({})",
+                        source.id, source_type
+                    );
                 }
                 Err(e) => {
                     self.mark_slot_unhealthy(
