@@ -4,8 +4,8 @@
 {{ include "omni.env.redis" . }}
 {{ include "omni.env.otel" . }}
 {{ include "omni.env.encryption" . }}
-- name: DOCLING_URL
-  value: {{ include "omni.url.docling" . | quote }}
+- name: AI_SERVICE_URL
+  value: {{ include "omni.url.ai" . | quote }}
 - name: RUST_LOG
   value: {{ .Values.config.logLevel | quote }}
 - name: MAX_CONCURRENT_SYNCS

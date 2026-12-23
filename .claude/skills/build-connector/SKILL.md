@@ -131,7 +131,7 @@ For operators to work, emit matching keys in each document's `attributes`. Attri
 Store content through connector-manager. Do not write directly to storage tables.
 
 1. **`save(content, content_type)`** — text/HTML/Markdown, returns `content_id`.
-2. **`extract_and_store_content(data, mime_type, filename)`** — binary files; connector-manager extracts text via Docling when enabled or built-in extractors, stores the extracted text, returns `content_id`.
+2. **`extract_and_store_content(data, mime_type, filename)`** — binary files; connector-manager has omni-ai extract the text (with Docling when enabled, else its built-in readers), stores the extracted text, returns `content_id`.
 3. **`extract_text(data, mime_type, filename)`** — same extraction but returns text without storing; use when you need to combine/post-process text before saving.
 4. **`save_binary(content, content_type)`** — raw binary as base64, returns `content_id` (Python/TS helper; Rust can store text/extracted content directly).
 

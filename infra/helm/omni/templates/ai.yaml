@@ -23,6 +23,20 @@
 - name: SANDBOX_URL
   value: {{ include "omni.url.sandbox" . | quote }}
 {{- end }}
+- name: DOCLING_URL
+  value: {{ include "omni.url.docling" . | quote }}
+- name: EXTRACTION_CONCURRENCY
+  value: {{ .Values.connectorManager.extractionConcurrency | quote }}
+- name: OCR_ENABLED
+  value: {{ .Values.ai.ocr.enabled | quote }}
+- name: OCR_LANGUAGES
+  value: {{ .Values.ai.ocr.languages | quote }}
+- name: OCR_IMAGES_ENABLED
+  value: {{ .Values.ai.ocr.images | quote }}
+- name: OCR_MAX_PAGES
+  value: {{ .Values.ai.ocr.maxPages | quote }}
+- name: OCR_TIMEOUT_SECONDS
+  value: {{ .Values.ai.ocr.timeoutSeconds | quote }}
 - name: AGENT_MAX_ITERATIONS
   value: {{ .Values.ai.agentMaxIterations | quote }}
 - name: DEFAULT_MAX_TOKENS

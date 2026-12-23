@@ -439,15 +439,10 @@ fn test_email_with_attachment_end_to_end() {
     assert!(attachment_text.contains("Q4 Revenue Report"));
 
     // Simulate what the sync loop does: extract text and append to body_text.
-    // In production the SDK calls the connector-manager (with Docling support).
-    // Here we call the built-in extractor directly to complete the pipeline test.
+    // In production the SDK sends attachments to the connector-manager, whose
+    // extraction returns a plain-text attachment as it is.
     for att in &raw_attachments {
-        let text = shared::content_extractor::extract_content(
-            &att.data,
-            &att.mime_type,
-            Some(att.filename.as_str()),
-        )
-        .unwrap_or_default();
+        let text = String::from_utf8(att.data.clone()).expect("report.txt is UTF-8");
         if !text.is_empty() {
             email
                 .body_text
