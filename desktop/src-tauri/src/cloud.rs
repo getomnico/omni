@@ -31,11 +31,6 @@ pub fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
-/// Names under .localhost always point at this computer (RFC 6761), so http is fine there too.
-fn is_local_host(host: &str) -> bool {
-    is_loopback_host(host) || host.ends_with(".localhost")
-}
-
 /// The origin of a server address the user typed or set in OMNI_WORKSPACE_URL or settings.json.
 /// A bare host name means https, or http for this computer. Plain http is only for this computer.
 pub fn parse_server_address(raw: &str) -> Result<Url, String> {
@@ -53,13 +48,14 @@ pub fn parse_server_address(raw: &str) -> Result<Url, String> {
         parse(raw.to_owned())?
     } else {
         let url = parse(format!("https://{raw}"))?;
-        if url.host_str().is_some_and(is_local_host) {
+        if url.host_str().is_some_and(is_loopback_host) {
             parse(format!("http://{raw}"))?
         } else {
             url
         }
     };
-    let local = url.host_str().is_some_and(is_local_host);
+    // Not names under .localhost: some systems ask DNS for them, so they may not be this computer.
+    let local = url.host_str().is_some_and(is_loopback_host);
     if url.scheme() != "https" && !(url.scheme() == "http" && local) {
         return Err(format!(
             "{raw} must use https. Plain http only works for this computer."
@@ -410,6 +406,14 @@ pub struct DesktopSession {
     pub expires_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preflight {
+    Offered,
+    /// No desktop sign-in there: an older Omni, or not Omni at all.
+    Missing,
+    Failed(StatusCode),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceState {
     Ready,
@@ -530,11 +534,18 @@ impl CloudApi {
     }
 
     /// Whether a server offers the desktop sign-in. Without the sign-in parameters, a server that
-    /// has it answers 400; one on an older version of Omni has no such page.
-    pub async fn offers_desktop_sign_in(&self, origin: &Url) -> Result<bool, CloudError> {
+    /// has it answers 400; one on an older version of Omni has no such page. A redirect counts as
+    /// offered, since a sign-in proxy in front of the server may send the browser elsewhere first.
+    pub async fn desktop_sign_in_preflight(&self, origin: &Url) -> Result<Preflight, CloudError> {
         let url = origin.join("/desktop/authorize").expect("a valid path");
-        let response = self.no_redirects.get(url).send().await?;
-        Ok(response.status() != StatusCode::NOT_FOUND)
+        let status = self.no_redirects.get(url).send().await?.status();
+        Ok(match status {
+            StatusCode::BAD_REQUEST => Preflight::Offered,
+            s if s.is_redirection() => Preflight::Offered,
+            StatusCode::NOT_FOUND => Preflight::Missing,
+            s if s.is_success() => Preflight::Missing,
+            s => Preflight::Failed(s),
+        })
     }
 
     /// What Omni Cloud says about a workspace. Asking also starts a wake if it's asleep.
@@ -684,10 +695,6 @@ mod tests {
             "http://localhost:3000/"
         );
         assert_eq!(
-            ok("http://acme.localhost:3000").unwrap(),
-            "http://acme.localhost:3000/"
-        );
-        assert_eq!(
             ok("http://127.0.0.1:3000").unwrap(),
             "http://127.0.0.1:3000/"
         );
@@ -704,6 +711,7 @@ mod tests {
             "https://user:pw@omni.example.com",
             "https://omni.example.com/?x=1",
             "http://localhost.evil.com",
+            "http://acme.localhost:3000",
             "not a url at all",
         ] {
             assert!(parse_server_address(bad).is_err(), "{bad}");

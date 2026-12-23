@@ -8,14 +8,14 @@ The app signs in the same way to any Omni server: through the browser, ending wi
 
 1. The app listens on `127.0.0.1` on a random port for the answer, for up to 5 minutes, and opens the system browser. The request carries a PKCE (S256) challenge and a random `state`.
    - Omni Cloud: the browser opens Omni Cloud's `/desktop` page. The user picks a workspace, and Omni Cloud wakes it if it's asleep and sends the browser on to the workspace's `/desktop/authorize`.
-   - Your own server: the app first checks that `<server>/desktop/authorize` exists. A server on a version of Omni without the desktop sign-in gets a message saying so. Then the browser opens that page directly.
+   - Your own server: the app first checks that `<server>/desktop/authorize` exists: without the sign-in parameters it must answer 400, or a redirect for a server behind a sign-in proxy. A server on a version of Omni without the desktop sign-in gets a message saying so. Then the browser opens that page directly.
 2. The workspace asks the user to allow the device, then sends the browser back to the app with a one-time code, the `state` and `iss`, the workspace's address (its `APP_URL`).
 3. The app checks `iss`. For Omni Cloud it must be `https://<slug>.<base domain>`. For your own server it must be exactly the address you chose. If the server says it lives at another address, the app shows that address so you can sign in with it.
 4. The app trades the code for a device token at `<workspace>/api/desktop/token`. The token is stored in the system keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). The workspace address, and its slug for an Omni Cloud workspace, go in `account.json` in the app's data folder.
 
 On every launch the app gets a session from `/api/desktop/session` and opens the workspace. For an Omni Cloud workspace it first asks Omni Cloud for the workspace's status (`/wake/<slug>/status`, which also wakes it if it's asleep). If the workspace later sends the window to its login page, the app gets a new session the same way. If the device was revoked, the app forgets it and shows "Sign in" again. File → Sign out revokes the device at the workspace (`DELETE /api/desktop/device`) and forgets it.
 
-A server address must use https. Plain http is allowed only for this computer: `localhost`, names under `.localhost`, `127.0.0.1` and `[::1]`.
+A server address must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Names under `.localhost` need https too, because some systems look them up in DNS.
 
 On Linux the app needs a secret store such as GNOME Keyring or KWallet to keep the token. Without one, sign-in stops with a message.
 
@@ -35,7 +35,7 @@ The sign-in page fills in the server address from, in order:
 { "workspaceUrl": "https://omni.example.com" }
 ```
 
-If the app is signed in to another server, that sign-in is ignored while the address is set.
+It only fills in the field. If the app is already signed in, it opens that workspace.
 
 ## Running it
 

@@ -72,6 +72,11 @@ impl AccountStore {
     }
 
     pub fn save(&self, account: &Account) -> Result<(), AccountError> {
+        let previous = fs::read(&self.file)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<StoredAccount>(&raw).ok())
+            .map(|stored| stored.device_id)
+            .filter(|id| *id != account.device_id);
         entry(&account.device_id)
             .and_then(|e| e.set_password(&account.device_token))
             .map_err(AccountError::SecureStorage)?;
@@ -84,6 +89,11 @@ impl AccountStore {
             &self.file,
             &serde_json::to_vec_pretty(&stored).map_err(io::Error::other)?,
         )?;
+        if let Some(previous) = previous
+            && let Err(err) = entry(&previous).and_then(|e| e.delete_credential())
+        {
+            tracing::warn!("The previous device token couldn't be removed: {err}");
+        }
         Ok(())
     }
 

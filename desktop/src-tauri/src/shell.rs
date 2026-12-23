@@ -16,8 +16,8 @@ use url::Url;
 
 use crate::account::{Account, AccountError, AccountStore};
 use crate::cloud::{
-    AuthorizeParams, CloudApi, CloudConfig, CloudError, ExpectedIssuer, Loopback, SignInResult,
-    WorkspaceState, authorize_url, create_pkce, create_state, desktop_platform,
+    AuthorizeParams, CloudApi, CloudConfig, CloudError, ExpectedIssuer, Loopback, Preflight,
+    SignInResult, WorkspaceState, authorize_url, create_pkce, create_state, desktop_platform,
     parse_server_address,
 };
 use crate::local::service::{ChannelTarget, LocalFiles};
@@ -222,10 +222,7 @@ impl Shell {
         let (account, server_address) = match &mode {
             Mode::Ready { server, .. } => {
                 let server = server.as_ref().map(|u| u.origin().ascii_serialization());
-                // An address set by hand wins over a sign-in to another server.
-                let account = accounts
-                    .load()
-                    .filter(|a| server.as_ref().is_none_or(|s| *s == a.origin));
+                let account = accounts.load();
                 let address = server.or_else(|| {
                     account
                         .as_ref()
@@ -612,13 +609,19 @@ impl Shell {
             SignInTarget::Server(origin) => {
                 self.show_sign_in(&[("checking", "1")]);
                 let host = origin.origin().ascii_serialization();
-                let offered = api.offers_desktop_sign_in(origin).await;
+                let offered = api.desktop_sign_in_preflight(origin).await;
                 if !self.current(generation) {
                     return;
                 }
                 match offered {
-                    Ok(true) => {}
-                    Ok(false) => {
+                    Ok(Preflight::Offered) => {}
+                    Ok(Preflight::Failed(status)) => {
+                        let message = format!(
+                            "{host} answered with an error ({status}). Try again later, or ask your admin."
+                        );
+                        return self.show_sign_in(&[("error", &message)]);
+                    }
+                    Ok(Preflight::Missing) => {
                         let message = format!(
                             "{host} doesn't offer the desktop app's sign-in. Check the address. If it's right, ask your admin to update Omni."
                         );
@@ -651,6 +654,9 @@ impl Shell {
                 return self.show_sign_in(&[("error", "Sign-in failed. Try again.")]);
             }
         };
+        if !self.current(generation) {
+            return;
+        }
         let (cancel, cancelled) = tokio::sync::oneshot::channel();
         self.state().pending_sign_in = Some(cancel);
         self.show_sign_in(&[("waiting", waiting)]);
@@ -700,6 +706,16 @@ impl Shell {
                 return;
             }
         };
+        // Cancelled, or another sign-in started, while the code was exchanged: drop this device.
+        if !self.current(generation) {
+            if let Err(err) = api
+                .revoke_device(&workspace.origin, &device.device_token)
+                .await
+            {
+                tracing::warn!("A cancelled sign-in's device couldn't be revoked: {err}");
+            }
+            return;
+        }
         let account = Account {
             origin: workspace.origin,
             slug: workspace.slug,
