@@ -57,8 +57,24 @@ export async function subscribeChatEvents(
     return () => client.unsubscribe(channel(userId), listener)
 }
 
-/** Lets the user's other tabs and devices drop the unread indicator. */
-export async function publishChatRead(userId: string, chatId: string): Promise<void> {
+// A hash of chat id to the last message the user saw before an unread reply. omni-ai
+// writes it when a run ends; a missing entry, expired or never written, means read.
+function unreadKey(userId: string): string {
+    return `chat:unread:${userId}`
+}
+
+export async function getUnreadChatIds(userId: string): Promise<string[]> {
+    return (await getRedisClient()).hKeys(unreadKey(userId))
+}
+
+export async function getUnreadAfter(userId: string, chatId: string): Promise<string | null> {
+    return (await getRedisClient()).hGet(unreadKey(userId), chatId)
+}
+
+/** Also tells the user's other tabs and devices to drop the unread indicator. */
+export async function markChatRead(userId: string, chatId: string): Promise<void> {
+    const client = await getRedisClient()
+    if ((await client.hDel(unreadKey(userId), chatId)) === 0) return
     const event: ChatEvent = { type: 'read', chatId }
-    await (await getRedisClient()).publish(channel(userId), JSON.stringify(event))
+    await client.publish(channel(userId), JSON.stringify(event))
 }

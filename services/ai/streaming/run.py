@@ -368,7 +368,9 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
         except Exception:
             pass
         # After the lock is gone, so a reader of this event sees the run over.
-        await publish_run_finished(redis_client, user_id, chat_id, lk, outcome)
+        await publish_run_finished(
+            redis_client, user_id, chat_id, lk, outcome, unread_after=parent_id
+        )
 
 
 # ---------------------------------------------------------------------------

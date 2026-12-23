@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from db import MessagesRepository
 from streaming.persist import EndOfStreamReason, end_of_stream
 from streaming.run import run_producer
 from tests.helpers import GatedRecordingLLM, collect_sse_events
@@ -52,6 +53,11 @@ async def test_a_run_is_listed_and_announced_while_it_lasts(
         }
         running = await client.get(f"/users/{user_id}/running-chats")
         assert running.json() == {"chat_ids": []}
+        messages = await MessagesRepository().get_by_chat(chat_id)
+        prompt = [m for m in messages if m.message["role"] == "user"][-1]
+        assert await redis_client.hgetall(f"chat:unread:{user_id}") == {
+            chat_id: prompt.id
+        }
 
 
 @pytest.mark.asyncio
@@ -96,3 +102,25 @@ async def test_a_crashed_run_is_announced_as_failed(redis_client):
         )
         await _next_event(pubsub)
         assert (await _next_event(pubsub))["outcome"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("redis_keys")
+async def test_an_unread_chat_keeps_its_oldest_unread_position(redis_client):
+    async def agent_loop():
+        yield end_of_stream(EndOfStreamReason.COMPLETED)
+
+    for parent_id in ("first-prompt", "second-prompt"):
+        await run_producer(
+            redis_client,
+            "chat-unread",
+            "user-unread",
+            agent_loop(),
+            None,
+            parent_id,
+        )
+
+    assert await redis_client.hget("chat:unread:user-unread", "chat-unread") == (
+        "first-prompt"
+    )
+    assert await redis_client.ttl("chat:unread:user-unread") > 0

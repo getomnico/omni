@@ -280,13 +280,6 @@ export const chats = pgTable('chats', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
-export const chatReads = pgTable('chat_reads', {
-    chatId: text('chat_id')
-        .primaryKey()
-        .references(() => chats.id, { onDelete: 'cascade' }),
-    lastReadSeq: integer('last_read_seq').notNull(),
-})
-
 // Standing context attachments for a project. `uploadId` has a DB-level FK to
 // the `uploads` table (owned by omni-ai, not modeled in this drizzle schema).
 export const projectAttachments = pgTable('project_attachments', {
