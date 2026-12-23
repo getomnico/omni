@@ -5,7 +5,7 @@
     import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
     import { SourceLogo } from '$lib/components/app'
     import { FileText } from '@lucide/svelte'
-    import { marked } from 'marked'
+    import { createMarkdownParser } from '$lib/markdown/marked'
     import { formatDate } from '$lib/utils/datetime'
 
     let { result, sourcesLookup }: { result: SearchResult; sourcesLookup: Map<string, string> } =
@@ -104,8 +104,11 @@
         }
     }
 
+    // Highlights quote indexed documents, so any HTML in them is untrusted.
+    const markdown = createMarkdownParser()
+
     function renderHighlight(text: string): string {
-        return marked.parseInline(text.replaceAll('\n', ' '), { async: false }) as string
+        return markdown.parseInline(text.replaceAll('\n', ' '), { async: false }) as string
     }
 
     // Per-source facts, joined into the last meta line as plain text.

@@ -1,7 +1,10 @@
-import { Marked, type RendererObject } from 'marked'
+import { Marked, Renderer, type RendererObject } from 'marked'
 
 export const MARKDOWN_LINK_TARGET = '_blank'
 export const MARKDOWN_LINK_REL = 'noopener noreferrer'
+// A table sits in a scroll box, so a wide one scrolls on its own and a narrow
+// one still fills the width: a table element itself cannot scroll.
+export const MARKDOWN_TABLE_SCROLL_CLASS = 'omni-table-scroll'
 
 const HTML_ATTRIBUTE_CHARACTERS = /[&<>"']/g
 const HTML_ATTRIBUTE_ENTITIES: Record<string, string> = {
@@ -20,7 +23,26 @@ function escapeHtmlAttribute(value: string): string {
     })
 }
 
+const SAFE_URL_PROTOCOLS = new Set(['http', 'https', 'mailto', 'tel'])
+// Browsers drop control characters and spaces before they read a URL's scheme,
+// so "java\tscript:" is still JavaScript.
+function withoutUrlIgnoredCharacters(value: string): string {
+    return Array.from(value)
+        .filter((character) => {
+            const code = character.charCodeAt(0)
+            return code > 0x20 && code !== 0x7f
+        })
+        .join('')
+}
+
+/**
+ * Encodes a Markdown link or image target for an attribute, or returns null
+ * when it must not become one: markdown here is model output, often quoting
+ * documents and web pages, so a `javascript:` link is an attack, not a link.
+ */
 export function encodeMarkdownUrl(value: string): string | null {
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(withoutUrlIgnoredCharacters(value))
+    if (scheme && !SAFE_URL_PROTOCOLS.has(scheme[1].toLowerCase())) return null
     try {
         return encodeURI(value).replace(/%25/g, '%')
     } catch {
@@ -28,8 +50,55 @@ export function encodeMarkdownUrl(value: string): string | null {
     }
 }
 
-function createRenderer(): RendererObject {
+// Formatting tags without attributes cannot run anything, and models use them
+// (a <br> inside a table cell, <sup> for footnotes); every other tag is shown as text.
+const ALLOWED_RAW_TAGS = new Set([
+    'b',
+    'br',
+    'code',
+    'del',
+    'em',
+    'i',
+    'ins',
+    'kbd',
+    'mark',
+    's',
+    'small',
+    'span',
+    'strong',
+    'sub',
+    'sup',
+    'u',
+])
+const ESCAPED_PLAIN_TAG = /&lt;(\/?)([a-z][a-z0-9]*)\s*(\/?)&gt;/gi
+// The placeholder preprocessCitationPlaceholders writes for an inline citation.
+const ESCAPED_CITATION_PLACEHOLDER =
+    /&lt;span class=&quot;omni-reflink&quot; data-citation-idx=&quot;(\d+)&quot;&gt;/g
+
+/**
+ * Raw HTML in markdown, made inert: it is escaped, then only attribute-free
+ * formatting tags and Omni's own citation placeholders are restored.
+ */
+export function sanitizeRawHtml(html: string): string {
+    return escapeHtmlAttribute(html)
+        .replace(ESCAPED_PLAIN_TAG, (escaped, closing: string, tag: string, selfClosing: string) =>
+            ALLOWED_RAW_TAGS.has(tag.toLowerCase()) ? `<${closing}${tag}${selfClosing}>` : escaped,
+        )
+        .replace(
+            ESCAPED_CITATION_PLACEHOLDER,
+            (_, index: string) => `<span class="omni-reflink" data-citation-idx="${index}">`,
+        )
+}
+
+function createRenderer(keepRawHtml: boolean): RendererObject {
     return {
+        html({ text }): string {
+            return keepRawHtml ? text : sanitizeRawHtml(text)
+        },
+        table(token): string {
+            const table = Renderer.prototype.table.call(this, token)
+            return `<div class="${MARKDOWN_TABLE_SCROLL_CLASS}">${table}</div>`
+        },
         link({ href, title, tokens }): string {
             const text = this.parser.parseInline(tokens)
             const encodedHref = encodeMarkdownUrl(href)
@@ -49,6 +118,15 @@ function createRenderer(): RendererObject {
     }
 }
 
-export function createMarkdownParser(): Marked {
-    return new Marked({ renderer: createRenderer() })
+type MarkdownParserOptions = {
+    /**
+     * Passes raw HTML through. Only for output shown in a sandboxed iframe
+     * without scripts, like the Markdown artifact viewer, where it cannot run.
+     */
+    keepRawHtml?: boolean
+}
+
+/** A Markdown parser for untrusted text: see sanitizeRawHtml and encodeMarkdownUrl. */
+export function createMarkdownParser({ keepRawHtml = false }: MarkdownParserOptions = {}): Marked {
+    return new Marked({ renderer: createRenderer(keepRawHtml) })
 }
