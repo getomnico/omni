@@ -14,6 +14,7 @@ vi.mock('$lib/server/db/chats.js', () => ({
         getActivePath: vi.fn(async () => messages),
     },
 }))
+vi.mock('$lib/server/chat-events.js', () => ({ getUnreadAfter: vi.fn(async () => null) }))
 vi.mock('$lib/server/db/model-providers.js', () => ({ getModel: vi.fn() }))
 vi.mock('$lib/server/db/agents.js', () => ({ getAgent: vi.fn() }))
 vi.mock('$lib/server/db/tool-approvals.js', () => ({

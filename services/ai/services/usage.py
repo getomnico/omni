@@ -28,6 +28,7 @@ class UsagePurpose(StrEnum):
     EMBEDDING_QUERY = "embedding_query"
     SUBAGENT = "subagent"
     MODEL_ROUTING = "model_routing"
+    MEMORY_REVIEW = "memory_review"
 
 
 @dataclass

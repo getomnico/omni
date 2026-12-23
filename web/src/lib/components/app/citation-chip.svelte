@@ -1,3 +1,10 @@
+<script lang="ts" module>
+    /** A chip opens its href only when that is an http(s) URL; otherwise it is plain text. */
+    export function isNavigableCitation(href: string | null): boolean {
+        return href !== null && (href.startsWith('http://') || href.startsWith('https://'))
+    }
+</script>
+
 <script lang="ts">
     import type { HTMLAttributes } from 'svelte/elements'
     import { FileText, Globe } from '@lucide/svelte'
@@ -24,9 +31,7 @@
         ...rest
     }: Props = $props()
 
-    const isNavigable = $derived(
-        href !== null && (href.startsWith('http://') || href.startsWith('https://')),
-    )
+    const isNavigable = $derived(isNavigableCitation(href))
     const chipClasses = $derived(
         cn(
             'not-prose bg-muted text-muted-foreground font-normal inline-flex h-5 max-w-60 items-center gap-1 rounded-sm px-1.5 align-middle text-xs whitespace-nowrap no-underline outline-none',

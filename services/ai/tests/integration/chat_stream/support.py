@@ -58,7 +58,6 @@ def _build_chat_app(
     app.state.searcher_tool = SearcherTool()
     app.state.content_storage = None
     app.state.redis_client = redis_client
-    app.state.memory_provider = None
     app.include_router(chat_router)
     return app
 

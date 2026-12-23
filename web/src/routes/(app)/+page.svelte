@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import type { PageProps } from './$types'
     import { Search } from '@lucide/svelte'
     import { onMount, tick } from 'svelte'
@@ -25,6 +26,7 @@
     import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import { cn } from '$lib/utils'
     import { toast } from 'svelte-sonner'
+    import { apiErrorMessage } from '$lib/api-error'
     import SetupReminder from '$lib/components/setup/setup-reminder.svelte'
 
     let { data }: PageProps = $props()
@@ -154,14 +156,16 @@
             })
             return
         }
-        isSearching = true
-
         if (inputMode === 'search') {
             if (!trimmed) return
+            isSearching = true
             await goto(`/search?q=${encodeURIComponent(trimmed)}`)
             isSearching = false
             return
         }
+
+        offerNotifications()
+        isSearching = true
 
         try {
             const response = await fetch(`/api/chat`, {
@@ -173,7 +177,9 @@
             })
 
             if (!response.ok) {
-                console.error('Failed to create chat session')
+                const message = await apiErrorMessage(response)
+                console.error('Failed to create chat session', message)
+                toast.error('Chat not started', { description: message })
                 return
             }
 
@@ -193,11 +199,13 @@
             })
 
             if (!msgResponse.ok) {
-                console.error('Failed to send message to chat session')
+                const message = await apiErrorMessage(msgResponse)
+                console.error('Failed to send message to chat session', message)
+                toast.error('Message not sent', { description: message })
+                // The message is kept in the composer; drop the chat it left empty.
+                void fetch(`/api/chat/${chatId}`, { method: 'DELETE' }).catch(() => {})
                 return
             }
-
-            const { messageId } = await msgResponse.json()
 
             popoverOpen = false
             homeUploads.items.forEach(revokePreview)
@@ -211,7 +219,7 @@
             })
         } catch (err) {
             console.error('Failed to create chat or send message', err)
-            // Composer state preserved on failure
+            toast.error('Message not sent. Check your connection and try again.')
         } finally {
             isSearching = false
         }

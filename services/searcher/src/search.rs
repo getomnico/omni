@@ -6,6 +6,7 @@ use crate::query_parser;
 use crate::search_repository::SearchDocumentRepository;
 use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
+use shared::clients::ai::TextEmbedding;
 use shared::db::repositories::{
     DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
     PersonRepository, SourceRepository,
@@ -31,6 +32,12 @@ fn rank_order(a: &SearchResult, b: &SearchResult) -> Ordering {
         .partial_cmp(&a.score)
         .unwrap_or(Ordering::Equal)
         .then_with(|| a.document.id.cmp(&b.document.id))
+}
+
+/// A query vector and the embedding model that produced it.
+struct QueryEmbedding {
+    vector: Vec<f32>,
+    model_name: String,
 }
 
 pub struct SearchEngine {
@@ -594,7 +601,8 @@ impl SearchEngine {
         // factor, consistent with how FTS handles recency in search_repository.
         let chunk_results = search_repo
             .find_similar_with_filters(
-                query_embedding,
+                query_embedding.vector,
+                &query_embedding.model_name,
                 sources,
                 content_types,
                 limit,
@@ -934,7 +942,7 @@ impl SearchEngine {
         Ok(results)
     }
 
-    async fn generate_query_embedding(&self, query: &str) -> Result<Vec<f32>> {
+    async fn generate_query_embedding(&self, query: &str) -> Result<QueryEmbedding> {
         debug!("Generating query embeddings for query '{}'", query);
         let embeddings = self
             .ai_client
@@ -946,12 +954,18 @@ impl SearchEngine {
                 Some("high".to_string()), // High priority for search queries
             )
             .await?;
-        if let Some(first_embedding) = embeddings.first() {
-            if let Some(first_chunk) = first_embedding.chunk_embeddings.first() {
-                return Ok(first_chunk.clone());
-            }
-        }
-        Err(anyhow::anyhow!("Failed to generate embedding for query"))
+        let Some(TextEmbedding {
+            chunk_embeddings,
+            model_name,
+            ..
+        }) = embeddings.into_iter().next()
+        else {
+            return Err(anyhow::anyhow!("Failed to generate embedding for query"));
+        };
+        let Some(vector) = chunk_embeddings.into_iter().next() else {
+            return Err(anyhow::anyhow!("Failed to generate embedding for query"));
+        };
+        Ok(QueryEmbedding { vector, model_name })
     }
 
     /// Get semantic search results enhanced with expanded context for RAG
@@ -977,7 +991,8 @@ impl SearchEngine {
         // Recency boost is applied in SQL (see find_similar_with_filters).
         let chunk_results = search_repo
             .find_similar_with_filters(
-                query_embedding,
+                query_embedding.vector,
+                &query_embedding.model_name,
                 sources,
                 content_types,
                 request.limit(),
@@ -1025,6 +1040,7 @@ impl SearchEngine {
                         &document_id,
                         &chunk_indices,
                         self.config.rag_context_window,
+                        &query_embedding.model_name,
                     )
                     .await?;
 

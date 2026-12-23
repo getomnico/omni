@@ -61,11 +61,6 @@ class LLMProvider(ABC):
     # ID of this model's record in the models table
     model_record_id: str | None = None
     model_name: str | None = None
-    # Wire-level config exposed for downstream integrations (e.g. mem0
-    # which needs to talk to the same endpoint with the same credentials).
-    # Subclasses set these in __init__; left None when not applicable.
-    api_key: str | None = None
-    base_url: str | None = None
 
     # Provider-specific sidecar fields the provider stamps on streamed
     # content_blocks (via Pydantic ``extra="allow"``) that must be persisted

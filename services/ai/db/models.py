@@ -193,8 +193,7 @@ def _normalize_timezone(timezone: str) -> str | None:
 class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
-    memory_mode_default: MemoryMode = MemoryMode.OFF
-    memory_llm_id: str | None = None
+    memory_mode_default: MemoryMode = MemoryMode.ON
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
@@ -207,7 +206,6 @@ class GlobalConfiguration:
         raw_memory_mode = _read_configuration_string(
             values.get("memory_mode_default"), "mode"
         )
-        memory_llm_id = _read_configuration_string(values.get("memory_llm_id"))
 
         try:
             docling_quality_preset = (
@@ -229,8 +227,7 @@ class GlobalConfiguration:
         return cls(
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
-            memory_mode_default=memory_mode_default or MemoryMode.OFF,
-            memory_llm_id=memory_llm_id,
+            memory_mode_default=memory_mode_default or MemoryMode.ON,
         )
 
 
@@ -476,6 +473,29 @@ class ChatSearchHit:
             snippet=cast(str | None, row.get("snippet")),
             source=cast(str, row["source"]),
             matched_message_id=cast(str | None, row.get("matched_message_id")),
+        )
+
+
+@dataclass
+class ChatListItem:
+    """One chat in a date-ordered listing of a user's chat history."""
+
+    chat_id: str
+    title: str | None
+    project_id: str | None
+    project_name: str | None
+    last_activity_at: datetime
+    message_count: int
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> "ChatListItem":
+        return cls(
+            chat_id=cast(str, row["id"]),
+            title=cast(str | None, row.get("title")),
+            project_id=cast(str | None, row.get("project_id")),
+            project_name=cast(str | None, row.get("project_name")),
+            last_activity_at=cast(datetime, row["last_activity_at"]),
+            message_count=cast(int, row["message_count"]),
         )
 
 

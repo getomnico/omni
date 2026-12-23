@@ -72,6 +72,7 @@
         render_widget: { loading: 'Building widget', loaded: 'Built widget' },
         search_people: { loading: 'Searching people', loaded: 'Searched people' },
         search_chats: { loading: 'Searching chats', loaded: 'Searched chats' },
+        list_chats: { loading: 'Listing chats', loaded: 'Listed chats' },
         read_chat: { loading: 'Reading chat', loaded: 'Read chat' },
         tool_search: { loading: 'Searching tools', loaded: 'Searched tools' },
         load_tool: { loading: 'Loading tool', loaded: 'Loaded tool' },
@@ -327,7 +328,7 @@
                             class="omni-logo-dark !m-0 size-4 shrink-0 rounded-sm" />
                     {:else if isSearch}
                         <Search class="size-4 shrink-0" />
-                    {:else if toolName === 'search_chats'}
+                    {:else if toolName === 'search_chats' || toolName === 'list_chats'}
                         <Search class="size-4 shrink-0" />
                     {:else if toolName === 'run_python'}
                         <FileCode class="size-4 shrink-0" />

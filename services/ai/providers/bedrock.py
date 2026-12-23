@@ -384,13 +384,13 @@ class BedrockProvider(LLMProvider):
                                     )
                             else:
                                 limited_tool_result_content.append(content_block)
-                        if limited_tool_result_content:
-                            tool_result["content"] = limited_tool_result_content
-                            limited_content.append(block)
-                    else:
-                        limited_content.append(block)
+                        # The toolResult must stay even when all its documents go:
+                        # Bedrock rejects a toolUse that has no matching toolResult.
+                        tool_result["content"] = limited_tool_result_content or [
+                            {"text": "<Documents removed to meet API limits>"}
+                        ]
+                    limited_content.append(block)
 
-                # If after limiting, the message has no content blocks left, we should leave a text placeholder block
                 if not limited_content:
                     limited_content = [
                         {"text": "<Documents removed to meet API limits>"}

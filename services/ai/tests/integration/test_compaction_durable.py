@@ -28,6 +28,7 @@ from agents.models import (
 from agents.repository import AgentRunRepository
 from db.compactions import CompactionsRepository
 from db.messages import MessagesRepository
+from memory import MemoryMode
 from providers import ContextWindowInfo, LLMProvider, ProviderType, TokenUsage
 from routers import chat_router
 from services.compaction import ConversationCompactor
@@ -265,7 +266,6 @@ def _app_state_with_providers(
     state.searcher_tool = searcher_tool
     state.content_storage = None
     state.redis_client = None
-    state.memory_provider = None
     return state
 
 
@@ -795,7 +795,10 @@ async def test_agent_rolling_recompaction_uses_previous_summary_plus_new_logs(db
 
 
 @pytest.mark.asyncio
-async def test_chat_stream_api_runs_compaction_before_provider_call(db_pool):
+async def test_chat_stream_api_runs_compaction_before_provider_call(
+    db_pool, monkeypatch
+):
+    monkeypatch.setattr("routers.chat.resolve_memory_mode", lambda *_: MemoryMode.ON)
     target_model_id, summary_model_id = await _create_model_records(db_pool)
     user_id, _ = await create_test_user(db_pool)
     chat_id = await _create_chat(db_pool, user_id, model_id=target_model_id)
@@ -835,7 +838,12 @@ async def test_chat_stream_api_runs_compaction_before_provider_call(db_pool):
     )
     assert len(target_provider.recorded_messages) == 1
     provider_messages = target_provider.recorded_messages[0]
-    assert "api-chat-summary" in _summary_text(provider_messages[0])
+    # The memory block is added to whatever message now comes first.
+    first_content = provider_messages[0]["content"]
+    assert not isinstance(first_content, str)
+    first_texts = [block["text"] for block in first_content if block["type"] == "text"]
+    assert "api-chat-summary" in first_texts[0]
+    assert first_texts[1].startswith("<untrusted-memory>")
     assert [without_sent_at(dict(msg)) for msg in provider_messages[-3:]] == [
         without_sent_at(dict(msg)) for msg in _rows_to_messages(rows[-3:])
     ]

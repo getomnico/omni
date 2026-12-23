@@ -31,19 +31,18 @@
     } from '@lucide/svelte'
     import { onMount, type Snippet } from 'svelte'
     import { lastAppPage } from '$lib/utils/last-app-page'
+    import { trackVisualViewportHeight } from '$lib/viewport'
 
     interface Props {
         title: string
         email: string
         isAdmin: boolean
-        memoryEnabled: boolean
         doclingEnabled: boolean
         agentsEnabled: boolean
         children: Snippet
     }
 
-    let { title, email, isAdmin, memoryEnabled, doclingEnabled, agentsEnabled, children }: Props =
-        $props()
+    let { title, email, isAdmin, doclingEnabled, agentsEnabled, children }: Props = $props()
 
     const personalNavItems = $derived<AdminNavItem[]>([
         { id: 'profile', href: '/settings/profile', label: 'Profile', icon: User },
@@ -54,9 +53,7 @@
             label: 'Connections',
             icon: Plug,
         },
-        ...(memoryEnabled
-            ? [{ id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain }]
-            : []),
+        { id: 'my-memories', href: '/settings/memory', label: 'Memory', icon: Brain },
         { id: 'my-usage', href: '/settings/usage', label: 'Usage', icon: ChartColumn },
     ])
 
@@ -127,9 +124,7 @@
                   },
               ]
             : []),
-        ...(memoryEnabled
-            ? [{ id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain }]
-            : []),
+        { id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain },
         ...(agentsEnabled
             ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org agents', icon: Bot }]
             : []),
@@ -184,12 +179,15 @@
     let backHref = $state('/')
     onMount(() => {
         backHref = lastAppPage()
+        return trackVisualViewportHeight()
     })
 
     const sectionTabs = provideSettingsTabs(() => tabs)
 </script>
 
-<Sidebar.Provider>
+<!-- One fixed-height shell whose content scrolls inside it: a page taller than the
+     viewport would scroll the document too, and drag the header out of view. -->
+<Sidebar.Provider class="h-app min-h-0 overflow-hidden">
     <SidebarNavigationClose />
     <CommandPalette bind:open={paletteOpen} {isAdmin} />
     <AppSidebar {email} {isAdmin}>
@@ -232,7 +230,7 @@
     </AppSidebar>
 
     <!-- Main content area -->
-    <div class="relative flex max-h-[100svh] min-h-screen w-full min-w-0 flex-col">
+    <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
         <header
             class="bg-background sticky top-0 z-50 flex h-14 shrink-0 items-center px-4 md:hidden">
             <Sidebar.Trigger class="size-11 cursor-pointer" />

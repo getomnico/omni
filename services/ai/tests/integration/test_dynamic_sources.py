@@ -503,7 +503,11 @@ async def test_build_registry_search_tool_has_dynamic_sources(
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=set()
+            request,
+            chat,
+            is_admin=False,
+            loaded_toolsets=set(),
+            memory_enabled=False,
         )
 
         # Verify search tool has query with operator syntax
@@ -605,7 +609,11 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         loaded_tools: set[str] = set()
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=loaded_tools
+            request,
+            chat,
+            is_admin=False,
+            loaded_toolsets=loaded_tools,
+            memory_enabled=False,
         )
 
         assert result.connector_handler is not None
@@ -889,7 +897,13 @@ async def test_build_registry_no_sources_generic_description(
     request = _make_request(app)
     chat = _make_chat(test_user)
 
-    result = await _build_registry(request, chat, is_admin=False, loaded_toolsets=set())
+    result = await _build_registry(
+        request,
+        chat,
+        is_admin=False,
+        loaded_toolsets=set(),
+        memory_enabled=False,
+    )
 
     search_tools = result.registry.get_all_tools()
     search_tool = next(t for t in search_tools if t["name"] == "search")
@@ -941,7 +955,11 @@ async def test_build_registry_deleted_sources_excluded(
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=set()
+            request,
+            chat,
+            is_admin=False,
+            loaded_toolsets=set(),
+            memory_enabled=False,
         )
 
         search_tools = result.registry.get_all_tools()

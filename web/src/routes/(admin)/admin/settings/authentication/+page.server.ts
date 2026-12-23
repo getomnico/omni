@@ -12,6 +12,21 @@ import { loadOktaOAuthService } from '$lib/server/oauth/okta'
 import { loadEntraOAuthService } from '$lib/server/oauth/entra'
 import { UserOAuthCredentialsService } from '$lib/server/oauth/userCredentials'
 import { isTwoFactorRequired, setTwoFactorRequired } from '$lib/server/two-factor'
+import { serverExtensions } from '$lib/server/extensions/registry'
+import { loadSignInProviderLocks } from '$lib/server/extensions/layout'
+import type { LockableSignInProvider } from '$lib/server/extensions/types'
+import type { Logger } from '$lib/server/logger'
+
+/** Turning on a locked provider is refused, even if the page didn't show the lock. */
+async function lockedError(
+    provider: LockableSignInProvider,
+    logger: Logger,
+): Promise<string | null> {
+    const lock = (await loadSignInProviderLocks(serverExtensions, logger, { failClosed: true }))[
+        provider
+    ]
+    return lock ? lock.reason : null
+}
 
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
@@ -23,8 +38,10 @@ export const load: PageServerLoad = async ({ locals }) => {
     const entraSsoAvailable = (await loadEntraOAuthService()) !== null
     const passwordAuthEnabled = await isPasswordAuthEnabled()
     const twoFactorRequired = await isTwoFactorRequired()
+    const locks = await loadSignInProviderLocks(serverExtensions, locals.logger)
 
     return {
+        locks,
         passwordAuthEnabled,
         twoFactorRequired,
         google: google
@@ -109,6 +126,10 @@ export const actions: Actions = {
 
         const formData = await request.formData()
         const enabled = formData.get('enabled') === 'true'
+        if (enabled) {
+            const locked = await lockedError('okta', locals.logger)
+            if (locked) return fail(403, { error: locked })
+        }
         const oktaDomain = (formData.get('oktaDomain') as string)?.trim() || ''
         const clientId = (formData.get('clientId') as string)?.trim() || ''
         const clientSecret = (formData.get('clientSecret') as string) || ''
@@ -160,6 +181,10 @@ export const actions: Actions = {
 
         const formData = await request.formData()
         const enabled = formData.get('enabled') === 'true'
+        if (enabled) {
+            const locked = await lockedError('entra', locals.logger)
+            if (locked) return fail(403, { error: locked })
+        }
         const tenant = (formData.get('tenant') as string)?.trim()
         const clientId = (formData.get('clientId') as string)?.trim()
         const clientSecret = (formData.get('clientSecret') as string) || ''

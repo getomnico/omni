@@ -4,6 +4,8 @@ import {
     encodeMarkdownUrl,
     MARKDOWN_LINK_REL,
     MARKDOWN_LINK_TARGET,
+    MARKDOWN_TABLE_SCROLL_CLASS,
+    sanitizeRawHtml,
 } from './marked'
 
 export type StreamingMarkdownSnapshot = {
@@ -257,11 +259,13 @@ export class StreamingMarkdownRenderer {
             }
 
             if (token.type === 'table') {
-                const slot = this.ensureElement(parent, outputIndex, 'table', 'table')
+                const scroll = this.ensureElement(parent, outputIndex, 'div', 'table-scroll')
+                scroll.element.className = MARKDOWN_TABLE_SCROLL_CLASS
+                const slot = this.ensureElement(scroll.element, 0, 'table', 'table')
                 this.patchTable(
                     slot.element,
                     token as Tokens.Table,
-                    slot.created ? animate : animate && !slot.replaced,
+                    animate && !scroll.replaced && !slot.replaced,
                 )
                 outputIndex++
                 continue
@@ -287,7 +291,7 @@ export class StreamingMarkdownRenderer {
             }
 
             if (token.type === 'html') {
-                this.patchRawHtml(parent, outputIndex, token.raw)
+                this.patchRawHtml(parent, outputIndex, token.raw, sanitizeRawHtml(token.raw))
                 outputIndex++
                 continue
             }
@@ -579,7 +583,8 @@ export class StreamingMarkdownRenderer {
         this.trimChildren(row, cells.length)
     }
 
-    private patchRawHtml(parent: Element, index: number, raw: string, html = raw): void {
+    /** `html` must already be safe: see sanitizeRawHtml. `raw` only keys the slot. */
+    private patchRawHtml(parent: Element, index: number, raw: string, html: string): void {
         const slot = this.ensureElement(parent, index, 'span', 'raw-html')
         if (slot.element.dataset.omniRawHtml === raw) return
 

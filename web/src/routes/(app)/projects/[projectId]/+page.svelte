@@ -184,6 +184,18 @@
         </section>
 
         <section class="border-t pt-6">
+            <h3 class="text-sm font-semibold">Memory</h3>
+            <p class="text-muted-foreground mt-1 text-xs">
+                What Omni remembers in this project's chats.
+            </p>
+            <a
+                href={resolve(`/projects/${data.project.id}/memory`)}
+                class="text-link focus-visible:ring-ring mt-3 inline-block rounded-sm text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2">
+                View project memory
+            </a>
+        </section>
+
+        <section class="border-t pt-6">
             <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2">
                     <FileText class="h-4 w-4" />

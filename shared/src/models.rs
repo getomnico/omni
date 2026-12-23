@@ -316,7 +316,6 @@ pub struct GlobalConfiguration {
     pub docling_enabled: bool,
     pub docling_quality_preset: DoclingQualityPreset,
     pub memory_mode_default: ConfigurationMemoryMode,
-    pub memory_llm_id: Option<String>,
 }
 
 impl Default for GlobalConfiguration {
@@ -325,7 +324,6 @@ impl Default for GlobalConfiguration {
             docling_enabled: false,
             docling_quality_preset: DoclingQualityPreset::Balanced,
             memory_mode_default: ConfigurationMemoryMode::Off,
-            memory_llm_id: None,
         }
     }
 }
@@ -356,9 +354,6 @@ impl GlobalConfiguration {
                         .ok_or_else(|| "memory_mode_default.value is required".to_string())?;
                     configuration.memory_mode_default =
                         ConfigurationMemoryMode::try_from(mode.as_str())?;
-                }
-                "memory_llm_id" => {
-                    configuration.memory_llm_id = extract_string_config_value(&value, &[])?;
                 }
                 _ => {}
             }

@@ -104,16 +104,10 @@ SUBAGENT_REPLY_WAIT_SECONDS = int(
 )
 CONNECTOR_MANAGER_URL = get_required_env("CONNECTOR_MANAGER_URL")
 SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
-MEMORY_ENABLED = get_optional_env("MEMORY_ENABLED", "false").lower() == "true"
 
 # Route manual chats too, on their first message, and only log the decision.
 MODEL_ROUTING_SHADOW_MODE = (
     get_optional_env("MODEL_ROUTING_SHADOW_MODE", "false").lower() == "true"
-)
-
-MEMORY_PROVIDER: str = get_optional_env("MEMORY_PROVIDER", "mem0")
-MEM0_HISTORY_DB_PATH: str = get_optional_env(
-    "MEM0_HISTORY_DB_PATH", "/tmp/mem0_history.db"
 )
 
 # Usage rollup: raw token_usage_events are added into hourly, daily and monthly
