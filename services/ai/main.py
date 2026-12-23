@@ -8,12 +8,15 @@ import uvicorn
 from fastapi import FastAPI
 
 from config import PORT
+from db import ConfigurationRepository
 from extensions import start_extensions, stop_extensions
+from extraction.service import ExtractionService, extraction_settings
 from logger import setup_logging
 from routers import (
     agents_router,
     chat_router,
     embeddings_router,
+    extraction_router,
     health_router,
     internal_router,
     memory_router,
@@ -46,6 +49,7 @@ init_telemetry(app, "omni-ai")
 # Include routers
 app.include_router(health_router)
 app.include_router(embeddings_router)
+app.include_router(extraction_router)
 app.include_router(prompts_router)
 app.include_router(chat_router)
 app.include_router(model_providers_router)
@@ -66,6 +70,9 @@ async def startup_event():
         await initialize_providers(app.state)
         await start_extensions(app.state)
         await start_batch_processor(app.state)
+        app.state.extraction_service = ExtractionService(
+            extraction_settings(), ConfigurationRepository()
+        )
         asyncio.create_task(run_usage_rollup())
         asyncio.create_task(run_memory_sweep(app.state.memory_provider))
 
@@ -87,6 +94,8 @@ async def shutdown_event():
         await app.state.embedding_queue.stop()
     await shutdown_providers(app.state)
     await stop_extensions(app.state)
+    if app.state.extraction_service is not None:
+        app.state.extraction_service.close()
 
 
 if __name__ == "__main__":

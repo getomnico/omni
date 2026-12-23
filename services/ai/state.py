@@ -8,6 +8,7 @@ import redis.asyncio as aioredis
 
 from embeddings import EmbeddingProvider
 from extensions import AIExtension
+from extraction.service import ExtractionService
 from provider_cache import ProviderCache
 from tools import SearcherTool
 from storage import ContentStorage
@@ -40,3 +41,4 @@ class AppState:
     agent_run_queues: dict = field(default_factory=dict)  # {run_id: asyncio.Queue}
     memory_provider: MemoryProvider = field(default_factory=PostgresMemoryProvider)
     extensions: list[AIExtension] = field(default_factory=list)
+    extraction_service: ExtractionService | None = None
