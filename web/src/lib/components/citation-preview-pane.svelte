@@ -2,6 +2,7 @@
     import { FileText, Mail, X } from '@lucide/svelte'
     import { InlineAlert, ProseSkeleton } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
+    import * as Tooltip from '$lib/components/ui/tooltip/index.js'
     import { documentPreviewSchema, type DocumentPreview } from '$lib/types/document-preview'
     import type { UserConfiguration } from '$lib/types/configuration'
     import type { SourceType } from '$lib/types'
@@ -85,30 +86,38 @@
 <aside
     aria-label={`Source preview: ${title}`}
     class="bg-background flex h-full min-w-0 flex-col overflow-hidden">
-    <header class="flex h-14 shrink-0 items-center gap-2.5 border-b px-3">
-        <div class="bg-muted/60 flex h-8 w-8 shrink-0 items-center justify-center rounded-md">
+    <header class="flex h-14 shrink-0 items-center gap-2.5 border-b px-4">
+        <div class="bg-muted/60 flex size-8 shrink-0 items-center justify-center rounded-md">
             {#if isEmail}
-                <Mail class="h-4 w-4" />
+                <Mail class="size-4" />
             {:else}
-                <FileText class="h-4 w-4" />
+                <FileText class="size-4" />
             {/if}
         </div>
         <div class="min-w-0 flex-1">
             <h2 class="text-foreground truncate text-sm font-medium">{title}</h2>
-            <p class="text-muted-foreground truncate text-[11px]">
+            <p class="text-muted-foreground truncate text-xs">
                 {isEmail ? `Email · ${sourceName}` : sourceName}
             </p>
         </div>
-        <button
-            type="button"
-            title="Close preview"
-            aria-label="Close preview"
-            class="text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer rounded-md p-2"
-            onclick={onClose}>
-            <X class="h-4 w-4" />
-        </button>
+        <Tooltip.Root>
+            <Tooltip.Trigger>
+                {#snippet child({ props })}
+                    <Button
+                        {...props}
+                        variant="ghost"
+                        size="icon-sm"
+                        class="text-muted-foreground cursor-pointer"
+                        aria-label="Close preview"
+                        onclick={onClose}>
+                        <X class="size-4" />
+                    </Button>
+                {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Close preview</Tooltip.Content>
+        </Tooltip.Root>
     </header>
-    <div class="min-h-0 flex-1 overflow-y-auto p-6">
+    <div class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {#if loadState.kind === 'loading'}
             <ProseSkeleton />
         {:else if preview}
@@ -126,12 +135,6 @@
                             {@render headerField(
                                 'Date',
                                 formatDateTime(preview.date, userConfiguration),
-                            )}
-                        {/if}
-                        {#if email.account || email.folder}
-                            {@render headerField(
-                                'Mailbox',
-                                [email.account, email.folder].filter(Boolean).join(' · '),
                             )}
                         {/if}
                         {#if email.messageCount !== null && email.messageCount > 1}
