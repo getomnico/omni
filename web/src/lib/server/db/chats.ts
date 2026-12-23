@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { eq, desc, and, sql, getTableColumns } from 'drizzle-orm'
+import { eq, desc, and, sql, getTableColumns, inArray } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
@@ -7,7 +7,6 @@ import { chats, chatMessages } from './schema'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
-import { chatDisplayTitle } from '$lib/utils/chat-title'
 
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -23,66 +22,8 @@ export function continuationMessageId(terminalMessageId: string): string {
     return id
 }
 
-const DEFAULT_CHAT_SEARCH_LIMIT = 20
-const DEFAULT_CHAT_SEARCH_MESSAGE_CANDIDATE_LIMIT = 50
-const TEXT_SEARCH_CONFIG = 'simple'
-// Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
-const RANK_FUSION_K = 60
-// A search gets slower with every word.
-const MAX_TITLE_WORDS = 16
-const HEADLINE_START_MARKER = '\u0002'
-const HEADLINE_STOP_MARKER = '\u0003'
-const TITLE_HEADLINE_OPTIONS = `StartSel=${HEADLINE_START_MARKER}, StopSel=${HEADLINE_STOP_MARKER}, HighlightAll=true`
-const SNIPPET_HEADLINE_OPTIONS = `StartSel=${HEADLINE_START_MARKER}, StopSel=${HEADLINE_STOP_MARKER}, MaxFragments=2, MaxWords=24, MinWords=6`
-
-type HighlightPart = { text: string; match: boolean }
-
 /** A chat as lists show it: the first user message stands in for a missing title. */
 export type ChatSummary = Chat & { firstUserText: string | null }
-
-export type ChatSearchHit = {
-    chat: ChatSummary
-    titleParts: HighlightPart[]
-    snippet: {
-        source: 'title' | 'message'
-        messageId: string | null
-        parts: HighlightPart[]
-    } | null
-}
-
-export function highlightPartsFromHeadline(headline: string | null | undefined): HighlightPart[] {
-    if (!headline) return []
-
-    const parts: HighlightPart[] = []
-    let cursor = 0
-
-    while (cursor < headline.length) {
-        const start = headline.indexOf(HEADLINE_START_MARKER, cursor)
-        if (start === -1) {
-            parts.push({ text: headline.slice(cursor), match: false })
-            break
-        }
-
-        if (start > cursor) {
-            parts.push({ text: headline.slice(cursor, start), match: false })
-        }
-
-        const matchStart = start + HEADLINE_START_MARKER.length
-        const end = headline.indexOf(HEADLINE_STOP_MARKER, matchStart)
-        if (end === -1) {
-            parts.push({ text: headline.slice(start), match: false })
-            break
-        }
-
-        if (end > matchStart) {
-            parts.push({ text: headline.slice(matchStart, end), match: true })
-        }
-
-        cursor = end + HEADLINE_STOP_MARKER.length
-    }
-
-    return parts.filter((part) => part.text.length > 0)
-}
 
 function extractContentText(message: MessageParam): string | null {
     if (message.role !== 'user' && message.role !== 'assistant') return null
@@ -94,13 +35,6 @@ function extractContentText(message: MessageParam): string | null {
         .map((block) => block.text)
 
     return textParts.length > 0 ? textParts.join('\n') : null
-}
-
-type ChatSearchSqlRow = ChatSummary & {
-    titleHeadline: string | null
-    snippetMessageId: string | null
-    snippetSource: 'title' | 'message'
-    snippetHeadline: string | null
 }
 
 // Truncated in SQL so a long first message doesn't bloat every chat list. Written with plain
@@ -194,6 +128,22 @@ export class ChatRepository {
         return chat ?? null
     }
 
+    /** The user's live chats among these ids, in no particular order. */
+    async getSummaries(userId: string, chatIds: string[]): Promise<ChatSummary[]> {
+        if (chatIds.length === 0) return []
+
+        return await this.db
+            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
+            .from(chats)
+            .where(
+                and(
+                    inArray(chats.id, chatIds),
+                    eq(chats.userId, userId),
+                    eq(chats.isDeleted, false),
+                ),
+            )
+    }
+
     async updateTitle(chatId: string, title: string): Promise<Chat | null> {
         const [updatedChat] = await this.db
             .update(chats)
@@ -241,163 +191,6 @@ export class ChatRepository {
             .returning({ id: chats.id })
 
         return updated.length > 0
-    }
-
-    /**
-     * A title matches on whole words of the query, a message on any of them. The two are
-     * scored by different indexes, so their scores cannot be compared and the results are
-     * merged by their position in each list.
-     */
-    async search(userId: string, query: string): Promise<ChatSearchHit[]> {
-        // Titles are indexed as n-grams, which ParadeDB cannot filter stopwords from, so
-        // they are dropped from the query here. Titles match inside words: "the" would
-        // otherwise match "Weather".
-        const [tokenized] = await this.db.execute<{ words: string[] }>(
-            sql`SELECT ${query}::text::pdb.simple('stopwords_language=english')::text[] AS words`,
-        )
-        const words = [...new Set(tokenized.words)].slice(0, MAX_TITLE_WORDS)
-        const titleMatch =
-            words.length > 0
-                ? sql.join(
-                      words.map((word) => sql`c.title &&& ${word}::text`),
-                      sql` OR `,
-                  )
-                : sql`FALSE`
-        const results = await this.db.execute<ChatSearchSqlRow>(sql`
-            WITH title_matches AS (
-                SELECT c.id, c.user_id, c.title, c.is_starred, c.model_id, c.agent_id, c.project_id, c.is_deleted, c.created_at, c.updated_at,
-                       NULL::varchar AS message_id, NULL::text AS content_text,
-                       pdb.score(c.id) AS score, 'title'::text AS source
-                FROM chats c
-                WHERE (${titleMatch})
-                  AND c.user_id = ${userId}
-                  AND c.is_deleted = FALSE
-                ORDER BY score DESC
-                LIMIT ${DEFAULT_CHAT_SEARCH_LIMIT}
-            ),
-            top_message_matches AS (
-                SELECT cm.id AS message_id, cm.chat_id, cm.content_text, pdb.score(cm.id) AS score
-                FROM chat_messages cm
-                JOIN chats c ON c.id = cm.chat_id
-                WHERE cm.content_text ||| ${query}
-                  AND c.user_id = ${userId}
-                  AND c.is_deleted = FALSE
-                ORDER BY score DESC
-                LIMIT ${DEFAULT_CHAT_SEARCH_MESSAGE_CANDIDATE_LIMIT}
-            ),
-            message_matches AS (
-                SELECT DISTINCT ON (c.id)
-                       c.id, c.user_id, c.title, c.is_starred, c.model_id, c.agent_id, c.project_id, c.is_deleted, c.created_at, c.updated_at,
-                       tmm.message_id, tmm.content_text, tmm.score, 'message'::text AS source
-                FROM top_message_matches tmm
-                JOIN chats c ON c.id = tmm.chat_id
-                ORDER BY c.id, tmm.score DESC
-            ),
-            positions AS (
-                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
-                FROM title_matches
-                UNION ALL
-                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
-                FROM message_matches
-            ),
-            ranked AS (
-                SELECT id, SUM(1.0 / (${RANK_FUSION_K} + position)) AS rank
-                FROM positions
-                GROUP BY id
-            ),
-            final_candidates AS (
-                SELECT matched.*, ranked.rank
-                FROM ranked
-                JOIN LATERAL (
-                    SELECT *
-                    FROM (
-                        SELECT * FROM message_matches
-                        UNION ALL
-                        SELECT * FROM title_matches
-                    ) AS all_matches
-                    WHERE all_matches.id = ranked.id
-                    ORDER BY (all_matches.source = 'message') DESC
-                    LIMIT 1
-                ) matched ON TRUE
-                ORDER BY ranked.rank DESC, matched.updated_at DESC, ranked.id
-                LIMIT ${DEFAULT_CHAT_SEARCH_LIMIT}
-            )
-            SELECT id,
-                   user_id AS "userId",
-                   title,
-                   is_starred AS "isStarred",
-                   model_id AS "modelId",
-                   agent_id AS "agentId",
-                   project_id AS "projectId",
-                   is_deleted AS "isDeleted",
-                   created_at AS "createdAt",
-                   updated_at AS "updatedAt",
-                   (
-                       SELECT left(cm.content_text, 200)
-                       FROM chat_messages cm
-                       WHERE cm.chat_id = final_candidates.id
-                         AND cm.message->>'role' = 'user'
-                       ORDER BY cm.message_seq_num ASC
-                       LIMIT 1
-                   ) AS "firstUserText",
-                   ts_headline(
-                       ${TEXT_SEARCH_CONFIG}::regconfig,
-                       COALESCE(title, ''),
-                       plainto_tsquery(${TEXT_SEARCH_CONFIG}::regconfig, ${query}),
-                       ${TITLE_HEADLINE_OPTIONS}
-                   ) AS "titleHeadline",
-                   COALESCE(final_candidates.message_id, preview.preview_message_id) AS "snippetMessageId",
-                   final_candidates.source AS "snippetSource",
-                   CASE
-                       WHEN final_candidates.source = 'message' THEN ts_headline(
-                           ${TEXT_SEARCH_CONFIG}::regconfig,
-                           COALESCE(final_candidates.content_text, ''),
-                           plainto_tsquery(${TEXT_SEARCH_CONFIG}::regconfig, ${query}),
-                           ${SNIPPET_HEADLINE_OPTIONS}
-                       )
-                       ELSE NULLIF(
-                           left(regexp_replace(COALESCE(preview.preview_content_text, ''), '[[:space:]]+', ' ', 'g'), 180),
-                           ''
-                       )
-                   END AS "snippetHeadline"
-            FROM final_candidates
-            LEFT JOIN LATERAL (
-                SELECT cm.id AS preview_message_id, cm.content_text AS preview_content_text
-                FROM chat_messages cm
-                WHERE final_candidates.source = 'title'
-                  AND cm.chat_id = final_candidates.id
-                  AND cm.content_text IS NOT NULL
-                  AND btrim(cm.content_text) <> ''
-                ORDER BY cm.message_seq_num ASC
-                LIMIT 1
-            ) preview ON TRUE
-            ORDER BY final_candidates.rank DESC, final_candidates.updated_at DESC, final_candidates.id
-        `)
-
-        return results.map((row) => {
-            const { titleHeadline, snippetMessageId, snippetSource, snippetHeadline, ...chat } = row
-            const titleParts = highlightPartsFromHeadline(titleHeadline)
-            const snippetParts = highlightPartsFromHeadline(snippetHeadline)
-            const hasHighlightedSnippetMatch = snippetParts.some((part) => part.match)
-            const hasSnippetText = snippetParts.some((part) => part.text.trim().length > 0)
-
-            return {
-                chat,
-                titleParts:
-                    titleParts.length > 0
-                        ? titleParts
-                        : [{ text: chatDisplayTitle(row.title, row.firstUserText), match: false }],
-                snippet:
-                    (snippetSource === 'message' && hasHighlightedSnippetMatch) ||
-                    (snippetSource === 'title' && hasSnippetText)
-                        ? {
-                              source: snippetSource,
-                              messageId: snippetMessageId,
-                              parts: snippetParts,
-                          }
-                        : null,
-            }
-        })
     }
 }
 

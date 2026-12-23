@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from db import ChatMessage, ChatsRepository, MessagesRepository
 from datetime_utils import resolve_zone
-from db.models import ChatListItem, ChatSearchHit
+from db.models import ChatListItem
 from tools.registry import ToolContext, ToolResult
+from tools.searcher_client import ChatSearchHit, ChatSearchRequest, SearcherClient
 
 logger = logging.getLogger(__name__)
 
@@ -385,9 +386,11 @@ class ChatHistoryToolHandler:
 
     def __init__(
         self,
+        searcher: SearcherClient,
         chats_repo: ChatsRepository | None = None,
         messages_repo: MessagesRepository | None = None,
     ) -> None:
+        self._searcher = searcher
         self._chats = chats_repo if chats_repo is not None else ChatsRepository()
         self._messages = (
             messages_repo if messages_repo is not None else MessagesRepository()
@@ -447,15 +450,18 @@ class ChatHistoryToolHandler:
             return _invalid_parameters(error)
 
         try:
-            hits = await self._chats.search(
-                user_id=context.user_id,
-                query=query,
-                limit=params.limit,
-                exclude_chat_id=context.chat_id,
-                project_id=params.project_id,
-                since=since,
-                until=until,
+            response = await self._searcher.search_chats(
+                ChatSearchRequest(
+                    user_id=context.user_id,
+                    query=query,
+                    limit=params.limit,
+                    exclude_chat_id=context.chat_id,
+                    project_id=params.project_id,
+                    since=since,
+                    until=until,
+                )
             )
+            hits = response.results
         except Exception:
             logger.exception("Chat history search failed for user %s", context.user_id)
             return ToolResult(
@@ -719,16 +725,18 @@ class ChatHistoryToolHandler:
         )
         lines = [
             f'- chat_id={hit.chat_id}; title="{title}"; '
-            f"last_activity={hit.updated_at.isoformat()}; messages={hit.message_count}; "
+            f"last_activity={hit.last_activity_at.isoformat()}; "
+            f"messages={hit.message_count}; "
             f"matched_in={hit.source}"
         ]
-        if hit.snippet:
-            snippet = _truncate(_single_line(hit.snippet), _MAX_SEARCH_SNIPPET)
-            lines.append(f'  snippet: "{snippet}"')
-        if hit.matched_message_id:
+        if hit.snippet is None:
+            return lines
+        snippet = _truncate(_single_line(hit.snippet.text), _MAX_SEARCH_SNIPPET)
+        lines.append(f'  snippet: "{snippet}"')
+        if hit.source == "message":
             lines.append(
-                "  matching_message_id="
-                f"{hit.matched_message_id} (pass this as message_id to read_chat for that branch)"
+                f"  matching_message_id={hit.snippet.message_id} "
+                "(pass this as message_id to read_chat for that branch)"
             )
         return lines
 

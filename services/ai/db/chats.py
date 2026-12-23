@@ -3,7 +3,7 @@ from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .models import Chat, ChatListItem, ChatSearchHit
+from .models import Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
@@ -12,16 +12,6 @@ _CHAT_COLUMNS = (
 
 # In chats.memory_snapshot while a turn is rendering the block, followed by an id.
 _SNAPSHOT_CLAIM = "rendering:"
-
-# Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
-_RANK_FUSION_K = 60
-
-# A search gets slower with every word.
-_MAX_TITLE_WORDS = 16
-# Titles are indexed as n-grams, which ParadeDB cannot filter stopwords from, so
-# they are dropped from the query here. Titles match inside words: "the" would
-# otherwise match "Weather".
-_TITLE_WORDS_SQL = "SELECT $1::text::pdb.simple('stopwords_language=english')::text[]"
 
 # Messages don't touch chats.updated_at, so a chat's last activity is its newest message.
 _CHAT_ACTIVITY_SQL = """GREATEST(
@@ -82,116 +72,6 @@ class ChatsRepository:
         if row:
             return Chat.from_row(dict(row))
         return None
-
-    async def search(
-        self,
-        user_id: str,
-        query: str,
-        limit: int,
-        exclude_chat_id: str | None = None,
-        project_id: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> list[ChatSearchHit]:
-        """Search a user's non-deleted chats by title or message content.
-
-        A title matches on whole words of the query, a message on any of them.
-        The two are scored by different indexes, so their scores cannot be
-        compared and the results are merged by their position in each list.
-
-        When project_id is given, results are scoped to that project's chats;
-        the project must still belong to user_id (enforced by the user_id match).
-        since (inclusive) and until (exclusive) bound the chat's last activity.
-        """
-        pool = await self._get_pool()
-
-        params: list[object] = [user_id, query, limit]
-
-        def bind(value: object) -> str:
-            params.append(value)
-            return f"${len(params)}"
-
-        # Conditions that don't apply are left out rather than switched off by a
-        # parameter: ParadeDB cannot run such a query once Postgres picks a
-        # generic plan for it.
-        conditions = ["c.user_id = $1", "c.is_deleted = FALSE"]
-        if exclude_chat_id is not None:
-            conditions.append(f"c.id <> {bind(exclude_chat_id)}::varchar")
-        if project_id is not None:
-            conditions.append(f"c.project_id = {bind(project_id)}::char(26)")
-        if since is not None:
-            conditions.append(f"{_CHAT_ACTIVITY_SQL} >= {bind(since)}::timestamptz")
-        if until is not None:
-            conditions.append(f"{_CHAT_ACTIVITY_SQL} < {bind(until)}::timestamptz")
-        visible = " AND ".join(conditions)
-        words: list[str] = await pool.fetchval(_TITLE_WORDS_SQL, query)
-        title_match = " OR ".join(
-            f"c.title &&& {bind(word)}::text"
-            for word in list(dict.fromkeys(words))[:_MAX_TITLE_WORDS]
-        )
-
-        search_query = f"""
-            WITH title_matches AS (
-                SELECT c.id, pdb.score(c.id) AS score
-                FROM chats c
-                WHERE ({title_match or "FALSE"}) AND {visible}
-            ),
-            message_matches AS (
-                SELECT DISTINCT ON (c.id)
-                    c.id,
-                    cm.id AS matched_message_id,
-                    cm.content_text AS snippet,
-                    pdb.score(cm.id) AS score
-                FROM chat_messages cm
-                JOIN chats c ON c.id = cm.chat_id
-                WHERE cm.content_text ||| $2 AND {visible}
-                ORDER BY c.id, score DESC, cm.id
-            ),
-            positions AS (
-                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
-                FROM title_matches
-                UNION ALL
-                SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
-                FROM message_matches
-            ),
-            ranked AS (
-                SELECT id, SUM(1.0 / ({_RANK_FUSION_K} + position)) AS rank
-                FROM positions
-                GROUP BY id
-            )
-            SELECT
-                c.id,
-                c.title,
-                {_CHAT_ACTIVITY_SQL} AS updated_at,
-                message.matched_message_id,
-                left(COALESCE(message.snippet, preview.snippet), 500) AS snippet,
-                (
-                    SELECT COUNT(*)::integer
-                    FROM chat_messages count_cm
-                    WHERE count_cm.chat_id = c.id
-                ) AS message_count,
-                CASE WHEN message.id IS NULL THEN 'title' ELSE 'message' END AS source
-            FROM ranked
-            JOIN chats c ON c.id = ranked.id
-            LEFT JOIN message_matches message ON message.id = ranked.id
-            LEFT JOIN LATERAL (
-                SELECT cm.content_text AS snippet
-                FROM chat_messages cm
-                WHERE message.id IS NULL
-                  AND cm.chat_id = ranked.id
-                  AND cm.content_text IS NOT NULL
-                  AND btrim(cm.content_text) <> ''
-                ORDER BY cm.message_seq_num ASC
-                LIMIT 1
-            ) preview ON TRUE
-            ORDER BY ranked.rank DESC, updated_at DESC, c.id
-            LIMIT $3
-        """
-
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(search_query, *params)
-
-        return [ChatSearchHit.from_row(dict(row)) for row in rows]
 
     async def list_recent(
         self,
