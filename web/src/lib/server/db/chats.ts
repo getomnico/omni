@@ -4,7 +4,6 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
 import { chats, chatMessages } from './schema'
-import { titleSearchWords } from './chat-search-terms'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
@@ -29,6 +28,8 @@ const DEFAULT_CHAT_SEARCH_MESSAGE_CANDIDATE_LIMIT = 50
 const TEXT_SEARCH_CONFIG = 'simple'
 // Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
 const RANK_FUSION_K = 60
+// A search gets slower with every word.
+const MAX_TITLE_WORDS = 16
 const HEADLINE_START_MARKER = '\u0002'
 const HEADLINE_STOP_MARKER = '\u0003'
 const TITLE_HEADLINE_OPTIONS = `StartSel=${HEADLINE_START_MARKER}, StopSel=${HEADLINE_STOP_MARKER}, HighlightAll=true`
@@ -238,7 +239,13 @@ export class ChatRepository {
      * merged by their position in each list.
      */
     async search(userId: string, query: string): Promise<ChatSearchHit[]> {
-        const words = titleSearchWords(query)
+        // Titles are indexed as n-grams, which ParadeDB cannot filter stopwords from, so
+        // they are dropped from the query here. Titles match inside words: "the" would
+        // otherwise match "Weather".
+        const [tokenized] = await this.db.execute<{ words: string[] }>(
+            sql`SELECT ${query}::text::pdb.simple('stopwords_language=english')::text[] AS words`,
+        )
+        const words = [...new Set(tokenized.words)].slice(0, MAX_TITLE_WORDS)
         const titleMatch =
             words.length > 0
                 ? sql.join(

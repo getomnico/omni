@@ -3,7 +3,6 @@ from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .chat_search_terms import title_search_words
 from .models import Chat, ChatListItem, ChatSearchHit
 from .connection import get_db_pool
 
@@ -16,6 +15,13 @@ _SNAPSHOT_CLAIM = "rendering:"
 
 # Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
 _RANK_FUSION_K = 60
+
+# A search gets slower with every word.
+_MAX_TITLE_WORDS = 16
+# Titles are indexed as n-grams, which ParadeDB cannot filter stopwords from, so
+# they are dropped from the query here. Titles match inside words: "the" would
+# otherwise match "Weather".
+_TITLE_WORDS_SQL = "SELECT $1::text::pdb.simple('stopwords_language=english')::text[]"
 
 # Messages don't touch chats.updated_at, so a chat's last activity is its newest message.
 _CHAT_ACTIVITY_SQL = """GREATEST(
@@ -118,8 +124,10 @@ class ChatsRepository:
         if until is not None:
             conditions.append(f"{_CHAT_ACTIVITY_SQL} < {bind(until)}::timestamptz")
         visible = " AND ".join(conditions)
+        words: list[str] = await pool.fetchval(_TITLE_WORDS_SQL, query)
         title_match = " OR ".join(
-            f"c.title &&& {bind(word)}::text" for word in title_search_words(query)
+            f"c.title &&& {bind(word)}::text"
+            for word in list(dict.fromkeys(words))[:_MAX_TITLE_WORDS]
         )
 
         search_query = f"""

@@ -394,4 +394,8 @@ async def test_search_is_not_crowded_out_by_titles_that_share_a_few_letters(
         assert {hit.chat_id for hit in hits} == expected
         hits = await repo.search(history_user.id, "Kestr", limit=10)
         assert [hit.chat_id for hit in hits] == [titled.id]
-        assert await repo.search(history_user.id, "?", limit=10) == []
+        # An apostrophe splits a word, rather than joining "l's" into its n-grams.
+        hits = await repo.search(history_user.id, "Kestrel's", limit=10)
+        assert titled.id in {hit.chat_id for hit in hits}
+        for query in ("?", "the"):
+            assert await repo.search(history_user.id, query, limit=10) == [], query

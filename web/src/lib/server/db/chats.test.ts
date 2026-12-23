@@ -261,6 +261,9 @@ describe('ChatRepository history and search', () => {
         const partial = await chatRepo.search(userId, 'Kestr')
         expect(partial.map((hit) => hit.chat.id)).toEqual([titled])
         expect(await chatRepo.search(userId, '?')).toEqual([])
+        // Stopwords would match inside words, such as "the" in "Weather".
+        await createTestChat(db, userId, 'Weather')
+        expect(await chatRepo.search(userId, 'the')).toEqual([])
     })
 
     it('search() shows chat content preview when the title matches', async () => {
