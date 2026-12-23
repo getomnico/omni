@@ -27,9 +27,10 @@ pub fn shell_action(
     webview: Webview,
     shell: State<'_, Arc<Shell>>,
     action: String,
+    server: Option<String>,
 ) -> Result<(), String> {
     bundled(&webview, |label| label.starts_with(MAIN_WINDOW_PREFIX))?;
-    let action = ShellAction::parse(&action).ok_or("Unknown action")?;
+    let action = ShellAction::parse(&action, server).ok_or("Unknown action")?;
     shell.handle_action(action);
     Ok(())
 }

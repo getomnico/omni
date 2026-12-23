@@ -4,22 +4,26 @@ A Tauri 2 app that opens one Omni workspace in its own window. It's a thin shell
 
 ## Signing in
 
-By default the app signs in through Omni Cloud:
+The app signs in the same way to any Omni server: through the browser, ending with a device token. The sign-in page offers Omni Cloud, or the address of your own server.
 
-1. "Sign in" opens the system browser at Omni Cloud's `/desktop` page. The app listens on `127.0.0.1` on a random port for the answer, for up to 5 minutes. The request carries a PKCE (S256) challenge and a random `state`.
-2. The user picks a workspace. Omni Cloud wakes it if it's asleep, and the workspace asks the user to allow the device.
-3. The workspace sends the browser back to the app with a one-time code, the `state` and `iss`, the workspace's address. The app only accepts `iss` of the form `https://<slug>.<base domain>`.
-4. The app trades the code for a device token at `<workspace>/api/desktop/token`. The token is stored in the system keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). The workspace address and slug go in `account.json` in the app's data folder.
+1. The app listens on `127.0.0.1` on a random port for the answer, for up to 5 minutes, and opens the system browser. The request carries a PKCE (S256) challenge and a random `state`.
+   - Omni Cloud: the browser opens Omni Cloud's `/desktop` page. The user picks a workspace, and Omni Cloud wakes it if it's asleep and sends the browser on to the workspace's `/desktop/authorize`.
+   - Your own server: the app first checks that `<server>/desktop/authorize` exists. A server on a version of Omni without the desktop sign-in gets a message saying so. Then the browser opens that page directly.
+2. The workspace asks the user to allow the device, then sends the browser back to the app with a one-time code, the `state` and `iss`, the workspace's address (its `APP_URL`).
+3. The app checks `iss`. For Omni Cloud it must be `https://<slug>.<base domain>`. For your own server it must be exactly the address you chose. If the server says it lives at another address, the app shows that address so you can sign in with it.
+4. The app trades the code for a device token at `<workspace>/api/desktop/token`. The token is stored in the system keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). The workspace address, and its slug for an Omni Cloud workspace, go in `account.json` in the app's data folder.
 
-On every launch the app asks Omni Cloud for the workspace's status (`/wake/<slug>/status`, which also wakes it if it's asleep), then gets a session from `/api/desktop/session` and opens the workspace. If the workspace later sends the window to its login page, the app gets a new session the same way. If the device was revoked, the app forgets it and shows "Sign in" again. File → Sign out revokes the device at the workspace (`DELETE /api/desktop/device`) and forgets it.
+On every launch the app gets a session from `/api/desktop/session` and opens the workspace. For an Omni Cloud workspace it first asks Omni Cloud for the workspace's status (`/wake/<slug>/status`, which also wakes it if it's asleep). If the workspace later sends the window to its login page, the app gets a new session the same way. If the device was revoked, the app forgets it and shows "Sign in" again. File → Sign out revokes the device at the workspace (`DELETE /api/desktop/device`) and forgets it.
+
+A server address must use https. Plain http is allowed only for this computer: `localhost`, names under `.localhost`, `127.0.0.1` and `[::1]`.
 
 On Linux the app needs a secret store such as GNOME Keyring or KWallet to keep the token. Without one, sign-in stops with a message.
 
 For development, `OMNI_CLOUD_URL` sets the Cloud address (default `https://app.cloud.getomni.co`) and `OMNI_CLOUD_BASE_DOMAIN` the workspaces' domain (default `cloud.getomni.co`). With the base domain `localhost`, `iss` may use http and a port, such as `http://acme.localhost:3000`.
 
-## Pointing it at a workspace by hand
+### Setting the server address ahead of time
 
-To skip Omni Cloud, for a self-hosted workspace or local development, set the workspace address. The app reads it from, in order:
+The sign-in page fills in the server address from, in order:
 
 1. The `OMNI_WORKSPACE_URL` environment variable.
 2. `workspaceUrl` in `settings.json` in the app's data folder:
@@ -31,7 +35,7 @@ To skip Omni Cloud, for a self-hosted workspace or local development, set the wo
 { "workspaceUrl": "https://omni.example.com" }
 ```
 
-The address must use https. Plain http is allowed only for `localhost`, `127.0.0.1` and `[::1]`, for local development. The workspace's own login page is used then.
+If the app is signed in to another server, that sign-in is ignored while the address is set.
 
 ## Running it
 
@@ -49,7 +53,7 @@ OMNI_WORKSPACE_URL=http://localhost:3000 npm start
 cargo test -j 2 -- --test-threads=2
 ```
 
-These cover PKCE, the `iss` check, the loopback listener, the navigation rules, the proxy code, and for local folders: path handling, the deny list, each tool, the command policy and runner, and the channel client against a fake workspace.
+These cover PKCE, server addresses, the `iss` checks, the loopback listener, the navigation rules, the proxy code, and for local folders: path handling, the deny list, each tool, the command policy and runner, and the channel client against a fake workspace.
 
 ## Building installers
 
@@ -75,7 +79,7 @@ This builds the installers for the platform you're on: AppImage and deb on Linux
 The user can share folders on this computer with their workspace, so the assistant can work with the files in them. File → Local folders… lists the shared folders and the last 500 requests, and adds and removes folders. The first time a folder is added, the app explains that files the assistant reads are sent to the workspace and to its AI model.
 
 - The app keeps a server-sent event stream open to `<workspace>/api/desktop/channel` with the device token, and sends results to `/api/desktop/channel/results`. It tells the workspace each folder's id, label and whether it's read-only (`PUT /api/desktop/channel/roots`). Absolute paths never leave the device.
-- It reconnects with backoff, but first asks Omni Cloud's `/redirect/<slug>` whether the workspace is asleep. That check doesn't wake it, and the app doesn't reconnect to a sleeping workspace.
+- It reconnects with backoff. For an Omni Cloud workspace it first asks Omni Cloud's `/redirect/<slug>` whether the workspace is asleep. That check doesn't wake it, and the app doesn't reconnect to a sleeping workspace.
 - Tool requests only arrive over that stream, in the Rust process. The workspace page can only list folder labels and ask, through the workspace, for the folder picker.
 - The tools are `local_list_dir`, `local_glob`, `local_grep`, `local_read_file`, `local_edit_file` and `local_write_file`. Paths are relative to a shared folder. Every path is resolved with the OS's `realpath`, and anything outside the folder, including through symlinks, is refused.
 - `.ssh`, `.aws`, `.gnupg`, `.kube` and other credential folders, keychains and browser profiles are always refused. `.env` files are refused unless the user turns them on for that folder.

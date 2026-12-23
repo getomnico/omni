@@ -1,4 +1,4 @@
-//! The signed-in workspace. Its address and slug go in a plain file; the device token goes in the
+//! The signed-in workspace. Its address, and its name on Omni Cloud, go in a plain file; the device token goes in the
 //! OS credential store (Keychain, Credential Manager or the Secret Service).
 
 use std::fs;
@@ -14,7 +14,8 @@ const KEYRING_SERVICE: &str = "co.getomni.desktop";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub origin: String,
-    pub slug: String,
+    /// The workspace's name on Omni Cloud, or None for a server that isn't on Omni Cloud.
+    pub slug: Option<String>,
     pub device_id: String,
     pub device_token: String,
 }
@@ -23,7 +24,8 @@ pub struct Account {
 #[serde(rename_all = "camelCase")]
 struct StoredAccount {
     origin: String,
-    slug: String,
+    #[serde(default)]
+    slug: Option<String>,
     device_id: String,
 }
 
@@ -90,5 +92,24 @@ impl AccountStore {
             tracing::warn!("The device token couldn't be removed: {err}");
         }
         let _ = fs::remove_file(&self.file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_accounts_saved_before_any_server_could_be_used() {
+        let old: StoredAccount = serde_json::from_str(
+            r#"{"origin":"https://acme.cloud.getomni.co","slug":"acme","deviceId":"d1"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.slug.as_deref(), Some("acme"));
+        let server: StoredAccount = serde_json::from_str(
+            r#"{"origin":"https://omni.example.com","slug":null,"deviceId":"d2"}"#,
+        )
+        .unwrap();
+        assert_eq!(server.slug, None);
     }
 }
