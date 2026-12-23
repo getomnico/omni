@@ -10,6 +10,9 @@ const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 50;
 /// A search gets slower with every word.
 const MAX_TITLE_WORDS: usize = 16;
+/// How many matches from each index are ranked, per result asked for. Without a cap, a
+/// common word typed into the search box would sort the user's whole history.
+const CANDIDATES_PER_RESULT: i64 = 10;
 /// Reciprocal rank fusion: the usual constant, which keeps one list from swamping the other.
 const RANK_FUSION_K: i64 = 60;
 
@@ -106,6 +109,8 @@ impl<'a> ChatSearchRepository<'a> {
         request: &ChatSearchRequest,
     ) -> Result<Vec<ChatSearchResult>, sqlx::Error> {
         let title_words = self.title_words(&request.query).await?;
+        let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+        let candidates = limit * CANDIDATES_PER_RESULT;
 
         // Conditions that don't apply are left out rather than switched off by a
         // parameter: ParadeDB cannot run such a query once Postgres picks a generic
@@ -124,10 +129,12 @@ impl<'a> ChatSearchRepository<'a> {
         query.push(")");
         push_visible(&mut query, request);
 
+        query.push(" ORDER BY score DESC, c.id LIMIT ");
+        query.push_bind(candidates);
+
         query.push(
-            "), message_matches AS (
-                SELECT DISTINCT ON (c.id)
-                    c.id, cm.id AS message_id, cm.content_text, pdb.score(cm.id) AS score
+            "), message_candidates AS (
+                SELECT c.id, cm.id AS message_id, pdb.score(cm.id) AS score
                 FROM chat_messages cm
                 JOIN chats c ON c.id = cm.chat_id
                 WHERE cm.content_text ||| ",
@@ -135,8 +142,14 @@ impl<'a> ChatSearchRepository<'a> {
         query.push_bind(request.query.clone()).push("::text");
         push_visible(&mut query, request);
 
+        query.push(" ORDER BY score DESC, cm.id LIMIT ");
+        query.push_bind(candidates);
+
         query.push(
-            " ORDER BY c.id, score DESC, cm.id
+            "), message_matches AS (
+                SELECT DISTINCT ON (id) id, message_id, score
+                FROM message_candidates
+                ORDER BY id, score DESC, message_id
             ),
             positions AS (
                 SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, id) AS position
@@ -177,10 +190,10 @@ impl<'a> ChatSearchRepository<'a> {
                 (SELECT COUNT(*) FROM chat_messages n WHERE n.chat_id = top.id) AS message_count,
                 message.id IS NOT NULL AS matched,
                 COALESCE(message.message_id, preview.id) AS message_id,
-                left(COALESCE(message.content_text, preview.content_text), 500) AS snippet_text,
+                left(COALESCE(matched.content_text, preview.content_text), 500) AS snippet_text,
                 CASE
                     WHEN message.id IS NOT NULL
-                        THEN ts_headline('simple', message.content_text, plainto_tsquery('simple', ",
+                        THEN ts_headline('simple', matched.content_text, plainto_tsquery('simple', ",
         );
         query.push_bind(request.query.clone());
         query.push("), ").push_bind(format!(
@@ -193,6 +206,7 @@ impl<'a> ChatSearchRepository<'a> {
                 END AS snippet_headline
             FROM top
             LEFT JOIN message_matches message ON message.id = top.id
+            LEFT JOIN chat_messages matched ON matched.id = message.message_id
             LEFT JOIN LATERAL (
                 SELECT cm.id, cm.content_text
                 FROM chat_messages cm
