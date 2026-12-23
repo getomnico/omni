@@ -307,26 +307,52 @@ class MemoriesRepository:
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         pool = await self._get_pool()
-        status = await pool.execute(
-            f"DELETE FROM memories WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)}",
-            memory_id,
-            user_id,
-            view.all_projects,
-            view.project_id,
-        )
-        return _deleted_count(status) > 0
+        async with pool.acquire() as conn, conn.transaction():
+            deleted = await conn.fetchrow(
+                f"""
+                DELETE FROM memories WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)}
+                RETURNING subject, content
+                """,
+                memory_id,
+                user_id,
+                view.all_projects,
+                view.project_id,
+            )
+            if deleted is None:
+                return False
+            # A chat still waiting for its review may hold the fact just deleted.
+            await conn.execute(
+                """
+                UPDATE chat_memory_reviews SET forgotten = array_append(forgotten, $2)
+                WHERE user_id = $1
+                """,
+                user_id,
+                f"{deleted['subject']}: {deleted['content']}",
+            )
+        return True
 
     async def delete_all(self, user_id: str, location: MemoryLocation | None) -> int:
+        """Also drops the waiting reviews of these chats, or they would refill the memory."""
         pool = await self._get_pool()
-        status = await pool.execute(
-            f"""
-            DELETE FROM memories
-            WHERE user_id = $1 AND ($2::text IS NULL OR {_location_matches(2, 3)})
-            """,
-            user_id,
-            location.scope.value if location else None,
-            location.project_id if location else None,
-        )
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                DELETE FROM chat_memory_reviews r USING chats c
+                WHERE r.user_id = $1 AND c.id = r.chat_id
+                  AND ($2::varchar IS NULL OR c.project_id = $2)
+                """,
+                user_id,
+                location.project_id if location else None,
+            )
+            status = await conn.execute(
+                f"""
+                DELETE FROM memories
+                WHERE user_id = $1 AND ($2::text IS NULL OR {_location_matches(2, 3)})
+                """,
+                user_id,
+                location.scope.value if location else None,
+                location.project_id if location else None,
+            )
         return _deleted_count(status)
 
     async def delete_expired(self) -> int:

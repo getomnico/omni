@@ -72,7 +72,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from schemas.api import SteeringMessageRequest
-from services.chat_memories import ChatMemory, open_chat_memory
+from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
 from services.model_routing import (
     NoModelConfiguredError,
@@ -98,6 +98,7 @@ from streaming.persist import (
     persist_and_transform,
     sse_event,
 )
+from streaming.activity import list_running_chats
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -415,6 +416,7 @@ async def _build_registry(
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
+        searcher=request.app.state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
@@ -671,6 +673,7 @@ async def _build_agent_chat_registry(
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
+        searcher=request.app.state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
@@ -793,6 +796,16 @@ async def stream_status(
         "pending_oauth": pending_oauth,
         "pending_steering": await steering_queue_has_pending(redis_client, chat_id),
     }
+
+
+@router.get("/users/{user_id}/running-chats")
+async def running_chats(
+    request: Request, user_id: str = Path(..., description="User ID")
+):
+    redis_client = request.app.state.redis_client
+    if redis_client is None:
+        raise HTTPException(status_code=500, detail="Redis client is not initialized")
+    return {"chat_ids": await list_running_chats(redis_client, user_id, run_lock_key)}
 
 
 # ---------------------------------------------------------------------------
@@ -1071,6 +1084,12 @@ class StreamChatHandler:
                     chat.user_id,
                     chat.project_id,
                 )
+            await notify_turn_started(
+                request.app.state.memory_provider,
+                chat,
+                chat_messages,
+                memory_on=memory is not None,
+            )
 
             loaded_toolsets = set()
 
@@ -1444,7 +1463,9 @@ class StreamChatHandler:
         await redis_client.delete(stream_key(chat_id))
         await redis_client.delete(cancel_key(chat_id))
         task = asyncio.create_task(
-            run_producer(redis_client, chat_id, gen, messages_repo, parent_id)
+            run_producer(
+                redis_client, chat_id, chat.user_id, gen, messages_repo, parent_id
+            )
         )
         set_producer_task(chat_id, task)
 

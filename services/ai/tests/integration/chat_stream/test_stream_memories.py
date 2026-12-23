@@ -172,7 +172,7 @@ async def test_the_org_and_user_settings_decide(
     try:
         await _turn(app, llm, chat_id)
     finally:
-        await db_pool.execute(set_org, "off")
+        await db_pool.execute(set_org, "on")
     assert ("save_memory" in str(llm.calls[0]["tools"])) is offered
 
 
@@ -202,3 +202,21 @@ async def test_a_project_chat_saves_to_its_project(seeded_chat, chat_app, db_poo
         user_id, MemoryLocation.project(project_id)
     )
     assert [m.subject for m in saved] == ["Codename"]
+
+
+async def _review_waits(db_pool, chat_id: str) -> bool:
+    return await db_pool.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM chat_memory_reviews WHERE chat_id = $1)", chat_id
+    )
+
+
+async def test_a_turn_queues_a_review_and_a_turn_without_memory_drops_it(
+    seeded_chat, chat_app, db_pool, monkeypatch
+):
+    chat_id, _, _ = seeded_chat
+    app, llm = chat_app
+    await _turn(app, llm, chat_id)
+    assert await _review_waits(db_pool, chat_id)
+    monkeypatch.setattr("routers.chat.resolve_memory_mode", lambda *_: MemoryMode.OFF)
+    await _turn(app, llm, chat_id, "Off the record")
+    assert not await _review_waits(db_pool, chat_id)

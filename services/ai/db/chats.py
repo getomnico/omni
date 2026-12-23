@@ -4,7 +4,7 @@ from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .models import Chat, ChatListItem, ChatSearchHit
+from .models import Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
@@ -104,139 +104,6 @@ class ChatsRepository:
         if row:
             return Chat.from_row(dict(row))
         return None
-
-    async def search(
-        self,
-        user_id: str,
-        query: str,
-        limit: int,
-        scope: ChatScope,
-        exclude_chat_id: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> list[ChatSearchHit]:
-        """Search a user's non-deleted chats by title or message content.
-
-        since (inclusive) and until (exclusive) bound the chat's last activity.
-        """
-        pool = await self._get_pool()
-        params: list[object] = [user_id, query, limit]
-
-        def bind(value: object) -> str:
-            params.append(value)
-            return f"${len(params)}"
-
-        # Like the scope, these are left out when they don't apply.
-        conditions = [_scope_condition(scope, params)]
-        if exclude_chat_id is not None:
-            conditions.append(f"c.id <> {bind(exclude_chat_id)}::varchar")
-        if since is not None:
-            conditions.append(f"{_CHAT_ACTIVITY_SQL} >= {bind(since)}::timestamptz")
-        if until is not None:
-            conditions.append(f"{_CHAT_ACTIVITY_SQL} < {bind(until)}::timestamptz")
-        visible = " AND ".join(conditions)
-
-        search_query = f"""
-            WITH title_matches AS (
-                SELECT
-                    c.id,
-                    c.title,
-                    {_CHAT_ACTIVITY_SQL} AS updated_at,
-                    NULL::varchar AS matched_message_id,
-                    NULL::text AS snippet,
-                    (
-                        SELECT COUNT(*)::integer
-                        FROM chat_messages count_cm
-                        WHERE count_cm.chat_id = c.id
-                    ) AS message_count,
-                    pdb.score(c.id) AS score,
-                    'title'::text AS source
-                FROM chats c
-                WHERE c.title IS NOT NULL
-                  AND c.title ||| $2
-                  AND c.user_id = $1
-                  AND c.is_deleted = FALSE
-                  AND {visible}
-            ),
-            message_matches AS (
-                SELECT DISTINCT ON (c.id)
-                    c.id,
-                    c.title,
-                    {_CHAT_ACTIVITY_SQL} AS updated_at,
-                    cm.id AS matched_message_id,
-                    cm.content_text AS snippet,
-                    (
-                        SELECT COUNT(*)::integer
-                        FROM chat_messages count_cm
-                        WHERE count_cm.chat_id = c.id
-                    ) AS message_count,
-                    pdb.score(cm.id) AS score,
-                    'message'::text AS source
-                FROM chat_messages cm
-                JOIN chats c ON c.id = cm.chat_id
-                WHERE cm.content_text IS NOT NULL
-                  AND cm.content_text ||| $2
-                  AND c.user_id = $1
-                  AND c.is_deleted = FALSE
-                  AND {visible}
-                ORDER BY c.id, score DESC, cm.id
-            ),
-            ranked_matches AS (
-                SELECT DISTINCT ON (id)
-                    id,
-                    title,
-                    updated_at,
-                    matched_message_id,
-                    snippet,
-                    message_count,
-                    score,
-                    source
-                FROM (
-                    SELECT * FROM title_matches
-                    UNION ALL
-                    SELECT * FROM message_matches
-                ) AS all_matches
-                ORDER BY id, score DESC
-            )
-            SELECT
-                ranked.id,
-                ranked.title,
-                ranked.updated_at,
-                COALESCE(ranked.matched_message_id, message.matched_message_id)
-                    AS matched_message_id,
-                left(
-                    CASE
-                        WHEN message.matched_message_id IS NOT NULL
-                            THEN message.snippet
-                        ELSE COALESCE(preview.preview_snippet, ranked.snippet)
-                    END,
-                    500
-                ) AS snippet,
-                ranked.message_count,
-                CASE
-                    WHEN message.matched_message_id IS NOT NULL THEN 'message'
-                    ELSE ranked.source
-                END AS source
-            FROM ranked_matches ranked
-            LEFT JOIN message_matches message ON message.id = ranked.id
-            LEFT JOIN LATERAL (
-                SELECT cm.content_text AS preview_snippet
-                FROM chat_messages cm
-                WHERE ranked.source = 'title'
-                  AND cm.chat_id = ranked.id
-                  AND cm.content_text IS NOT NULL
-                  AND btrim(cm.content_text) <> ''
-                ORDER BY cm.message_seq_num ASC
-                LIMIT 1
-            ) preview ON TRUE
-            ORDER BY ranked.score DESC, ranked.updated_at DESC, ranked.id
-            LIMIT $3
-        """
-
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(search_query, *params)
-
-        return [ChatSearchHit.from_row(dict(row)) for row in rows]
 
     async def list_recent(
         self,

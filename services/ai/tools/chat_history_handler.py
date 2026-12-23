@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from db import ChatMessage, ChatsRepository, MessagesRepository
 from db.chats import ChatScope, OneProject, OutsideOtherProjects
 from datetime_utils import resolve_zone
-from db.models import ChatListItem, ChatSearchHit, Project
+from db.models import ChatListItem, Project
 from db.projects import ProjectsRepository
 from tools.project_lookup import (
     PROJECT_PROPERTY,
@@ -23,6 +23,14 @@ from tools.project_lookup import (
     unknown_project,
 )
 from tools.registry import ToolContext, ToolResult
+from tools.searcher_client import (
+    ChatSearchHit,
+    ChatSearchRequest,
+    ChatSearchScope,
+    OutsideOtherProjectsScope,
+    ProjectScope,
+    SearcherClient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -410,6 +418,14 @@ def _scope(project: Project | None, context: ToolContext) -> ChatScope:
     return OneProject(project.id)
 
 
+def _search_scope(scope: ChatScope) -> ChatSearchScope:
+    match scope:
+        case OneProject(project_id=project_id):
+            return ProjectScope(project_id=project_id)
+        case OutsideOtherProjects(current_project_id=current):
+            return OutsideOtherProjectsScope(current_project_id=current)
+
+
 def _scope_note(
     project: Project | None, projects: list[Project], context: ToolContext
 ) -> str | None:
@@ -425,10 +441,12 @@ class ChatHistoryToolHandler:
 
     def __init__(
         self,
+        searcher: SearcherClient,
         chats_repo: ChatsRepository | None = None,
         messages_repo: MessagesRepository | None = None,
         projects_repo: ProjectsRepository | None = None,
     ) -> None:
+        self._searcher = searcher
         self._chats = chats_repo if chats_repo is not None else ChatsRepository()
         self._messages = (
             messages_repo if messages_repo is not None else MessagesRepository()
@@ -497,15 +515,18 @@ class ChatHistoryToolHandler:
                 project = find_project(projects, params.project)
                 if project is None:
                     return _error(unknown_project(params.project, projects))
-            hits = await self._chats.search(
-                user_id=context.user_id,
-                query=query,
-                limit=params.limit,
-                scope=_scope(project, context),
-                exclude_chat_id=context.chat_id,
-                since=since,
-                until=until,
+            response = await self._searcher.search_chats(
+                ChatSearchRequest(
+                    user_id=context.user_id,
+                    query=query,
+                    limit=params.limit,
+                    exclude_chat_id=context.chat_id,
+                    scope=_search_scope(_scope(project, context)),
+                    since=since,
+                    until=until,
+                )
             )
+            hits = response.results
         except Exception:
             logger.exception("Chat history search failed for user %s", context.user_id)
             return ToolResult(
@@ -795,16 +816,18 @@ class ChatHistoryToolHandler:
         )
         lines = [
             f'- chat_id={hit.chat_id}; title="{title}"; '
-            f"last_activity={hit.updated_at.isoformat()}; messages={hit.message_count}; "
+            f"last_activity={hit.last_activity_at.isoformat()}; "
+            f"messages={hit.message_count}; "
             f"matched_in={hit.source}"
         ]
-        if hit.snippet:
-            snippet = _truncate(_single_line(hit.snippet), _MAX_SEARCH_SNIPPET)
-            lines.append(f'  snippet: "{snippet}"')
-        if hit.matched_message_id:
+        if hit.snippet is None:
+            return lines
+        snippet = _truncate(_single_line(hit.snippet.text), _MAX_SEARCH_SNIPPET)
+        lines.append(f'  snippet: "{snippet}"')
+        if hit.source == "message":
             lines.append(
-                "  matching_message_id="
-                f"{hit.matched_message_id} (pass this as message_id to read_chat for that branch)"
+                f"  matching_message_id={hit.snippet.message_id} "
+                "(pass this as message_id to read_chat for that branch)"
             )
         return lines
 
