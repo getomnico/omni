@@ -193,7 +193,7 @@ def _normalize_timezone(timezone: str) -> str | None:
 class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
-    memory_mode_default: MemoryMode = MemoryMode.OFF
+    memory_mode_default: MemoryMode = MemoryMode.ON
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
@@ -227,7 +227,7 @@ class GlobalConfiguration:
         return cls(
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
-            memory_mode_default=memory_mode_default or MemoryMode.OFF,
+            memory_mode_default=memory_mode_default or MemoryMode.ON,
         )
 
 
