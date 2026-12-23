@@ -397,5 +397,9 @@ async def test_search_is_not_crowded_out_by_titles_that_share_a_few_letters(
         # An apostrophe splits a word, rather than joining "l's" into its n-grams.
         hits = await repo.search(history_user.id, "Kestrel's", limit=10)
         assert titled.id in {hit.chat_id for hit in hits}
-        for query in ("?", "the"):
-            assert await repo.search(history_user.id, query, limit=10) == [], query
+        assert await repo.search(history_user.id, "?", limit=10) == []
+        # A stopword still matches messages, but not inside titles such as "Weather".
+        weather = await chats.create(history_user.id, title="Weather")
+        hits = await repo.search(history_user.id, "the", limit=10)
+        assert weather.id not in {hit.chat_id for hit in hits}
+        assert {hit.source for hit in hits} == {"message"}
