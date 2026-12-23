@@ -175,6 +175,14 @@ export const load = async ({ params, locals, fetch, depends }) => {
             approval.sourceId !== null &&
             visibleSourceIds.has(approval.sourceId),
     )
+    // Only the chat's own tool calls: a sub-agent's approval points at its delegate call.
+    const deniedApprovals = (
+        await toolApprovalRepository.getForChatAll(chat.id, ['denied'], 'approval')
+    ).flatMap((approval) =>
+        approval.agentRunId === null && approval.toolCallId !== null
+            ? [{ toolCallId: approval.toolCallId, approvalId: approval.id }]
+            : [],
+    )
     const pendingOAuth = activeOAuth.find((approval) => approval.status === 'pending') ?? null
     const approvedOAuth = activeOAuth.find((approval) => approval.status === 'approved') ?? null
 
@@ -192,6 +200,7 @@ export const load = async ({ params, locals, fetch, depends }) => {
         uploadFilenames,
         uploadContentTypes,
         pendingApprovals,
+        deniedApprovals,
         pendingOAuth,
         approvedOAuth,
         projects,

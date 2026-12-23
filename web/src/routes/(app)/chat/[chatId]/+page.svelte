@@ -24,7 +24,7 @@
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import { onDestroy, onMount, untrack } from 'svelte'
-    import { MediaQuery } from 'svelte/reactivity'
+    import { MediaQuery, SvelteMap } from 'svelte/reactivity'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -1540,6 +1540,17 @@
             updateApprovalRequired(approval.tool_call_id, approval.approval_id)
         }
 
+        // A denied call's result is an error, so without this its row reads as failed.
+        for (const { toolCallId, approvalId } of [
+            ...data.deniedApprovals,
+            ...deniedThisVisit.values(),
+        ]) {
+            updateToolBlock(toolCallId, (block) => ({
+                ...block,
+                approval: { approvalId, status: ToolApprovalStatus.Denied },
+            }))
+        }
+
         return result
     }
 
@@ -2487,6 +2498,8 @@
         ),
     )
 
+    const deniedThisVisit = new SvelteMap<string, { toolCallId: string; approvalId: string }>()
+
     function actionApprovals(): ApprovalRequiredItem[] {
         return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
             (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
@@ -2548,6 +2561,14 @@
                 denialMessageId?: string | null
             }
             const approvalItems = items.filter((approval) => !approval.agent_run_id)
+            if (decision === 'denied') {
+                for (const approval of approvalItems) {
+                    deniedThisVisit.set(approval.tool_call_id, {
+                        toolCallId: approval.tool_call_id,
+                        approvalId: approval.approval_id,
+                    })
+                }
+            }
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {

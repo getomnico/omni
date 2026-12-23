@@ -116,6 +116,14 @@
     let selectedItem = $state<string>()
     let isComplete = $derived(messages.every(isToolCallComplete))
     let hasError = $derived(messages.some(isToolCallFailed))
+    let isDenied = $derived(
+        hasError &&
+            messages.every(
+                (message) =>
+                    !isToolCallFailed(message) ||
+                    message.approval?.status === ToolApprovalStatus.Denied,
+            ),
+    )
     let needsAuth = $derived(messages.some((message) => Boolean(message.oauthRequired)))
     let needsApproval = $derived(
         !isComplete &&
@@ -206,18 +214,25 @@
             ? 'Needs auth'
             : needsApproval
               ? 'Needs approval'
-              : hasError
-                ? 'Failed'
-                : isStopped
-                  ? 'Stopped'
-                  : isComplete
-                    ? ToolIndicators[toolName]?.loaded || 'Completed'
-                    : ToolIndicators[toolName]?.loading || 'Running',
+              : isDenied
+                ? 'Declined'
+                : hasError
+                  ? 'Failed'
+                  : isStopped
+                    ? 'Stopped'
+                    : isComplete
+                      ? ToolIndicators[toolName]?.loaded || 'Completed'
+                      : ToolIndicators[toolName]?.loading || 'Running',
     )
 
     function localToolSummary(message: ToolMessageContent): string {
         const indicator = ToolIndicators[toolName]
-        const verb = isStopped ? 'Stopped' : isComplete ? indicator.loaded : indicator.loading
+        // "Wrote oats.md (declined)" would say it happened.
+        const verb = isStopped
+            ? 'Stopped'
+            : isComplete && !hasError
+              ? indicator.loaded
+              : indicator.loading
         const value = stringInput(message, toolInputKey)
         const detail =
             value === null
@@ -227,7 +242,13 @@
                   : toolName === 'local_grep'
                     ? ` for '${value}'`
                     : ` ${value}`
-        const state = needsApproval ? ' (needs approval)' : hasError ? ' (failed)' : ''
+        const state = needsApproval
+            ? ' (needs approval)'
+            : isDenied
+              ? ' (declined)'
+              : hasError
+                ? ' (failed)'
+                : ''
         return `${verb}${detail}${state}`
     }
 
