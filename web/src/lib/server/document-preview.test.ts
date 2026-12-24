@@ -49,8 +49,6 @@ describe('parseDocumentPreview', () => {
                 from: 'Alice <alice@example.com>',
                 to: ['bob@example.com'],
                 cc: [],
-                account: 'Work',
-                folder: 'INBOX',
                 messageCount: 2,
             },
         })
