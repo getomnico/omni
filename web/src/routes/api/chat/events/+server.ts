@@ -2,7 +2,12 @@ import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
 import { getRunningChatIds } from '$lib/server/ai-stream-status.js'
-import { getUnreadChatIds, subscribeChatEvents, type ChatEvent } from '$lib/server/chat-events.js'
+import {
+    getUnreadChatIds,
+    getWaitingChatIds,
+    subscribeChatEvents,
+    type ChatEvent,
+} from '$lib/server/chat-events.js'
 import { chatDisplayTitle } from '$lib/utils/chat-title.js'
 import type { ChatActivitySnapshot, ChatRunFinished } from '$lib/types/chat-activity.js'
 
@@ -47,15 +52,16 @@ export const GET: RequestHandler = async ({ locals }) => {
                 snapshotQueued = true
                 enqueue(async () => {
                     snapshotQueued = false
-                    const [running, unread] = await Promise.all([
+                    const [running, unread, waiting] = await Promise.all([
                         getRunningChatIds(userId).catch((error) => {
                             logger.warn('Failed to fetch running chats', error)
                             return null
                         }),
                         getUnreadChatIds(userId),
+                        getWaitingChatIds(userId),
                     ])
                     // Without the running list, say nothing rather than clear the spinners.
-                    if (running) send('snapshot', { running, unread })
+                    if (running) send('snapshot', { running, unread, waiting })
                 })
             }
             const handleEvent = (event: ChatEvent) => {

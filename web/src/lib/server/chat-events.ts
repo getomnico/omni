@@ -71,6 +71,11 @@ export async function getUnreadAfter(userId: string, chatId: string): Promise<st
     return (await getRedisClient()).hGet(unreadKey(userId), chatId)
 }
 
+// Written by omni-ai: chats stopped until the user approves or answers something.
+export async function getWaitingChatIds(userId: string): Promise<string[]> {
+    return (await getRedisClient()).sMembers(`chat:waiting:${userId}`)
+}
+
 /** Also tells the user's other tabs and devices to drop the unread indicator. */
 export async function markChatRead(userId: string, chatId: string): Promise<void> {
     const client = await getRedisClient()

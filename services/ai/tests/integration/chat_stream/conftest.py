@@ -127,6 +127,7 @@ async def redis_keys(redis_client) -> None:
         steering_queue_key("*"),
         steering_dedupe_key("*"),
         "chat:unread:*",
+        "chat:waiting:*",
     ):
         cursor = 0
         while True:
