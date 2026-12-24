@@ -303,9 +303,9 @@ def _format_project_instructions_block(instructions: str) -> str:
 def _format_project_id_block(project_id: str) -> str:
     return (
         "\n\n# Current project\n"
-        f"This chat is in a project with project_id={project_id}. Pass it as "
-        "`project_id` to `search_chats` or `list_chats` for questions about "
-        "this project's conversations."
+        f"This chat is in a project with project_id={project_id}. `search_chats` and "
+        "`list_chats` cover this project's chats and chats outside any project. "
+        "Pass the id as `project` to see only this project's."
     )
 
 
