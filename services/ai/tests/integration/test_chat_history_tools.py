@@ -4,8 +4,24 @@ from ulid import ULID
 from db import ChatsRepository, MessagesRepository, UsersRepository
 from tools.chat_history_handler import ChatHistoryToolHandler
 from tools.registry import ToolContext
+from tools.searcher_client import (
+    ChatSearchHit,
+    ChatSearchRequest,
+    ChatSearchResponse,
+    ChatSnippet,
+)
 
 pytestmark = pytest.mark.integration
+
+
+class StubSearcher:
+    """Matching is omni-searcher's job and is tested there."""
+
+    def __init__(self) -> None:
+        self.results: list[ChatSearchHit] = []
+
+    async def search_chats(self, request: ChatSearchRequest) -> ChatSearchResponse:
+        return ChatSearchResponse(results=self.results)
 
 
 @pytest.mark.asyncio
@@ -29,7 +45,22 @@ async def test_chat_history_tools_search_and_read_user_chat(db_pool):
     )
     current_chat = await chats.create(user.id, title="Current conversation")
 
-    handler = ChatHistoryToolHandler(chats_repo=chats, messages_repo=messages)
+    searcher = StubSearcher()
+    searcher.results = [
+        ChatSearchHit(
+            chat_id=previous_chat.id,
+            title=previous_chat.title,
+            last_activity_at=matching_message.created_at,
+            message_count=2,
+            source="message",
+            snippet=ChatSnippet(
+                message_id=matching_message.id, text="The product decision"
+            ),
+        )
+    ]
+    handler = ChatHistoryToolHandler(
+        searcher=searcher, chats_repo=chats, messages_repo=messages
+    )
     context = ToolContext(chat_id=current_chat.id, user_id=user.id)
 
     search_result = await handler.execute(
@@ -37,7 +68,6 @@ async def test_chat_history_tools_search_and_read_user_chat(db_pool):
     )
     search_text = search_result.content[0]["text"]
     assert previous_chat.id in search_text
-    assert current_chat.id not in search_text
     assert matching_message.id in search_text
 
     read_result = await handler.execute(
@@ -70,7 +100,9 @@ async def test_chat_history_tools_do_not_expose_other_users_chats(db_pool):
         {"role": "user", "content": "A private secret."},
     )
 
-    handler = ChatHistoryToolHandler(chats_repo=chats, messages_repo=messages)
+    handler = ChatHistoryToolHandler(
+        searcher=StubSearcher(), chats_repo=chats, messages_repo=messages
+    )
     result = await handler.execute(
         "read_chat",
         {"chat_id": private_chat.id},

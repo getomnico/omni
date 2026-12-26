@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from db.models import Chat, ChatListItem, ChatMessage, ChatSearchHit, UserConfiguration
+from db.models import Chat, ChatListItem, ChatMessage, UserConfiguration
 from tools.chat_history_handler import (
     _MAX_MESSAGE_TEXT,
     ChatHistoryToolHandler,
@@ -11,23 +11,33 @@ from tools.chat_history_handler import (
     _truncate,
 )
 from tools.registry import ToolContext
+from tools.searcher_client import (
+    ChatSearchHit,
+    ChatSearchRequest,
+    ChatSearchResponse,
+    ChatSnippet,
+)
+
+
+class FakeSearcher:
+    def __init__(self, hits: list[ChatSearchHit] | None = None) -> None:
+        self.hits = hits or []
+        self.request: ChatSearchRequest | None = None
+
+    async def search_chats(self, request: ChatSearchRequest) -> ChatSearchResponse:
+        self.request = request
+        return ChatSearchResponse(results=self.hits)
 
 
 class FakeChatsRepository:
-    def __init__(self, hits: list[ChatSearchHit], chat: Chat | None = None) -> None:
-        self.hits = hits
+    def __init__(self, chat: Chat | None = None) -> None:
         self.chat = chat
-        self.search_args: dict[str, Any] | None = None
         self.list_args: dict[str, Any] | None = None
         self.listed: list[ChatListItem] = []
 
     async def list_recent(self, **kwargs: Any) -> list[ChatListItem]:
         self.list_args = kwargs
         return self.listed
-
-    async def search(self, **kwargs: Any) -> list[ChatSearchHit]:
-        self.search_args = kwargs
-        return self.hits
 
     async def get(self, chat_id: str) -> Chat | None:
         return self.chat if self.chat is not None and self.chat.id == chat_id else None
@@ -83,16 +93,19 @@ async def test_search_chats_is_user_scoped_and_returns_branch_anchor() -> None:
         ChatSearchHit(
             chat_id="01CHAT",
             title="Planning conversation",
-            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+            last_activity_at=datetime(2026, 1, 1, tzinfo=UTC),
             message_count=4,
-            snippet="We decided to ship the feature in March.",
             source="message",
-            matched_message_id="01MATCH",
+            snippet=ChatSnippet(
+                message_id="01MATCH", text="We decided to ship the feature in March."
+            ),
         )
     ]
-    chats = FakeChatsRepository(hits)
+    searcher = FakeSearcher(hits)
     handler = ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        searcher=searcher,
+        chats_repo=FakeChatsRepository(),
+        messages_repo=FakeMessagesRepository({}),
     )
 
     result = await handler.execute(
@@ -103,15 +116,12 @@ async def test_search_chats_is_user_scoped_and_returns_branch_anchor() -> None:
     text = result.content[0]["text"]
     assert "01CHAT" in text
     assert "01MATCH" in text
-    assert chats.search_args == {
-        "user_id": "01USER",
-        "query": "feature launch",
-        "limit": 10,
-        "exclude_chat_id": "01CURRENT",
-        "project_id": None,
-        "since": None,
-        "until": None,
-    }
+    assert searcher.request == ChatSearchRequest(
+        user_id="01USER",
+        query="feature launch",
+        limit=10,
+        exclude_chat_id="01CURRENT",
+    )
 
 
 @pytest.mark.asyncio
@@ -123,7 +133,9 @@ async def test_read_chat_paginates_active_branch() -> None:
     path = [first, second, third]
     messages = FakeMessagesRepository({None: path})
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat), messages_repo=messages
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
+        messages_repo=messages,
     )
 
     result = await handler.execute(
@@ -148,7 +160,9 @@ async def test_read_chat_uses_requested_branch_and_sequence_range() -> None:
     branch = [root, branch_message]
     messages = FakeMessagesRepository({branch_message.id: branch})
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat), messages_repo=messages
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
+        messages_repo=messages,
     )
 
     result = await handler.execute(
@@ -170,9 +184,10 @@ async def test_read_chat_uses_requested_branch_and_sequence_range() -> None:
 
 @pytest.mark.asyncio
 async def test_chat_history_is_unavailable_without_user_context() -> None:
-    chats = FakeChatsRepository([])
+    chats = FakeChatsRepository()
+    searcher = FakeSearcher()
     handler = ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        searcher=searcher, chats_repo=chats, messages_repo=FakeMessagesRepository({})
     )
 
     result = await handler.execute(
@@ -181,7 +196,7 @@ async def test_chat_history_is_unavailable_without_user_context() -> None:
 
     assert result.is_error is False
     assert "no user context" in result.content[0]["text"]
-    assert chats.search_args is None
+    assert searcher.request is None
 
 
 @pytest.mark.asyncio
@@ -200,7 +215,8 @@ async def test_read_chat_summarizes_tool_blocks_and_omits_thinking() -> None:
         ],
     )
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat),
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
         messages_repo=FakeMessagesRepository({None: [message]}),
     )
 
@@ -219,7 +235,8 @@ async def test_read_chat_preserves_end_sequence_in_pagination() -> None:
         _message(f"01MSG{index}", index, f"Message {index}") for index in range(1, 5)
     ]
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat),
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
         messages_repo=FakeMessagesRepository({None: path}),
     )
 
@@ -254,7 +271,8 @@ async def test_read_chat_recounts_messages_after_output_trimming() -> None:
     chat = _chat()
     path = [_message(f"01MSG{index}", index, "a" * 622) for index in range(1, 51)]
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat),
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
         messages_repo=FakeMessagesRepository({None: path}),
     )
 
@@ -276,7 +294,8 @@ async def test_read_chat_caps_total_output_and_continues() -> None:
     ]
     path = [_message(f"01MSG{index}", index, large_content) for index in range(1, 21)]
     handler = ChatHistoryToolHandler(
-        chats_repo=FakeChatsRepository([], chat),
+        searcher=FakeSearcher(),
+        chats_repo=FakeChatsRepository(chat),
         messages_repo=FakeMessagesRepository({None: path}),
     )
 
@@ -287,22 +306,26 @@ async def test_read_chat_caps_total_output_and_continues() -> None:
     assert "next_start_seq=" in text
 
 
-def _handler(chats: FakeChatsRepository) -> ChatHistoryToolHandler:
+def _handler(
+    chats: FakeChatsRepository, searcher: FakeSearcher | None = None
+) -> ChatHistoryToolHandler:
     return ChatHistoryToolHandler(
-        chats_repo=chats, messages_repo=FakeMessagesRepository({})
+        searcher=searcher or FakeSearcher(),
+        chats_repo=chats,
+        messages_repo=FakeMessagesRepository({}),
     )
 
 
 @pytest.mark.asyncio
 async def test_search_chats_passes_date_and_project_filters_in_user_timezone() -> None:
-    chats = FakeChatsRepository([])
+    searcher = FakeSearcher()
     context = ToolContext(
         chat_id="01CURRENT",
         user_id="01USER",
         user_configuration=UserConfiguration(timezone="Asia/Kolkata"),
     )
 
-    await _handler(chats).execute(
+    await _handler(FakeChatsRepository(), searcher).execute(
         "search_chats",
         {
             "query": "launch",
@@ -313,16 +336,16 @@ async def test_search_chats_passes_date_and_project_filters_in_user_timezone() -
         context,
     )
 
-    assert chats.search_args is not None
-    assert chats.search_args["since"] == datetime(2026, 12, 13, 18, 30, tzinfo=UTC)
-    assert chats.search_args["until"] == datetime(2026, 12, 20, 18, 30, tzinfo=UTC)
-    assert chats.search_args["project_id"] == "01PROJECTAAAAAAAAAAAAAAAAA"
-    assert chats.search_args["user_id"] == "01USER"
+    assert searcher.request is not None
+    assert searcher.request.since == datetime(2026, 12, 13, 18, 30, tzinfo=UTC)
+    assert searcher.request.until == datetime(2026, 12, 20, 18, 30, tzinfo=UTC)
+    assert searcher.request.project_id == "01PROJECTAAAAAAAAAAAAAAAAA"
+    assert searcher.request.user_id == "01USER"
 
 
 @pytest.mark.asyncio
 async def test_list_chats_formats_items_and_scopes_to_the_caller() -> None:
-    chats = FakeChatsRepository([])
+    chats = FakeChatsRepository()
     chats.listed = [
         ChatListItem(
             chat_id="01CHAT",
@@ -363,9 +386,7 @@ async def test_list_chats_formats_items_and_scopes_to_the_caller() -> None:
 
 @pytest.mark.asyncio
 async def test_list_chats_reports_an_empty_range() -> None:
-    result = await _handler(FakeChatsRepository([])).execute(
-        "list_chats", {}, _context()
-    )
+    result = await _handler(FakeChatsRepository()).execute("list_chats", {}, _context())
 
     assert result.is_error is False
     assert result.content[0]["text"] == "No past chats in that range."
@@ -384,7 +405,7 @@ async def test_list_chats_reports_an_empty_range() -> None:
     ],
 )
 async def test_list_chats_rejects_bad_date_bounds(tool_input: dict[str, str]) -> None:
-    chats = FakeChatsRepository([])
+    chats = FakeChatsRepository()
 
     result = await _handler(chats).execute("list_chats", tool_input, _context())
 
@@ -394,7 +415,7 @@ async def test_list_chats_rejects_bad_date_bounds(tool_input: dict[str, str]) ->
 
 @pytest.mark.asyncio
 async def test_list_chats_is_unavailable_without_user_context() -> None:
-    chats = FakeChatsRepository([])
+    chats = FakeChatsRepository()
 
     result = await _handler(chats).execute("list_chats", {}, _context(None))
 

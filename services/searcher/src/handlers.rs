@@ -1,4 +1,5 @@
 use crate::capabilities_repository::AgentCapabilitiesRepository;
+use crate::chat_search::{ChatSearchRepository, ChatSearchRequest, ChatSearchResponse};
 use crate::models::{
     AttributeValuesResponse, CapabilitiesSyncRequest, CapabilitiesSyncResponse,
     CapabilitiesUpsertRequest, CapabilitiesUpsertResponse, CapabilitySearchRequest,
@@ -206,6 +207,19 @@ pub async fn search(
     }
 
     Ok(Json(serde_json::to_value(response)?))
+}
+
+pub async fn chat_search(
+    State(state): State<AppState>,
+    Json(request): Json<ChatSearchRequest>,
+) -> SearcherResult<Json<ChatSearchResponse>> {
+    if request.user_id.trim().is_empty() {
+        return Err(SearcherError::BadRequest("user_id is required".to_string()));
+    }
+    let results = ChatSearchRepository::new(state.db_pool.pool())
+        .search(&request)
+        .await?;
+    Ok(Json(ChatSearchResponse { results }))
 }
 
 pub async fn recent_searches(

@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from datetime import datetime
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel
@@ -65,6 +67,34 @@ class SearcherError(httpx.HTTPStatusError):
     """Custom error for searcher API call failures."""
 
     pass
+
+
+class ChatSearchRequest(BaseModel):
+    user_id: str
+    query: str
+    limit: int
+    exclude_chat_id: str | None = None
+    project_id: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class ChatSnippet(BaseModel):
+    message_id: str
+    text: str
+
+
+class ChatSearchHit(BaseModel):
+    chat_id: str
+    title: str | None
+    last_activity_at: datetime
+    message_count: int
+    source: Literal["title", "message"]
+    snippet: ChatSnippet | None
+
+
+class ChatSearchResponse(BaseModel):
+    results: list[ChatSearchHit]
 
 
 class PeopleSearchRequest(BaseModel):
@@ -218,6 +248,19 @@ class SearcherClient:
         except Exception as e:
             logger.error(f"Call to searcher service failed: {e}")
             raise
+
+    async def search_chats(self, request: ChatSearchRequest) -> ChatSearchResponse:
+        """Search a user's past chats using omni-searcher."""
+        response = await self.client.post(
+            f"{self.searcher_url}/chats/search", json=request.model_dump(mode="json")
+        )
+        if response.status_code != 200:
+            raise SearcherError(
+                message=f"Chat search failed: {response.status_code} {response.text}",
+                request=response.request,
+                response=response,
+            )
+        return ChatSearchResponse.model_validate(response.json())
 
     async def search_people(self, request: PeopleSearchRequest) -> PeopleSearchResponse:
         """Search the people directory using omni-searcher service."""
