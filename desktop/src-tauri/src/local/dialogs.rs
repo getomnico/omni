@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::sync::oneshot;
 
 async fn on_main_thread<T, F>(
@@ -86,10 +86,15 @@ pub async fn pick_folder(
 ) -> Option<PathBuf> {
     let title = title.to_owned();
     let parent = parent.cloned();
+    let home = app.path().home_dir().ok();
     on_main_thread(app, move || {
         let mut dialog = AsyncFileDialog::new()
             .set_title(title)
             .set_can_create_directories(true);
+        // GTK otherwise opens on Recent, where a folder picker can't pick and a typed path is ignored.
+        if let Some(home) = home {
+            dialog = dialog.set_directory(home);
+        }
         if let Some(parent) = &parent {
             dialog = dialog.set_parent(parent);
         }

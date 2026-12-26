@@ -1,10 +1,11 @@
 <script lang="ts">
-    import { enhance } from '$app/forms'
+    import { deserialize } from '$app/forms'
+    import { invalidateAll } from '$app/navigation'
     import { Laptop } from '@lucide/svelte'
     import { Button } from '$lib/components/ui/button'
     import {
+        ConfirmDialog,
         EmptyState,
-        InlineAlert,
         List,
         ListRow,
         PageContainer,
@@ -14,9 +15,33 @@
     } from '$lib/components/app'
     import type { PageProps } from './$types'
 
-    let { data, form }: PageProps = $props()
+    let { data }: PageProps = $props()
 
-    let revokingId = $state<string | null>(null)
+    type Device = (typeof data.devices)[number]
+
+    let revokeTarget = $state<Device | null>(null)
+    let revokeOpen = $state(false)
+
+    function askToRevoke(device: Device) {
+        revokeTarget = device
+        revokeOpen = true
+    }
+
+    async function revoke() {
+        if (!revokeTarget) return
+        const body = new FormData()
+        body.set('deviceId', revokeTarget.id)
+        const response = await fetch('?/revoke', {
+            method: 'POST',
+            body,
+            headers: { 'x-sveltekit-action': 'true' },
+        })
+        const result = deserialize(await response.text())
+        if (result.type === 'error') throw new Error(result.error?.message ?? 'Request failed')
+        if (result.type === 'failure')
+            throw new Error(String(result.data?.error ?? 'Request failed'))
+        await invalidateAll()
+    }
 
     const platformLabels: Record<string, string> = {
         macos: 'macOS',
@@ -34,7 +59,7 @@
         return relativeTime.format(Math.round(hours / 24), 'day')
     }
 
-    function meta(device: (typeof data.devices)[number]): string {
+    function meta(device: Device): string {
         const seen = device.online ? null : `Last seen ${lastSeen(device.lastSeenAt)}`
         const signedIn = `Signed in ${device.createdAt.toLocaleDateString()}`
         return [platformLabels[device.platform], seen, signedIn].filter(Boolean).join(' · ')
@@ -53,10 +78,6 @@
     <Section
         title="Signed-in devices"
         description="Revoking a device signs it out right away. To use Omni there again, sign in from the app.">
-        {#if form?.error}
-            <InlineAlert tone="danger" title={form.error} class="mb-4" />
-        {/if}
-
         {#if data.devices.length === 0}
             <EmptyState
                 size="inline"
@@ -80,26 +101,13 @@
                             {/if}
                         {/snippet}
                         {#snippet trailing()}
-                            <form
-                                method="POST"
-                                action="?/revoke"
-                                use:enhance={() => {
-                                    revokingId = device.id
-                                    return async ({ update }) => {
-                                        await update()
-                                        revokingId = null
-                                    }
-                                }}>
-                                <input type="hidden" name="deviceId" value={device.id} />
-                                <Button
-                                    type="submit"
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={revokingId === device.id}
-                                    class="cursor-pointer">
-                                    {revokingId === device.id ? 'Revoking…' : 'Revoke'}
-                                </Button>
-                            </form>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onclick={() => askToRevoke(device)}
+                                class="cursor-pointer">
+                                Revoke
+                            </Button>
                         {/snippet}
                     </ListRow>
                 {/each}
@@ -107,3 +115,16 @@
         {/if}
     </Section>
 </PageContainer>
+
+<ConfirmDialog
+    bind:open={revokeOpen}
+    title={revokeTarget?.id === data.currentDeviceId
+        ? 'Revoke this computer?'
+        : `Revoke "${revokeTarget?.name}"?`}
+    description={revokeTarget?.id === data.currentDeviceId
+        ? 'Omni for desktop signs out here right away. To use it again, sign in from the app.'
+        : 'Omni for desktop signs out on that computer right away. To use it there again, sign in from the app.'}
+    confirmLabel="Revoke device"
+    destructive
+    errorTitle="Couldn't revoke the device"
+    onConfirm={revoke} />
