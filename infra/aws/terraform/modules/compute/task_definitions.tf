@@ -321,6 +321,7 @@ resource "aws_ecs_task_definition" "connector_manager" {
 
     environment = concat(local.common_environment, [
       { name = "PORT", value = "3004" },
+      { name = "AI_SERVICE_URL", value = "http://ai.omni-${var.customer_name}.local:3003" },
       { name = "MAX_CONCURRENT_SYNCS", value = var.max_concurrent_syncs },
       { name = "MAX_CONCURRENT_SYNCS_PER_TYPE", value = var.max_concurrent_syncs_per_type },
       { name = "SCHEDULER_POLL_INTERVAL_SECONDS", value = var.scheduler_poll_interval_seconds },

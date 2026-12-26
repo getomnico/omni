@@ -7,6 +7,7 @@ use omni_connector_manager::{
 };
 use omni_connector_sdk::SdkClient;
 use redis::AsyncCommands;
+use shared::AIClient;
 use shared::ObjectStorage;
 use shared::db::repositories::service_credentials::ServiceCredentialsRepo;
 use shared::models::{AuthType, ConnectorManifest, IntegrationType, ServiceCredential, SyncType};
@@ -55,6 +56,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
         database: test_env.database_config(),
         redis: test_env.redis_config(),
         port: 0,
+        ai_service_url: test_env.mock_ai_server.base_url.clone(),
         max_concurrent_syncs: 2,
         max_concurrent_syncs_per_type: 3,
         scheduler_interval_seconds: 600,
@@ -64,6 +66,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
         sync_backoff_base_seconds: 30,
         sync_backoff_max_seconds: 3600,
         sync_max_consecutive_failures: 10,
+        connector_demand_url: None,
     };
 
     let content_storage: Arc<dyn ObjectStorage> =
@@ -119,6 +122,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
     let app_state = AppState {
         db_pool: test_env.db_pool.clone(),
         redis_client: redis_client.clone(),
+        ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
         extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(config.extraction_concurrency)),
         config,
         sync_manager,

@@ -7,10 +7,10 @@ use omni_connector_manager::{
     sync_manager::SyncManager,
 };
 use redis::{AsyncCommands, Client as RedisClient};
-use shared::ObjectStorage;
 use shared::models::{ConnectorManifest, IntegrationType, SyncType};
 use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
+use shared::{AIClient, ObjectStorage};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -29,7 +29,7 @@ impl TestFixture {
         omni_indexer::AppState {
             db_pool: self.state.db_pool.clone(),
             redis_client: self.state.redis_client.clone(),
-            ai_client: shared::AIClient::new(self.test_env.mock_ai_server.base_url.clone()),
+            ai_client: AIClient::new(self.test_env.mock_ai_server.base_url.clone()),
             content_storage: self.state.content_storage.clone(),
             embedding_queue: shared::embedding_queue::EmbeddingQueue::new(
                 self.state.db_pool.pool().clone(),
@@ -56,6 +56,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         database: test_env.database_config(),
         redis: test_env.redis_config(),
         port: 0,
+        ai_service_url: test_env.mock_ai_server.base_url.clone(),
         max_concurrent_syncs: 2,
         max_concurrent_syncs_per_type: 3,
         scheduler_interval_seconds: 600,
@@ -129,6 +130,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         db_pool: test_env.db_pool.clone(),
         redis_client,
         extraction_semaphore: Arc::new(Semaphore::new(config.extraction_concurrency)),
+        ai_client: AIClient::new(config.ai_service_url.clone()),
         config,
         sync_manager,
         remote_mcp_gateway,

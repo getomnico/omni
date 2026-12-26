@@ -8,6 +8,7 @@ use omni_connector_manager::{
 };
 use omni_connector_sdk::{SdkClient, SyncContext};
 use serde_json::{Value as JsonValue, json};
+use shared::AIClient;
 use shared::models::{SyncStatus, SyncType};
 use shared::storage::ObjectStorage;
 use shared::storage::postgres::PostgresStorage;
@@ -56,6 +57,7 @@ impl Fixture {
                 redis_url: "redis://localhost".to_string(),
             },
             port: 0,
+            ai_service_url: test_env.mock_ai_server.base_url.clone(),
             max_concurrent_syncs: 10,
             max_concurrent_syncs_per_type: 3,
             scheduler_interval_seconds: 30,
@@ -82,6 +84,7 @@ impl Fixture {
         let app = create_app(AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
+            ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 config.extraction_concurrency,
             )),

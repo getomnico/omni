@@ -31,7 +31,3 @@ pub use shared::models::{
 };
 pub use shared::rate_limiter::{RateLimiter, RetryableError};
 pub use shared::telemetry;
-
-pub mod content_extractor {
-    pub use shared::content_extractor::extract_content;
-}

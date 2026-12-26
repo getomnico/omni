@@ -23,7 +23,7 @@ use config::ConnectorManagerConfig;
 use redis::Client as RedisClient;
 use remote_mcp::{gateway::RemoteMcpGateway, registry};
 use shared::{
-    DatabasePool, ObjectStorage,
+    AIClient, DatabasePool, ObjectStorage,
     telemetry::{self, TelemetryConfig},
 };
 use std::net::SocketAddr;
@@ -42,6 +42,7 @@ pub struct AppState {
     pub sync_manager: Arc<SyncManager>,
     pub remote_mcp_gateway: Arc<RemoteMcpGateway>,
     pub content_storage: Arc<dyn ObjectStorage>,
+    pub ai_client: AIClient,
     pub extraction_semaphore: Arc<Semaphore>,
 }
 
@@ -186,6 +187,7 @@ pub async fn run_server() -> AnyhowResult<()> {
         sync_manager: sync_manager.clone(),
         remote_mcp_gateway: remote_mcp_gateway.clone(),
         content_storage,
+        ai_client: AIClient::new(config.ai_service_url.clone()),
         extraction_semaphore: Arc::new(Semaphore::new(config.extraction_concurrency)),
     };
 

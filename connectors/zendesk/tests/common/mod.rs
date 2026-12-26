@@ -8,6 +8,7 @@ use omni_connector_manager::{
 };
 use omni_connector_sdk::{SdkClient, SyncContext};
 use serde_json::{Value as JsonValue, json};
+use shared::AIClient;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::{SyncRun, SyncStatus, SyncType};
 use shared::storage::ObjectStorage;
@@ -49,6 +50,7 @@ impl Fixture {
                 redis_url: "redis://localhost".to_string(),
             },
             port: 0,
+            ai_service_url: test_env.mock_ai_server.base_url.clone(),
             max_concurrent_syncs: 10,
             max_concurrent_syncs_per_type: 3,
             scheduler_interval_seconds: 30,
@@ -58,6 +60,7 @@ impl Fixture {
             sync_backoff_base_seconds: 30,
             sync_backoff_max_seconds: 3600,
             sync_max_consecutive_failures: 10,
+            connector_demand_url: None,
         };
         let redis_client = redis::Client::open(config.redis.redis_url.clone())?;
         let sync_manager = Arc::new(SyncManager::new(
@@ -74,6 +77,7 @@ impl Fixture {
         let app = create_app(AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
+            ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 config.extraction_concurrency,
             )),

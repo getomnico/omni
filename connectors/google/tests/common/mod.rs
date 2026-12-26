@@ -4,6 +4,7 @@ use omni_connector_sdk::{Connector, SdkClient};
 use omni_google_connector::connector::GoogleConnector;
 use omni_google_connector::routes;
 use omni_google_connector::sync::SyncManager;
+use shared::AIClient;
 use shared::ObjectStorage;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::SyncType;
@@ -54,6 +55,7 @@ impl GoogleConnectorTestFixture {
             database: test_env.database_config(),
             redis: test_env.redis_config(),
             port: 0,
+            ai_service_url: test_env.mock_ai_server.base_url.clone(),
             max_concurrent_syncs: 2,
             max_concurrent_syncs_per_type: 3,
             scheduler_interval_seconds: 600,
@@ -63,6 +65,7 @@ impl GoogleConnectorTestFixture {
             sync_max_consecutive_failures: 10,
             extraction_concurrency: 2,
             extraction_retry_after_seconds: 1,
+            connector_demand_url: None,
         };
 
         let content_storage: Arc<dyn ObjectStorage> =
@@ -87,6 +90,7 @@ impl GoogleConnectorTestFixture {
         let app_state = AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
+            ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
             config,
             sync_manager: cm_sync_manager,
             remote_mcp_gateway,

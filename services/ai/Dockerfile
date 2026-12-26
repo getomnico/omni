@@ -37,7 +37,16 @@ FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+# Tesseract language packs for OCR of scanned PDFs, as Debian names them
+# (tesseract-ocr-<code>), space-separated. OCR_LANGUAGES picks among them.
+ARG OCR_LANGUAGE_PACKS="eng"
+# Tesseract for OCR, catdoc for old Word (.doc) documents.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    tesseract-ocr \
+    catdoc \
+    $(for lang in $OCR_LANGUAGE_PACKS; do echo "tesseract-ocr-$lang"; done) \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

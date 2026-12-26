@@ -7,6 +7,7 @@ pub struct ConnectorManagerConfig {
     pub database: DatabaseConfig,
     pub redis: RedisConfig,
     pub port: u16,
+    pub ai_service_url: String,
     pub max_concurrent_syncs: usize,
     pub max_concurrent_syncs_per_type: usize,
     pub scheduler_interval_seconds: u64,
@@ -29,6 +30,16 @@ impl ConnectorManagerConfig {
             eprintln!("ERROR: Invalid port number in 'PORT': '{}'", port_str);
             process::exit(1);
         });
+
+        // Content extraction runs in the AI service.
+        let ai_service_url = env::var("AI_SERVICE_URL")
+            .ok()
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| {
+                eprintln!("ERROR: Required environment variable 'AI_SERVICE_URL' is not set");
+                process::exit(1);
+            });
 
         let max_concurrent_syncs = env::var("MAX_CONCURRENT_SYNCS")
             .unwrap_or_else(|_| "10".to_string())
@@ -85,6 +96,7 @@ impl ConnectorManagerConfig {
             database,
             redis,
             port,
+            ai_service_url,
             max_concurrent_syncs,
             max_concurrent_syncs_per_type,
             scheduler_interval_seconds,
