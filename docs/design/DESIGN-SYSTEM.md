@@ -14,7 +14,7 @@ Status words: a spec marked **specified, not mocked** has no mockup and is built
 
 1. **Few patterns, used everywhere.** A list is a ListRow list or a DataTable. A page starts with a PageHeader inside a PageContainer. A status is a StatusBadge. If a page needs something that is not in section 4, the component is added to the system first, then used. In practice: no page-local `h1` classes, no page-local max-widths, no one-off badges.
 
-2. **Quiet by default, loud by exception.** The healthy state shows nothing. A source that syncs fine has no badge; a user who is active has no badge. Colour appears only for something the user must notice or act on. In practice: at most one primary button per view, status badges only for exceptions, no status dots of any colour.
+2. **Quiet by default, loud by exception.** The healthy state shows nothing. A source that syncs fine has no badge; a user who is active has no badge. Colour appears only for something the user must notice or act on. In practice: at most one primary button per view, status badges only for exceptions, no status dots of any colour (one exception: the unread chat dot, see 2.1).
 
 3. **Flat surfaces, separated by space.** Sections are a heading and whitespace, not a card. Lists are rows with dividers, not a card per row. Cards are for self-contained objects in a grid (a provider tile, a stat tile) and for floating layers. Shadows are only for things that float.
 
@@ -184,7 +184,7 @@ Notes on these choices:
 - **Never `text-faint-foreground` on `bg-accent`.** That pair is 4.4:1 in light and 3.9:1 in dark. Text on a selected or hovered fill is `text-foreground` or `text-muted-foreground`.
 - **Overlay and shadows are not tokens.** The overlay is `bg-black/50` and shadows are Tailwind's `shadow-sm`, `shadow-md` and `shadow-lg`, the same in both themes. (The mockups name these values `--overlay` and `--shadow-color`; the app does not need them.)
 - **Success exists as a tone but is never a StatusBadge.** It is used for a success Toast icon and a transient "Connected" confirmation line. See 4.7.
-- **No status dots.** No `size-2 rounded-full bg-*` elements anywhere, in any colour. Tone is carried by a tinted background and, where useful, a 12px icon.
+- **No status dots.** No `size-2 rounded-full bg-*` elements anywhere, in any colour. Tone is carried by a tinted background and, where useful, a 12px icon. The one exception is the unread dot on a sidebar chat (`chat-activity-indicator.svelte`): a small solid `bg-foreground` dot at the end of the row, with the title in semibold.
 
 ### 2.2 Typography
 
@@ -1203,7 +1203,7 @@ Add `web/scripts/check-design.sh`, run it from the `lint` script in `web/package
 | No page-local h1 | `<h1\b` | everything except `app/page-header.svelte`, `app/auth-shell.svelte`, `app/error-page.svelte` and markdown rendering |
 | No page-local max-width | `\bmax-w-(xl\|2xl\|3xl\|4xl\|5xl\|6xl\|7xl\|screen-\w+)\b` | `src/routes/**` |
 | No dashed borders | `\bborder-dashed\b` | all |
-| No status dots | `(size\|h\|w)-(1\.5\|2\|2\.5)\b[^"']*rounded-full[^"']*bg-` | all (heuristic; review catches the rest) |
+| No status dots | `(size\|h\|w)-(1\.5\|2\|2\.5)\b[^"']*rounded-full[^"']*bg-` | all except `chat-activity-indicator.svelte` (heuristic; review catches the rest) |
 | Buttons have cursor-pointer | `<button\b(?![^>]*cursor-pointer)` multiline | outside `ui/` |
 
 Rollout: commit the script with a baseline allowlist file (`web/scripts/design-allowlist.txt`, one `path:rule` per line) generated from current violations, so CI is green on day one and only new violations fail. Each migration PR deletes its lines from the allowlist. The allowlist must be empty at the end of the pass, then the mechanism is removed.

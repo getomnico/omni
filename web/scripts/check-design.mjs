@@ -115,7 +115,8 @@ const RULES = [
         id: 'status-dot',
         description: 'status dot; use StatusBadge',
         pattern: /\b(size|h|w)-(1\.5|2|2\.5)\b[^"'`]*rounded-full[^"'`]*bg-/g,
-        applies: isSvelteOrTs,
+        applies: (p) =>
+            isSvelteOrTs(p) && p !== 'src/lib/components/chat-activity-indicator.svelte',
     },
     {
         id: 'button-cursor',
