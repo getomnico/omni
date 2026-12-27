@@ -30,6 +30,16 @@
   value: {{ include "omni.docling.enabled" . | quote }}
 - name: BODY_SIZE_LIMIT
   value: {{ .Values.web.bodySizeLimit | quote }}
+{{- $proxies := .Values.web.clientIp.trustedProxies }}
+{{- if eq $proxies "auto" }}
+{{- $proxies = ternary "private" "" .Values.ingress.enabled }}
+{{- end }}
+- name: TRUSTED_PROXIES
+  value: {{ $proxies | quote }}
+- name: TRUSTED_PROXY_COUNT
+  value: {{ .Values.web.clientIp.proxyCount | quote }}
+- name: CLIENT_IP_HEADER
+  value: {{ .Values.web.clientIp.header | quote }}
 {{ include "omni.env.extra" .Values.web }}
 {{- end }}
 {{ include "omni.workload" (dict "root" . "component" "web" "svc" .Values.web "image" (include "omni.serviceImage" (dict "root" . "svc" .Values.web "repository" "omni-web")) "env" (include "omni.web.env" .) "waitForMigrations" true) }}

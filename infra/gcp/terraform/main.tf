@@ -106,6 +106,8 @@ module "compute" {
   github_org    = var.github_org
   custom_domain = var.custom_domain
 
+  load_balancer_ip = module.loadbalancer.external_ip
+
   cloud_run_sa_email = google_service_account.cloud_run.email
   vpc_connector_id   = module.networking.vpc_connector_id
 

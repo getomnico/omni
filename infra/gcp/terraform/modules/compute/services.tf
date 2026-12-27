@@ -118,6 +118,10 @@ resource "google_cloud_run_v2_service" "web" {
           OMNI_DOMAIN           = var.custom_domain
           ORIGIN                = local.app_url
           APP_URL               = local.app_url
+          # Cloud Run's front end connects from a link-local address. Behind the load
+          # balancer the header ends "client, load balancer", hence two hops.
+          TRUSTED_PROXIES       = "169.254.0.0/16,${var.load_balancer_ip}"
+          TRUSTED_PROXY_COUNT   = "2"
           AI_ANSWER_ENABLED     = var.ai_answer_enabled
           AGENTS_ENABLED        = var.agents_enabled
         })
