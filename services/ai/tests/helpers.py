@@ -351,6 +351,29 @@ def empty_text_response_events():
     yield RawMessageStopEvent(type="message_stop")
 
 
+def chunked_text_llm(chunks: list[str]):
+    """Return a mock LLMProvider that streams its answer as one delta per chunk."""
+    start, block_start, delta, *rest = text_response_events("")
+
+    async def stream_response(*_args, **_kwargs):
+        yield start
+        yield block_start
+        for chunk in chunks:
+            yield delta.model_copy(
+                update={"delta": TextDelta(type="text_delta", text=chunk)}
+            )
+        for evt in rest:
+            yield evt
+
+    provider = AsyncMock()
+    provider.stream_response = stream_response
+    provider.health_check.return_value = True
+    provider.get_context_window_tokens.return_value = ContextWindowInfo(
+        tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+    )
+    return provider
+
+
 def create_mock_llm(
     tool_call_json: dict[str, Any],
     response_text: str = "Here are the results.",
