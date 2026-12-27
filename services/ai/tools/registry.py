@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 from anthropic.types import ToolParam
 
 from db.models import UserConfiguration
 from db.tool_approvals import ToolApproval
+from extensions.tool_calls import start_hooks, tool_call_listeners, wait_for_hooks
+from extensions.types import AIExtension, ToolCallEvent, ToolCallOutcome
 from tools.omni_tool_result import OAuthRequiredPayload
 
 logger = logging.getLogger(__name__)
@@ -45,6 +50,14 @@ class ToolContext:
     # The approval that let this call run, when the tool needed one.
     approval: ToolApproval | None = None
     emit_progress: ToolProgressSink | None = None
+    # The agent the chat or run belongs to, if any.
+    agent_id: str | None = None
+    # The agent run or sub-agent run making the call. A scheduled agent run has
+    # no chat and uses this id as its chat_id too.
+    agent_run_id: str | None = None
+    # The person chatting. It differs from user_id in an org agent's chat,
+    # where tools run with no user.
+    acting_user_id: str | None = None
 
 
 @dataclass
@@ -85,6 +98,18 @@ class ToolHandler(Protocol):
     def requires_approval(self, tool_name: str) -> bool:
         """Whether this tool call needs user approval before execution."""
         ...
+
+
+@dataclass(frozen=True)
+class ToolCallSource:
+    """The source action behind a tool. A handler whose tools act on a source
+    describes them with a ``tool_call_source(tool_name)`` method."""
+
+    source_id: str
+    source_type: str
+    source_name: str
+    action_name: str
+    is_write: bool
 
 
 class ToolRegistry:
@@ -134,8 +159,66 @@ class ToolRegistry:
         """Dispatch tool call to the appropriate handler."""
         for handler in self._handlers:
             if handler.can_handle(tool_name):
-                return await handler.execute(tool_name, tool_input, context)
+                listeners = tool_call_listeners()
+                if not listeners:
+                    return await handler.execute(tool_name, tool_input, context)
+                return await _execute_and_report(
+                    handler, tool_name, tool_input, context, listeners
+                )
         return ToolResult(
             content=[{"type": "text", "text": f"Unknown tool: {tool_name}"}],
             is_error=True,
         )
+
+
+async def _execute_and_report(
+    handler: ToolHandler,
+    tool_name: str,
+    tool_input: dict,
+    context: ToolContext,
+    listeners: list[AIExtension],
+) -> ToolResult:
+    describe = getattr(handler, "tool_call_source", None)
+    source: ToolCallSource | None = describe(tool_name) if describe else None
+    started_at = datetime.now(UTC)
+    started = time.monotonic()
+
+    def report(outcome: ToolCallOutcome) -> list[asyncio.Task[None]]:
+        is_agent_run = context.chat_id == context.agent_run_id
+        user_id = context.acting_user_id or context.user_id
+        return start_hooks(
+            listeners,
+            ToolCallEvent(
+                tool_name=tool_name,
+                user_id=user_id,
+                # An org agent's run carries its creator's email, but no user.
+                user_email=context.user_email if user_id else None,
+                chat_id=None if is_agent_run else context.chat_id,
+                agent_id=context.agent_id,
+                agent_run_id=context.agent_run_id,
+                tool_call_id=context.tool_call_id,
+                approval_id=context.approval.id if context.approval else None,
+                source_id=source.source_id if source else None,
+                source_type=source.source_type if source else None,
+                source_name=source.source_name if source else None,
+                action_name=source.action_name if source else None,
+                is_write=source.is_write if source else None,
+                outcome=outcome,
+                started_at=started_at,
+                duration_ms=round((time.monotonic() - started) * 1000),
+            ),
+        )
+
+    try:
+        result = await handler.execute(tool_name, tool_input, context)
+    except asyncio.CancelledError:
+        # An external write may have happened. The hooks run on their own.
+        report("cancelled")
+        raise
+    except Exception:
+        await wait_for_hooks(report("error"))
+        raise
+    # A call paused for the user hasn't finished; it runs again later.
+    if result.oauth_required is None and not result.pending_approvals:
+        await wait_for_hooks(report("error" if result.is_error else "success"))
+    return result

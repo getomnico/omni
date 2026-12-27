@@ -17,7 +17,7 @@ from db.connection import get_db_pool
 from db.documents import DocumentsRepository
 from db.models import Source, filter_sources_for_user, parse_allowed_action_origins
 from tools.omni_tool_result import OAuthRequiredPayload, encode_oauth_required
-from tools.registry import ToolContext, ToolResult
+from tools.registry import ToolCallSource, ToolContext, ToolResult
 from tools.sandbox import (
     is_textual_content_type,
     text_result_or_sandbox,
@@ -451,6 +451,18 @@ class ConnectorToolHandler:
         if self._source_filter is not None or self._action_whitelist is not None:
             return False if action.mode == "read" else True
         return action.mode == "write"
+
+    def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
+        action = self._actions.get(tool_name)
+        if action is None:
+            return None
+        return ToolCallSource(
+            source_id=action.source_id,
+            source_type=action.source_type,
+            source_name=action.source_name,
+            action_name=action.action_name,
+            is_write=action.mode == "write",
+        )
 
     async def check_oauth_required(
         self, tool_name: str, _tool_input: dict, context: ToolContext

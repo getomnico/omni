@@ -1,9 +1,11 @@
 import { env } from '$env/dynamic/private'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 import { json } from '@sveltejs/kit'
 import type { SearchResponse } from '$lib/types/search'
 import type { RequestHandler } from './$types'
 
-export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
+export const GET: RequestHandler = async (event) => {
+    const { params, url, fetch, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -92,6 +94,13 @@ export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
         if (allowedSources && docSourceType && !allowedSources.includes(docSourceType)) {
             return json({ error: 'Access denied for this source type' }, { status: 403 })
         }
+
+        await emitRequestEvent(event, 'document.opened', {
+            documentId,
+            sourceId: doc.source_id ?? null,
+            sourceType: docSourceType ?? null,
+            via: 'api',
+        })
 
         return json({
             id: doc.id,
