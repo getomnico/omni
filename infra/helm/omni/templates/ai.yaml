@@ -25,8 +25,8 @@
 {{- end }}
 - name: DOCLING_URL
   value: {{ include "omni.url.docling" . | quote }}
-- name: EXTRACTION_CONCURRENCY
-  value: {{ .Values.connectorManager.extractionConcurrency | quote }}
+- name: AI_EXTRACTION_WORKERS
+  value: {{ .Values.ai.extractionWorkers | quote }}
 - name: OCR_ENABLED
   value: {{ .Values.ai.ocr.enabled | quote }}
 - name: OCR_LANGUAGES

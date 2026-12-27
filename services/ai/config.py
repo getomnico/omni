@@ -134,11 +134,12 @@ SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
 
 
 # Content extraction for connectors (POST /extract): processes that read files
-# per omni-ai worker process.
-EXTRACTION_CONCURRENCY = get_env_positive_int("EXTRACTION_CONCURRENCY", 2)
+# per omni-ai worker process, so AI_WORKERS times this in all.
+AI_EXTRACTION_WORKERS = get_env_positive_int("AI_EXTRACTION_WORKERS", 2)
 DOCLING_URL: str | None = os.getenv("DOCLING_URL") or None
 # OCR of scanned PDFs, and of image files when OCR_IMAGES_ENABLED is set.
-OCR_ENABLED = get_env_flag("OCR_ENABLED", True)
+# Off by default: OCR can take minutes per file.
+OCR_ENABLED = get_env_flag("OCR_ENABLED", False)
 # Tesseract language codes joined with '+'; each needs its language pack in
 # the image (build argument OCR_LANGUAGE_PACKS).
 OCR_LANGUAGES = get_optional_env("OCR_LANGUAGES", "eng").strip()

@@ -50,8 +50,8 @@ async fn finalize_email_content(
     raw_attachments: Vec<crate::attachment::RawAttachment>,
 ) {
     // If the email body is HTML (no plain-text alternative), convert it via the
-    // connector manager so Docling is used when enabled. On failure the body is
-    // left out, as raw HTML tags must not be indexed.
+    // connector manager so Docling is used when enabled. On failure, fall back
+    // to a local conversion so we never index raw HTML tags.
     if email.body_is_html && !email.body_text.is_empty() {
         match ctx
             .sdk_client()
@@ -66,10 +66,10 @@ async fn finalize_email_content(
             Ok(text) => email.body_text = text,
             Err(e) => {
                 warn!(
-                    "Failed to convert HTML body for UID {}: {}, skipping the body",
+                    "Failed to convert HTML body for UID {}: {}, converting it locally",
                     email.imap_uid, e
                 );
-                email.body_text.clear();
+                email.body_text = crate::html::html_to_text(&email.body_text);
             }
         }
         email.body_is_html = false;
