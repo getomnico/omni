@@ -19,7 +19,6 @@
     const MIN_TURNS = 3
     // Tick lengths, as fractions of the longest.
     const REST_LENGTH = 0.25
-    const CURRENT_LENGTH = 0.5
     // In rem, so the effect follows the user's text size.
     const SPREAD = 1.25
     const REACH = 4
@@ -62,15 +61,14 @@
     }
 
     function tickLength(index: number): number {
-        const rest = index === currentIndex ? CURRENT_LENGTH : REST_LENGTH
         if (reducedMotion.current || (focusedIndex !== null && !pointer)) {
-            return index === activeIndex ? 1 : rest
+            return index === activeIndex ? 1 : REST_LENGTH
         }
-        if (!pointer) return rest
+        if (!pointer) return REST_LENGTH
         const center = ((index + 0.5) * listHeight) / turns.length
         const distance = (center - pointer.offset) / (SPREAD * rem)
-        const boost = (1 - rest) * pointer.strength * Math.exp(-(distance ** 2))
-        return boost < 0.01 ? rest : rest + boost
+        const boost = (1 - REST_LENGTH) * pointer.strength * Math.exp(-(distance ** 2))
+        return boost < 0.01 ? REST_LENGTH : REST_LENGTH + boost
     }
 
     // Cached, so pointer moves never force a layout of a long chat.
