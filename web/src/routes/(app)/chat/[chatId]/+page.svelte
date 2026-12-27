@@ -421,6 +421,10 @@
                 streamResponse(chatId, 'resume')
             } else if (status?.pendingSteering) {
                 streamResponse(chatId)
+            } else if (status?.resumable) {
+                // A run that ended recently may have saved its answer after
+                // this page's messages were loaded.
+                await reloadPersistedMessages(chatId)
             }
         } catch (err) {
             console.warn('Failed to check chat stream status', err)

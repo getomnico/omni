@@ -53,7 +53,9 @@ _LOCK_REFRESH_INTERVAL = 60  # seconds; independent of event production, so a lo
 # silent gap in the agent loop (e.g. a slow tool call with no intermediate SSE
 # events) can't let the lock expire while the producer is still running.
 _STREAM_TTL = 300  # seconds a finished stream stays replayable
-_STREAM_MAXLEN = 5000  # cap buffered events per run
+# A reloaded page rebuilds the answer by replaying the buffer from its start, so
+# the cap has to exceed any real run. It only guards Redis against a runaway one.
+_STREAM_MAXLEN = 100_000
 _CANCEL_TTL = 300
 _STEERING_TTL = 300
 _CANCEL_CHECK_INTERVAL_SECONDS = 1.0

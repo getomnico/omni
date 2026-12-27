@@ -13,6 +13,7 @@ from streaming.run import cancel_key, run_lock_key, stream_key
 from tests.helpers import (
     GatedRecordingLLM,
     assert_sse_wire,
+    chunked_text_llm,
     collect_sse_events,
     stream_sse,
 )
@@ -751,3 +752,29 @@ class TestInterruptedToolCall:
         assert (
             tool_results[0]["is_error"] is True
         ), "Repair tool_result should have is_error=True"
+
+
+class TestLongRunReplay:
+    @pytest.mark.asyncio
+    async def test_replay_from_start_keeps_the_beginning_of_a_long_answer(
+        self, seeded_chat, redis_client, redis_keys
+    ):
+        """A reload replays from "0" and rebuilds the answer from the deltas,
+        so none of them may have been trimmed away."""
+        chat_id, _, model_id = seeded_chat
+        chunks = [f"{i} " for i in range(8000)]
+        app = _build_chat_app(chunked_text_llm(chunks), redis_client, model_id)
+
+        async with _client(app) as client:
+            await collect_sse_events(client, chat_id)
+            replay = await collect_sse_events(
+                client, chat_id, headers={"Last-Event-ID": "0"}
+            )
+
+        replayed = [
+            payload["delta"]["text"]
+            for event_type, data, _ in replay
+            if event_type == "message"
+            and (payload := json.loads(data))["type"] == "content_block_delta"
+        ]
+        assert replayed == chunks
