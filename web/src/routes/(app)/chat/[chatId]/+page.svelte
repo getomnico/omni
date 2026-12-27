@@ -55,6 +55,7 @@
         type StreamedBlockSlots,
     } from '$lib/utils/streamed-content'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
+    import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
     import QuestionCard from '$lib/components/question-card.svelte'
@@ -327,10 +328,11 @@
         if (removed) revokePreview(removed)
         pendingUploads = pendingUploads.filter((u) => u.id !== id)
     }
-    let chatContainerRef: HTMLDivElement
-    let chatContentRef: HTMLDivElement
+    let chatContainerRef: HTMLDivElement = $state()!
+    let chatContentRef: HTMLDivElement = $state()!
     let composerRef: HTMLDivElement
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
+    let chatAreaRef: HTMLDivElement | undefined = $state()
     let userInputRef: ReturnType<typeof UserInput>
 
     const coarsePointer = new MediaQuery('pointer: coarse')
@@ -3254,13 +3256,19 @@
 
 <div class="flex h-full flex-col">
     <!-- Chat Container -->
-    <div class="relative flex min-h-0 flex-1 overflow-hidden">
+    <div bind:this={chatAreaRef} class="relative flex min-h-0 flex-1 overflow-hidden">
         <div
             class={cn(
                 'from-background pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b to-transparent transition-opacity duration-300',
                 showTopShadow ? 'opacity-100' : 'opacity-0',
             )}>
         </div>
+        <ChatSeekmap
+            messages={processedMessages}
+            area={chatAreaRef}
+            scroller={chatContainerRef}
+            content={chatContentRef}
+            cleanReply={(text) => stripThinkingContent(text, 'thinking')} />
         <div
             bind:this={chatContainerRef}
             class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain pt-6">
@@ -3347,6 +3355,7 @@
                         {#if i === lastUserMessageIndex}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
+                                data-seekmap-key={message.renderKey}
                                 class="group relative mt-8 flex w-full min-w-0 flex-col items-end"
                                 bind:this={lastUserMessageRef}>
                                 {@render userMessageContent(message)}
@@ -3354,6 +3363,7 @@
                         {:else}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
+                                data-seekmap-key={message.renderKey}
                                 class="group relative mt-8 flex w-full min-w-0 flex-col items-end">
                                 {@render userMessageContent(message)}
                             </div>
