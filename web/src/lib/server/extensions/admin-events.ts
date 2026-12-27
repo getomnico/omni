@@ -16,6 +16,7 @@ import {
     type FieldChange,
     type OmniEvents,
     type SettingValue,
+    type TwoFactorChange,
 } from './events'
 
 const logger = createLogger('admin-events')
@@ -36,6 +37,28 @@ export async function emitAdminEvent<K extends keyof OmniEvents>(
         await emitEvent(name, { ...context, ...details } as OmniEvents[K])
     } catch (error) {
         logger.error('Failed to emit event', error as Error, { event: name })
+    }
+}
+
+/**
+ * For a change a user made to their own second factors. `readEnabled` says whether two-step
+ * verification is on now.
+ */
+export async function emitTwoFactorChanged(
+    event: AdminRequest,
+    user: { id: string; email: string },
+    change: TwoFactorChange,
+    readEnabled: () => Promise<boolean>,
+): Promise<void> {
+    try {
+        await emitAdminEvent(event, 'user.twoFactorChanged', {
+            userId: user.id,
+            email: user.email,
+            change,
+            enabled: await readEnabled(),
+        })
+    } catch (error) {
+        logger.error('Failed to emit event', error as Error, { event: 'user.twoFactorChanged' })
     }
 }
 

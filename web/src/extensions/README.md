@@ -30,6 +30,7 @@ Admin changes are covered by these events:
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `user.deleted`               | An admin deletes a user.                                                                                   |
 | `user.passwordChanged`       | An admin resets a password, or the user resets or changes it.                                              |
+| `user.twoFactorChanged`      | A user changes their own two-step verification: authenticator app, passkeys or recovery codes.             |
 | `user.twoFactorReset`        | An admin resets a user's two-step verification.                                                            |
 | `source.created`             | A source is added.                                                                                         |
 | `source.updated`             | A source's settings change, including being turned on or off.                                              |

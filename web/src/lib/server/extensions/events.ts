@@ -163,6 +163,22 @@ export interface UserTwoFactorResetEvent extends EventContext {
     email: string
 }
 
+export type TwoFactorChange =
+    | 'authenticator_added'
+    | 'authenticator_removed'
+    | 'passkey_added'
+    | 'passkey_removed'
+    | 'recovery_codes_regenerated'
+
+/** A user changed their own two-step verification. An admin's reset is `user.twoFactorReset`. */
+export interface UserTwoFactorChangedEvent extends EventContext {
+    userId: string
+    email: string
+    change: TwoFactorChange
+    /** Whether two-step verification is on for the user after the change. */
+    enabled: boolean
+}
+
 export type SettingValue = string | number | boolean | string[] | null
 
 /**
@@ -240,6 +256,7 @@ export interface OmniEvents {
     'user.deleted': UserDeletedEvent
     'user.passwordChanged': UserPasswordChangedEvent
     'user.twoFactorReset': UserTwoFactorResetEvent
+    'user.twoFactorChanged': UserTwoFactorChangedEvent
     'source.created': SourceEvent
     'source.updated': SourceUpdatedEvent
     'source.disconnected': SourceEvent

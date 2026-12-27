@@ -10,8 +10,9 @@ import type { OmniServerExtension } from './types'
 process.env.ENCRYPTION_KEY = 'test-encryption-key-that-is-at-least-32-chars'
 process.env.ENCRYPTION_SALT = 'test-salt-16-chars-min'
 
-const { extensions, oauth } = vi.hoisted(() => ({
+const { extensions, oauth, redis } = vi.hoisted(() => ({
     extensions: [] as OmniServerExtension[],
+    redis: new Map<string, string>(),
     oauth: { exchange: vi.fn() },
 }))
 
@@ -47,11 +48,31 @@ vi.mock('$lib/server/password-reset', async (importOriginal) => ({
 vi.mock('$lib/server/auth', () => ({
     invalidateUserSessions: vi.fn(),
     invalidateOtherUserSessions: vi.fn(),
+    isLocalSignInMethod: () => true,
+    markSessionSecondFactor: vi.fn(),
 }))
-vi.mock('$lib/server/two-factor', () => ({
-    resetTwoFactor: vi.fn(),
-    isTwoFactorRequired: vi.fn(async () => false),
-    setTwoFactorRequired: vi.fn(),
+vi.mock('$lib/server/redis', () => ({
+    getRedisClient: async () => ({
+        get: async (key: string) => redis.get(key) ?? null,
+        setEx: async (key: string, _seconds: number, value: string) => redis.set(key, value),
+        del: async (key: string) => redis.delete(key),
+    }),
+}))
+// Only the WebAuthn check is faked: a registration named 'bad' is refused.
+vi.mock('$lib/server/two-factor/passkeys', () => ({
+    finishPasskeyRegistration: vi.fn(async (userId: string, response: { id: string }) => {
+        if (response.id === 'bad') return null
+        const { twoFactorRepository } = await import('$lib/server/db/two-factor')
+        await twoFactorRepository.insertPasskey({
+            id: response.id,
+            userId,
+            name: 'Laptop',
+            publicKey: 'SECRET-public-key',
+            counter: 0,
+            transports: [],
+        })
+        return { name: 'Laptop', recoveryCodes: null }
+    }),
 }))
 vi.mock('$lib/server/email/factory', () => ({
     getEmailProvider: vi.fn(async () => null),
@@ -80,6 +101,7 @@ const NAMES: Name[] = [
     'user.deleted',
     'user.passwordChanged',
     'user.twoFactorReset',
+    'user.twoFactorChanged',
     'source.created',
     'source.updated',
     'source.disconnected',
@@ -275,7 +297,13 @@ describe('users', () => {
         const target = await insertUser()
         const form = { userId: target.id }
 
-        const reset = await emittedBy(() => actions.resetPassword(request({ form })))
+        let temporaryPassword = ''
+        const reset = await emittedBy(async () => {
+            const result = await actions.resetPassword(request({ form }))
+            temporaryPassword = (result as { password: string }).password
+        })
+        expect(temporaryPassword.length).toBeGreaterThan(8)
+        expect(JSON.stringify(reset)).not.toContain(temporaryPassword)
         expect(reset).toMatchObject([
             {
                 name: 'user.passwordChanged',
@@ -363,6 +391,110 @@ describe('users', () => {
             ),
         )
         expect(event.payload.actor).toEqual({ ...actor, apiKeyId: 'key-1' })
+    })
+})
+
+describe("a user's own two-step verification", () => {
+    it('reports each change once, and whether two-step verification is still on', async () => {
+        const security = await import('../../../routes/(settings)/settings/security/+page.server')
+        const passkeys =
+            await import('../../../routes/(settings)/settings/security/passkeys/+server')
+        const { totpCode, totpStep, matchTotpCode } = await import('$lib/server/two-factor/totp')
+        const row = await insertUser()
+        const user = { ...row, authMethod: 'password' }
+        const act = (form?: Record<string, string>) => {
+            const event = request({ user, form: form ?? {} })
+            event.locals.session = { id: 'session-1', secondFactor: true, method: 'password' }
+            return event
+        }
+        const changed = (change: string, enabled: boolean) => [
+            {
+                name: 'user.twoFactorChanged',
+                payload: {
+                    actor: { type: 'user', id: user.id },
+                    userId: user.id,
+                    email: user.email,
+                    change,
+                    enabled,
+                },
+            },
+        ]
+        const register = (id: string) => () =>
+            passkeys.POST(
+                Object.assign(act(), {
+                    request: new Request('http://omni.test/x', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({
+                            response: { id, rawId: id, response: {}, type: 'public-key' },
+                        }),
+                    }),
+                }),
+            )
+
+        // Nothing is set up yet, so there is nothing to change.
+        expect(await emittedBy(() => security.actions.disableTotp(act()))).toEqual([])
+        expect(await emittedBy(() => security.actions.regenerateRecoveryCodes(act()))).toEqual([])
+        expect(
+            await emittedBy(() => security.actions.deletePasskey(act({ id: 'missing' }))),
+        ).toEqual([])
+
+        await security.actions.startTotp(act())
+        const secret = redis.get(`totp-setup:${user.id}`)!
+        const code = totpCode(secret, totpStep(new Date()))
+        const wrong = [...'0123456789']
+            .map((digit) => digit.repeat(6))
+            .find((guess) => matchTotpCode(secret, guess, new Date(), null) === null)!
+        expect(await emittedBy(() => security.actions.confirmTotp(act({ code: wrong })))).toEqual(
+            [],
+        )
+        expect(await emittedBy(() => security.actions.confirmTotp(act({ code })))).toMatchObject(
+            changed('authenticator_added', true),
+        )
+        expect(await emittedBy(() => security.actions.confirmTotp(act({ code })))).toEqual([])
+
+        // The only method can't be removed while the workspace requires one.
+        const { setTwoFactorRequired } = await import('$lib/server/two-factor')
+        await setTwoFactorRequired(true)
+        expect(await emittedBy(() => security.actions.disableTotp(act()))).toEqual([])
+        await setTwoFactorRequired(false)
+
+        expect(
+            await emittedBy(() => security.actions.regenerateRecoveryCodes(act())),
+        ).toMatchObject(changed('recovery_codes_regenerated', true))
+
+        expect(await emittedBy(register('bad'))).toEqual([])
+        expect(await emittedBy(register('key-laptop'))).toMatchObject(
+            changed('passkey_added', true),
+        )
+
+        expect(await emittedBy(() => security.actions.disableTotp(act()))).toMatchObject(
+            changed('authenticator_removed', true),
+        )
+        expect(await emittedBy(() => security.actions.disableTotp(act()))).toEqual([])
+
+        const remove = () => security.actions.deletePasskey(act({ id: 'key-laptop' }))
+        expect(await emittedBy(remove)).toMatchObject(changed('passkey_removed', false))
+        expect(await emittedBy(remove)).toEqual([])
+
+        const events = everything.filter(({ name }) => name === 'user.twoFactorChanged')
+        // Exactly these fields, so no code, secret or passkey id can travel along.
+        for (const { payload } of events) {
+            expect(Object.keys(payload).sort()).toEqual([
+                'actor',
+                'change',
+                'email',
+                'enabled',
+                'ip',
+                'occurredAt',
+                'requestId',
+                'userAgent',
+                'userId',
+            ])
+        }
+        const recorded = JSON.stringify(events)
+        expect(recorded).not.toContain(secret)
+        expect(recorded).not.toContain('key-laptop')
     })
 })
 
@@ -796,6 +928,6 @@ describe('awaited listeners', () => {
 describe('payloads', () => {
     it('never carry a secret', () => {
         expect(everything.length).toBeGreaterThan(20)
-        expect(JSON.stringify(everything)).not.toMatch(/SECRET|generated|old-hash/)
+        expect(JSON.stringify(everything)).not.toMatch(/SECRET|old-hash/)
     })
 })
