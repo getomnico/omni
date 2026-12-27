@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use url::Url;
 
-const DEFAULT_CLOUD_URL: &str = "https://app.cloud.getomni.co";
+const DEFAULT_CLOUD_URL: &str = "https://cloud.getomni.co";
 const DEFAULT_BASE_DOMAIN: &str = "cloud.getomni.co";
 
 /// Where Omni Cloud is. Workspaces live at https://<slug>.<base domain>. Both can be changed for
@@ -629,9 +629,16 @@ mod tests {
     }
 
     #[test]
+    fn defaults_to_the_omni_cloud_portal() {
+        let config = CloudConfig::from_env(&HashMap::new()).unwrap();
+        assert_eq!(config.url.as_str(), "https://cloud.getomni.co/");
+        assert_eq!(config.base_domain, "cloud.getomni.co");
+    }
+
+    #[test]
     fn builds_the_authorize_url() {
         let url = authorize_url(
-            &Url::parse("https://app.cloud.getomni.co/desktop").unwrap(),
+            &Url::parse("https://cloud.getomni.co/desktop").unwrap(),
             &AuthorizeParams {
                 redirect_uri: "http://127.0.0.1:5555/callback",
                 challenge: "abc",
