@@ -9,6 +9,7 @@
     import {
         buildAdminNav,
         isWithin,
+        navPreloadData,
         toAdminMenu,
         type AdminNavEntry,
     } from '$lib/extensions/admin-nav'
@@ -170,6 +171,7 @@
             label: tab.tabLabel ?? tab.label,
             href: tab.href,
             active: isCurrentTab(tab),
+            preloadData: navPreloadData(tab, extensions),
         })),
     )
 
@@ -214,6 +216,10 @@
                                     {#snippet child({ props })}
                                         <a
                                             href={entry.item.href}
+                                            data-sveltekit-preload-data={navPreloadData(
+                                                entry.item,
+                                                extensions,
+                                            )}
                                             {...props}
                                             aria-current={isActive(entry) ? 'page' : undefined}>
                                             <entry.item.icon />
