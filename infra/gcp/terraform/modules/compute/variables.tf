@@ -29,6 +29,11 @@ variable "custom_domain" {
   type        = string
 }
 
+variable "load_balancer_ip" {
+  description = "External IP of the load balancer in front of web"
+  type        = string
+}
+
 variable "vpc_connector_id" {
   description = "VPC Access Connector ID for Cloud Run"
   type        = string

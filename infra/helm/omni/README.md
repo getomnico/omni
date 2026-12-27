@@ -106,6 +106,7 @@ The `ci/` folder holds value files that CI lints and renders against Kubernetes 
 - **Rollbacks.** `helm rollback` to an older revision runs that version's migrator against the newer schema, so the Job may fail. Rolling back across migrations needs a database restore.
 - **Sandbox.** The sandbox gets only `PORT`, `SCRATCH_DIR`, `EXECUTION_TIMEOUT` and `SANDBOX_ENABLED`. It runs with a read-only root filesystem, no privilege escalation, and writable volumes at `/tmp` and `/scratch`.
 - **Ingress.** The chart doesn't ship a reverse proxy. Enable `ingress` to expose the web service, or use your own.
+- **Client addresses.** Rate limits and sign-in records use the client's address. With `ingress.enabled`, web trusts the forwarded header from any private address, which covers an in-cluster ingress controller. If you expose web through your own proxy, set `web.clientIp.trustedProxies`. If your controller sits behind another load balancer, configure the controller to keep the client's address.
 - **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
 - **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Every connector in `docker/docker-compose.yml` has an entry. All of them except web are off by default. See [Connectors, Docling and local embeddings](#connectors-docling-and-local-embeddings).
 - **Embedding settings.** Compose sets no AI service variables for local embeddings, and neither does the chart. You choose the embedding provider in the admin UI.
@@ -277,6 +278,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `migrator.resources` | 0.25 CPU, 256Mi limit | Requests and limits |
 | `web.port` | `3000` | Service and container port |
 | `web.bodySizeLimit` | `50M` | `BODY_SIZE_LIMIT` |
+| `web.clientIp.trustedProxies` | `auto` | Proxies that may report the client's address: IPs, CIDRs, hostnames or `private`. `auto` is `private` with `ingress.enabled`, otherwise none (`TRUSTED_PROXIES`) |
+| `web.clientIp.proxyCount` | `1` | Proxies in a row that append to the header (`TRUSTED_PROXY_COUNT`) |
+| `web.clientIp.header` | `x-forwarded-for` | Header the proxy sets (`CLIENT_IP_HEADER`) |
 | `searcher.port` | `3001` | Service and container port |
 | `indexer.port` | `3002` | Service and container port |
 | `ai.port` | `3003` | Service and container port |

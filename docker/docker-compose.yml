@@ -923,6 +923,10 @@ services:
       SIGN_IN_TOKEN_PUBLIC_KEY: ${SIGN_IN_TOKEN_PUBLIC_KEY:-}
       APP_URL: ${APP_URL}
       ORIGIN: ${APP_URL}
+      # Only the bundled Caddy may say who the client is. Set TRUSTED_PROXIES for another proxy.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES-caddy}
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-forwarded-for}
       AI_ANSWER_ENABLED: ${AI_ANSWER_ENABLED}
       EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-}
       EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-}

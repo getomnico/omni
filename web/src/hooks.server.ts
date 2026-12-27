@@ -13,12 +13,23 @@ import { building } from '$app/environment'
 import { db } from '$lib/server/db'
 import { startManagedProviderSync } from '$lib/server/managed-providers'
 import { isTwoFactorRequired } from '$lib/server/two-factor'
+import { createClientIpResolver } from '$lib/server/clientIp'
 
 // Initialize OpenTelemetry on module load
 initTelemetry()
 
 export const init: ServerInit = () => {
     if (!building) startManagedProviderSync(db, process.env)
+}
+
+const resolveClientIp = createClientIpResolver(process.env)
+
+// Replaces getClientAddress for everything downstream, extensions included, so logs, sessions and
+// rate limits see the client rather than the reverse proxy.
+const handleClientIp: Handle = async ({ event, resolve }) => {
+    const ip = await resolveClientIp(event.getClientAddress(), event.request.headers)
+    event.getClientAddress = () => ip
+    return resolve(event)
 }
 
 const handleAuth: Handle = async ({ event, resolve }) => {
@@ -174,6 +185,7 @@ const extensionHandles = serverExtensions.flatMap((extension) =>
 )
 
 export const handle = sequence(
+    handleClientIp,
     handleLogging,
     handleCredentialPages,
     handleAuth,

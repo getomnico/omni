@@ -175,6 +175,16 @@ web:
   replicas: 1
   port: 3000
   bodySizeLimit: 50M
+  # How web finds the client's address behind a proxy. It only reads the header
+  # on connections from a trusted proxy.
+  clientIp:
+    # Comma-separated IPs, CIDR ranges, hostnames or "private" (every private
+    # range). "auto" means private when ingress.enabled is true, otherwise none.
+    # Set to "" to trust none.
+    trustedProxies: auto
+    # How many proxies in a row append to the header.
+    proxyCount: 1
+    header: x-forwarded-for
   resources:
     requests:
       cpu: 100m
