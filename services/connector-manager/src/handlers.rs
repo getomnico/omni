@@ -24,15 +24,14 @@ use redis::AsyncCommands;
 use serde_json::{Value, json};
 
 use crate::credential_service::{CredentialService, CredentialServiceError};
-use shared::clients::docling::{DoclingClient, DoclingError};
+use shared::clients::ai::ExtractTextError;
 use shared::db::repositories::{
-    ConfigurationRepository, ConnectorRegistryRepository, SyncRunRepository,
-    person::SOURCE_MUTATION_LOCK_NAMESPACE,
+    ConnectorRegistryRepository, SyncRunRepository, person::SOURCE_MUTATION_LOCK_NAMESPACE,
 };
 use shared::models::{
-    ActionCredentialScope, ActionMode, ActionOrigin, ConnectorSourceCapabilities,
-    GlobalConfiguration, IntegrationType, OAuthCredentialValidationResponse, SearchOperator,
-    ServiceCredential, ServiceProvider, Source, SourceScope, SyncRun, SyncStatus, SyncType,
+    ActionCredentialScope, ActionMode, ActionOrigin, ConnectorSourceCapabilities, IntegrationType,
+    OAuthCredentialValidationResponse, SearchOperator, ServiceCredential, ServiceProvider, Source,
+    SourceScope, SyncRun, SyncStatus, SyncType,
 };
 use shared::queue::EventQueue;
 use shared::utils;
@@ -3494,114 +3493,6 @@ pub async fn get_sync_modes_for_source(
     }
 }
 
-const DEFAULT_DOCLING_PRESET: &str = "balanced";
-
-async fn get_global_scoped_configuration(
-    pool: &sqlx::PgPool,
-) -> Result<GlobalConfiguration, ApiError> {
-    let rows = ConfigurationRepository::new(pool)
-        .get_global_config()
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to read global configuration: {}", e)))?;
-
-    GlobalConfiguration::from_rows(rows)
-        .map_err(|e| ApiError::Internal(format!("Invalid global configuration value: {}", e)))
-}
-
-async fn get_docling_settings(pool: &sqlx::PgPool) -> Result<(bool, String), ApiError> {
-    let configuration = get_global_scoped_configuration(pool).await?;
-    Ok((
-        configuration.docling_enabled,
-        configuration.docling_quality_preset.as_str().to_string(),
-    ))
-}
-
-/// MIME types that Docling can process.
-/// See <https://docling-project.github.io/docling/usage/supported_formats/>
-///
-/// Includes standard MIME types plus common non-standard alternatives.
-/// Audio/video formats are omitted because our Docling service does not
-/// include the `asr` extra required by Docling for transcription.
-fn is_docling_supported_mime(mime_type: &str) -> bool {
-    matches!(
-        mime_type,
-        // PDF
-        "application/pdf" | "application/x-pdf"
-        // MS Office Open XML (DOCX, XLSX, PPTX)
-        | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        // Legacy MS Office (DOC, XLS, PPT)
-        | "application/msword"
-        | "application/vnd.ms-excel"
-        | "application/vnd.ms-powerpoint"
-        // HTML / XHTML
-        | "text/html"
-        | "application/xhtml+xml"
-        // Markdown
-        | "text/markdown"
-        | "text/x-markdown"
-        // AsciiDoc
-        | "text/asciidoc"
-        // LaTeX
-        | "application/x-latex"
-        | "text/x-latex"
-        // CSV
-        | "text/csv"
-        // Images
-        | "image/png"
-        | "image/jpeg"
-        | "image/jpg"
-        | "image/tiff"
-        | "image/bmp"
-        | "image/webp"
-    )
-}
-
-/// Check if a filename extension corresponds to a Docling-supported format.
-/// Used as fallback when the MIME type is generic (`application/octet-stream`)
-/// or missing.
-fn is_docling_supported_extension(filename: Option<&str>) -> bool {
-    let ext = match filename.and_then(|f| f.rsplit_once('.')) {
-        Some((_, e)) => e.to_ascii_lowercase(),
-        None => return false,
-    };
-    matches!(
-        ext.as_str(),
-        "pdf"
-            | "docx"
-            | "xlsx"
-            | "pptx"
-            | "doc"
-            | "xls"
-            | "ppt"
-            | "html"
-            | "htm"
-            | "xhtml"
-            | "md"
-            | "markdown"
-            | "adoc"
-            | "asciidoc"
-            | "tex"
-            | "latex"
-            | "csv"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "tiff"
-            | "tif"
-            | "bmp"
-            | "webp"
-    )
-}
-
-fn has_extension(filename: Option<&str>, expected_ext: &str) -> bool {
-    filename
-        .and_then(|f| f.rsplit_once('.'))
-        .map(|(_, ext)| ext.eq_ignore_ascii_case(expected_ext))
-        .unwrap_or(false)
-}
-
 const DEFAULT_SPREADSHEET_MAX_INDEXED_ROWS: usize = 1000;
 const DEFAULT_MAX_EXTRACT_INPUT_BYTES: usize = 50 * 1024 * 1024;
 const DEFAULT_MAX_EXTRACTED_TEXT_BYTES: usize = 5 * 1024 * 1024;
@@ -3658,33 +3549,6 @@ fn truncate_text_to_max_bytes(text: &str, max_bytes: usize) -> String {
         truncated.push_str(suffix);
     }
     truncated
-}
-
-fn is_spreadsheet_extraction_target(mime_type: &str, filename: Option<&str>) -> bool {
-    matches!(
-        mime_type,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-excel"
-            | "text/csv"
-    ) || (mime_type == "application/octet-stream"
-        && (has_extension(filename, "xlsx")
-            || has_extension(filename, "xls")
-            || has_extension(filename, "csv")))
-}
-
-fn maybe_filter_xlsx_extracted_text(
-    mime_type: &str,
-    filename: Option<&str>,
-    extracted_text: &str,
-) -> String {
-    if is_spreadsheet_extraction_target(mime_type, filename) {
-        shared::content_extractor::filter_extracted_spreadsheet_text_with_row_limit(
-            extracted_text,
-            Some(spreadsheet_max_indexed_rows()),
-        )
-    } else {
-        extracted_text.to_string()
-    }
 }
 
 // ============================================================================
@@ -3867,66 +3731,6 @@ fn acquire_extraction_permit(state: &AppState) -> Result<OwnedSemaphorePermit, A
         })
 }
 
-async fn extract_content_blocking(
-    data: Vec<u8>,
-    mime_type: String,
-    filename: Option<String>,
-) -> Result<String, ApiError> {
-    let spreadsheet_max_rows = spreadsheet_max_indexed_rows();
-    let is_spreadsheet = is_spreadsheet_extraction_target(&mime_type, filename.as_deref());
-    tokio::task::spawn_blocking(move || {
-        if is_spreadsheet {
-            shared::content_extractor::extract_spreadsheet_content_with_row_limit(
-                &data,
-                &mime_type,
-                filename.as_deref(),
-                spreadsheet_max_rows,
-            )
-        } else {
-            shared::content_extractor::extract_content(&data, &mime_type, filename.as_deref())
-        }
-    })
-    .await
-    .map_err(|e| ApiError::Internal(format!("Content extraction task failed: {}", e)))?
-    .map_err(|e| ApiError::Internal(format!("Content extraction failed: {}", e)))
-}
-
-fn is_pdf_extraction_target(mime_type: &str, filename: Option<&str>) -> bool {
-    matches!(mime_type, "application/pdf" | "application/x-pdf")
-        || (mime_type == "application/octet-stream" && has_extension(filename, "pdf"))
-}
-
-async fn extract_content(
-    data: Vec<u8>,
-    mime_type: String,
-    filename: Option<String>,
-    sync_run_id: &str,
-    source_id: Option<&str>,
-) -> Result<String, ApiError> {
-    let is_pdf = is_pdf_extraction_target(&mime_type, filename.as_deref());
-    match extract_content_blocking(data, mime_type.clone(), filename.clone()).await {
-        Ok(text) if is_pdf && text.trim().is_empty() => {
-            warn!(
-                "PDF text extraction produced no text; sync_run_id={}, source_id={:?}, filename={:?}, mime_type={}",
-                sync_run_id, source_id, filename, mime_type,
-            );
-            Ok("[Text extraction failed for this PDF. The document was skipped for extracted-text indexing because no text could be extracted.]".to_string())
-        }
-        Ok(text) => Ok(text),
-        Err(e) if is_pdf => {
-            warn!(
-                "PDF text extraction failed; sync_run_id={}, source_id={:?}, filename={:?}, mime_type={}, reason={}",
-                sync_run_id, source_id, filename, mime_type, e,
-            );
-            Ok(format!(
-                "[Text extraction failed for this PDF. The document was skipped for extracted-text indexing. Reason: {}]",
-                e
-            ))
-        }
-        Err(e) => Err(e),
-    }
-}
-
 /// Parse common multipart fields used by both extract-content and extract-text.
 async fn parse_extract_multipart(
     mut multipart: axum::extract::Multipart,
@@ -3993,110 +3797,49 @@ async fn parse_extract_multipart(
     })
 }
 
-/// Extract text from binary data using Docling (if enabled) or the built-in extractor.
+/// Text of a file, read by the AI service (with Docling when an admin enabled
+/// it), cut to the configured size.
 async fn do_extract_text(
-    pool: &sqlx::PgPool,
+    state: &AppState,
     sync_run_id: &str,
-    source_id: Option<&str>,
-    mime_type: String,
-    filename: Option<String>,
+    mime_type: &str,
+    filename: Option<&str>,
     data: Vec<u8>,
 ) -> Result<String, ApiError> {
-    let is_spreadsheet = is_spreadsheet_extraction_target(&mime_type, filename.as_deref());
-    let docling_candidate = is_docling_supported_mime(&mime_type)
-        || (mime_type == "application/octet-stream"
-            && is_docling_supported_extension(filename.as_deref()));
-    let (docling_enabled, preset) = if docling_candidate {
-        get_docling_settings(pool).await?
-    } else {
-        (false, DEFAULT_DOCLING_PRESET.to_string())
-    };
-
-    let extracted_text = if docling_candidate && docling_enabled {
-        let docling_result = match DoclingClient::from_env() {
-            Some(client) => {
-                let file_name = filename.as_deref().unwrap_or("document");
-                debug!(
-                    "Using docling-based document content extraction for file '{}' (preset={})",
-                    file_name, preset
-                );
-                match client.convert(&data, file_name, &preset).await {
-                    Ok(markdown) => {
-                        debug!("Docling extraction succeeded: {} chars", markdown.len());
-                        Some(markdown)
-                    }
-                    Err(DoclingError::ServiceOverloaded { retry_after_secs }) => {
-                        warn!(
-                            "Docling overloaded, propagating 429 (retry after {}s)",
-                            retry_after_secs
-                        );
-                        return Err(ApiError::TooManyRequests {
-                            message: "Document conversion service is overloaded. Try again later."
-                                .to_string(),
-                            retry_after_secs,
-                        });
-                    }
-                    Err(e) => {
-                        warn!("Docling extraction failed, falling back to built-in: {}", e);
-                        None
-                    }
+    let text = state
+        .ai_client
+        .extract_text(data, mime_type, filename, spreadsheet_max_indexed_rows())
+        .await
+        .map_err(|error| {
+            warn!(
+                "Content extraction failed; sync_run_id={}, filename={:?}, mime_type={}: {}",
+                sync_run_id, filename, mime_type, error
+            );
+            match error {
+                ExtractTextError::Unavailable {
+                    reason,
+                    retry_after_secs,
+                } => ApiError::TooManyRequests {
+                    message: reason,
+                    retry_after_secs: retry_after_secs
+                        .unwrap_or(state.config.extraction_retry_after_seconds),
+                },
+                ExtractTextError::Failed(reason) => {
+                    ApiError::Internal(format!("Content extraction failed: {}", reason))
                 }
             }
-            _ => {
-                warn!(
-                    "Docling enabled but DOCLING_URL not set, falling back to built-in extraction"
-                );
-                None
-            }
-        };
-
-        if let Some(markdown) = docling_result {
-            markdown
-        } else {
-            debug!(
-                "Using built-in document content extraction for file {:?}",
-                filename
-            );
-            extract_content(
-                data,
-                mime_type.clone(),
-                filename.clone(),
-                sync_run_id,
-                source_id,
-            )
-            .await?
-        }
-    } else {
-        debug!(
-            "Using built-in document content extraction for file {:?} (docling_enabled={}, docling_candidate={})",
-            filename, docling_enabled, docling_candidate
-        );
-        extract_content(
-            data,
-            mime_type.clone(),
-            filename.clone(),
-            sync_run_id,
-            source_id,
-        )
-        .await?
-    };
-
-    let processed_text = if is_spreadsheet {
-        maybe_filter_xlsx_extracted_text(&mime_type, filename.as_deref(), &extracted_text)
-    } else {
-        extracted_text
-    };
+        })?;
 
     let max_bytes = max_extracted_text_bytes();
-    if processed_text.len() > max_bytes {
+    if text.len() > max_bytes {
         warn!(
             "Truncating extracted content for {:?}: {} bytes > {} byte limit",
             filename,
-            processed_text.len(),
+            text.len(),
             max_bytes
         );
     }
-    Ok(truncate_text_to_max_bytes(&processed_text, max_bytes))
+    Ok(truncate_text_to_max_bytes(&text, max_bytes))
 }
 
 pub async fn sdk_extract_content(
@@ -4114,19 +3857,11 @@ pub async fn sdk_extract_content(
         fields.data.len()
     );
 
-    let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
-    let source_id = sync_run_repo
-        .find_by_id(&fields.sync_run_id)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to load sync run: {}", e)))?
-        .map(|sync_run| sync_run.source_id);
-
     let extracted_text = do_extract_text(
-        state.db_pool.pool(),
+        &state,
         &fields.sync_run_id,
-        source_id.as_deref(),
-        fields.mime_type.clone(),
-        fields.filename.clone(),
+        &fields.mime_type,
+        fields.filename.as_deref(),
         fields.data,
     )
     .await?;
@@ -4148,6 +3883,7 @@ pub async fn sdk_extract_content(
         .map_err(|e| ApiError::Internal(format!("Failed to store content: {}", e)))?;
 
     // Update heartbeat
+    let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
     sync_run_repo
         .update_activity(&fields.sync_run_id)
         .await
@@ -4171,19 +3907,11 @@ pub async fn sdk_extract_text(
         fields.data.len()
     );
 
-    let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
-    let source_id = sync_run_repo
-        .find_by_id(&fields.sync_run_id)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to load sync run: {}", e)))?
-        .map(|sync_run| sync_run.source_id);
-
     let extracted_text = do_extract_text(
-        state.db_pool.pool(),
+        &state,
         &fields.sync_run_id,
-        source_id.as_deref(),
-        fields.mime_type.clone(),
-        fields.filename.clone(),
+        &fields.mime_type,
+        fields.filename.as_deref(),
         fields.data,
     )
     .await?;
@@ -4191,6 +3919,7 @@ pub async fn sdk_extract_text(
     let text = utils::normalize_whitespace(&extracted_text);
 
     // Update heartbeat
+    let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
     sync_run_repo
         .update_activity(&fields.sync_run_id)
         .await
@@ -5258,120 +4987,6 @@ mod tests {
         assert!(validate_connector_manifest(&manifest).is_err());
     }
 
-    #[tokio::test]
-    async fn test_malformed_pdf_extraction_returns_failure_marker() {
-        let data = b"%PDF-1.4\nmalformed body\n%%EOF".to_vec();
-        let text = extract_content(
-            data,
-            "application/pdf".to_string(),
-            Some("bad.pdf".to_string()),
-            "sync-test",
-            Some("source-test"),
-        )
-        .await
-        .expect("malformed PDF should be handled predictably");
-
-        assert!(text.contains("Text extraction failed for this PDF"));
-    }
-
-    #[test]
-    fn test_is_docling_supported_mime() {
-        // PDF
-        assert!(is_docling_supported_mime("application/pdf"));
-        assert!(is_docling_supported_mime("application/x-pdf"));
-
-        // Office Open XML
-        assert!(is_docling_supported_mime(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        ));
-        assert!(is_docling_supported_mime(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        ));
-        assert!(is_docling_supported_mime(
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        ));
-
-        // Legacy Office
-        assert!(is_docling_supported_mime("application/msword"));
-        assert!(is_docling_supported_mime("application/vnd.ms-excel"));
-        assert!(is_docling_supported_mime("application/vnd.ms-powerpoint"));
-
-        // HTML / XHTML
-        assert!(is_docling_supported_mime("text/html"));
-        assert!(is_docling_supported_mime("application/xhtml+xml"));
-
-        // Markdown (standard + non-standard)
-        assert!(is_docling_supported_mime("text/markdown"));
-        assert!(is_docling_supported_mime("text/x-markdown"));
-
-        // AsciiDoc
-        assert!(is_docling_supported_mime("text/asciidoc"));
-
-        // LaTeX
-        assert!(is_docling_supported_mime("application/x-latex"));
-        assert!(is_docling_supported_mime("text/x-latex"));
-
-        // CSV
-        assert!(is_docling_supported_mime("text/csv"));
-
-        // Images
-        assert!(is_docling_supported_mime("image/png"));
-        assert!(is_docling_supported_mime("image/jpeg"));
-        assert!(is_docling_supported_mime("image/jpg"));
-        assert!(is_docling_supported_mime("image/tiff"));
-        assert!(is_docling_supported_mime("image/bmp"));
-        assert!(is_docling_supported_mime("image/webp"));
-
-        // Unsupported types
-        assert!(!is_docling_supported_mime("text/plain"));
-        assert!(!is_docling_supported_mime("application/json"));
-        assert!(!is_docling_supported_mime("image/svg+xml"));
-        assert!(!is_docling_supported_mime("application/zip"));
-        assert!(!is_docling_supported_mime("application/octet-stream"));
-        assert!(!is_docling_supported_mime(""));
-    }
-
-    #[test]
-    fn test_is_docling_supported_extension() {
-        // Supported extensions
-        assert!(is_docling_supported_extension(Some("report.pdf")));
-        assert!(is_docling_supported_extension(Some("doc.docx")));
-        assert!(is_docling_supported_extension(Some("sheet.xlsx")));
-        assert!(is_docling_supported_extension(Some("slides.pptx")));
-        assert!(is_docling_supported_extension(Some("old.doc")));
-        assert!(is_docling_supported_extension(Some("old.xls")));
-        assert!(is_docling_supported_extension(Some("old.ppt")));
-        assert!(is_docling_supported_extension(Some("page.html")));
-        assert!(is_docling_supported_extension(Some("page.htm")));
-        assert!(is_docling_supported_extension(Some("page.xhtml")));
-        assert!(is_docling_supported_extension(Some("readme.md")));
-        assert!(is_docling_supported_extension(Some("readme.markdown")));
-        assert!(is_docling_supported_extension(Some("guide.adoc")));
-        assert!(is_docling_supported_extension(Some("guide.asciidoc")));
-        assert!(is_docling_supported_extension(Some("paper.tex")));
-        assert!(is_docling_supported_extension(Some("paper.latex")));
-        assert!(is_docling_supported_extension(Some("data.csv")));
-        assert!(is_docling_supported_extension(Some("photo.png")));
-        assert!(is_docling_supported_extension(Some("photo.jpg")));
-        assert!(is_docling_supported_extension(Some("photo.jpeg")));
-        assert!(is_docling_supported_extension(Some("scan.tiff")));
-        assert!(is_docling_supported_extension(Some("scan.tif")));
-        assert!(is_docling_supported_extension(Some("image.bmp")));
-        assert!(is_docling_supported_extension(Some("image.webp")));
-
-        // Case insensitive via filename
-        assert!(is_docling_supported_extension(Some("REPORT.PDF")));
-        assert!(is_docling_supported_extension(Some("Doc.DOCX")));
-
-        // Unsupported
-        assert!(!is_docling_supported_extension(Some("file.txt")));
-        assert!(!is_docling_supported_extension(Some("data.json")));
-        assert!(!is_docling_supported_extension(Some("archive.zip")));
-        assert!(!is_docling_supported_extension(Some("noext")));
-        assert!(!is_docling_supported_extension(Some("pdf"))); // no dot — not an extension
-        assert!(!is_docling_supported_extension(None));
-    }
-
     #[test]
     fn test_truncate_text_to_max_bytes_respects_utf8_boundary() {
         let text = "abc😀def";
@@ -5380,87 +4995,6 @@ mod tests {
         assert!(truncated.is_char_boundary(truncated.len()));
         assert!(truncated.len() <= 8);
         assert!(truncated.starts_with("abc"));
-    }
-
-    #[test]
-    fn test_is_spreadsheet_extraction_target() {
-        assert!(is_spreadsheet_extraction_target(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            None
-        ));
-        assert!(is_spreadsheet_extraction_target(
-            "application/vnd.ms-excel",
-            Some("legacy.xls")
-        ));
-        assert!(is_spreadsheet_extraction_target("text/csv", None));
-        assert!(is_spreadsheet_extraction_target(
-            "application/octet-stream",
-            Some("Report.XLSX")
-        ));
-        assert!(is_spreadsheet_extraction_target(
-            "application/octet-stream",
-            Some("legacy.xls")
-        ));
-        assert!(is_spreadsheet_extraction_target(
-            "application/octet-stream",
-            Some("data.csv")
-        ));
-        assert!(!is_spreadsheet_extraction_target(
-            "application/octet-stream",
-            Some("notes.txt")
-        ));
-        assert!(!is_spreadsheet_extraction_target(
-            "application/pdf",
-            Some("sheet.xlsx")
-        ));
-    }
-
-    #[test]
-    fn test_xlsx_post_processing_for_tab_separated_output() {
-        let input = "Name\tAge\tCost\nAlice\t30\t$10.00\n123\t456\nQ4 revenue\t1.2e6\n";
-        let filtered = shared::content_extractor::filter_extracted_spreadsheet_text(input);
-
-        assert!(filtered.contains("Name\tAge\tCost"));
-        assert!(filtered.contains("Alice"));
-        assert!(filtered.contains("Q4 revenue"));
-        assert!(!filtered.contains("30"));
-        assert!(!filtered.contains("$10.00"));
-        assert!(!filtered.contains("123\t456"));
-        assert!(!filtered.contains("1.2e6"));
-    }
-
-    #[test]
-    fn test_xlsx_post_processing_for_markdown_table_output() {
-        let input = concat!(
-            "| Product | Count | Price |\n",
-            "| --- | --- | --- |\n",
-            "| Widget A | 100 | $9.99 |\n",
-            "| 111 | 222 | 333 |\n"
-        );
-        let filtered = shared::content_extractor::filter_extracted_spreadsheet_text(input);
-
-        assert!(filtered.contains("| Product | Count | Price |"));
-        assert!(filtered.contains("| Widget A |"));
-        assert!(!filtered.contains("$9.99"));
-        assert!(!filtered.contains("| 111 | 222 | 333 |"));
-    }
-
-    #[test]
-    fn test_non_spreadsheet_documents_do_not_match_spreadsheet_post_processing_target() {
-        assert!(!is_spreadsheet_extraction_target(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            Some("doc.docx")
-        ));
-        assert!(!is_spreadsheet_extraction_target(
-            "text/plain",
-            Some("notes.txt")
-        ));
-
-        let text = "Report total\n123\t456\n";
-        assert_eq!(
-            maybe_filter_xlsx_extracted_text("text/plain", Some("notes.txt"), text),
-            text
-        );
     }
 
     fn org_credential(id: &str, provider: ServiceProvider) -> ServiceCredential {

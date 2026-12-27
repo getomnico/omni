@@ -81,6 +81,8 @@ services:
     build:
       context: ../services/ai
       dockerfile: Dockerfile
+      args:
+        OCR_LANGUAGE_PACKS: ${OCR_LANGUAGE_PACKS:-eng}
     ports:
       - "${AI_SERVICE_PORT}:${AI_SERVICE_PORT}"
     environment:

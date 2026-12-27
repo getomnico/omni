@@ -229,6 +229,17 @@ ai:
   # Later releases report healthy without one, so switch the default to http
   # once appVersion moves past 0.1.30. tcp only checks that the port is open.
   probeType: tcp
+  # OCR during the text extraction of synced documents, for PDF pages without a
+  # text layer. Docling, when enabled, converts those files instead.
+  ocr:
+    enabled: true
+    # Tesseract languages, e.g. "deu+eng". The published image ships English
+    # only; other languages need an image built with OCR_LANGUAGE_PACKS.
+    languages: eng
+    # Also OCR image files (scans). Photos and small images yield no text.
+    images: false
+    maxPages: 50
+    timeoutSeconds: 600
   # Volume for downloaded models, mounted at modelPath.
   persistence:
     enabled: true
@@ -240,7 +251,7 @@ ai:
       memory: 512Mi
     limits:
       cpu: 750m
-      memory: 1Gi
+      memory: 3Gi
   env: {}
   extraEnv: []
   podAnnotations: {}
@@ -250,6 +261,7 @@ connectorManager:
   port: 3004
   maxConcurrentSyncs: 10
   maxConcurrentSyncsPerType: 3
+  # Also the number of extraction worker processes in the AI service.
   extractionConcurrency: 2
   extractionRetryAfterSeconds: 30
   maxExtractInputBytes: 52428800
@@ -263,7 +275,7 @@ connectorManager:
       memory: 512Mi
     limits:
       cpu: 500m
-      memory: 3Gi
+      memory: 1Gi
   env: {}
   extraEnv: []
   podAnnotations: {}

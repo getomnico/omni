@@ -1,5 +1,6 @@
-//! End-to-end sync runs against a wiremock WebDAV server and a real connector-manager, so text
-//! extraction succeeds, comes back empty or fails with the same HTTP statuses as in production.
+//! End-to-end sync runs against a wiremock WebDAV server and a real connector-manager (with the
+//! test environment's mock AI service behind it), so text extraction succeeds, comes back empty or
+//! fails with the same HTTP statuses as in production.
 
 mod common;
 
@@ -32,7 +33,7 @@ const NOTES: RemoteFile = RemoteFile {
     etag: "n1",
     content_type: "text/plain",
 };
-/// Indexed before; its new version is not a valid DOCX, so extraction answers HTTP 500.
+/// Indexed before; the AI service cannot read its new version, so extraction answers HTTP 500.
 const REPORT: RemoteFile = RemoteFile {
     name: "report.docx",
     file_id: "2",
@@ -214,6 +215,13 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
     let fixture = Fixture::new().await.unwrap();
     let server = MockServer::start().await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    fixture
+        .test_env
+        .mock_ai_server
+        .unreadable_files
+        .lock()
+        .unwrap()
+        .insert(REPORT.name.to_string());
 
     let prior = NextcloudConnectorState {
         etags: HashMap::from([

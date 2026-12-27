@@ -38,6 +38,33 @@ def validate_port(port_str: str) -> int:
         sys.exit(1)
 
 
+def get_env_flag(key: str, default: bool) -> bool:
+    value = os.getenv(key)
+    if value is None or value.strip() == "":
+        return default
+    normalized = value.strip().lower()
+    if normalized in ("true", "1", "yes", "on"):
+        return True
+    if normalized in ("false", "0", "no", "off"):
+        return False
+    print(f"ERROR: {key}={value!r} must be true or false", file=sys.stderr)
+    sys.exit(1)
+
+
+def get_env_positive_int(key: str, default: int) -> int:
+    value = get_optional_env(key, str(default))
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        print(
+            f"ERROR: {key}={value!r} must be a positive whole number", file=sys.stderr
+        )
+        sys.exit(1)
+    return number
+
+
 # Load and validate configuration
 PORT = validate_port(get_required_env("PORT"))
 MODEL_PATH = get_required_env("MODEL_PATH")
@@ -104,6 +131,24 @@ SUBAGENT_REPLY_WAIT_SECONDS = int(
 )
 CONNECTOR_MANAGER_URL = get_required_env("CONNECTOR_MANAGER_URL")
 SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
+
+
+# Content extraction for connectors (POST /extract): processes that read files
+# per omni-ai worker process.
+EXTRACTION_CONCURRENCY = get_env_positive_int("EXTRACTION_CONCURRENCY", 2)
+DOCLING_URL: str | None = os.getenv("DOCLING_URL") or None
+# OCR of scanned PDFs, and of image files when OCR_IMAGES_ENABLED is set.
+OCR_ENABLED = get_env_flag("OCR_ENABLED", True)
+# Tesseract language codes joined with '+'; each needs its language pack in
+# the image (build argument OCR_LANGUAGE_PACKS).
+OCR_LANGUAGES = get_optional_env("OCR_LANGUAGES", "eng").strip()
+OCR_DPI = get_env_positive_int("OCR_DPI", 300)
+OCR_MAX_PAGES = get_env_positive_int("OCR_MAX_PAGES", 50)
+OCR_MIN_PAGE_TEXT_CHARS = get_env_positive_int("OCR_MIN_PAGE_TEXT_CHARS", 50)
+OCR_TIMEOUT_SECONDS = get_env_positive_int("OCR_TIMEOUT_SECONDS", 600)
+OCR_IMAGES_ENABLED = get_env_flag("OCR_IMAGES_ENABLED", False)
+OCR_IMAGE_MIN_BYTES = get_env_positive_int("OCR_IMAGE_MIN_BYTES", 30 * 1024)
+OCR_IMAGE_MIN_WORDS = get_env_positive_int("OCR_IMAGE_MIN_WORDS", 15)
 
 # Route manual chats too, on their first message, and only log the decision.
 MODEL_ROUTING_SHADOW_MODE = (
