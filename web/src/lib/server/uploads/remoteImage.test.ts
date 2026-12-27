@@ -1,7 +1,7 @@
 import type { LookupAddress } from 'node:dns'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { gzipSync } from 'node:zlib'
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchRemoteImageBytes } from './remoteImage'
 
@@ -17,6 +17,16 @@ vi.mock('./address', async (importOriginal) => {
 })
 
 const PNG = Buffer.from('not really a png')
+const ENCODED: Record<string, [Buffer, string]> = {
+    gzip: [gzipSync(PNG), 'gzip'],
+    'x-gzip': [gzipSync(PNG), 'x-gzip'],
+    'truncated-gzip': [gzipSync(PNG).subarray(0, -8), 'gzip'],
+    deflate: [deflateSync(PNG), 'deflate'],
+    'raw-deflate': [deflateRawSync(PNG), 'deflate'],
+    brotli: [brotliCompressSync(PNG), 'br'],
+    bomb: [gzipSync(Buffer.alloc(10_000_001)), 'gzip'],
+}
+
 let server: Server
 let port: number
 let seen: IncomingHttpHeaders[] = []
@@ -28,8 +38,10 @@ beforeAll(async () => {
         const image = (body: Buffer, headers = {}) =>
             res.writeHead(200, { 'content-type': 'image/png', ...headers }).end(body)
         if (req.url === '/image') image(PNG)
-        else if (req.url === '/gzip') image(gzipSync(PNG), { 'content-encoding': 'gzip' })
-        else if (req.url === '/huge') image(Buffer.alloc(10_000_001))
+        else if (req.url?.startsWith('/encoded/')) {
+            const [body, encoding] = ENCODED[req.url.slice('/encoded/'.length)]
+            image(body, { 'content-encoding': encoding })
+        } else if (req.url === '/huge') image(Buffer.alloc(10_000_001))
         else if (req.url === '/redirect') redirect(`http://cdn.test:${port}/image`)
         else if (req.url === '/inward') redirect(`http://internal.test:${port}/image`)
         else res.writeHead(404).end()
@@ -86,11 +98,15 @@ describe('fetchRemoteImageBytes', () => {
         )
     })
 
-    it('decompresses the body', async () => {
-        await expect(get('/gzip')).resolves.toMatchObject({ bytes: PNG })
-    })
+    it.each(['gzip', 'x-gzip', 'truncated-gzip', 'deflate', 'raw-deflate', 'brotli'])(
+        'decompresses a %s body',
+        async (name) => {
+            await expect(get(`/encoded/${name}`)).resolves.toMatchObject({ bytes: PNG })
+        },
+    )
 
     it('stops at the size limit', async () => {
         await expect(get('/huge')).rejects.toThrow('too large')
+        await expect(get('/encoded/bomb')).rejects.toThrow('too large')
     })
 })

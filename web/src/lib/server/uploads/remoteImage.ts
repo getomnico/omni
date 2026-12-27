@@ -10,8 +10,8 @@ import { lookup } from 'node:dns/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
-import { pipeline, type Readable } from 'node:stream'
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliDecompress, constants, gunzip, inflate, inflateRaw } from 'node:zlib'
 import { isPublicIp } from './address'
 
 const ALLOWED_REDIRECTS = 3
@@ -114,33 +114,48 @@ async function openImageResponse(rawUrl: string): Promise<IncomingMessage> {
     throw new UrlFetchError('Unreachable')
 }
 
-function decodedBody(resp: IncomingMessage): Readable {
-    const encoding = resp.headers['content-encoding']?.toLowerCase()
-    if (encoding === undefined || encoding === 'identity') return resp
-    let decoder
-    if (encoding === 'gzip') decoder = createGunzip()
-    else if (encoding === 'deflate') decoder = createInflate()
-    else if (encoding === 'br') decoder = createBrotliDecompress()
-    else {
-        resp.destroy()
-        throw new UrlFetchError('Pasted image uses an unsupported encoding', 502)
-    }
-    // Errors surface to whoever reads the decoder.
-    return pipeline(resp, decoder, () => {})
+function tooLarge(): UrlFetchError {
+    return new UrlFetchError('Pasted image is too large', 413)
 }
 
 // The limit applies while reading, so an oversized body is never held in memory.
-async function readImage(body: Readable): Promise<Buffer> {
+async function readBody(resp: IncomingMessage): Promise<Buffer> {
     const chunks: Buffer[] = []
     let size = 0
-    for await (const chunk of body as AsyncIterable<Buffer>) {
+    for await (const chunk of resp as AsyncIterable<Buffer>) {
         size += chunk.length
-        if (size > MAX_IMAGE_BYTES) {
-            throw new UrlFetchError('Pasted image is too large', 413)
-        }
+        if (size > MAX_IMAGE_BYTES) throw tooLarge()
         chunks.push(chunk)
     }
     return Buffer.concat(chunks)
+}
+
+// As lenient as fetch(): truncated streams and deflate without a zlib header decode.
+async function decode(body: Buffer, encoding: string | undefined): Promise<Buffer> {
+    if (encoding === undefined || encoding === 'identity' || body.length === 0) return body
+    const zlib = {
+        finishFlush: constants.Z_SYNC_FLUSH,
+        maxOutputLength: MAX_IMAGE_BYTES,
+    }
+    try {
+        if (encoding === 'gzip' || encoding === 'x-gzip') {
+            return await promisify(gunzip)(body, zlib)
+        }
+        if (encoding === 'deflate') {
+            const wrapped = (body[0] & 0x0f) === 0x08
+            return await promisify(wrapped ? inflate : inflateRaw)(body, zlib)
+        }
+        if (encoding === 'br') {
+            return await promisify(brotliDecompress)(body, {
+                finishFlush: constants.BROTLI_OPERATION_FLUSH,
+                maxOutputLength: MAX_IMAGE_BYTES,
+            })
+        }
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw tooLarge()
+        throw err
+    }
+    throw new UrlFetchError('Pasted image uses an unsupported encoding', 502)
 }
 
 export async function fetchRemoteImageBytes(
@@ -157,7 +172,8 @@ export async function fetchRemoteImageBytes(
         resp.destroy()
         throw new UrlFetchError('Pasted URL is not an image', 415)
     }
-    const buffer = await readImage(decodedBody(resp))
+    const encoding = resp.headers['content-encoding']?.toLowerCase()
+    const buffer = await decode(await readBody(resp), encoding)
     if (buffer.length === 0) throw new UrlFetchError('Pasted image is empty', 502)
     return { bytes: buffer, contentType }
 }
