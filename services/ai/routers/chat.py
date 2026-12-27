@@ -420,6 +420,7 @@ async def _build_registry(
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
+        searcher=request.app.state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
@@ -698,6 +699,7 @@ async def _build_agent_chat_registry(
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
+        searcher=request.app.state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )

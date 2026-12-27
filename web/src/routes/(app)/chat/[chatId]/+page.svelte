@@ -64,7 +64,7 @@
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
-    import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
+    import { artifactPaneState, type PaneContent } from '$lib/stores/artifact-pane.svelte'
     import ThinkingIndicator from '$lib/components/thinking-indicator.svelte'
     import { cn } from '$lib/utils'
     import type { ToolResultBlockParam } from '@anthropic-ai/sdk/resources'
@@ -207,6 +207,7 @@
             chosenArtifactKey = null
             artifactPaneOpen = false
             lastOpenedArtifact = null
+            previewedCitation = null
         }
 
         // The page stays mounted when the sidebar switches chats; everything the
@@ -428,6 +429,10 @@
                 streamResponse(chatId, 'resume')
             } else if (status?.pendingSteering) {
                 streamResponse(chatId)
+            } else if (status?.resumable) {
+                // A run that ended recently may have saved its answer after
+                // this page's messages were loaded.
+                await reloadPersistedMessages(chatId)
             }
         } catch (err) {
             console.warn('Failed to check chat stream status', err)
@@ -707,8 +712,10 @@
     // pane is open, the pane follows the newest one instead.
     let chosenArtifactKey = $state<string | null>(null)
     let artifactPaneOpen = $state(false)
+    // A cited source without a link, previewed in the pane instead of an artifact.
+    let previewedCitation = $state<NormalizedCitation | null>(null)
     let activeArtifactKey = $derived(
-        isStreaming && artifactPaneOpen && panelArtifacts.length > 0
+        isStreaming && artifactPaneOpen && !previewedCitation && panelArtifacts.length > 0
             ? (panelArtifacts[panelArtifacts.length - 1]?.key ?? chosenArtifactKey)
             : chosenArtifactKey,
     )
@@ -725,8 +732,15 @@
         } else {
             lastOpenedArtifact = artifact
             chosenArtifactKey = artifact.key
+            previewedCitation = null
             artifactPaneOpen = true
         }
+    }
+
+    function previewCitation(citation: NormalizedCitation) {
+        previewedCitation = citation
+        chosenArtifactKey = null
+        artifactPaneOpen = true
     }
 
     function closeArtifactPane() {
@@ -735,9 +749,16 @@
     }
 
     // Called by the layout when the pane's slide-out transition ends; the
-    // artifact is cleared, which unmounts the pane in the layout.
+    // content is cleared, which unmounts the pane in the layout.
     function closeArtifactPaneFinished() {
         lastOpenedArtifact = null
+        previewedCitation = null
+    }
+
+    function paneContent(): PaneContent | null {
+        if (previewedCitation) return { kind: 'citation', citation: previewedCitation }
+        const artifact = activeArtifact ?? lastOpenedArtifact
+        return artifact ? { kind: 'artifact', artifact } : null
     }
 
     // The streaming assistant message doubles as its own progress indicator once
@@ -1699,7 +1720,7 @@
     onMount(() => {
         artifactPaneState.bind(
             () => ({
-                artifact: activeArtifact ?? lastOpenedArtifact,
+                content: paneContent(),
                 open: artifactPaneOpen,
             }),
             closeArtifactPane,
@@ -3416,6 +3437,7 @@
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
                                     {resolveCitation}
+                                    onPreviewCitation={previewCitation}
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
@@ -3458,7 +3480,8 @@
                                     <div>
                                         <SourcesSheet
                                             {sources}
-                                            userConfiguration={data.user.configuration} />
+                                            userConfiguration={data.user.configuration}
+                                            onPreviewCitation={previewCitation} />
                                     </div>
                                 {/if}
                             {/if}

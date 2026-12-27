@@ -276,6 +276,7 @@ async def _build_agent_registry(
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
+        searcher=app_state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )

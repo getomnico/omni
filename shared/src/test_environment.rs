@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
@@ -322,6 +323,9 @@ pub struct MockAIServer {
     pub base_url: String,
     /// Request bodies received on `/prompt`, oldest first.
     pub prompt_requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// File names that `/extract` cannot read (HTTP 422). Other files come
+    /// back as they are for `text/*` types, and without text otherwise.
+    pub unreadable_files: Arc<Mutex<HashSet<String>>>,
     _server_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -330,7 +334,9 @@ impl MockAIServer {
     pub async fn start() -> Result<Self> {
         use axum::{
             Router,
-            response::Json,
+            extract::Multipart,
+            http::StatusCode,
+            response::{IntoResponse, Json},
             routing::{get, post},
         };
         use serde::{Deserialize, Serialize};
@@ -418,8 +424,41 @@ impl MockAIServer {
             "Mock AI response?"
         };
 
+        let unreadable_files = Arc::new(Mutex::new(HashSet::new()));
+        let unreadable = Arc::clone(&unreadable_files);
+        let mock_extract = move |mut multipart: Multipart| async move {
+            let mut data = Vec::new();
+            let mut mime_type = None;
+            let mut filename = None;
+            while let Some(field) = multipart.next_field().await.unwrap() {
+                let name = field.name().map(str::to_string);
+                match name.as_deref() {
+                    Some("file") => data = field.bytes().await.unwrap().to_vec(),
+                    Some("mime_type") => mime_type = Some(field.text().await.unwrap()),
+                    Some("filename") => filename = Some(field.text().await.unwrap()),
+                    _ => {}
+                }
+            }
+            let mime_type = mime_type.expect("extract requests name the MIME type");
+            if let Some(name) = filename.filter(|name| unreadable.lock().unwrap().contains(name)) {
+                let detail = format!("Cannot read {}", name);
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({ "detail": detail })),
+                )
+                    .into_response();
+            }
+            let text = if mime_type.starts_with("text/") {
+                String::from_utf8_lossy(&data).into_owned()
+            } else {
+                String::new()
+            };
+            Json(serde_json::json!({ "text": text })).into_response()
+        };
+
         let app = Router::new()
             .route("/prompt", post(mock_prompt))
+            .route("/extract", post(mock_extract))
             .route("/embeddings", post(mock_embeddings))
             .route("/rag", post(mock_rag))
             .route("/generate", post(mock_generate))
@@ -438,6 +477,7 @@ impl MockAIServer {
         Ok(Self {
             base_url: format!("http://127.0.0.1:{}", port),
             prompt_requests,
+            unreadable_files,
             _server_handle: server_handle,
         })
     }

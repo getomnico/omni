@@ -41,16 +41,6 @@ aws-config = { version = "1.8.11", features = ["behavior-version-latest"] }
 aws-sdk-s3 = { version = "1.127.0", default-features = false, features = ["default-https-client", "http-1x", "rt-tokio", "sigv4a"] }
 bytes = "1.5"
 
-# Content extraction
-office_oxide = { version = "0.1.16", default-features = false }
-calamine = "0.38"
-zip = "9.0.5"
-quick-xml = "0.41"
-pdf_oxide = "0.3"
-htmd = "0.5"
-mail-parser = "0.11"
-msg_parser = "0.3"
-
 # OpenTelemetry
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }

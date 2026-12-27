@@ -53,6 +53,7 @@
         emphasizeArtifactKey?: string | null
         onOpenArtifact?: (artifact: ArtifactData) => void
         resolveCitation?: (citation: TextCitationParam) => NormalizedCitation
+        onPreviewCitation?: (citation: NormalizedCitation) => void
         // Sub-agents of this chat's `delegate` calls.
         subagentRuns?: SubagentRunView[]
     }
@@ -78,6 +79,7 @@
         emphasizeArtifactKey = null,
         onOpenArtifact,
         resolveCitation,
+        onPreviewCitation,
         subagentRuns = [],
     }: Props = $props()
 
@@ -184,7 +186,8 @@
                         content={stripThinkingContent(item.block.text, 'thinking')}
                         citations={item.block.citations}
                         {isStreaming}
-                        {resolveCitation} />
+                        {resolveCitation}
+                        {onPreviewCitation} />
                 </div>
             {:else if item.group.toolName === DELEGATE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
@@ -338,7 +341,8 @@
                 content={stripThinkingContent(block.text, 'thinking')}
                 citations={block.citations}
                 {isStreaming}
-                {resolveCitation} />
+                {resolveCitation}
+                {onPreviewCitation} />
         </div>
     {/if}
 {/each}

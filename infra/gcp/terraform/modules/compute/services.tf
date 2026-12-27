@@ -485,6 +485,7 @@ resource "google_cloud_run_v2_service" "connector_manager" {
       dynamic "env" {
         for_each = merge(local.common_env, local.storage_env, local.otel_env, {
           PORT                            = "3004"
+          AI_SERVICE_URL                  = local.service_url["ai"]
           MAX_CONCURRENT_SYNCS            = var.max_concurrent_syncs
           MAX_CONCURRENT_SYNCS_PER_TYPE   = var.max_concurrent_syncs_per_type
           SCHEDULER_POLL_INTERVAL_SECONDS = var.scheduler_poll_interval_seconds

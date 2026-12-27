@@ -90,4 +90,50 @@ describe('GET /api/chat/[chatId]/stream', () => {
         expect(text).toBe(messageStartEvent)
         expect(text).not.toContain('stream_error')
     })
+
+    it('redacts search highlights but keeps the fields the chat renders sources from', async () => {
+        const toolResult = {
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: [
+                {
+                    type: 'search_result',
+                    title: 'Quarterly numbers',
+                    source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
+                    source_type: 'imap',
+                    document_id: 'DOC_MAIL',
+                    date: '2026-01-15T09:00:00+00:00',
+                    content_type: 'email_thread',
+                    content: [{ type: 'text', text: 'Revenue grew.' }],
+                },
+            ],
+        }
+        const text = await proxyStream(
+            upstreamBody((controller) => {
+                controller.enqueue(
+                    new TextEncoder().encode(
+                        `id: 2-0\nevent: message\ndata: ${JSON.stringify(toolResult)}\n\n`,
+                    ),
+                )
+                controller.close()
+            }),
+        )
+
+        const forwarded = text
+            .slice(messageStartEvent.length)
+            .match(/^id: 2-0\nevent: message\ndata: (.*)\n\n$/)
+        expect(forwarded).not.toBeNull()
+        expect(JSON.parse(forwarded![1]).content).toEqual([
+            {
+                type: 'search_result',
+                title: 'Quarterly numbers',
+                source: 'imap:Work / INBOX / 2026-01-15 / Quarterly numbers',
+                source_type: 'imap',
+                document_id: 'DOC_MAIL',
+                date: '2026-01-15T09:00:00+00:00',
+                content_type: 'email_thread',
+                content: [],
+            },
+        ])
+    })
 })

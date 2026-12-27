@@ -192,10 +192,10 @@ The rules follow the `*_URL` settings in `docker/docker-compose.yml`. Every pod 
 | `web` | `networkPolicy.ingressNamespaceSelector`, or anywhere if unset | searcher, indexer, AI, connector manager, docling, Postgres, Redis, public addresses |
 | `searcher` | web, AI | AI, Postgres, Redis |
 | `indexer` | web | AI, Postgres, Redis |
-| `ai` | web, searcher, indexer | searcher, connector manager, sandbox, embeddings, Postgres, Redis, public addresses |
-| `connector-manager` | web, AI, every connector | every connector, docling, Postgres, Redis, public addresses |
+| `ai` | web, searcher, indexer, connector manager | searcher, connector manager, sandbox, embeddings, docling, Postgres, Redis, public addresses |
+| `connector-manager` | web, AI, every connector | every connector, AI, Postgres, Redis, public addresses |
 | `<name>-connector` | connector manager | connector manager, Postgres (if `database: true`), Redis (if `redis: true`), public addresses |
-| `docling` | web, connector manager | public addresses, to download models |
+| `docling` | web, AI | public addresses, to download models |
 | `embeddings` | AI | public addresses, to download models |
 | `sandbox` | AI | nothing |
 | `migrator` | nothing | Postgres |
@@ -287,6 +287,7 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `ai.agentMaxIterations` | `50` | `AGENT_MAX_ITERATIONS` |
 | `ai.defaultMaxTokens` | `32768` | `DEFAULT_MAX_TOKENS` |
 | `ai.approvalTimeoutSeconds` | `600` | `APPROVAL_TIMEOUT_SECONDS` |
+| `ai.ocr.*` | see `values.yaml` | OCR of scanned PDFs, and of images if `images` is on, when the AI service extracts document text (`OCR_*`) |
 | `ai.persistence.enabled` / `.size` | `true` / `10Gi` | Models volume. Uses an `emptyDir` when disabled |
 | `connectorManager.port` | `3004` | Service and container port |
 | `connectorManager.*` | see `values.yaml` | Sync, extraction and scheduler limits |

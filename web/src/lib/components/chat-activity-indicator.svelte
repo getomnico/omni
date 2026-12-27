@@ -1,9 +1,9 @@
 <script lang="ts">
     import { fade } from 'svelte/transition'
-    import { CircleCheck, LoaderCircle } from '@lucide/svelte'
+    import { CircleAlert, CircleCheck, LoaderCircle } from '@lucide/svelte'
 
     interface Props {
-        state: 'running' | 'unread'
+        state: 'running' | 'waiting' | 'unread'
     }
 
     let { state }: Props = $props()
@@ -19,6 +19,9 @@
                     class="text-muted-foreground size-4 animate-spin"
                     aria-hidden="true" />
                 <span class="sr-only">Working</span>
+            {:else if state === 'waiting'}
+                <CircleAlert class="text-foreground size-4" aria-hidden="true" />
+                <span class="sr-only">Waiting for you</span>
             {:else}
                 <CircleCheck class="text-foreground size-4" aria-hidden="true" />
                 <span class="sr-only">New reply</span>

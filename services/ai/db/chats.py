@@ -1,9 +1,10 @@
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .models import Chat, ChatListItem, ChatSearchHit
+from .models import Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
@@ -18,6 +19,37 @@ _CHAT_ACTIVITY_SQL = """GREATEST(
     c.updated_at,
     (SELECT MAX(lm.created_at) FROM chat_messages lm WHERE lm.chat_id = c.id)
 )"""
+
+
+@dataclass(frozen=True)
+class OneProject:
+    """Only the chats of one project."""
+
+    project_id: str
+
+
+@dataclass(frozen=True)
+class OutsideOtherProjects:
+    """Chats in no project, plus those of the current chat's project, if any."""
+
+    current_project_id: str | None = None
+
+
+ChatScope = OneProject | OutsideOtherProjects
+
+
+def _scope_condition(scope: ChatScope, params: list[object]) -> str:
+    # Built to fit the scope rather than switched by a parameter: ParadeDB cannot
+    # run such a query once Postgres picks a generic plan for it.
+    match scope:
+        case OneProject(project_id=project_id):
+            params.append(project_id)
+            return f"c.project_id = ${len(params)}::char(26)"
+        case OutsideOtherProjects(current_project_id=None):
+            return "c.project_id IS NULL"
+        case OutsideOtherProjects(current_project_id=current):
+            params.append(current)
+            return f"(c.project_id IS NULL OR c.project_id = ${len(params)}::char(26))"
 
 
 class ChatsRepository:
@@ -73,148 +105,13 @@ class ChatsRepository:
             return Chat.from_row(dict(row))
         return None
 
-    async def search(
-        self,
-        user_id: str,
-        query: str,
-        limit: int,
-        exclude_chat_id: str | None = None,
-        project_id: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> list[ChatSearchHit]:
-        """Search a user's non-deleted chats by title or message content.
-
-        When project_id is given, results are scoped to that project's chats;
-        the project must still belong to user_id (enforced by the user_id match).
-        since (inclusive) and until (exclusive) bound the chat's last activity.
-        """
-        pool = await self._get_pool()
-
-        search_query = f"""
-            WITH title_matches AS (
-                SELECT
-                    c.id,
-                    c.title,
-                    {_CHAT_ACTIVITY_SQL} AS updated_at,
-                    NULL::varchar AS matched_message_id,
-                    NULL::text AS snippet,
-                    (
-                        SELECT COUNT(*)::integer
-                        FROM chat_messages count_cm
-                        WHERE count_cm.chat_id = c.id
-                    ) AS message_count,
-                    pdb.score(c.id) AS score,
-                    'title'::text AS source
-                FROM chats c
-                WHERE c.title IS NOT NULL
-                  AND c.title ||| $2
-                  AND c.user_id = $1
-                  AND c.is_deleted = FALSE
-                  AND ($3::varchar IS NULL OR c.id <> $3::varchar)
-                  AND ($5::char(26) IS NULL OR c.project_id = $5::char(26))
-                  AND ($6::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} >= $6::timestamptz)
-                  AND ($7::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} < $7::timestamptz)
-            ),
-            message_matches AS (
-                SELECT DISTINCT ON (c.id)
-                    c.id,
-                    c.title,
-                    {_CHAT_ACTIVITY_SQL} AS updated_at,
-                    cm.id AS matched_message_id,
-                    cm.content_text AS snippet,
-                    (
-                        SELECT COUNT(*)::integer
-                        FROM chat_messages count_cm
-                        WHERE count_cm.chat_id = c.id
-                    ) AS message_count,
-                    pdb.score(cm.id) AS score,
-                    'message'::text AS source
-                FROM chat_messages cm
-                JOIN chats c ON c.id = cm.chat_id
-                WHERE cm.content_text IS NOT NULL
-                  AND cm.content_text ||| $2
-                  AND c.user_id = $1
-                  AND c.is_deleted = FALSE
-                  AND ($3::varchar IS NULL OR c.id <> $3::varchar)
-                  AND ($5::char(26) IS NULL OR c.project_id = $5::char(26))
-                  AND ($6::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} >= $6::timestamptz)
-                  AND ($7::timestamptz IS NULL OR {_CHAT_ACTIVITY_SQL} < $7::timestamptz)
-                ORDER BY c.id, score DESC, cm.id
-            ),
-            ranked_matches AS (
-                SELECT DISTINCT ON (id)
-                    id,
-                    title,
-                    updated_at,
-                    matched_message_id,
-                    snippet,
-                    message_count,
-                    score,
-                    source
-                FROM (
-                    SELECT * FROM title_matches
-                    UNION ALL
-                    SELECT * FROM message_matches
-                ) AS all_matches
-                ORDER BY id, score DESC
-            )
-            SELECT
-                ranked.id,
-                ranked.title,
-                ranked.updated_at,
-                COALESCE(ranked.matched_message_id, message.matched_message_id)
-                    AS matched_message_id,
-                left(
-                    CASE
-                        WHEN message.matched_message_id IS NOT NULL
-                            THEN message.snippet
-                        ELSE COALESCE(preview.preview_snippet, ranked.snippet)
-                    END,
-                    500
-                ) AS snippet,
-                ranked.message_count,
-                CASE
-                    WHEN message.matched_message_id IS NOT NULL THEN 'message'
-                    ELSE ranked.source
-                END AS source
-            FROM ranked_matches ranked
-            LEFT JOIN message_matches message ON message.id = ranked.id
-            LEFT JOIN LATERAL (
-                SELECT cm.content_text AS preview_snippet
-                FROM chat_messages cm
-                WHERE ranked.source = 'title'
-                  AND cm.chat_id = ranked.id
-                  AND cm.content_text IS NOT NULL
-                  AND btrim(cm.content_text) <> ''
-                ORDER BY cm.message_seq_num ASC
-                LIMIT 1
-            ) preview ON TRUE
-            ORDER BY ranked.score DESC, ranked.updated_at DESC, ranked.id
-            LIMIT $4
-        """
-
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                search_query,
-                user_id,
-                query,
-                exclude_chat_id,
-                limit,
-                project_id,
-                since,
-                until,
-            )
-
-        return [ChatSearchHit.from_row(dict(row)) for row in rows]
-
     async def list_recent(
         self,
         user_id: str,
         limit: int,
+        scope: ChatScope,
         since: datetime | None = None,
         until: datetime | None = None,
-        project_id: str | None = None,
         exclude_chat_id: str | None = None,
     ) -> list[ChatListItem]:
         """A user's non-empty, non-deleted chats by last activity, newest first.
@@ -222,6 +119,8 @@ class ChatsRepository:
         since (inclusive) and until (exclusive) bound the chat's last activity.
         """
         pool = await self._get_pool()
+        params: list[object] = [user_id, exclude_chat_id, since, until, limit]
+        in_scope = _scope_condition(scope, params)
 
         query = f"""
             SELECT *
@@ -242,19 +141,17 @@ class ChatsRepository:
                 WHERE c.user_id = $1
                   AND c.is_deleted = FALSE
                   AND ($2::varchar IS NULL OR c.id <> $2::varchar)
-                  AND ($3::char(26) IS NULL OR c.project_id = $3::char(26))
+                  AND {in_scope}
             ) activity
             WHERE message_count > 0
-              AND ($4::timestamptz IS NULL OR last_activity_at >= $4::timestamptz)
-              AND ($5::timestamptz IS NULL OR last_activity_at < $5::timestamptz)
+              AND ($3::timestamptz IS NULL OR last_activity_at >= $3::timestamptz)
+              AND ($4::timestamptz IS NULL OR last_activity_at < $4::timestamptz)
             ORDER BY last_activity_at DESC, id DESC
-            LIMIT $6
+            LIMIT $5
         """
 
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                query, user_id, exclude_chat_id, project_id, since, until, limit
-            )
+            rows = await conn.fetch(query, *params)
 
         return [ChatListItem.from_row(dict(row)) for row in rows]
 

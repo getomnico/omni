@@ -1,4 +1,5 @@
 pub mod capabilities_repository;
+pub mod chat_search;
 pub mod handlers;
 pub mod models;
 pub mod operator_registry;
@@ -94,6 +95,7 @@ pub fn create_app(state: AppState) -> Router {
         .route("/health", get(handlers::health_check))
         .route("/search", post(handlers::search))
         .route("/search/ai-answer", post(handlers::ai_answer))
+        .route("/chats/search", post(handlers::chat_search))
         .route("/recent-searches", get(handlers::recent_searches))
         .route("/typeahead", get(handlers::typeahead))
         .route("/people/search", get(handlers::people_search))

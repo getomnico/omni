@@ -632,6 +632,30 @@
             "http"
           ]
         },
+        "ocr": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "languages": {
+              "type": "string",
+              "minLength": 1
+            },
+            "images": {
+              "type": "boolean"
+            },
+            "maxPages": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
         "persistence": {
           "type": "object",
           "properties": {
@@ -690,7 +714,7 @@
         },
         "extractionConcurrency": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1
         },
         "extractionRetryAfterSeconds": {
           "type": "integer",

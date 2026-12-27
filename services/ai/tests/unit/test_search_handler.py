@@ -112,3 +112,35 @@ async def test_results_are_returned_when_the_searcher_succeeds():
 
     assert not result.is_error
     assert any(block["type"] == "search_result" for block in result.content)
+
+
+@pytest.mark.asyncio
+async def test_results_carry_the_document_content_type():
+    response = SearchResponse(
+        results=[
+            SearchResult(
+                document=Document(
+                    id="d1",
+                    title="Quarterly numbers",
+                    content_type="email_thread",
+                    url=None,
+                ),
+                highlights=["Revenue grew"],
+                source_type="imap",
+            )
+        ],
+        total_count=1,
+        query_time_ms=3,
+    )
+    handler, _ = _handler(response)
+
+    result = await handler.execute(
+        "search",
+        {"query": "revenue"},
+        ToolContext(chat_id="c1", user_id="u1", user_email="u1@example.com"),
+    )
+
+    [search_result] = [
+        block for block in result.content if block["type"] == "search_result"
+    ]
+    assert search_result["content_type"] == "email_thread"

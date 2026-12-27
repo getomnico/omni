@@ -18,6 +18,8 @@ export type OmniSearchResultBlockParam = SearchResultBlockParam & {
     source_type?: string | null
     /** ISO-8601 time the document's content last changed. */
     date?: string
+    /** The indexed document's content type, e.g. `email_thread`. */
+    content_type?: string
 }
 
 /** Documents returned by read_document carry the indexed document's link and metadata. */
@@ -26,6 +28,7 @@ export type OmniDocumentBlockParam = DocumentBlockParam & {
     url?: string
     source_type?: string
     date?: string
+    content_type?: string
 }
 
 /** The indexed document a citation points to, as far as the chat history tells. */
@@ -37,6 +40,8 @@ export type CitedDocument = {
     source: string | null
     sourceType: string | null
     date: string | null
+    /** The indexed document's content type, e.g. `email_thread`; unknown in older chats. */
+    contentType: string | null
 }
 
 /**
@@ -103,6 +108,7 @@ function searchResultDocument(block: OmniSearchResultBlockParam): CitedDocument 
         source: block.source,
         sourceType: block.source_type ?? null,
         date: block.date ?? null,
+        contentType: block.content_type ?? null,
     }
 }
 
@@ -123,9 +129,18 @@ function asMentionBlock(block: ContentBlockParam): OmniMentionBlock | null {
     if (!('type' in source) || source.type !== 'omni_mention') return null
     if (!('document_id' in source) || typeof source.document_id !== 'string') return null
     if (!('title' in source) || typeof source.title !== 'string') return null
+    const contentType =
+        'content_type' in source && typeof source.content_type === 'string'
+            ? { content_type: source.content_type }
+            : {}
     return {
         type: 'document',
-        source: { type: 'omni_mention', document_id: source.document_id, title: source.title },
+        source: {
+            type: 'omni_mention',
+            document_id: source.document_id,
+            title: source.title,
+            ...contentType,
+        },
     }
 }
 
@@ -175,6 +190,7 @@ export function buildCitationDocumentIndex(messages: MessageParam[]): CitationDo
                 source: null,
                 sourceType: null,
                 date: null,
+                contentType: null,
             }
         )
     }
@@ -184,11 +200,11 @@ export function buildCitationDocumentIndex(messages: MessageParam[]): CitationDo
         for (const block of contentBlocks(message)) {
             const mention = asMentionBlock(block)
             if (mention) {
-                addEntry(
-                    index,
-                    documentKey(mention.source.title),
-                    knownDocument(mention.source.document_id),
-                )
+                const known = knownDocument(mention.source.document_id)
+                addEntry(index, documentKey(mention.source.title), {
+                    ...known,
+                    contentType: known.contentType ?? mention.source.content_type ?? null,
+                })
                 continue
             }
             if (block.type !== 'tool_result') continue
@@ -210,6 +226,7 @@ export function buildCitationDocumentIndex(messages: MessageParam[]): CitationDo
                         source: known.source ?? item.url ?? null,
                         sourceType: item.source_type ?? known.sourceType,
                         date: item.date ?? known.date,
+                        contentType: item.content_type ?? known.contentType,
                     })
                 }
             }

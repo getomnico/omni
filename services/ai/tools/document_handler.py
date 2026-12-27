@@ -384,6 +384,8 @@ class DocumentToolHandler:
                 document_block["source_type"] = doc.source_type
             if doc.content_date:
                 document_block["date"] = doc.content_date.isoformat()
+            if doc.content_type:
+                document_block["content_type"] = doc.content_type
             return ToolResult(content=[document_block])
 
         if self._sandbox_url:

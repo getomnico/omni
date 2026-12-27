@@ -4,12 +4,7 @@ import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { eq } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { startTestDb, stopTestDb, createTestUser, createTestChat } from './test-setup'
-import {
-    ChatMessageRepository,
-    ChatRepository,
-    continuationMessageId,
-    highlightPartsFromHeadline,
-} from './chats'
+import { ChatMessageRepository, ChatRepository, continuationMessageId } from './chats'
 import * as schema from './schema'
 
 let db: PostgresJsDatabase<typeof schema>
@@ -234,65 +229,6 @@ describe('ChatRepository history and search', () => {
 
         expect(chats.find((chat) => chat.id === chatId)?.firstUserText).toBe('first question')
         expect(chats.find((chat) => chat.id === empty)?.firstUserText).toBeNull()
-    })
-
-    it('search() includes starred chats', async () => {
-        const starred = await createTestChat(db, userId, 'Unique Narwhal Roadmap')
-        await db.update(schema.chats).set({ isStarred: true }).where(eq(schema.chats.id, starred))
-
-        const results = await chatRepo.search(userId, 'narwhal')
-
-        expect(results.map((hit) => hit.chat.id)).toContain(starred)
-        expect(results.find((hit) => hit.chat.id === starred)?.chat.isStarred).toBe(true)
-    })
-
-    it('search() shows chat content preview when the title matches', async () => {
-        const titleMatch = await createTestChat(db, userId, 'Unique Narwhal Roadmap')
-        const preview = await repo.create(
-            titleMatch,
-            userMsg('Discuss Q3 launch risks, customer rollout sequencing, and owner follow-ups.'),
-        )
-
-        const results = await chatRepo.search(userId, 'narwhal')
-        const result = results.find((hit) => hit.chat.id === titleMatch)
-
-        expect(result?.titleParts.some((part) => part.match && /narwhal/i.test(part.text))).toBe(
-            true,
-        )
-        expect(result?.snippet?.source).toBe('title')
-        expect(result?.snippet?.messageId).toBe(preview.id)
-        expect(result?.snippet?.parts.map((part) => part.text).join('')).toContain(
-            'Discuss Q3 launch risks',
-        )
-    })
-
-    it('search() returns the best matching message snippet with safe highlight parts', async () => {
-        const searchChat = await createTestChat(db, userId, 'Kitchen planning')
-        await repo.create(searchChat, userMsg('This mentions dragonfruit once.'))
-        const bestMessage = await repo.create(
-            searchChat,
-            assistantMsg('dragonfruit dragonfruit dragonfruit shows the best matching context.'),
-        )
-
-        const results = await chatRepo.search(userId, 'dragonfruit')
-        const result = results.find((hit) => hit.chat.id === searchChat)
-
-        expect(result).toBeDefined()
-        expect(result?.snippet?.source).toBe('message')
-        expect(result?.snippet?.messageId).toBe(bestMessage.id)
-        expect(
-            result?.snippet?.parts.some((part) => part.match && /dragonfruit/i.test(part.text)),
-        ).toBe(true)
-    })
-
-    it('highlightPartsFromHeadline() converts marker output to structured non-HTML parts', () => {
-        expect(
-            highlightPartsFromHeadline('alpha \u0002bravo\u0003 <script>charlie</script>'),
-        ).toEqual([
-            { text: 'alpha ', match: false },
-            { text: 'bravo', match: true },
-            { text: ' <script>charlie</script>', match: false },
-        ])
     })
 })
 
