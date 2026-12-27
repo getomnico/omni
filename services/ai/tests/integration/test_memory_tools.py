@@ -112,6 +112,22 @@ async def test_project_notes_stay_in_their_project(tools, db_pool, user_id):
     assert refused.is_error and "not in a project" in _text(refused)
 
 
+async def test_naming_a_project_reads_its_memory_from_outside(tools, db_pool, user_id):
+    project_id = await _create_project(db_pool, user_id)
+    inside = await _context(db_pool, user_id, project_id)
+    note = _entry("Launch date", "9 March", scope="project")
+    _saved_id(await tools.execute("save_memory", note, inside))
+    outside = await _context(db_pool, user_id)
+
+    search = {"query": "launch date", "project": f"project {project_id}"}
+    found = _text(await tools.execute("search_memory", search, outside))
+    assert "9 March" in found and "don't save it to user memory" in found
+
+    stranger = await _context(db_pool, await _create_user(db_pool))
+    refused = await tools.execute("search_memory", search, stranger)
+    assert refused.is_error and "9 March" not in _text(refused)
+
+
 async def test_saving_with_an_id_updates_the_entry(tools, repo, db_pool, user_id):
     context = await _context(db_pool, user_id)
     memory_id = _saved_id(

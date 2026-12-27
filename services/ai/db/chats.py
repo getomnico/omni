@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 from ulid import ULID
@@ -18,6 +19,37 @@ _CHAT_ACTIVITY_SQL = """GREATEST(
     c.updated_at,
     (SELECT MAX(lm.created_at) FROM chat_messages lm WHERE lm.chat_id = c.id)
 )"""
+
+
+@dataclass(frozen=True)
+class OneProject:
+    """Only the chats of one project."""
+
+    project_id: str
+
+
+@dataclass(frozen=True)
+class OutsideOtherProjects:
+    """Chats in no project, plus those of the current chat's project, if any."""
+
+    current_project_id: str | None = None
+
+
+ChatScope = OneProject | OutsideOtherProjects
+
+
+def _scope_condition(scope: ChatScope, params: list[object]) -> str:
+    # Built to fit the scope rather than switched by a parameter: ParadeDB cannot
+    # run such a query once Postgres picks a generic plan for it.
+    match scope:
+        case OneProject(project_id=project_id):
+            params.append(project_id)
+            return f"c.project_id = ${len(params)}::char(26)"
+        case OutsideOtherProjects(current_project_id=None):
+            return "c.project_id IS NULL"
+        case OutsideOtherProjects(current_project_id=current):
+            params.append(current)
+            return f"(c.project_id IS NULL OR c.project_id = ${len(params)}::char(26))"
 
 
 class ChatsRepository:
@@ -77,9 +109,9 @@ class ChatsRepository:
         self,
         user_id: str,
         limit: int,
+        scope: ChatScope,
         since: datetime | None = None,
         until: datetime | None = None,
-        project_id: str | None = None,
         exclude_chat_id: str | None = None,
     ) -> list[ChatListItem]:
         """A user's non-empty, non-deleted chats by last activity, newest first.
@@ -87,6 +119,8 @@ class ChatsRepository:
         since (inclusive) and until (exclusive) bound the chat's last activity.
         """
         pool = await self._get_pool()
+        params: list[object] = [user_id, exclude_chat_id, since, until, limit]
+        in_scope = _scope_condition(scope, params)
 
         query = f"""
             SELECT *
@@ -107,19 +141,17 @@ class ChatsRepository:
                 WHERE c.user_id = $1
                   AND c.is_deleted = FALSE
                   AND ($2::varchar IS NULL OR c.id <> $2::varchar)
-                  AND ($3::char(26) IS NULL OR c.project_id = $3::char(26))
+                  AND {in_scope}
             ) activity
             WHERE message_count > 0
-              AND ($4::timestamptz IS NULL OR last_activity_at >= $4::timestamptz)
-              AND ($5::timestamptz IS NULL OR last_activity_at < $5::timestamptz)
+              AND ($3::timestamptz IS NULL OR last_activity_at >= $3::timestamptz)
+              AND ($4::timestamptz IS NULL OR last_activity_at < $4::timestamptz)
             ORDER BY last_activity_at DESC, id DESC
-            LIMIT $6
+            LIMIT $5
         """
 
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                query, user_id, exclude_chat_id, project_id, since, until, limit
-            )
+            rows = await conn.fetch(query, *params)
 
         return [ChatListItem.from_row(dict(row)) for row in rows]
 

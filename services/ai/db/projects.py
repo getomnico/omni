@@ -37,6 +37,16 @@ class ProjectsRepository:
         )
         return Project.from_row(dict(row)) if row else None
 
+    async def list_for_user(self, user_id: str) -> list[Project]:
+        """A user's projects, most recently updated first."""
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            f"SELECT {_PROJECT_COLUMNS} FROM projects "
+            "WHERE user_id = $1 AND is_deleted = FALSE ORDER BY updated_at DESC, id",
+            user_id,
+        )
+        return [Project.from_row(dict(row)) for row in rows]
+
 
 class ProjectAttachmentsRepository:
     def __init__(self, pool: Optional[Pool] = None):

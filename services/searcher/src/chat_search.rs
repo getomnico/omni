@@ -29,13 +29,29 @@ pub struct ChatSearchRequest {
     pub query: String,
     pub limit: Option<i64>,
     pub exclude_chat_id: Option<String>,
-    pub project_id: Option<String>,
+    /// Required, so that a caller cannot reach every project by leaving it out.
+    pub scope: ChatScope,
     /// Inclusive bound on the chat's last activity.
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub since: Option<OffsetDateTime>,
     /// Exclusive bound on the chat's last activity.
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub until: Option<OffsetDateTime>,
+}
+
+/// Which projects' chats a search covers.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatScope {
+    AllProjects,
+    /// Only the chats of one project.
+    Project {
+        project_id: String,
+    },
+    /// Chats in no project, plus those of the current chat's project, if any.
+    OutsideOtherProjects {
+        current_project_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -257,11 +273,24 @@ fn push_visible(query: &mut QueryBuilder<'_, Postgres>, request: &ChatSearchRequ
             .push_bind(chat_id.clone())
             .push("::varchar");
     }
-    if let Some(project_id) = &request.project_id {
-        query
-            .push(" AND c.project_id = ")
-            .push_bind(project_id.clone())
-            .push("::bpchar");
+    match &request.scope {
+        ChatScope::AllProjects => {}
+        ChatScope::Project { project_id } => {
+            query
+                .push(" AND c.project_id = ")
+                .push_bind(project_id.clone())
+                .push("::bpchar");
+        }
+        ChatScope::OutsideOtherProjects { current_project_id } => {
+            query.push(" AND (c.project_id IS NULL");
+            if let Some(project_id) = current_project_id {
+                query
+                    .push(" OR c.project_id = ")
+                    .push_bind(project_id.clone())
+                    .push("::bpchar");
+            }
+            query.push(")");
+        }
     }
     if let Some(since) = request.since {
         query

@@ -69,12 +69,25 @@ class SearcherError(httpx.HTTPStatusError):
     pass
 
 
+class ProjectScope(BaseModel):
+    kind: Literal["project"] = "project"
+    project_id: str
+
+
+class OutsideOtherProjectsScope(BaseModel):
+    kind: Literal["outside_other_projects"] = "outside_other_projects"
+    current_project_id: str | None = None
+
+
+ChatSearchScope = ProjectScope | OutsideOtherProjectsScope
+
+
 class ChatSearchRequest(BaseModel):
     user_id: str
     query: str
     limit: int
     exclude_chat_id: str | None = None
-    project_id: str | None = None
+    scope: ChatSearchScope
     since: datetime | None = None
     until: datetime | None = None
 

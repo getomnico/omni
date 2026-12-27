@@ -4,6 +4,7 @@ import pytest
 from ulid import ULID
 
 from db import ChatsRepository, MessagesRepository, UsersRepository
+from db.chats import OneProject, OutsideOtherProjects
 
 pytestmark = pytest.mark.integration
 
@@ -129,24 +130,40 @@ async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_us
     )
     empty = await chats.create(history_user.id, title="Empty chat")
 
-    everything = await chats.list_recent(history_user.id, limit=10)
+    outside = await chats.list_recent(
+        history_user.id, limit=10, scope=OutsideOtherProjects()
+    )
+    assert [item.chat_id for item in outside] == [new.id, old.id]
+
+    everything = await chats.list_recent(
+        history_user.id, limit=10, scope=OutsideOtherProjects(project_id)
+    )
     assert [item.chat_id for item in everything] == [new.id, mid.id, old.id]
     assert empty.id not in {item.chat_id for item in everything}
     assert foreign.id not in {item.chat_id for item in everything}
 
     ranged = await chats.list_recent(
-        history_user.id, limit=10, since=at(5), until=at(15)
+        history_user.id,
+        limit=10,
+        scope=OutsideOtherProjects(project_id),
+        since=at(5),
+        until=at(15),
     )
     assert [item.chat_id for item in ranged] == [mid.id]
     assert ranged[0].project_name == "Alpha"
     assert ranged[0].project_id == project_id
 
     in_project = await chats.list_recent(
-        history_user.id, limit=10, project_id=project_id
+        history_user.id, limit=10, scope=OneProject(project_id)
     )
     assert [item.chat_id for item in in_project] == [mid.id]
 
-    limited = await chats.list_recent(history_user.id, limit=1, exclude_chat_id=new.id)
+    limited = await chats.list_recent(
+        history_user.id,
+        limit=1,
+        scope=OutsideOtherProjects(project_id),
+        exclude_chat_id=new.id,
+    )
     assert [item.chat_id for item in limited] == [mid.id]
 
 
@@ -166,5 +183,7 @@ async def test_recent_messages_count_as_last_activity(db_pool, history_user):
     await messages.create(chat.id, {"role": "user", "content": "quokka follow-up"})
 
     since = datetime(2026, 6, 1, tzinfo=UTC)
-    listed = await chats.list_recent(history_user.id, limit=10, since=since)
+    listed = await chats.list_recent(
+        history_user.id, scope=OutsideOtherProjects(), limit=10, since=since
+    )
     assert [item.chat_id for item in listed] == [chat.id]

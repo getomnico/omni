@@ -44,7 +44,7 @@ export async function searchChats(
     const response = await fetch(`${searcherUrl}/chats/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, query }),
+        body: JSON.stringify({ user_id: userId, query, scope: { kind: 'all_projects' } }),
     })
     if (!response.ok) {
         throw new Error(`Chat search failed with status ${response.status}`)
