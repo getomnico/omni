@@ -16,6 +16,9 @@ import { serverExtensions } from '$lib/server/extensions/registry'
 import { loadSignInProviderLocks } from '$lib/server/extensions/layout'
 import type { LockableSignInProvider } from '$lib/server/extensions/types'
 import type { Logger } from '$lib/server/logger'
+import { emitSettingsChanged, type AdminRequest } from '$lib/server/extensions/admin-events'
+import { getAuthProvider } from '$lib/server/db/auth-providers'
+import { getTypedGlobal, GLOBAL_CONFIGURATION_KEYS } from '$lib/server/db/configuration'
 
 /** Turning on a locked provider is refused, even if the page didn't show the lock. */
 async function lockedError(
@@ -72,8 +75,31 @@ export const load: PageServerLoad = async ({ locals }) => {
     }
 }
 
+async function saveAuthProvider(
+    event: AdminRequest,
+    provider: 'google' | 'okta' | 'entra' | 'password',
+    enabled: boolean,
+    config: Record<string, unknown>,
+    updatedBy: string,
+): Promise<void> {
+    const before = await getAuthProvider(provider)
+    await updateAuthProvider(provider, enabled, config, updatedBy)
+    await emitSettingsChanged(event, {
+        area: 'authentication',
+        setting: provider,
+        before: {
+            ...(before?.config as Record<string, unknown> | undefined),
+            // Password sign-in is on until someone turns it off.
+            enabled: before?.enabled ?? provider === 'password',
+        },
+        after: { ...config, enabled },
+        safe: ['enabled'],
+    })
+}
+
 export const actions: Actions = {
-    update: async ({ request, locals }) => {
+    update: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -96,7 +122,8 @@ export const actions: Actions = {
                 })
             }
 
-            await updateAuthProvider(
+            await saveAuthProvider(
+                event,
                 'google',
                 true,
                 { clientId, clientSecret: secretToSave },
@@ -108,7 +135,8 @@ export const actions: Actions = {
 
         // Disabling — preserve existing config but set enabled to false
         const existing = await getGoogleAuthConfig()
-        await updateAuthProvider(
+        await saveAuthProvider(
+            event,
             'google',
             false,
             {
@@ -121,7 +149,8 @@ export const actions: Actions = {
         return { success: true, message: 'Google Auth disabled' }
     },
 
-    updateOkta: async ({ request, locals }) => {
+    updateOkta: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -151,7 +180,8 @@ export const actions: Actions = {
                 })
             }
 
-            await updateAuthProvider(
+            await saveAuthProvider(
+                event,
                 'okta',
                 true,
                 { oktaDomain, clientId, clientSecret: secretToSave },
@@ -162,7 +192,8 @@ export const actions: Actions = {
         }
 
         const existing = await getOktaAuthConfig()
-        await updateAuthProvider(
+        await saveAuthProvider(
+            event,
             'okta',
             false,
             {
@@ -176,7 +207,8 @@ export const actions: Actions = {
         return { success: true, message: 'Okta SSO disabled' }
     },
 
-    updateEntra: async ({ request, locals }) => {
+    updateEntra: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -206,7 +238,8 @@ export const actions: Actions = {
                 })
             }
 
-            await updateAuthProvider(
+            await saveAuthProvider(
+                event,
                 'entra',
                 true,
                 { tenant, clientId, clientSecret: secretToSave },
@@ -217,7 +250,8 @@ export const actions: Actions = {
         }
 
         const existing = await getEntraAuthConfig()
-        await updateAuthProvider(
+        await saveAuthProvider(
+            event,
             'entra',
             false,
             {
@@ -231,7 +265,8 @@ export const actions: Actions = {
         return { success: true, message: 'Entra SSO disabled' }
     },
 
-    updatePassword: async ({ request, locals }) => {
+    updatePassword: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -261,7 +296,7 @@ export const actions: Actions = {
             }
         }
 
-        await updateAuthProvider('password', enabled, {}, locals.user!.id)
+        await saveAuthProvider(event, 'password', enabled, {}, locals.user!.id)
 
         return {
             success: true,
@@ -271,10 +306,19 @@ export const actions: Actions = {
         }
     },
 
-    updateTwoFactorRequirement: async ({ request, locals }) => {
+    updateTwoFactorRequirement: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
         const required = (await request.formData()).get('required') === 'true'
+        const before = await getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.REQUIRE_TWO_FACTOR)
         await setTwoFactorRequired(required)
+        await emitSettingsChanged(event, {
+            area: 'authentication',
+            setting: 'two_factor',
+            before: { enabled: before?.enabled ?? false },
+            after: { enabled: required },
+            safe: ['enabled'],
+        })
         return {
             success: true,
             message: required

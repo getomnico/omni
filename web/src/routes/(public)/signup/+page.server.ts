@@ -134,7 +134,7 @@ export const actions: Actions = {
 
             await startSession(event, newUserId, 'password', false)
 
-            emitEvent('auth.login', {
+            await emitEvent('auth.login', {
                 ...requestContext(event, userActor(newUser)),
                 method: 'password',
                 success: true,

@@ -3,7 +3,8 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '$lib/server/db'
 import { sources, syncRuns, type Source } from '$lib/server/db/schema'
 import { getConfig } from '$lib/server/config'
-import type { Actor } from '$lib/server/extensions/events'
+import { emitEvent, systemActor, type Actor, type RequestInfo } from '$lib/server/extensions/events'
+import { getSourceById } from '$lib/server/db/sources'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { createLogger } from '$lib/server/logger'
 
@@ -92,6 +93,31 @@ export class ConnectorManagerRequestError extends Error {
     }
 }
 
+/** Who turned a push source off or removed it, for the event. */
+export interface ChangedBy {
+    actor?: Actor
+    request?: RequestInfo
+}
+
+// These functions run outside a request as well as in one, so the event is built from what the
+// caller passes. With no actor, the extension calling is recorded as the system.
+async function emitPushSourceEvent(
+    name: 'source.created' | 'source.disconnected' | 'source.deleted',
+    source: Source,
+    actor: Actor = systemActor({ id: 'extension', label: 'Extension' }),
+    request: RequestInfo = { ip: null, userAgent: null, requestId: null },
+): Promise<void> {
+    await emitEvent(name, {
+        actor,
+        occurredAt: new Date(),
+        ...request,
+        sourceId: source.id,
+        name: source.name,
+        sourceType: source.sourceType,
+        scope: 'org',
+    })
+}
+
 /**
  * Creates an org-wide source with no sync interval. `sourceType` must belong
  * to a push connector, registered first with `registerPushConnector`. `actor`
@@ -102,11 +128,13 @@ export async function createPushSource({
     sourceType,
     config,
     actor,
+    request,
 }: {
     name: string
     sourceType: string
     config?: Record<string, unknown>
     actor: Actor
+    request?: RequestInfo
 }): Promise<Source> {
     if (actor.type !== 'user' || actor.id === null) {
         throw new Error('A push source must be created by a signed-in user')
@@ -127,6 +155,7 @@ export async function createPushSource({
             syncIntervalSeconds: null,
         })
         .returning()
+    await emitPushSourceEvent('source.created', source, actor, request)
     return source
 }
 
@@ -135,32 +164,37 @@ export async function createPushSource({
  * `deletePushSource`, what it reported stays, and the Sources page lists it as revoked.
  * Revoking a revoked source does nothing.
  */
-export async function revokePushSource(sourceId: string): Promise<void> {
-    const found = await db
+export async function revokePushSource(sourceId: string, by: ChangedBy = {}): Promise<void> {
+    const before = await getSourceById(sourceId)
+    const [found] = await db
         .update(sources)
         .set({ isActive: false, updatedAt: new Date() })
         .where(and(eq(sources.id, sourceId), eq(sources.isDeleted, false)))
-        .returning({ id: sources.id })
-    if (found.length === 0) {
+        .returning()
+    if (!found) {
         throw new PushSourceNotFoundError(sourceId)
     }
     forgetRun(sourceId, openRuns.get(sourceId))
+    if (before?.isActive) {
+        await emitPushSourceEvent('source.disconnected', found, by.actor, by.request)
+    }
 }
 
 /**
  * Marks the source deleted. The connector manager then removes everything it
  * reported, including its entries on people.
  */
-export async function deletePushSource(sourceId: string): Promise<void> {
-    const deleted = await db
+export async function deletePushSource(sourceId: string, by: ChangedBy = {}): Promise<void> {
+    const [deleted] = await db
         .update(sources)
         .set({ isActive: false, isDeleted: true, updatedAt: new Date() })
         .where(and(eq(sources.id, sourceId), eq(sources.isDeleted, false)))
-        .returning({ id: sources.id })
-    if (deleted.length === 0) {
+        .returning()
+    if (!deleted) {
         throw new PushSourceNotFoundError(sourceId)
     }
     forgetRun(sourceId, openRuns.get(sourceId))
+    await emitPushSourceEvent('source.deleted', deleted, by.actor, by.request)
 }
 
 /**

@@ -13,7 +13,12 @@ declare global {
 
     namespace App {
         interface Locals {
-            user: import('$lib/server/auth').SessionValidationResult['user']
+            user:
+                | (NonNullable<import('$lib/server/auth').SessionValidationResult['user']> & {
+                      /** Set when the request is authenticated by an API key. */
+                      apiKeyId?: string
+                  })
+                | null
             session: import('$lib/server/auth').SessionValidationResult['session']
             apiKeyAllowedSources: string[] | null
             apiKeyScope: 'public' | 'user' | 'admin' | null

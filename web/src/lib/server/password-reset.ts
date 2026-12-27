@@ -51,7 +51,9 @@ export async function isResetTokenValid(token: string): Promise<boolean> {
     return (await redis.exists(tokenKey(hashToken(token)))) === 1
 }
 
-export type ResetPasswordResult = { ok: true } | { ok: false; reason: 'invalid_token' }
+export type ResetPasswordResult =
+    | { ok: true; userId: string; email: string }
+    | { ok: false; reason: 'invalid_token' }
 
 /**
  * Sets a new password from a reset link and signs the user out everywhere. Doesn't sign them in:
@@ -79,5 +81,5 @@ export async function resetPasswordWithToken(
     })
     await invalidateUserSessions(userId)
     await MagicLinkService.revokeMagicLinksForUser(userId)
-    return { ok: true }
+    return { ok: true, userId, email: user.email }
 }

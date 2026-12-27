@@ -88,7 +88,7 @@ export const POST: RequestHandler = async (event) => {
             allowedSources,
             scope,
         )
-        emitEvent('apiKey.created', {
+        await emitEvent('apiKey.created', {
             ...requestContext(event, userActor(locals.user)),
             keyId: result.id,
             userId: locals.user.id,
@@ -136,7 +136,7 @@ export const PATCH: RequestHandler = async (event) => {
         if (!revoked) {
             return json({ error: 'API key not found' }, { status: 404 })
         }
-        emitEvent('apiKey.revoked', {
+        await emitEvent('apiKey.revoked', {
             ...requestContext(event, userActor(locals.user)),
             keyId: id,
             userId: locals.user.id,
@@ -169,7 +169,7 @@ export const DELETE: RequestHandler = async (event) => {
     if (!deleted) {
         return json({ error: 'API key not found' }, { status: 404 })
     }
-    emitEvent('apiKey.revoked', {
+    await emitEvent('apiKey.revoked', {
         ...requestContext(event, userActor(locals.user)),
         keyId: id,
         userId: locals.user.id,

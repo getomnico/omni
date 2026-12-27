@@ -1,8 +1,12 @@
 import type { RequestEvent } from '@sveltejs/kit'
 import { createLogger } from '$lib/server/logger'
 import { serverExtensions } from './registry'
+import { withTimeout } from './timeout'
 
 const logger = createLogger('events')
+
+/** How long a caller waits for an `onAwaited` listener. */
+export const AWAITED_LISTENER_TIMEOUT_MS = 2000
 
 export type ActorType = 'user' | 'anonymous' | 'system'
 
@@ -12,12 +16,19 @@ export interface Actor {
     email: string | null
     /** Human-readable name of a `system` actor, such as "SCIM: Okta". Unset for other types. */
     label?: string | null
+    /** Set when a `user` acted through one of their API keys rather than a session. */
+    apiKeyId?: string | null
 }
 
 export const anonymousActor: Actor = { type: 'anonymous', id: null, email: null }
 
-export function userActor(user: { id: string; email: string }): Actor {
-    return { type: 'user', id: user.id, email: user.email }
+export function userActor(user: { id: string; email: string; apiKeyId?: string }): Actor {
+    return {
+        type: 'user',
+        id: user.id,
+        email: user.email,
+        ...(user.apiKeyId ? { apiKeyId: user.apiKeyId } : {}),
+    }
 }
 
 /** An integration acting on its own, such as a SCIM connection, rather than a signed-in user. */
@@ -132,6 +143,91 @@ export interface ApiKeyRevokedEvent extends EventContext {
     deleted: boolean
 }
 
+export interface UserDeletedEvent extends EventContext {
+    userId: string
+    email: string
+    role: string
+}
+
+/** `admin_reset` gives the user a temporary password; the others are the user's own doing. */
+export type PasswordChangeMethod = 'admin_reset' | 'reset_link' | 'self_service'
+
+export interface UserPasswordChangedEvent extends EventContext {
+    userId: string
+    email: string
+    method: PasswordChangeMethod
+}
+
+export interface UserTwoFactorResetEvent extends EventContext {
+    userId: string
+    email: string
+}
+
+export type SettingValue = string | number | boolean | string[] | null
+
+/**
+ * One thing that changed. `previous` and `value` are only present for fields that are known not
+ * to hold anything secret; for every other field the name is all you get.
+ */
+export interface FieldChange {
+    field: string
+    previous?: SettingValue
+    value?: SettingValue
+}
+
+export interface SourceEvent extends EventContext {
+    sourceId: string
+    name: string
+    sourceType: string
+    scope: 'org' | 'user'
+}
+
+export interface SourceUpdatedEvent extends SourceEvent {
+    changes: FieldChange[]
+}
+
+export interface ServiceCredentialsChangedEvent extends EventContext {
+    sourceId: string
+    provider: string
+    action: 'added' | 'updated' | 'removed'
+    /** The user whose own credential changed, or null for the source's shared credential. */
+    ownerUserId: string | null
+    changes: FieldChange[]
+}
+
+export interface ConnectorConfigChangedEvent extends EventContext {
+    provider: string
+    action: 'added' | 'updated'
+    changes: FieldChange[]
+}
+
+export type ProviderCategory = 'model' | 'embedding' | 'web_search' | 'web_fetch' | 'email'
+
+export interface ProviderChangedEvent extends EventContext {
+    category: ProviderCategory
+    action: 'added' | 'updated' | 'removed' | 'madeCurrent'
+    providerId: string
+    name: string
+    providerType: string
+    changes: FieldChange[]
+}
+
+export interface ModelChangedEvent extends EventContext {
+    action: 'added' | 'updated' | 'removed'
+    /** The id of Omni's record, not the provider's name for the model. */
+    modelRecordId: string
+    providerId: string
+    modelId: string
+    changes: FieldChange[]
+}
+
+export interface SettingsChangedEvent extends EventContext {
+    area: 'authentication' | 'workspace'
+    /** The sign-in method or configuration key, e.g. `okta`, `two_factor` or `docling_enabled`. */
+    setting: string
+    changes: FieldChange[]
+}
+
 export interface OmniEvents {
     'auth.login': AuthLoginEvent
     'auth.logout': AuthLogoutEvent
@@ -141,6 +237,18 @@ export interface OmniEvents {
     'user.profileChanged': UserProfileChangedEvent
     'apiKey.created': ApiKeyCreatedEvent
     'apiKey.revoked': ApiKeyRevokedEvent
+    'user.deleted': UserDeletedEvent
+    'user.passwordChanged': UserPasswordChangedEvent
+    'user.twoFactorReset': UserTwoFactorResetEvent
+    'source.created': SourceEvent
+    'source.updated': SourceUpdatedEvent
+    'source.disconnected': SourceEvent
+    'source.deleted': SourceEvent
+    'serviceCredentials.changed': ServiceCredentialsChangedEvent
+    'connectorConfig.changed': ConnectorConfigChangedEvent
+    'provider.changed': ProviderChangedEvent
+    'model.changed': ModelChangedEvent
+    'settings.changed': SettingsChangedEvent
 }
 
 export type OmniEventName = keyof OmniEvents
@@ -151,28 +259,48 @@ export type OmniEventListener<K extends OmniEventName> = (
 
 export type OmniEventListeners = { [K in OmniEventName]?: OmniEventListener<K> }
 
-/**
- * Hands the event to every extension listening for it and returns at once.
- * Call it after the work it describes has been committed. Listeners run on a
- * later tick and are never awaited, so a slow or failing listener cannot hold
- * up or fail the request; their errors are logged.
- */
-export function emitEvent<K extends OmniEventName>(name: K, payload: OmniEvents[K]): void {
-    const listeners = serverExtensions.flatMap((extension) => {
-        const listener = extension.on?.[name] as OmniEventListener<K> | undefined
+function listenersFor<K extends OmniEventName>(kind: 'on' | 'onAwaited', name: K) {
+    return serverExtensions.flatMap((extension) => {
+        const listener = extension[kind]?.[name] as OmniEventListener<K> | undefined
         return listener ? [{ extensionId: extension.id, listener }] : []
     })
+}
 
-    if (listeners.length === 0) {
+/**
+ * Hands the event to every extension listening for it. Call it after the work it describes has
+ * been committed, and await it.
+ *
+ * `on` listeners run on a later tick and are never awaited. `onAwaited` listeners hold the
+ * returned promise until they finish or `AWAITED_LISTENER_TIMEOUT_MS` passes. A listener that
+ * fails or times out is logged, and the promise never rejects, so it cannot fail the request.
+ */
+export async function emitEvent<K extends OmniEventName>(
+    name: K,
+    payload: OmniEvents[K],
+): Promise<void> {
+    const background = listenersFor('on', name)
+    const awaited = listenersFor('onAwaited', name)
+
+    if (background.length === 0 && awaited.length === 0) {
         logger.info('Event emitted', { event: name, ...payload })
         return
     }
 
-    for (const { extensionId, listener } of listeners) {
+    const failed = (extensionId: string) => (error: unknown) => {
+        logger.error('Event listener failed', error, { event: name, extensionId })
+    }
+    for (const { extensionId, listener } of background) {
         Promise.resolve()
             .then(() => listener(payload))
-            .catch((error: unknown) => {
-                logger.error('Event listener failed', error, { event: name, extensionId })
-            })
+            .catch(failed(extensionId))
     }
+    await Promise.all(
+        awaited.map(({ extensionId, listener }) =>
+            withTimeout(
+                Promise.resolve().then(() => listener(payload)),
+                AWAITED_LISTENER_TIMEOUT_MS,
+                `${extensionId}'s ${name} listener`,
+            ).catch(failed(extensionId)),
+        ),
+    )
 }

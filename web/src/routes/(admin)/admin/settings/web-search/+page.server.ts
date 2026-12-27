@@ -12,6 +12,7 @@ import {
     toConfiguredProviders,
 } from '$lib/server/providers/catalog'
 import { fail } from '@sveltejs/kit'
+import { emitSettingsChanged, withProviderEvent } from '$lib/server/extensions/admin-events'
 
 const WEB_ACCESS_POLICY_KEY = 'web_access_policy'
 
@@ -64,61 +65,85 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    addSearchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return addProvider('web_search', searchStore, await request.formData(), {
-            testConnection: false,
-        })
+    addSearchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_search', 'added', searchStore, form, () =>
+            addProvider('web_search', searchStore, form, { testConnection: false }),
+        )
     },
 
-    editSearchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return editProvider('web_search', searchStore, await request.formData(), {
-            testConnection: false,
-        })
+    editSearchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_search', 'updated', searchStore, form, () =>
+            editProvider('web_search', searchStore, form, { testConnection: false }),
+        )
     },
 
-    deleteSearchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return removeProvider(searchStore, await request.formData())
+    deleteSearchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_search', 'removed', searchStore, form, () =>
+            removeProvider(searchStore, form),
+        )
     },
 
-    setCurrentSearchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return makeProviderCurrent(searchStore, await request.formData())
+    setCurrentSearchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_search', 'madeCurrent', searchStore, form, () =>
+            makeProviderCurrent(searchStore, form),
+        )
     },
 
-    addFetchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return addProvider('web_fetch', fetchStore, await request.formData(), {
-            testConnection: false,
-        })
+    addFetchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_fetch', 'added', fetchStore, form, () =>
+            addProvider('web_fetch', fetchStore, form, { testConnection: false }),
+        )
     },
 
-    editFetchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return editProvider('web_fetch', fetchStore, await request.formData(), {
-            testConnection: false,
-        })
+    editFetchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_fetch', 'updated', fetchStore, form, () =>
+            editProvider('web_fetch', fetchStore, form, { testConnection: false }),
+        )
     },
 
-    deleteFetchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return removeProvider(fetchStore, await request.formData())
+    deleteFetchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_fetch', 'removed', fetchStore, form, () =>
+            removeProvider(fetchStore, form),
+        )
     },
 
-    setCurrentFetchProvider: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return makeProviderCurrent(fetchStore, await request.formData())
+    setCurrentFetchProvider: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'web_fetch', 'madeCurrent', fetchStore, form, () =>
+            makeProviderCurrent(fetchStore, form),
+        )
     },
 
-    savePolicy: async ({ request, locals }) => {
+    savePolicy: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
         const formData = await request.formData()
         const blocklist = parseBlocklist((formData.get('blocklist') as string) || '')
         const validation = validateBlocklist(blocklist)
         if (validation) return fail(400, { error: validation })
+        const before = await getGlobal(WEB_ACCESS_POLICY_KEY)
         await setGlobal(WEB_ACCESS_POLICY_KEY, { blocklist })
+        await emitSettingsChanged(event, {
+            area: 'workspace',
+            setting: WEB_ACCESS_POLICY_KEY,
+            before: { blocklist: before?.blocklist ?? [] },
+            after: { blocklist },
+        })
         return { success: true, message: 'Web access policy updated' }
     },
 }

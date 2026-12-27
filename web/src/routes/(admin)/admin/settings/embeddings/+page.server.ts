@@ -11,6 +11,7 @@ import {
 } from '$lib/server/providers/catalog'
 import { logger } from '$lib/server/logger'
 import { env } from '$env/dynamic/private'
+import { withProviderEvent } from '$lib/server/extensions/admin-events'
 
 async function triggerReindex() {
     try {
@@ -36,11 +37,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    add: async ({ request, locals }) => {
-        requireAdmin(locals)
-        const result = await addProvider('embedding', store, await request.formData(), {
-            testConnection: true,
-        })
+    add: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        const result = await withProviderEvent(event, 'embedding', 'added', store, form, () =>
+            addProvider('embedding', store, form, { testConnection: true }),
+        )
         if ('success' in result) {
             const created = await store.getProvider(result.providerId)
             if (created?.isCurrent) await triggerReindex()
@@ -48,21 +50,28 @@ export const actions: Actions = {
         return result
     },
 
-    edit: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return editProvider('embedding', store, await request.formData(), {
-            testConnection: true,
-        })
+    edit: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'embedding', 'updated', store, form, () =>
+            editProvider('embedding', store, form, { testConnection: true }),
+        )
     },
 
-    delete: async ({ request, locals }) => {
-        requireAdmin(locals)
-        return removeProvider(store, await request.formData())
+    delete: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        return withProviderEvent(event, 'embedding', 'removed', store, form, () =>
+            removeProvider(store, form),
+        )
     },
 
-    setCurrent: async ({ request, locals }) => {
-        requireAdmin(locals)
-        const result = await makeProviderCurrent(store, await request.formData())
+    setCurrent: async (event) => {
+        requireAdmin(event.locals)
+        const form = await event.request.formData()
+        const result = await withProviderEvent(event, 'embedding', 'madeCurrent', store, form, () =>
+            makeProviderCurrent(store, form),
+        )
         if ('success' in result) {
             await triggerReindex()
             return { ...result, message: 'Embedding provider switched. Re-indexing started.' }

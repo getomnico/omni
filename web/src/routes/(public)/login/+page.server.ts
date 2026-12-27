@@ -146,8 +146,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 export const actions: Actions = {
     default: async (event) => {
         const { request } = event
-        const emitFailure = (reason: LoginFailureReason, attemptedEmail: string | null) =>
-            emitEvent('auth.login', {
+        const emitFailure = async (reason: LoginFailureReason, attemptedEmail: string | null) =>
+            await emitEvent('auth.login', {
                 ...requestContext(event, anonymousActor),
                 method: 'password',
                 success: false,
@@ -157,7 +157,7 @@ export const actions: Actions = {
 
         const passwordEnabled = await isPasswordAuthEnabled()
         if (!passwordEnabled) {
-            emitFailure('method_disabled', null)
+            await emitFailure('method_disabled', null)
             return fail(403, {
                 error: 'Password authentication is disabled. Please use an alternative sign-in method.',
                 email: '',
@@ -203,7 +203,7 @@ export const actions: Actions = {
             const foundUser = await userRepository.findByEmail(email)
 
             if (!foundUser) {
-                emitFailure('unknown_user', email)
+                await emitFailure('unknown_user', email)
                 return fail(400, {
                     error: 'Invalid email or password.',
                     email,
@@ -214,7 +214,7 @@ export const actions: Actions = {
             const validPassword =
                 !!foundUser.passwordHash && (await verify(foundUser.passwordHash, password))
             if (!validPassword) {
-                emitFailure('invalid_password', email)
+                await emitFailure('invalid_password', email)
                 return fail(400, {
                     error: 'Invalid email or password.',
                     email,
@@ -222,7 +222,7 @@ export const actions: Actions = {
             }
 
             if (!foundUser.isActive) {
-                emitFailure('account_inactive', email)
+                await emitFailure('account_inactive', email)
                 return fail(403, {
                     error: 'Your account has been deactivated. Please contact an administrator.',
                     email,
@@ -231,7 +231,7 @@ export const actions: Actions = {
 
             next = await completeLocalSignIn(event, foundUser.id, 'password')
             if (next !== SECOND_FACTOR_PATH) {
-                emitEvent('auth.login', {
+                await emitEvent('auth.login', {
                     ...requestContext(event, userActor(foundUser)),
                     method: 'password',
                     success: true,
@@ -240,7 +240,7 @@ export const actions: Actions = {
             }
         } catch (error) {
             console.error('Login error:', error)
-            emitFailure('error', email)
+            await emitFailure('error', email)
             return fail(500, {
                 error: 'An unexpected error occurred. Please try again.',
                 email,

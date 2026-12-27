@@ -27,6 +27,12 @@ import { MODEL_TIERS } from '$lib/model-selection'
 import { z } from 'zod'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
+import {
+    emitModelEvent,
+    emitModelUpdated,
+    emitProviderEvent,
+    emitProviderUpdated,
+} from '$lib/server/extensions/admin-events'
 import type {
     AvailableModel,
     ListProviderModelsResponse,
@@ -228,7 +234,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    add: async ({ request, locals }) => {
+    add: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -248,6 +255,7 @@ export const actions: Actions = {
             if (connectionError) return fail(400, connectionError)
 
             const provider = await createProvider({ name, providerType, config })
+            await emitProviderEvent(event, 'model', 'added', provider)
             const starters = await fetchProviderModels(providerType, config)
             await createModelSeeds(
                 provider.id,
@@ -267,7 +275,8 @@ export const actions: Actions = {
         }
     },
 
-    edit: async ({ request, locals }) => {
+    edit: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -297,6 +306,11 @@ export const actions: Actions = {
             if (connectionError) return fail(400, connectionError)
 
             await updateProvider(id, { name, config })
+            await emitProviderUpdated(event, 'model', existing, {
+                ...existing,
+                name: name || existing.name,
+                config,
+            })
             await reloadAIProviders()
             return { success: true, message: 'Provider updated' }
         } catch (err) {
@@ -305,7 +319,8 @@ export const actions: Actions = {
         }
     },
 
-    delete: async ({ request, locals }) => {
+    delete: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -315,7 +330,10 @@ export const actions: Actions = {
         if (existing?.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
-            await deleteProvider(id)
+            const deleted = await deleteProvider(id)
+            if (deleted && existing && !existing.isDeleted) {
+                await emitProviderEvent(event, 'model', 'removed', existing)
+            }
             await reloadAIProviders()
             return { success: true, message: 'Provider deleted' }
         } catch (err) {
@@ -324,7 +342,8 @@ export const actions: Actions = {
         }
     },
 
-    addModel: async ({ request, locals }) => {
+    addModel: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -354,7 +373,7 @@ export const actions: Actions = {
             return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
-            await createModel({
+            const created = await createModel({
                 modelProviderId: providerId,
                 modelId,
                 displayName,
@@ -362,6 +381,7 @@ export const actions: Actions = {
                 isSecondary: role === 'secondary',
                 tier: tier.data,
             })
+            await emitModelEvent(event, 'added', created)
             await reloadAIProviders()
             return { success: true, message: 'Model added' }
         } catch (err) {
@@ -370,7 +390,8 @@ export const actions: Actions = {
         }
     },
 
-    deleteModel: async ({ request, locals }) => {
+    deleteModel: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -381,7 +402,8 @@ export const actions: Actions = {
             return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
         try {
-            await deleteModel(id)
+            const deleted = await deleteModel(id)
+            if (deleted && model && !model.isDeleted) await emitModelEvent(event, 'removed', model)
             await reloadAIProviders()
             return { success: true, message: 'Model deleted' }
         } catch (err) {
@@ -390,7 +412,8 @@ export const actions: Actions = {
         }
     },
 
-    setDefaultModel: async ({ request, locals }) => {
+    setDefaultModel: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -398,7 +421,9 @@ export const actions: Actions = {
         if (!id) return fail(400, { error: 'Model ID is required' })
 
         try {
+            const before = await getModel(id)
             await setDefaultModel(id)
+            if (before) await emitModelUpdated(event, before)
             return { success: true, message: 'Default model updated' }
         } catch (err) {
             console.error('Failed to set default model:', err)
@@ -450,7 +475,8 @@ export const actions: Actions = {
         }
     },
 
-    setSecondaryModel: async ({ request, locals }) => {
+    setSecondaryModel: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -458,7 +484,9 @@ export const actions: Actions = {
         if (!id) return fail(400, { error: 'Model ID is required' })
 
         try {
+            const before = await getModel(id)
             await setSecondaryModel(id)
+            if (before) await emitModelUpdated(event, before)
             return { success: true, message: 'Secondary model updated' }
         } catch (err) {
             console.error('Failed to set secondary model:', err)
@@ -466,7 +494,8 @@ export const actions: Actions = {
         }
     },
 
-    setModelRole: async ({ request, locals }) => {
+    setModelRole: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -477,8 +506,10 @@ export const actions: Actions = {
             return fail(400, { error: 'Invalid model role' })
 
         try {
+            const before = await getModel(id)
             const updated = await setModelRole(id, role)
             if (!updated) return fail(404, { error: 'Model not found' })
+            if (before) await emitModelUpdated(event, before)
             await reloadAIProviders()
             return { success: true, message: 'Model role updated' }
         } catch (err) {
@@ -487,7 +518,8 @@ export const actions: Actions = {
         }
     },
 
-    setModelTier: async ({ request, locals }) => {
+    setModelTier: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -497,8 +529,10 @@ export const actions: Actions = {
         if (!tier.success) return fail(400, { error: 'Invalid model tier' })
 
         try {
+            const before = await getModel(id)
             const updated = await setModelTier(id, tier.data)
             if (!updated) return fail(404, { error: 'Model not found' })
+            if (before) await emitModelUpdated(event, before)
             await reloadAIProviders()
             return { success: true, message: 'Tier set' }
         } catch (err) {
