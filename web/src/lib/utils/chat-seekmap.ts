@@ -28,8 +28,20 @@ function textBlocks(message: ProcessedMessage): TextMessageContent[] {
     return message.content.filter((block): block is TextMessageContent => block.type === 'text')
 }
 
+// Unchanged rows keep their object while a reply streams, so each is read once.
+const questionPreviews = new WeakMap<ProcessedMessage, string>()
+
 export function questionPreview(turn: SeekmapTurn): string {
-    const block = textBlocks(turn.question).at(0)
+    let preview = questionPreviews.get(turn.question)
+    if (preview === undefined) {
+        preview = readQuestion(turn.question)
+        questionPreviews.set(turn.question, preview)
+    }
+    return preview
+}
+
+function readQuestion(question: ProcessedMessage): string {
+    const block = textBlocks(question).at(0)
     if (!block) return 'Attachment'
     if (parseWidgetResponse(block.text)) return 'Form response'
     return block.text.slice(0, PREVIEW_SOURCE_CHARS).replace(/\s+/g, ' ').trim()

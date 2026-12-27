@@ -35,16 +35,20 @@
     let focusedIndex = $state<number | null>(null)
     let areaHeight = $state(0)
     let listTop = $state(0)
-    let listHeight = $state(0)
+    let listRect = $state.raw<DOMRect | null>(null)
+    let preview: HTMLButtonElement | undefined = $state()
+    let dismissed = $state(false)
     let previewHeight = $state(0)
     let rem = $state(0)
 
+    let listHeight = $derived(listRect?.height ?? 0)
+    let enabled = $derived(turns.length >= MIN_TURNS)
     let pointedIndex = $derived(
         pointer && listHeight > 0
             ? clamp(Math.floor((pointer.offset / listHeight) * turns.length), 0, turns.length - 1)
             : null,
     )
-    let activeIndex = $derived(hovering ? pointedIndex : focusedIndex)
+    let activeIndex = $derived(hovering ? pointedIndex : dismissed ? null : focusedIndex)
     let activeTurn = $derived(activeIndex === null ? null : (turns[activeIndex] ?? null))
     let tabStop = $derived(Math.min(focusedIndex ?? currentIndex, turns.length - 1))
     let previewTop = $derived.by(() => {
@@ -65,30 +69,38 @@
         if (!pointer) return rest
         const center = ((index + 0.5) * listHeight) / turns.length
         const distance = (center - pointer.offset) / (SPREAD * rem)
-        return rest + (1 - rest) * pointer.strength * Math.exp(-(distance ** 2))
+        const boost = (1 - rest) * pointer.strength * Math.exp(-(distance ** 2))
+        return boost < 0.01 ? rest : rest + boost
     }
 
+    // Cached, so pointer moves never force a layout of a long chat.
     function measure() {
         if (!area || !list) return
         const areaRect = area.getBoundingClientRect()
-        const listRect = list.getBoundingClientRect()
+        listRect = list.getBoundingClientRect()
         areaHeight = areaRect.height
         listTop = listRect.top - areaRect.top
-        listHeight = listRect.height
         rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
     }
 
     function trackPointer(event: PointerEvent) {
-        if (!list || event.pointerType === 'touch') return
-        measure()
-        // Hidden on narrow and touch screens.
-        if (listHeight === 0) return
-        const rect = list.getBoundingClientRect()
-        const beyond = Math.max(0, event.clientX - rect.right)
-        const outside = Math.max(0, rect.top - event.clientY, event.clientY - rect.bottom)
+        // The list has no height on narrow and touch screens, where it is hidden.
+        if (!list || !listRect || listHeight === 0 || event.pointerType === 'touch') return
+        const target = event.target as Node
+        // Frozen over the preview, so it can be read and clicked.
+        if (preview?.contains(target)) return
+        hovering = list.contains(target)
+        const beyond = Math.max(0, event.clientX - listRect.right)
+        const outside = Math.max(0, listRect.top - event.clientY, event.clientY - listRect.bottom)
         const strength =
             clamp(1 - beyond / (REACH * rem), 0, 1) * clamp(1 - outside / (REACH * rem), 0, 1)
-        pointer = strength > 0 ? { offset: event.clientY - rect.top, strength } : null
+        pointer = strength > 0 ? { offset: event.clientY - listRect.top, strength } : null
+    }
+
+    // The overlay sits beside the scroller, so the wheel would otherwise do nothing over it.
+    function forwardWheel(event: WheelEvent) {
+        const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? rem : 1
+        scroller?.scrollBy({ top: event.deltaY * unit })
     }
 
     function questions(): HTMLElement[] {
@@ -107,7 +119,6 @@
     }
 
     function jumpTo(index: number) {
-        measure()
         const row = questions()[index]
         if (!scroller || !row) return
         const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
@@ -118,10 +129,10 @@
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-        if (event.key === 'Escape' && focusedIndex !== null) {
+        if (event.key === 'Escape' && focusedIndex !== null && !dismissed) {
             // The chat page stops the running answer on Escape.
             event.stopPropagation()
-            focusedIndex = null
+            dismissed = true
             return
         }
         const last = turns.length - 1
@@ -141,7 +152,10 @@
     $effect(() => {
         if (!area) return
         const element = area
-        const leave = () => (pointer = null)
+        const leave = () => {
+            pointer = null
+            hovering = false
+        }
         element.addEventListener('pointermove', trackPointer)
         element.addEventListener('pointerleave', leave)
         return () => {
@@ -151,20 +165,36 @@
     })
 
     $effect(() => {
-        if (!scroller || !content || turns.length < MIN_TURNS) return
+        if (!area || !list) return
+        const observer = new ResizeObserver(measure)
+        observer.observe(area)
+        observer.observe(list)
+        return () => observer.disconnect()
+    })
+
+    $effect(() => {
+        if (!scroller || !content || !enabled) return
         const element = scroller
-        const observer = new ResizeObserver(updateCurrent)
+        let frame: number | null = null
+        const schedule = () => {
+            frame ??= requestAnimationFrame(() => {
+                frame = null
+                updateCurrent()
+            })
+        }
+        const observer = new ResizeObserver(schedule)
         observer.observe(content)
         observer.observe(element)
-        element.addEventListener('scroll', updateCurrent, { passive: true })
+        element.addEventListener('scroll', schedule, { passive: true })
         return () => {
+            if (frame !== null) cancelAnimationFrame(frame)
             observer.disconnect()
-            element.removeEventListener('scroll', updateCurrent)
+            element.removeEventListener('scroll', schedule)
         }
     })
 </script>
 
-{#if turns.length >= MIN_TURNS}
+{#if enabled}
     <!-- Only where the chat column leaves a gutter and there is a pointer that can hover. -->
     <div class="@container pointer-events-none absolute inset-0 z-30">
         <nav
@@ -173,13 +203,12 @@
             <ol
                 bind:this={list}
                 class="pointer-events-auto flex max-h-full flex-col pl-2"
-                onpointerenter={() => (hovering = true)}
-                onpointerleave={() => (hovering = false)}>
+                onwheel={forwardWheel}>
                 {#each turns as turn, i (turn.key)}
                     <li class="flex h-2 min-h-0 shrink">
                         <button
                             type="button"
-                            class="focus-visible:ring-ring flex w-8 cursor-pointer items-center rounded-sm outline-none focus-visible:ring-2"
+                            class="focus-visible:ring-ring focus-visible:ring-offset-background flex w-8 cursor-pointer items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
                             tabindex={i === tabStop ? 0 : -1}
                             aria-label={`Message ${i + 1} of ${turns.length}: ${questionPreview(turn)}`}
                             aria-current={i === currentIndex ? 'location' : undefined}
@@ -189,6 +218,7 @@
                                 if (!event.currentTarget.matches(':focus-visible')) return
                                 measure()
                                 focusedIndex = i
+                                dismissed = false
                             }}
                             onblur={() => (focusedIndex = null)}>
                             <span
@@ -217,12 +247,13 @@
                 type="button"
                 tabindex="-1"
                 aria-hidden="true"
+                bind:this={preview}
+                onmousedown={(event) => event.preventDefault()}
+                onwheel={forwardWheel}
                 transition:fade={{ duration: reducedMotion.current ? 0 : 150 }}
                 bind:clientHeight={previewHeight}
                 class="bg-popover text-popover-foreground border-border ease-standard can-hover:@4xl:block pointer-events-auto absolute left-10 hidden w-72 cursor-pointer rounded-lg border px-3 py-2 text-left text-sm shadow-md transition-[top] duration-150"
                 style:top={`${previewTop}px`}
-                onpointerenter={() => (hovering = true)}
-                onpointerleave={() => (hovering = false)}
                 onclick={() => jumpTo(index)}>
                 <span class="block truncate font-medium">{questionPreview(activeTurn)}</span>
                 {#if reply}
