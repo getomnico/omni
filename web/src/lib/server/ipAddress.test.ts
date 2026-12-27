@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isPublicIp } from './address'
+import { isPublicIp, isRfc1918 } from './ipAddress'
 
 describe('isPublicIp', () => {
     it.each([
@@ -25,6 +25,12 @@ describe('isPublicIp', () => {
         '100.64.0.1',
         '100.127.255.255',
         '198.18.0.1',
+        '192.0.2.1',
+        '192.88.99.1',
+        '198.51.100.1',
+        '203.0.113.1',
+        '2001:db8::1',
+        '2002:808:808::',
         '224.0.0.1',
         '255.255.255.255',
         '::1',
@@ -50,4 +56,17 @@ describe('isPublicIp', () => {
     ])('rejects %s', (ip) => {
         expect(isPublicIp(ip)).toBe(false)
     })
+})
+
+describe('isRfc1918', () => {
+    it.each(['10.0.0.1', '172.16.0.1', '172.31.255.255', '192.168.1.30'])('includes %s', (ip) => {
+        expect(isRfc1918(ip)).toBe(true)
+    })
+
+    it.each(['127.0.0.1', '169.254.169.254', '100.64.0.1', '172.32.0.1', '::ffff:10.0.0.1'])(
+        'excludes %s',
+        (ip) => {
+            expect(isRfc1918(ip)).toBe(false)
+        },
+    )
 })

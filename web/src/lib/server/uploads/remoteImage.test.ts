@@ -11,8 +11,8 @@ const { resolve } = vi.hoisted(() => ({
 vi.mock('node:dns/promises', () => ({ lookup: resolve }))
 
 // The test server listens on loopback, so loopback has to count as public here.
-vi.mock('./address', async (importOriginal) => {
-    const { isPublicIp } = await importOriginal<typeof import('./address')>()
+vi.mock('../ipAddress', async (importOriginal) => {
+    const { isPublicIp } = await importOriginal<typeof import('../ipAddress')>()
     return { isPublicIp: (ip: string) => ip === '127.0.0.1' || isPublicIp(ip) }
 })
 

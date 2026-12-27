@@ -12,7 +12,7 @@ import { request as httpsRequest } from 'node:https'
 import { isIP, type LookupFunction } from 'node:net'
 import { promisify } from 'node:util'
 import { brotliDecompress, constants, gunzip, inflate, inflateRaw } from 'node:zlib'
-import { isPublicIp } from './address'
+import { isPublicIp } from '../ipAddress'
 
 const ALLOWED_REDIRECTS = 3
 const FETCH_TIMEOUT_MS = 15_000
