@@ -31,8 +31,6 @@ const NOT_PUBLIC = blockList([
     ['203.0.113.0', 24],
     ['224.0.0.0', 4],
     ['240.0.0.0', 4],
-    ['::', 128],
-    ['::1', 128],
     ['64:ff9b:1::', 48],
     ['2001::', 32],
     ['2001:db8::', 32],
@@ -86,6 +84,8 @@ export function isPublicIp(address: string): boolean {
     if (family === 6) {
         const inner = embeddedIPv4(address)
         if (inner) return isPublicIp(inner)
+        // Reserved, including :: and ::1. Not a BlockList range: that would match IPv4 too.
+        if (groups(address)[0] < 0x1000) return false
     }
     return !NOT_PUBLIC.check(address, family === 4 ? 'ipv4' : 'ipv6')
 }
