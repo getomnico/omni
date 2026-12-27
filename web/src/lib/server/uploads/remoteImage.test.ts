@@ -1,33 +1,96 @@
-import { describe, expect, it } from 'vitest'
-import { isPublicIp } from './remoteImage'
+import type { LookupAddress } from 'node:dns'
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { gzipSync } from 'node:zlib'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchRemoteImageBytes } from './remoteImage'
 
-describe('isPublicIp', () => {
-    it('accepts public addresses', () => {
-        expect(isPublicIp('93.184.216.34')).toBe(true)
-        expect(isPublicIp('2606:2800:220:1:248:1893:25c8:1946')).toBe(true)
+const { resolve } = vi.hoisted(() => ({
+    resolve: vi.fn<(host: string) => Promise<LookupAddress[]>>(),
+}))
+vi.mock('node:dns/promises', () => ({ lookup: resolve }))
+
+// The test server listens on loopback, so loopback has to count as public here.
+vi.mock('./address', async (importOriginal) => {
+    const { isPublicIp } = await importOriginal<typeof import('./address')>()
+    return { isPublicIp: (ip: string) => ip === '127.0.0.1' || isPublicIp(ip) }
+})
+
+const PNG = Buffer.from('not really a png')
+let server: Server
+let port: number
+let seen: IncomingHttpHeaders[] = []
+
+beforeAll(async () => {
+    server = createServer((req, res) => {
+        seen.push(req.headers)
+        const redirect = (location: string) => res.writeHead(302, { location }).end()
+        const image = (body: Buffer, headers = {}) =>
+            res.writeHead(200, { 'content-type': 'image/png', ...headers }).end(body)
+        if (req.url === '/image') image(PNG)
+        else if (req.url === '/gzip') image(gzipSync(PNG), { 'content-encoding': 'gzip' })
+        else if (req.url === '/huge') image(Buffer.alloc(10_000_001))
+        else if (req.url === '/redirect') redirect(`http://cdn.test:${port}/image`)
+        else if (req.url === '/inward') redirect(`http://internal.test:${port}/image`)
+        else res.writeHead(404).end()
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    port = (server.address() as AddressInfo).port
+})
+
+afterAll(() => {
+    server.close()
+})
+
+beforeEach(() => {
+    seen = []
+    resolve.mockReset()
+    resolve.mockImplementation(async (host) => [
+        { address: host === 'internal.test' ? '10.0.0.1' : '127.0.0.1', family: 4 },
+    ])
+})
+
+const get = (path: string) => fetchRemoteImageBytes(`http://images.test:${port}${path}`)
+
+describe('fetchRemoteImageBytes', () => {
+    // .test names don't exist, so this only passes if the checked address is the one used.
+    it('looks a name up once, connects to that address and keeps the Host header', async () => {
+        await expect(get('/image')).resolves.toEqual({ bytes: PNG, contentType: 'image/png' })
+        expect(resolve).toHaveBeenCalledTimes(1)
+        expect(seen[0].host).toBe(`images.test:${port}`)
     })
 
-    it.each([
-        ['10.0.0.1'],
-        ['127.0.0.1'],
-        ['0.0.0.0'],
-        ['169.254.1.1'],
-        ['172.16.0.1'],
-        ['172.31.255.255'],
-        ['192.168.1.30'],
-        ['100.64.0.1'],
-        ['100.127.255.255'],
-        ['::1'],
-        ['::'],
-        ['fe80::1'],
-        ['fd00::1'],
-        ['::ffff:192.168.1.30'],
-        ['::ffff:127.0.0.1'],
-    ])('rejects private/reserved %s', (ip) => {
-        expect(isPublicIp(ip)).toBe(false)
+    it('does the same on each redirect', async () => {
+        await expect(get('/redirect')).resolves.toMatchObject({ bytes: PNG })
+        expect(resolve.mock.calls.map(([host]) => host)).toEqual(['images.test', 'cdn.test'])
+        expect(seen[1].host).toBe(`cdn.test:${port}`)
     })
 
-    it('rejects garbage', () => {
-        expect(isPublicIp('not-an-ip')).toBe(false)
+    it('refuses a redirect to a private address without connecting', async () => {
+        await expect(get('/inward')).rejects.toThrow('not a public address')
+        expect(seen).toHaveLength(1)
+    })
+
+    it('refuses a name when any of its addresses is private', async () => {
+        resolve.mockResolvedValue([
+            { address: '127.0.0.1', family: 4 },
+            { address: '10.0.0.1', family: 4 },
+        ])
+        await expect(get('/image')).rejects.toThrow('not a public address')
+        expect(seen).toHaveLength(0)
+    })
+
+    it('checks address literals as URLs write them', async () => {
+        await expect(fetchRemoteImageBytes(`http://[::1]:${port}/image`)).rejects.toThrow(
+            'not a public address',
+        )
+    })
+
+    it('decompresses the body', async () => {
+        await expect(get('/gzip')).resolves.toMatchObject({ bytes: PNG })
+    })
+
+    it('stops at the size limit', async () => {
+        await expect(get('/huge')).rejects.toThrow('too large')
     })
 })
