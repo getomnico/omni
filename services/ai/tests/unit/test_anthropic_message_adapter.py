@@ -18,6 +18,7 @@ def test_build_messages_for_anthropic_api_strips_internal_search_result_fields()
         "source": "imap:Work / INBOX / 2026-01-01 / Quarterly numbers",
         "source_type": "imap",
         "document_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N7",
+        "content_type": "email_thread",
         "content": [{"type": "text", "text": "Revenue grew."}],
         "citations": {"enabled": True},
     }
@@ -90,6 +91,7 @@ def test_build_messages_for_anthropic_api_strips_internal_document_fields():
         "url": "https://app.fireflies.ai/view/abc",
         "source_type": "fireflies",
         "date": "2026-06-26T10:00:00+00:00",
+        "content_type": "meeting_transcript",
     }
     expected = {
         "type": "document",

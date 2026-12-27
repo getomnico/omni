@@ -1,7 +1,13 @@
 import type { ArtifactData } from '$lib/utils/artifacts'
+import type { NormalizedCitation } from '$lib/utils/citations'
+
+/** What the pane shows: an artifact, or the indexed copy of a cited source that has no link. */
+export type PaneContent =
+    | { kind: 'artifact'; artifact: ArtifactData }
+    | { kind: 'citation'; citation: NormalizedCitation }
 
 type PaneSource = {
-    artifact: ArtifactData | null
+    content: PaneContent | null
     open: boolean
 }
 
@@ -17,7 +23,7 @@ class ArtifactPaneState {
     #closeHandler: (() => void) | null = null
     #closeFinishedHandler: (() => void) | null = null
 
-    artifact = $derived(this.source?.().artifact ?? null)
+    content = $derived(this.source?.().content ?? null)
     open = $derived(this.source?.().open ?? false)
 
     // The layout calls this when the pane is closed via the pane's close button
@@ -27,7 +33,7 @@ class ArtifactPaneState {
     }
 
     // Called by the layout once the slide-out transition has finished; the
-    // page clears the displayed artifact, which unmounts the pane.
+    // page clears the displayed content, which unmounts the pane.
     get closeFinishedHandler(): (() => void) | null {
         return this.#closeFinishedHandler
     }

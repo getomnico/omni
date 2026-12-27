@@ -148,6 +148,9 @@ test('preserves streamed Markdown nodes and matches static Markdown semantics', 
             '| A | B |\n| :--- | ---: |\n| 1 | 2 |',
             '<div>raw html</div>',
             'This is <mark>**highlighted**</mark>.',
+            '<img src=x onerror="alert(1)">',
+            'Inline <img src=x onerror=alert(1)> and List<String> and <b>bold</b>',
+            '[run](javascript:alert(1)) and ![img](JaVaScRiPt:alert(1))',
         ]
         for (const source of corpus) {
             const parity = await page.evaluate((markdown) => {
@@ -263,6 +266,47 @@ test('preserves streamed Markdown nodes and matches static Markdown semantics', 
             imageAlt: 'safe" onerror="alert(1)',
             imageHasHandler: false,
         })
+
+        // Model output quotes indexed mail and web pages: raw HTML must stay inert.
+        const injected = await page.evaluate(() => {
+            const source = [
+                '<img src=x onerror="alert(1)">',
+                '<div onclick="alert(1)">block</div>',
+                'Inline <svg onload=alert(1)></svg> and <a href="javascript:alert(1)">a</a>',
+                '[run](javascript:alert(1)) [tab](<java\tscript:alert(1)>)',
+                'List<String> and <b>bold</b> and <sup>1</sup>',
+            ].join('\n\n')
+            const staticRoot = document.createElement('div')
+            staticRoot.innerHTML = window.StreamingMarkdownTest.renderMarkdown(source)
+            const streamingRoot = document.createElement('div')
+            new window.StreamingMarkdownTest.StreamingMarkdownRenderer(streamingRoot).enqueue({
+                source,
+                isStreaming: false,
+            })
+            return [staticRoot, streamingRoot].map((root) => ({
+                handlers: Array.from(root.querySelectorAll('*')).flatMap((element) =>
+                    Array.from(element.attributes)
+                        .map(({ name }) => name)
+                        .filter((name) => name.startsWith('on')),
+                ),
+                scriptUrls: Array.from(root.querySelectorAll('[href], [src]')).filter((element) =>
+                    /script:/i.test(
+                        element.getAttribute('href') ?? element.getAttribute('src') ?? '',
+                    ),
+                ).length,
+                tags: Array.from(new Set(Array.from(root.querySelectorAll('*'), (e) => e.tagName))),
+                text: root.textContent,
+            }))
+        })
+        for (const rendered of injected) {
+            expect(rendered.handlers).toEqual([])
+            expect(rendered.scriptUrls).toBe(0)
+            expect(rendered.tags).not.toContain('IMG')
+            expect(rendered.tags).not.toContain('SVG')
+            expect(rendered.tags).toContain('B')
+            expect(rendered.tags).toContain('SUP')
+            expect(rendered.text).toContain('List<String>')
+        }
     } finally {
         await rm(directory, { recursive: true, force: true })
     }

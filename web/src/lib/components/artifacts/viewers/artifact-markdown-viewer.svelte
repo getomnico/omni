@@ -28,7 +28,7 @@
             const response = await fetch(artifact.url)
             if (!response.ok) throw new Error(`Failed to load file (HTTP ${response.status})`)
             const text = await response.text()
-            const html = await createMarkdownParser().parse(text)
+            const html = await createMarkdownParser({ keepRawHtml: true }).parse(text)
             bodyHtml = html
         } catch (err) {
             error = err instanceof Error ? err.message : 'Could not load the file.'

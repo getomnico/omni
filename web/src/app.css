@@ -6,6 +6,10 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Controls revealed on hover must stay visible where nothing hovers (touch). */
+@custom-variant can-hover (@media (hover: hover) and (pointer: fine));
+@custom-variant no-hover (@media not ((hover: hover) and (pointer: fine)));
+
 :root {
     --radius: 0.625rem;
 
@@ -201,6 +205,19 @@
     .prose code::after {
         content: none;
     }
+}
+
+/* A wide table scrolls on its own, so the text around it keeps its place;
+   the box comes from the Markdown renderer (MARKDOWN_TABLE_SCROLL_CLASS). */
+.omni-table-scroll {
+    overflow-x: auto;
+}
+
+/* The visible height of the page. Mobile browsers count their own toolbars
+   (and on iOS the on-screen keyboard) into 100vh, so a page sized to it hides
+   its bottom edge; see src/lib/viewport.ts for --app-height. */
+@utility h-app {
+    height: var(--app-height, 100dvh);
 }
 
 @media (prefers-reduced-motion: reduce) {

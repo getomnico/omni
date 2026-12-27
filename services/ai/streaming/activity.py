@@ -21,14 +21,18 @@ logger = logging.getLogger(__name__)
 # entries whose run lock has expired.
 _RUNNING_SET_TTL = 24 * 60 * 60
 
-# Losing an unread mark only costs an indicator, so these are allowed to expire.
-_UNREAD_TTL = 30 * 24 * 60 * 60
+# Losing an unread or waiting mark only costs an indicator, so these may expire.
+_MARK_TTL = 30 * 24 * 60 * 60
 
-# A follow-up run can take the lock as soon as the last one releases it, and its
-# entry must survive the older run's cleanup.
-_UNLIST_SCRIPT = """
+# A follow-up run can take the lock as soon as the last one releases it. From then
+# on the chat's state is that run's to report, so the older run leaves it alone.
+_SETTLE_SCRIPT = """
 if redis.call('EXISTS', KEYS[2]) == 0 then
   redis.call('SREM', KEYS[1], ARGV[1])
+  if ARGV[2] == 'needs_input' then
+    redis.call('SADD', KEYS[3], ARGV[1])
+    redis.call('EXPIRE', KEYS[3], ARGV[3])
+  end
 end
 """
 
@@ -56,6 +60,11 @@ def _unread_key(user_id: str) -> str:
     return f"chat:unread:{user_id}"
 
 
+def _waiting_key(user_id: str) -> str:
+    """Chats whose last run stopped to wait for the user's approval or input."""
+    return f"chat:waiting:{user_id}"
+
+
 def outcome_after(outcome: RunOutcome, event_str: str) -> RunOutcome:
     """Fold one produced SSE event into the run's outcome so far."""
     event_type = sse_event_type(event_str)
@@ -78,6 +87,8 @@ async def publish_run_started(redis_client: Redis, user_id: str, chat_id: str) -
     try:
         await redis_client.sadd(_running_key(user_id), chat_id)
         await redis_client.expire(_running_key(user_id), _RUNNING_SET_TTL)
+        # A new run means the user has responded, or moved on.
+        await redis_client.srem(_waiting_key(user_id), chat_id)
         await redis_client.publish(
             _events_channel(user_id),
             json.dumps({"type": "run_started", "chatId": chat_id}),
@@ -98,12 +109,19 @@ async def publish_run_finished(
 ) -> None:
     try:
         await redis_client.eval(
-            _UNLIST_SCRIPT, 2, _running_key(user_id), run_lock_key, chat_id
+            _SETTLE_SCRIPT,
+            3,
+            _running_key(user_id),
+            run_lock_key,
+            _waiting_key(user_id),
+            chat_id,
+            outcome.value,
+            _MARK_TTL,
         )
         if unread_after is not None:
             # NX: an earlier reply that is still unread keeps the older position.
             await redis_client.hsetnx(_unread_key(user_id), chat_id, unread_after)
-            await redis_client.expire(_unread_key(user_id), _UNREAD_TTL)
+            await redis_client.expire(_unread_key(user_id), _MARK_TTL)
         await redis_client.publish(
             _events_channel(user_id),
             json.dumps(

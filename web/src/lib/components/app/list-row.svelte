@@ -11,6 +11,8 @@
         href?: string
         /** The link leaves Omni: it opens in a new tab and the row ends with an external-link icon. */
         external?: boolean
+        /** When set and there is no href, the whole row is a button. */
+        onclick?: () => void
         /** Dims the title, for paused or disabled things. */
         muted?: boolean
         icon?: Snippet
@@ -24,6 +26,7 @@
         meta,
         href,
         external = false,
+        onclick,
         muted = false,
         icon,
         status,
@@ -33,7 +36,7 @@
 </script>
 
 <!--
-    A linked row stretches its title link over the whole row, so trailing
+    A linked or clickable row stretches its title link or button over the whole row, so trailing
     buttons stay valid HTML (no buttons inside an anchor) and remain clickable
     above the link.
 -->
@@ -41,8 +44,8 @@
     data-slot="list-row"
     class={cn(
         'relative flex min-h-14 items-center gap-3 px-2 py-3',
-        href &&
-            'hover:bg-muted/50 has-[a[data-row-link]:focus-visible]:ring-ring cursor-pointer transition-colors duration-150 has-[a[data-row-link]:focus-visible]:ring-2 has-[a[data-row-link]:focus-visible]:ring-inset',
+        (href || onclick) &&
+            'hover:bg-muted/50 has-[[data-row-link]:focus-visible]:ring-ring cursor-pointer transition-colors duration-150 has-[[data-row-link]:focus-visible]:ring-2 has-[[data-row-link]:focus-visible]:ring-inset',
         className,
     )}>
     {#if icon}
@@ -63,6 +66,16 @@
                     )}
                     {title}>{title}</a>
                 <!-- eslint-enable svelte/no-navigation-without-resolve -->
+            {:else if onclick}
+                <button
+                    type="button"
+                    {onclick}
+                    data-row-link
+                    class={cn(
+                        'cursor-pointer truncate text-left text-sm font-medium outline-none after:absolute after:inset-0',
+                        muted && 'text-muted-foreground',
+                    )}
+                    {title}>{title}</button>
             {:else}
                 <span
                     class={cn('truncate text-sm font-medium', muted && 'text-muted-foreground')}

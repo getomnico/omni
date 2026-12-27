@@ -6,6 +6,7 @@
     import {
         normalizeCitation,
         citationIdFromCitation,
+        opensStoredPreview,
         type NormalizedCitation,
     } from '$lib/utils/citations'
     import { preprocessCitationPlaceholders } from '$lib/markdown/citations'
@@ -19,6 +20,8 @@
         /** Resolves citations against the chat's tool results, which supply links that
          *  citations of fully read documents lack. */
         resolveCitation?: (citation: TextCitationParam) => NormalizedCitation
+        /** Called when a cited email, which has no link, is clicked. */
+        onPreviewCitation?: (citation: NormalizedCitation) => void
     }
 
     let {
@@ -26,6 +29,7 @@
         citations,
         isStreaming = false,
         resolveCitation = (citation) => normalizeCitation(citation),
+        onPreviewCitation,
     }: Props = $props()
     let staticContainerRef: HTMLElement | undefined = $state()
     let streamingContainerRef: HTMLElement | undefined = $state()
@@ -63,6 +67,7 @@
 
     function citationCardProps(citation?: TextCitationParam) {
         const normalized = citation ? resolveCitation(citation) : undefined
+        const preview = onPreviewCitation
         return {
             href: normalized?.href ?? null,
             title: normalized?.title ?? '',
@@ -70,6 +75,10 @@
             iconSrc: normalized?.iconSrc ?? null,
             sourceName: normalized?.sourceName ?? 'Files',
             locationLabel: normalized?.locationLabel ?? null,
+            onActivate:
+                normalized && preview && opensStoredPreview(normalized)
+                    ? () => preview(normalized)
+                    : null,
         }
     }
 

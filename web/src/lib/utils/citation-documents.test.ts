@@ -51,6 +51,7 @@ function searchToolResult(
         ref?: string
         sourceType?: string
         date?: string
+        contentType?: string
     }>,
 ): MessageParam {
     return {
@@ -66,6 +67,7 @@ function searchToolResult(
                     ...(result.documentId ? { document_id: result.documentId } : {}),
                     ...(result.sourceType ? { source_type: result.sourceType } : {}),
                     ...(result.date ? { date: result.date } : {}),
+                    ...(result.contentType ? { content_type: result.contentType } : {}),
                     content: result.ref
                         ? [{ type: 'text' as const, text: `[_ref:${result.ref}]` }]
                         : [],
@@ -85,7 +87,13 @@ function readDocumentCall(toolUseId: string, id: string): MessageParam {
 function readDocumentResult(
     toolUseId: string,
     title: string,
-    metadata: { document_id?: string; url?: string; source_type?: string; date?: string } = {},
+    metadata: {
+        document_id?: string
+        url?: string
+        source_type?: string
+        date?: string
+        content_type?: string
+    } = {},
 ): MessageParam {
     return {
         role: 'user',
@@ -285,6 +293,7 @@ describe('resolveCitationDocumentId', () => {
             source: 'https://app.fireflies.ai/view/abc',
             sourceType: 'fireflies',
             date: '2026-06-26T10:00:00+00:00',
+            contentType: null,
         })
     })
 
@@ -309,6 +318,7 @@ describe('resolveCitationDocumentId', () => {
             source: 'https://app.fireflies.ai/view/abc',
             sourceType: 'fireflies',
             date: '2026-06-26T10:00:00+00:00',
+            contentType: null,
         })
     })
 
@@ -324,5 +334,45 @@ describe('resolveCitationDocumentId', () => {
         const document = resolveCitationDocument(index, documentCitation('Quarterly numbers'))
         expect(document?.url).toBeNull()
         expect(document?.source).toBe(IMAP_SOURCE)
+    })
+
+    it('carries the content type of searched, read and mentioned documents', () => {
+        const index = buildCitationDocumentIndex([
+            {
+                role: 'user',
+                content: [
+                    {
+                        type: 'document',
+                        source: {
+                            type: 'omni_mention',
+                            document_id: 'DOC_MENTION',
+                            title: 'Board minutes',
+                            content_type: 'document',
+                        },
+                    } as unknown as ContentBlockParam,
+                ],
+            },
+            searchToolResult('toolu_search', [
+                {
+                    source: IMAP_SOURCE,
+                    title: 'Quarterly numbers',
+                    documentId: 'DOC_MAIL',
+                    contentType: 'email_thread',
+                },
+            ]),
+            readDocumentCall('toolu_read', '_ref:DOC_MAIL'),
+            readDocumentResult('toolu_read', 'Quarterly numbers'),
+        ])
+
+        expect(
+            resolveCitationDocument(index, searchResultCitation(IMAP_SOURCE, 'Quarterly numbers'))
+                ?.contentType,
+        ).toBe('email_thread')
+        expect(
+            resolveCitationDocument(index, documentCitation('Quarterly numbers'))?.contentType,
+        ).toBe('email_thread')
+        expect(resolveCitationDocument(index, documentCitation('Board minutes'))?.contentType).toBe(
+            'document',
+        )
     })
 })
