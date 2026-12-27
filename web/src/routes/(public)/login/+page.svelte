@@ -39,7 +39,7 @@
 </svelte:head>
 
 <AuthShell
-    footer={data.passwordAuthEnabled ? footer : undefined}
+    footer={data.signUpEnabled ? footer : undefined}
     title="Sign in to Omni"
     description={data.passwordAuthEnabled
         ? 'Use your work email and password.'

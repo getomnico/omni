@@ -61,4 +61,9 @@ export interface OmniServerExtension {
      * Authentication page shows each one greyed out with its reason and action.
      */
     lockedSignInProviders?: () => Promise<Partial<Record<LockableSignInProvider, FeatureLock>>>
+    /**
+     * Whether this extension has turned off open sign-up. When true, the sign-in page doesn't link
+     * to `/signup`. The extension blocks `/signup` itself, in `handle`.
+     */
+    signUpClosed?: () => boolean
 }

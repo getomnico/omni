@@ -21,7 +21,12 @@ vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
     emitEvent: vi.fn(),
 }))
 
-const { actions } = await import('./+page.server')
+const extension = vi.hoisted(() => ({ id: 'test', signUpClosed: vi.fn(() => false) }))
+vi.mock('$lib/server/extensions/registry', () => ({ serverExtensions: [extension] }))
+
+const { actions, load } = await import('./+page.server')
+const { SystemFlags } = await import('$lib/server/system-flags')
+const { isPasswordAuthEnabled } = await import('$lib/server/db/auth-providers')
 const { emitEvent } = await import('$lib/server/extensions/events')
 const { userRepository } = await import('$lib/server/db/users')
 const { verify } = await import('@node-rs/argon2')
@@ -120,5 +125,30 @@ describe('password login', () => {
             'auth.login',
             expect.objectContaining({ success: false, reason: 'invalid_password' }),
         )
+    })
+})
+
+describe('sign-up link', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    async function signUpEnabled() {
+        vi.mocked(SystemFlags.isInitialized).mockResolvedValue(true)
+        const event = { locals: { user: null }, url: new URL('http://localhost/login') }
+        const data = await load(event as unknown as Parameters<typeof load>[0])
+        return (data as { signUpEnabled: boolean }).signUpEnabled
+    }
+
+    it('shows by default', async () => {
+        expect(await signUpEnabled()).toBe(true)
+    })
+
+    it('is hidden when an extension closed sign-up', async () => {
+        extension.signUpClosed.mockReturnValueOnce(true)
+        expect(await signUpEnabled()).toBe(false)
+    })
+
+    it('is hidden when password sign-in is off', async () => {
+        vi.mocked(isPasswordAuthEnabled).mockResolvedValueOnce(false)
+        expect(await signUpEnabled()).toBe(false)
     })
 })

@@ -19,6 +19,7 @@ import {
     userActor,
     type LoginFailureReason,
 } from '$lib/server/extensions/events'
+import { serverExtensions } from '$lib/server/extensions/registry'
 import type { Actions, PageServerLoad } from './$types.js'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -55,6 +56,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         // Passkeys are a local sign-in method, so they follow the password switch.
         passkeyAuthEnabled: passwordAuthEnabled,
         forgotPasswordEnabled: passwordAuthEnabled && (await getEmailProvider()) !== null,
+        signUpEnabled:
+            passwordAuthEnabled &&
+            !serverExtensions.some((extension) => extension.signUpClosed?.()),
     }
 
     // Handle OAuth error messages from URL parameters
