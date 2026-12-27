@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from db.chats import ChatsRepository
 from db.models import Project, UserConfiguration
 from db.projects import ProjectsRepository
 from memory import MemoryProvider
@@ -30,7 +31,6 @@ from memory.types import (
     MemoryAuthor,
     MemoryKind,
     MemoryLocation,
-    MemoryScope,
     MemorySource,
     MemoryStoreError,
     MemorySubjectConflictError,
@@ -56,14 +56,27 @@ DELETE_MEMORY = "delete_memory"
 _NEVER_EXPIRES = "never"
 _DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+_SAW_OTHER_PROJECT = (
+    "Not saved. This chat holds content from another project, which must not leave that "
+    "project, so this tool can't save from it. Tell the user what applies: a fact they "
+    "typed here themselves is saved automatically once the chat has been quiet for about "
+    "10 minutes; anything else they can add in Settings > Memory."
+)
+_ENTRY_OUTSIDE_PROJECT = (
+    "Not saved. That entry applies everywhere, and a project chat can only change its "
+    "project's memory. Save a new entry without an id if it matters for this project, or "
+    "tell the user to change the entry in Settings > Memory."
+)
+
 _SAVE_TOOL: ToolParam = {
     "name": SAVE_MEMORY,
     "description": (
         "Save something to memory so that later chats know it. One entry covers one "
-        "topic. To change an entry, pass its id with the full new text; without an id, "
-        "an entry with the same subject, kind and scope is replaced. The result lists "
-        "similar entries: if one says the same thing, merge them into one and delete "
-        "the other."
+        "topic. In a project chat, the entry applies only to that project; otherwise it "
+        "applies everywhere. To change an entry, pass its id with the full new text; "
+        "without an id, an entry with the same subject and kind is replaced. The result "
+        "lists similar entries: if one says the same thing, merge them into one and "
+        "delete the other."
     ),
     "input_schema": {
         "type": "object",
@@ -92,14 +105,6 @@ _SAVE_TOOL: ToolParam = {
                     "subject is shown and the text is found by search. For everything else."
                 ),
             },
-            "scope": {
-                "type": "string",
-                "enum": [scope.value for scope in MemoryScope],
-                "description": (
-                    "user: applies everywhere. project: applies only to this chat's "
-                    "project, and only works in a project chat."
-                ),
-            },
             "id": {
                 "type": "string",
                 "description": "Id of the entry to replace.",
@@ -113,7 +118,7 @@ _SAVE_TOOL: ToolParam = {
                 ),
             },
         },
-        "required": ["subject", "content", "kind", "scope"],
+        "required": ["subject", "content", "kind"],
     },
 }
 
@@ -175,7 +180,6 @@ class _SaveInput(BaseModel):
     subject: str
     content: str
     kind: MemoryKind
-    scope: MemoryScope
     id: str | None = None
     expires_at: str | None = None
 
@@ -283,11 +287,13 @@ class MemoryToolHandler:
         provider: MemoryProvider,
         tools: list[str],
         projects_repo: ProjectsRepository | None = None,
+        chats_repo: ChatsRepository | None = None,
     ) -> None:
         self._provider = provider
         self._projects = (
             projects_repo if projects_repo is not None else ProjectsRepository()
         )
+        self._chats = chats_repo if chats_repo is not None else ChatsRepository()
         available: dict[
             str,
             tuple[ToolParam, Callable[[dict, str, ToolContext], Awaitable[ToolResult]]],
@@ -327,15 +333,14 @@ class MemoryToolHandler:
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
         params = _SaveInput.model_validate(tool_input)
-        if params.scope == MemoryScope.PROJECT:
-            if context.project_id is None:
-                return _text(
-                    "Not saved. This chat is not in a project, so use scope 'user'.",
-                    is_error=True,
-                )
-            location = MemoryLocation.project(context.project_id)
-        else:
-            location = MemoryLocation.user()
+        if await self._chats.saw_other_project([context.chat_id]):
+            return _text(_SAW_OTHER_PROJECT, is_error=True)
+        view = MemoryView.chat(context.project_id)
+        location = MemoryLocation.of_chat(context.project_id)
+        if params.id is not None:
+            entry = await self._provider.get(user_id, params.id, view)
+            if entry is not None and entry.location != location:
+                return _text(_ENTRY_OUTSIDE_PROJECT, is_error=True)
 
         clear_expiry = (params.expires_at or "").lower() == _NEVER_EXPIRES
         expires_at: datetime | None = None
@@ -352,7 +357,7 @@ class MemoryToolHandler:
         result = await self._provider.save(
             SaveMemoryRequest(
                 user_id=user_id,
-                view=MemoryView.chat(context.project_id),
+                view=view,
                 location=location,
                 kind=params.kind,
                 subject=params.subject,
@@ -386,6 +391,11 @@ class MemoryToolHandler:
             kind=params.kind,
             limit=params.limit,
         )
+        if any(
+            hit.memory.location.project_id not in (None, context.project_id)
+            for hit in hits
+        ):
+            await self._chats.mark_saw_other_project(context.chat_id)
         found = (
             _list([hit.memory for hit in hits])
             if hits

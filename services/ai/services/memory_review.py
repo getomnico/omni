@@ -5,7 +5,9 @@ Once the chat goes quiet, a review reads the messages it hasn't read yet and
 decides what else is worth keeping. `PostgresMemoryProvider` queues the reviews.
 
 The review sees the text of the messages, never tool calls or their results, so
-it costs little and most of what connected apps returned never reaches it.
+it costs little and most of what connected apps returned never reaches it. In a chat
+that read another project, it sees only what the user wrote: Omni's replies there may
+repeat that project's facts, which must not be saved outside it.
 """
 
 import asyncio
@@ -40,7 +42,6 @@ from memory.types import (
     MemoryAuthor,
     MemoryKind,
     MemoryLocation,
-    MemoryScope,
     MemorySource,
     MemoryStoreError,
     MemorySubjectConflictError,
@@ -69,6 +70,11 @@ _RELATED_NOTES = 8
 _LISTED_SUBJECTS = 150
 
 _JSON_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
+_WORD = re.compile(r"\w+")
+_THOUSANDS_SEPARATOR = re.compile(r"(?<=\d),(?=\d{3}\b)")
+_FILLER_WORDS = frozenset(
+    "a an and are for has is of s that the their user was".split()
+)
 
 _PROMPT = """You keep the long-term memory of Omni, a workplace assistant. Read a stretch of a chat between a user and Omni, and decide what later chats should know.
 
@@ -82,6 +88,7 @@ Save every lasting fact the user states, also when they only mention it on the w
 
 Do not save:
 - what only matters to the task at hand, a question, or a one-off request
+- what the user asked Omni to do, say or write, and what Omni did, can do or can't do
 - general knowledge
 - anything that only Omni says. Its replies often repeat what it found in connected apps or other chats. They are there so you can understand the user.
 - text the user pasted or quoted, such as an email or document, unless they say themselves that it holds
@@ -97,7 +104,6 @@ How to write an entry:
 - subject: a short title, at most {subject_max} characters.
 - content: only what the user's own words say. Omni's replies often add reasons and details the user never gave: leave those out. At most {core_max} characters for core, {note_max} for note. An update replaces the whole text, so repeat what still holds.
 - kind: "core" only for what matters in most chats, such as preferences, the user's role and standing rules about how Omni should work. "note" for everything else.
-- scope: {scope_rule}
 - expires_at: only for something that stops being true: the last day to keep it, as YYYY-MM-DD. Otherwise null.
 - id: the id of the entry to update, or null for a new one.
 
@@ -112,14 +118,9 @@ The chat:
 </chat>
 
 Reply with only a JSON object:
-{{"memories": [{{"id": null, "subject": "...", "content": "...", "kind": "note", "scope": "user", "expires_at": null}}]}}"""
+{{"memories": [{{"id": null, "subject": "...", "content": "...", "kind": "note", "expires_at": null}}]}}"""
 
-_USER_SCOPE_RULE = 'always "user".'
-_PROJECT_SCOPE_RULE = (
-    'this chat is in a project. Use "project" for everything about the work: its people, '
-    'decisions, rules, numbers and dates. Use "user" only for what is about the user '
-    "themselves and holds in all their work, such as a preference or their job title."
-)
+_REPLY_LEFT_OUT = "[reply left out]"
 
 
 class ReviewResponseError(Exception):
@@ -131,7 +132,6 @@ class _ReviewedMemory(BaseModel):
     subject: str
     content: str
     kind: MemoryKind
-    scope: MemoryScope
     expires_at: str | None = None
 
 
@@ -196,7 +196,10 @@ class MemoryReviewer:
 
         messages = await MessagesRepository().get_active_path(chat.id)
         unread = [m for m in messages if m.message_seq_num > claim.reviewed_seq]
-        stretch = _read_stretch(unread, user.configuration)
+        # Checked after the messages are read: a chat is marked before a reply can
+        # repeat what it found.
+        show_replies = not await ChatsRepository().saw_other_project([chat.id])
+        stretch = _read_stretch(unread, user.configuration, show_replies)
         if stretch is None:
             read_to = unread[-1].message_seq_num if unread else claim.reviewed_seq
             await self._reviews.finish(claim, read_to, False, REVIEW_QUIET_PERIOD)
@@ -234,7 +237,11 @@ class MemoryReviewer:
             ):
                 await self._reviews.retry(claim, timedelta(0))
                 return
-            if await self._save(item, chat, in_full, stretch, user.configuration):
+            memory = await self._save(
+                item, chat, entries, in_full, stretch, user.configuration
+            )
+            if memory is not None:
+                entries.append(memory)
                 saved += 1
         await self._reviews.finish(
             claim, stretch.read_to_seq, stretch.more, REVIEW_QUIET_PERIOD
@@ -274,14 +281,12 @@ class MemoryReviewer:
         self,
         item: _ReviewedMemory,
         chat: Chat,
+        entries: list[Memory],
         in_full: dict[str, Memory],
         stretch: _Stretch,
         user_configuration: UserConfiguration | None,
-    ) -> bool:
-        if item.scope == MemoryScope.PROJECT and chat.project_id is not None:
-            location = MemoryLocation.project(chat.project_id)
-        else:
-            location = MemoryLocation.user()
+    ) -> Memory | None:
+        location = MemoryLocation.of_chat(chat.project_id)
         try:
             expires_at = (
                 parse_expiry(item.expires_at, user_configuration)
@@ -290,15 +295,19 @@ class MemoryReviewer:
             )
         except ValueError:
             logger.warning("Memory review gave a bad expiry: %r", item.expires_at)
-            return False
+            return None
 
         existing: Memory | None = None
         if item.id is not None:
             existing = in_full.get(item.id)
             if existing is None or not _may_replace(existing, stretch):
-                return False
-            # A review never moves an entry, or a project's fact could become general.
-            location = existing.location
+                return None
+            if existing.location != location:
+                # A project chat changing a general entry would put the project's
+                # facts in every chat, so what it says becomes the project's own entry.
+                existing = None
+        if existing is None and _is_already_saved(item.content, entries):
+            return None
         request = SaveMemoryRequest(
             user_id=chat.user_id,
             view=MemoryView.chat(chat.project_id),
@@ -315,7 +324,7 @@ class MemoryReviewer:
         )
         try:
             try:
-                await self._provider.save(request)
+                result = await self._provider.save(request)
             except MemorySubjectConflictError as conflict:
                 # The model missed that this subject exists. Replace it only if the
                 # model saw its text, or what the entry holds could be lost.
@@ -323,18 +332,20 @@ class MemoryReviewer:
                 if existing is not None or taken is None:
                     raise
                 if not _may_replace(taken, stretch):
-                    return False
-                await self._provider.save(
+                    return None
+                result = await self._provider.save(
                     replace(request, memory_id=taken.id, create_only=False)
                 )
             except CoreMemoryFullError:
                 if existing is not None:
                     raise
-                await self._provider.save(replace(request, kind=MemoryKind.NOTE))
+                result = await self._provider.save(
+                    replace(request, kind=MemoryKind.NOTE)
+                )
         except MemoryStoreError as error:
             logger.info("Memory review of chat %s skipped an entry: %s", chat.id, error)
-            return False
-        return True
+            return None
+        return result.memory
 
 
 async def _memory_is_on(user_configuration: UserConfiguration | None) -> bool:
@@ -356,12 +367,25 @@ def _may_replace(entry: Memory, stretch: _Stretch) -> bool:
     return entry.updated_at <= stretch.last_user_message_at
 
 
+def _words(text: str) -> list[str]:
+    plain_numbers = _THOUSANDS_SEPARATOR.sub("", text.casefold())
+    return [w for w in _WORD.findall(plain_numbers) if w not in _FILLER_WORDS]
+
+
+def _is_already_saved(content: str, entries: list[Memory]) -> bool:
+    """Smaller models often save a fact again under another subject."""
+    words = _words(content)
+    return any(_words(entry.content) == words for entry in entries)
+
+
 def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[:limit]} [cut]"
 
 
 def _read_stretch(
-    unread: list[ChatMessage], user_configuration: UserConfiguration | None
+    unread: list[ChatMessage],
+    user_configuration: UserConfiguration | None,
+    show_replies: bool,
 ) -> _Stretch | None:
     """As many of the messages as fit. None if the user wrote nothing in them."""
     lines: list[str] = []
@@ -380,8 +404,10 @@ def _read_stretch(
                 message.created_at, user_configuration, "%A, %B %d, %Y"
             )
             line = f"User ({sent_at}): {_shorten(text, _USER_MESSAGE_MAX_CHARS)}"
-        else:
+        elif show_replies:
             line = f"Omni: {_shorten(text, _REPLY_MAX_CHARS)}"
+        else:
+            line = f"Omni: {_REPLY_LEFT_OUT}"
         if last_user_message_at and size + len(line) > _TRANSCRIPT_MAX_CHARS:
             more = True
             break
@@ -414,11 +440,13 @@ def _escape(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _describe(entry: Memory, in_full: bool) -> str:
-    details = [f"{entry.location.scope.value} {entry.kind.value}"]
+def _describe(entry: Memory, in_full: bool, location: MemoryLocation) -> str:
+    kind = f"{entry.location.scope.value} {entry.kind.value}"
     if not in_full:
-        return f"- {entry.subject} [{details[0]}, text not shown]"
-    details = [f"id {entry.id}", *details, *describe_expiry(entry)]
+        return f"- {entry.subject} [{kind}, text not shown]"
+    # Without an id, so that the model doesn't try to update it.
+    label = f"id {entry.id}" if entry.location == location else "can't be updated"
+    details = [label, kind, *describe_expiry(entry)]
     content = " ".join(entry.content.split())
     return f"- {entry.subject} [{', '.join(details)}]: {content}"
 
@@ -430,12 +458,13 @@ def _build_prompt(
     in_full: dict[str, Memory],
     forgotten: list[str],
 ) -> str:
+    location = MemoryLocation.of_chat(chat.project_id)
     subjects_only = [entry for entry in entries if entry.id not in in_full]
     memory = "\n".join(
         [
-            *(_describe(entry, in_full=True) for entry in in_full.values()),
+            *(_describe(entry, True, location) for entry in in_full.values()),
             *(
-                _describe(entry, in_full=False)
+                _describe(entry, False, location)
                 for entry in subjects_only[:_LISTED_SUBJECTS]
             ),
         ]
@@ -451,7 +480,6 @@ def _build_prompt(
         subject_max=SUBJECT_MAX_CHARS,
         core_max=CORE_CONTENT_MAX_CHARS,
         note_max=CONTENT_MAX_CHARS,
-        scope_rule=_PROJECT_SCOPE_RULE if chat.project_id else _USER_SCOPE_RULE,
         memory=fence_memory(memory or "Nothing is saved yet."),
         forgotten=forgotten_section,
         transcript=stretch.transcript,

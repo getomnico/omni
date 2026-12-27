@@ -480,6 +480,19 @@ class ChatHistoryToolHandler:
             is_error=True,
         )
 
+    async def _track_other_project(
+        self, context: ToolContext, project: Project | None, chat_ids: list[str]
+    ) -> None:
+        """Mark the current chat if these chats hold something from another project.
+
+        They also do when they are outside it but read it themselves.
+        """
+        if not chat_ids:
+            return
+        is_other = project is not None and project.id != context.project_id
+        if is_other or await self._chats.saw_other_project(chat_ids):
+            await self._chats.mark_saw_other_project(context.chat_id)
+
     async def _execute_search(
         self, tool_input: dict, context: ToolContext
     ) -> ToolResult:
@@ -527,6 +540,9 @@ class ChatHistoryToolHandler:
                 )
             )
             hits = response.results
+            await self._track_other_project(
+                context, project, [hit.chat_id for hit in hits]
+            )
         except Exception:
             logger.exception("Chat history search failed for user %s", context.user_id)
             return ToolResult(
@@ -573,6 +589,9 @@ class ChatHistoryToolHandler:
                 since=since,
                 until=until,
                 exclude_chat_id=context.chat_id,
+            )
+            await self._track_other_project(
+                context, project, [item.chat_id for item in items]
             )
         except Exception:
             logger.exception("Chat history listing failed for user %s", context.user_id)
@@ -633,6 +652,7 @@ class ChatHistoryToolHandler:
             path = await self._messages.get_active_path(
                 params.chat_id, message_id=params.message_id
             )
+            await self._track_other_project(context, other_project, [chat.id])
         except Exception:
             logger.exception(
                 "Chat history read failed for chat %s and user %s",

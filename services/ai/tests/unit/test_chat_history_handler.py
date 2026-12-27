@@ -37,10 +37,17 @@ class FakeChatsRepository:
         self.chat = chat
         self.list_args: dict[str, Any] | None = None
         self.listed: list[ChatListItem] = []
+        self.marked: list[str] = []
 
     async def list_recent(self, **kwargs: Any) -> list[ChatListItem]:
         self.list_args = kwargs
         return self.listed
+
+    async def saw_other_project(self, chat_ids: list[str]) -> bool:
+        return False
+
+    async def mark_saw_other_project(self, chat_id: str) -> None:
+        self.marked.append(chat_id)
 
     async def get(self, chat_id: str) -> Chat | None:
         return self.chat if self.chat is not None and self.chat.id == chat_id else None
@@ -490,7 +497,7 @@ async def test_looking_in_another_project_warns_against_saving_what_is_found() -
     ).execute("list_chats", {"project": "atlas"}, _context())
 
     assert 'from the project "Atlas"' in result.content[0]["text"]
-    assert "don't save it to user memory" in result.content[0]["text"]
+    assert "can't be saved to memory" in result.content[0]["text"]
 
 
 @pytest.mark.asyncio

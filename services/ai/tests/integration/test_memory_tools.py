@@ -14,7 +14,7 @@ from db import ChatsRepository
 from db.memories import MemoriesRepository
 from db.models import UserConfiguration
 from memory.builtin import PostgresMemoryProvider
-from memory.types import MemoryKind, MemoryView
+from memory.types import MemoryKind, MemoryLocation, MemoryView
 from services.chat_memories import open_chat_memory
 from tests.integration.test_memories import _create_project, _create_user
 from tools.memory_handler import MemoryToolHandler
@@ -62,12 +62,11 @@ def _saved_id(result: ToolResult) -> str:
     return json.loads(_text(result))["memory"]["id"]
 
 
-def _entry(subject: str, content: str, kind="note", scope="user", **extra) -> dict:
+def _entry(subject: str, content: str, kind="note", **extra) -> dict:
     return {
         "subject": subject,
         "content": content,
         "kind": kind,
-        "scope": scope,
         **extra,
     }
 
@@ -100,7 +99,7 @@ async def test_an_id_in_the_input_cannot_reach_another_user(tools, db_pool, user
 async def test_project_notes_stay_in_their_project(tools, db_pool, user_id):
     project_id = await _create_project(db_pool, user_id)
     inside = await _context(db_pool, user_id, project_id)
-    note = _entry("Launch date", "9 March", scope="project")
+    note = _entry("Launch date", "9 March")
     memory_id = _saved_id(await tools.execute("save_memory", note, inside))
 
     outside = await _context(db_pool, user_id)
@@ -108,20 +107,37 @@ async def test_project_notes_stay_in_their_project(tools, db_pool, user_id):
     assert "9 March" in _text(await tools.execute("search_memory", search, inside))
     assert "No memory" in _text(await tools.execute("search_memory", search, outside))
     assert (await tools.execute("delete_memory", {"id": memory_id}, outside)).is_error
-    refused = await tools.execute("save_memory", note, outside)
-    assert refused.is_error and "not in a project" in _text(refused)
+
+
+async def test_a_project_chat_cannot_change_a_general_entry(
+    tools, repo, db_pool, user_id
+):
+    outside = await _context(db_pool, user_id)
+    memory_id = _saved_id(
+        await tools.execute("save_memory", _entry("Format", "Tables"), outside)
+    )
+    inside = await _context(db_pool, user_id, await _create_project(db_pool, user_id))
+    change = _entry("Format", "Bluefin slides", id=memory_id)
+    refused = await tools.execute("save_memory", change, inside)
+    assert refused.is_error and "applies everywhere" in _text(refused)
+    kept = await repo.get(user_id, memory_id, MemoryView.everything())
+    assert kept.content == "Tables" and kept.location == MemoryLocation.user()
 
 
 async def test_naming_a_project_reads_its_memory_from_outside(tools, db_pool, user_id):
     project_id = await _create_project(db_pool, user_id)
     inside = await _context(db_pool, user_id, project_id)
-    note = _entry("Launch date", "9 March", scope="project")
+    note = _entry("Launch date", "9 March")
     _saved_id(await tools.execute("save_memory", note, inside))
     outside = await _context(db_pool, user_id)
+    _saved_id(await tools.execute("save_memory", _entry("Tea", "Oolong"), outside))
 
     search = {"query": "launch date", "project": f"project {project_id}"}
     found = _text(await tools.execute("search_memory", search, outside))
-    assert "9 March" in found and "don't save it to user memory" in found
+    assert "9 March" in found and "can't be saved to memory" in found
+    refused = await tools.execute("save_memory", note, outside)
+    assert refused.is_error and "another project" in _text(refused)
+    _saved_id(await tools.execute("save_memory", note, inside))
 
     stranger = await _context(db_pool, await _create_user(db_pool))
     refused = await tools.execute("search_memory", search, stranger)

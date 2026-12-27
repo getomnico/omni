@@ -134,7 +134,6 @@ def _entry(subject: str, content: str, **changes) -> dict:
         "subject": subject,
         "content": content,
         "kind": "note",
-        "scope": "user",
         "expires_at": None,
         **changes,
     }
@@ -394,24 +393,99 @@ async def test_a_new_entry_does_not_overwrite_one_the_model_was_not_shown(world)
     assert kept.content.startswith("Lisbon")
 
 
-async def test_a_project_fact_stays_in_its_project(world):
+async def _move_into_project(world) -> str:
     project_id = str(ULID())
     await world.pool.execute(
         "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Gamma')",
         project_id,
         world.user_id,
     )
+    await _move(world, project_id)
+    return project_id
+
+
+async def _move(world, project_id: str | None) -> None:
     await world.pool.execute(
         "UPDATE chats SET project_id = $2 WHERE id = $1", world.chat_id, project_id
     )
     world.project_id = project_id
-    await world.say("Tomasz owns the budget")
+
+
+async def test_a_project_fact_stays_in_its_project(world):
+    general = await world.remember("Budget", "No budget yet", kind=MemoryKind.CORE)
+    project_id = await _move_into_project(world)
+    await world.say("Tomasz owns the budget. It is 40,000 euros.")
     world.model.entries = [
-        _entry("Budget owner", "Tomasz owns the budget.", scope="project")
+        # A model may still answer with a scope, or guess the id of a general entry.
+        _entry("Budget owner", "Tomasz owns the budget.", scope="user"),
+        _entry("Budget", "It is 40,000 euros.", id=general.id, kind="core"),
     ]
     await world.review()
-    [saved] = await world.entries()
-    assert saved.location == MemoryLocation.project(project_id)
+    entries = {entry.id: entry for entry in await world.entries()}
+    assert entries.pop(general.id).content == "No budget yet"
+    assert len(entries) == 2
+    assert {e.location for e in entries.values()} == {
+        MemoryLocation.project(project_id)
+    }
+    assert general.id not in world.model.prompts[0]
+
+
+async def test_replies_are_left_out_once_a_chat_read_another_project(world):
+    await world.say("Who is the caterer for Gamma?", "Let me look.")
+    await ChatsRepository(world.pool).mark_saw_other_project(world.chat_id)
+    await world.say("Thanks. By the way, I prefer tea.", "Mira caters for Gamma.")
+    await world.review()
+    [prompt] = world.model.prompts
+    assert "I prefer tea" in prompt
+    assert "Mira" not in prompt
+
+
+async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_it(
+    world,
+):
+    await _move_into_project(world)
+    await world.say("Mira caters", "Mira it is.")
+    await _move(world, None)
+    assert await world.waiting() is None
+    await world.say("I prefer tea", "Tea noted, and Mira caters.")
+    await world.review()
+    [prompt] = world.model.prompts
+    assert "I prefer tea" in prompt
+    assert "Mira" not in prompt
+
+
+async def test_moving_a_chat_into_a_project_keeps_its_review(world):
+    await world.say("Mira caters")
+    await _move_into_project(world)
+    assert await world.waiting() is not None
+    assert not await ChatsRepository(world.pool).saw_other_project([world.chat_id])
+
+
+async def test_a_deleted_project_entry_is_not_named_to_other_chats(world):
+    project_id = await _move_into_project(world)
+    entry = await world.remember(
+        "Caterer", "Mira caters.", location=MemoryLocation.project(project_id)
+    )
+    outside = await ChatsRepository(world.pool).create(user_id=world.user_id)
+    await world.say("Hello from the project")
+    world.project_id = None
+    await world.say("Hello from outside", chat_id=outside.id)
+    await world.provider.delete(world.user_id, entry.id, MemoryView.everything())
+    await world.review()
+    await world.review()
+    named = {"from the project" in p: "Mira caters." in p for p in world.model.prompts}
+    assert named == {True: True, False: False}
+
+
+async def test_a_fact_is_not_saved_twice_under_another_subject(world):
+    await world.say("The launch budget is 40,000 euros")
+    world.model.entries = [
+        _entry("Launch budget", "The launch budget is 40,000 euros."),
+        _entry("Budget", "Launch budget: 40000 euros"),
+        _entry("Old budget", "The launch budget is not 40,000 euros."),
+    ]
+    await world.review()
+    assert {e.subject for e in await world.entries()} == {"Launch budget", "Old budget"}
 
 
 async def test_tool_results_are_not_shown_to_the_review(world):

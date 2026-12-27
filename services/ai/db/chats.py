@@ -216,6 +216,30 @@ class ChatsRepository:
         )
         return status == "UPDATE 1"
 
+    async def saw_other_project(self, chat_ids: list[str]) -> bool:
+        """Whether any of the chats may hold something from a project it isn't in."""
+        pool = await self._get_pool()
+        saw = await pool.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM chats WHERE id = ANY($1::bpchar[]) AND saw_other_project
+            )
+            """,
+            chat_ids,
+        )
+        return bool(saw)
+
+    async def mark_saw_other_project(self, chat_id: str) -> None:
+        """Call before the chat gets the content, so that it can never save it first."""
+        pool = await self._get_pool()
+        await pool.execute(
+            """
+            UPDATE chats SET saw_other_project = TRUE
+            WHERE id = $1 AND NOT saw_other_project
+            """,
+            chat_id,
+        )
+
     async def clear_memory_snapshots(self, user_id: str) -> None:
         pool = await self._get_pool()
         await pool.execute(

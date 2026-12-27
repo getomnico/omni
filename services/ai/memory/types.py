@@ -57,6 +57,11 @@ class MemoryLocation:
     def project(cls, project_id: str) -> "MemoryLocation":
         return cls(MemoryScope.PROJECT, project_id)
 
+    @classmethod
+    def of_chat(cls, project_id: str | None) -> "MemoryLocation":
+        """The only place a chat saves to, so that a project's facts stay inside it."""
+        return cls.user() if project_id is None else cls.project(project_id)
+
 
 @dataclass(frozen=True)
 class MemoryView:

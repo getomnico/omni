@@ -177,3 +177,51 @@ async def test_project_chats_are_found_only_inside_the_project_or_by_naming_it(d
     assert 'from the project "Atlas"' in named.content[0]["text"]
     own = await handler.execute("read_chat", target, inside)
     assert "Priya" in own.content[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_is_marked_once_it_holds_another_projects_content(db_pool):
+    user = await UsersRepository(pool=db_pool).create(
+        email=f"{ULID()}@test.local",
+        password_hash="not-a-real-hash",
+        full_name="Marked User",
+    )
+    project_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Atlas')",
+        project_id,
+        user.id,
+    )
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+    handler = ChatHistoryToolHandler(
+        searcher=StubSearcher(),
+        chats_repo=chats,
+        messages_repo=messages,
+        projects_repo=ProjectsRepository(pool=db_pool),
+    )
+
+    async def chat_with(text: str, project: str | None = None) -> ToolContext:
+        chat = await chats.create(user.id, project_id=project)
+        await messages.create(chat.id, {"role": "user", "content": text})
+        return ToolContext(chat_id=chat.id, user_id=user.id, project_id=project)
+
+    async def read(reader: ToolContext, target: ToolContext, **extra) -> bool:
+        await handler.execute("read_chat", {"chat_id": target.chat_id, **extra}, reader)
+        return await chats.saw_other_project([reader.chat_id])
+
+    source = await chat_with("The caterer is Mira.", project_id)
+    inside = await chat_with("Hello", project_id)
+    outside = await chat_with("Hello")
+    unrelated = await chat_with("Hello")
+    assert not await read(inside, source)
+    assert not await read(outside, source)
+    assert not await read(outside, unrelated)
+    assert await read(outside, source, project="Atlas")
+    # Its replies may repeat the project's facts, so reading it counts too.
+    second_hand = await chat_with("Hello")
+    assert await read(second_hand, outside)
+
+    lister = await chat_with("Hello")
+    await handler.execute("list_chats", {"project": "Atlas"}, lister)
+    assert await chats.saw_other_project([lister.chat_id])
