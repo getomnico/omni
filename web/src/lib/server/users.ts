@@ -84,7 +84,7 @@ export async function createUser(input: CreateUserInput): Promise<UserRecord> {
         throw error
     }
 
-    emitEvent('user.created', {
+    await emitEvent('user.created', {
         actor: input.actor ?? userActor({ id, email }),
         occurredAt: new Date(),
         ...input.request,
@@ -139,7 +139,7 @@ export async function updateUserProfile(input: UpdateUserProfileInput): Promise<
         throw error
     }
 
-    emitEvent('user.profileChanged', {
+    await emitEvent('user.profileChanged', {
         actor: input.actor,
         occurredAt: new Date(),
         ...input.request,
@@ -178,7 +178,7 @@ export async function setUserActive(input: SetUserActiveInput): Promise<UserReco
         await invalidateUserSessions(input.userId)
     }
 
-    emitEvent('user.activeChanged', {
+    await emitEvent('user.activeChanged', {
         actor: input.actor,
         occurredAt: new Date(),
         ...input.request,

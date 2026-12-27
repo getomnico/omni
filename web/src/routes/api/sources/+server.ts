@@ -11,6 +11,7 @@ import { getSourcesByType } from '$lib/server/db/sources'
 import { isGoogleSourceType, requireGoogleDwd } from '$lib/server/google-dwd'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
+import { emitSourceEvent } from '$lib/server/extensions/admin-events'
 
 function validateAllowedActionOrigins(value: unknown): string[] | undefined {
     if (value === undefined) return undefined
@@ -125,7 +126,8 @@ export const GET: RequestHandler = async ({ locals }) => {
     return json(sanitizedSources)
 }
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals } = event
     const user = locals.user
     if (!user) {
         throw error(401, 'Unauthorized')
@@ -236,6 +238,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             })
             .returning()
     })
+    await emitSourceEvent(event, 'source.created', newSource)
 
     return json({
         id: newSource.id,

@@ -53,7 +53,7 @@ const handleAuth: Handle = async ({ event, resolve }) => {
         const result = await validateApiKey(apiKeyValue)
         if (result) {
             recordUserActivity(result.user.id)
-            event.locals.user = result.user
+            event.locals.user = { ...result.user, apiKeyId: result.keyId }
             event.locals.session = null
             event.locals.apiKeyAllowedSources = result.allowedSources
             event.locals.apiKeyScope = result.scope

@@ -18,8 +18,10 @@ import {
     MAX_SYNC_INTERVAL_SECONDS,
     MIN_SYNC_INTERVAL_SECONDS,
 } from '$lib/utils/sync-interval'
+import { emitSourceEvent, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
-export const PATCH: RequestHandler = async ({ params, request, locals }) => {
+export const PATCH: RequestHandler = async (event) => {
+    const { params, request, locals } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -69,11 +71,13 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
         })
         .where(eq(sources.id, sourceId))
         .returning({ syncIntervalSeconds: sources.syncIntervalSeconds })
+    await emitSourceUpdated(event, source)
 
     return json({ syncIntervalSeconds: updatedSource.syncIntervalSeconds })
 }
 
-export const DELETE: RequestHandler = async ({ params, locals, fetch, url }) => {
+export const DELETE: RequestHandler = async (event) => {
+    const { params, locals, fetch, url } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -152,6 +156,7 @@ export const DELETE: RequestHandler = async ({ params, locals, fetch, url }) => 
             updatedAt: new Date(),
         })
         .where(eq(sources.id, sourceId))
+    if (!source.isDeleted) await emitSourceEvent(event, 'source.deleted', source)
 
     return json({ success: true })
 }

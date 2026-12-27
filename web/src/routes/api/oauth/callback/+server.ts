@@ -19,6 +19,11 @@ import { getConfig } from '$lib/server/config'
 import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
+import {
+    emitCredentialsSaved,
+    emitSourceEvent,
+    emitSourceUpdated,
+} from '$lib/server/extensions/admin-events'
 import { IntegrationType, SourceType } from '$lib/types'
 
 function isSafeLocalPath(value: string): boolean {
@@ -76,7 +81,8 @@ function returnToFromStateMetadata(metadata: Record<string, unknown> | undefined
 
 /// Unified OAuth callback. Provider-agnostic — dispatches based on the flow
 /// stored in the OAuth state.
-export const GET: RequestHandler = async ({ url, locals, fetch }) => {
+export const GET: RequestHandler = async (event) => {
+    const { url, locals, fetch } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -329,10 +335,21 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
             })
         })
 
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: null,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: existing?.config ?? {},
+            secretReplaced: true,
+        })
+
         const credentialReady = await notifyOAuthCredentialReady(flow.sourceId)
 
         if (source.integrationType === IntegrationType.REMOTE_MCP) {
             if (credentialReady?.status !== 'completed') {
+                await emitSourceUpdated(event, source)
                 throw redirect(
                     302,
                     withErrorParam(
@@ -345,8 +362,10 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 .update(sources)
                 .set({ isActive: true, updatedAt: new Date() })
                 .where(eq(sources.id, flow.sourceId))
+            await emitSourceUpdated(event, source)
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
+        await emitSourceUpdated(event, source)
 
         try {
             await fetch(`/api/sources/${flow.sourceId}/sync`, {
@@ -466,6 +485,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 expiresAt: credentialExpiryFor(existingCredentials),
             })
         }
+        await emitSourceUpdated(event, source)
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: storedGrantedScopes },
+            secretReplaced: true,
+        })
         if (flow.type === 'user_write' && flow.approvalId) {
             if (!flow.approvalChatId || !flow.sourceType) {
                 throw error(400, 'OAuth approval state is incomplete')
@@ -560,6 +589,17 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                         .delete(serviceCredentials)
                         .where(eq(serviceCredentials.sourceId, existing.id))
                 })
+                await emitSourceEvent(event, 'source.deleted', existing)
+                await emitSourceEvent(event, 'source.created', { ...existing, id: replacementId })
+                await emitCredentialsSaved(event, {
+                    sourceId: replacementId,
+                    provider: credentialProvider,
+                    ownerUserId: user.id,
+                    before: null,
+                    principalEmail: principalEmail ?? null,
+                    config: { granted_scopes: effectiveGrantedScopes },
+                    secretReplaced: true,
+                })
                 connectedSourceIds.push(replacementId)
                 continue
             }
@@ -613,6 +653,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                     config: { granted_scopes: effectiveGrantedScopes },
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
+            })
+            await emitSourceUpdated(event, existing)
+            await emitCredentialsSaved(event, {
+                sourceId: existing.id,
+                provider: credentialProvider,
+                ownerUserId: user.id,
+                before: existingCredential,
+                principalEmail: principalEmail ?? null,
+                config: { granted_scopes: effectiveGrantedScopes },
+                secretReplaced: true,
             })
             connectedSourceIds.push(existing.id)
             if (sourceType === SourceType.GOOGLE_DRIVE) {
@@ -682,6 +732,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 .where(eq(sources.id, newSource.id))
         }
         connectedSourceIds.push(newSource.id)
+        await emitSourceEvent(event, 'source.created', newSource)
+        await emitCredentialsSaved(event, {
+            sourceId: newSource.id,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: null,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: effectiveGrantedScopes },
+            secretReplaced: true,
+        })
 
         logger.info(`Created personal source ${newSource.id} (${sourceType}) for user ${user.id}`)
     }
