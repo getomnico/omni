@@ -242,11 +242,11 @@ describe('tool approvals', () => {
                     chatId: chat.id,
                     userId: owner.id,
                     toolName: call.toolName,
-                    toolInput: { secret: MARKER },
+                    toolInput: { secret: MARKER, source_id: MARKER, source_type: MARKER },
                     approvalType: call.approvalType ?? 'approval',
                     toolCallId: agentRunId ? `inner_${ulid()}` : toolCallIds[i],
-                    sourceId: 'source-1',
-                    sourceType: 'gmail',
+                    sourceId: MARKER,
+                    sourceType: MARKER,
                     agentRunId,
                 })
                 .returning()
@@ -275,13 +275,25 @@ describe('tool approvals', () => {
                 chatId,
                 approvalId: approval.id,
                 toolName: approval.toolName,
-                sourceId: 'source-1',
-                sourceType: 'gmail',
                 decision,
                 subagentRunId: null,
             })),
         )
         expect(await decide(chatId, json)).toEqual([])
+    })
+
+    it('reports a decision that changes, and nothing for a resend', async () => {
+        const { chatId, approvals } = await seed([{ toolName: 'gmail__send', subagent: true }])
+        const approvalId = approvals[0].id
+        const decisions = async (decision: 'approved' | 'denied') =>
+            (await decide(chatId, { approvalId, decision })).map((e) =>
+                'decision' in e.payload ? e.payload.decision : null,
+            )
+
+        expect(await decisions('approved')).toEqual(['approved'])
+        expect(await decisions('approved')).toEqual([])
+        expect(await decisions('denied')).toEqual(['denied'])
+        expect(await decisions('denied')).toEqual([])
     })
 
     it('names the sub-agent that asked, and ignores questions and sign-ins', async () => {

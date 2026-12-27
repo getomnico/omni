@@ -263,13 +263,14 @@ export interface DocumentOpenedEvent extends EventContext {
     via: 'preview' | 'api'
 }
 
-/** The user's decision on a tool call that needed approval. Never the call's input. */
+/**
+ * The user's decision on a tool call that needed approval. Never the call's input. A connector
+ * tool's name starts with its app, as in `gmail__send`.
+ */
 export interface ToolApprovalDecidedEvent extends EventContext {
     chatId: string
     approvalId: string
     toolName: string
-    sourceId: string | null
-    sourceType: string | null
     decision: 'approved' | 'denied'
     /** The sub-agent that asked, or null when the chat's own agent did. */
     subagentRunId: string | null

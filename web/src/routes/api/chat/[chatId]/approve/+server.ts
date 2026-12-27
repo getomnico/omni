@@ -170,14 +170,14 @@ export const POST: RequestHandler = async (event) => {
             denialMessageId,
         })
 
-        // Only approvals that were still waiting: a resubmitted request decides nothing new.
+        // Only where the stored decision changed, so a resubmitted request emits nothing.
         const resolvedIds = new Set(resolvedApprovals.map((approval) => approval.id))
         const decided = new Map(
             approvals
                 .filter(
                     (approval) =>
                         resolvedIds.has(approval.id) &&
-                        approval.status === 'pending' &&
+                        approval.status !== decision &&
                         approval.approvalType === 'approval' &&
                         approval.toolName !== ASK_USER_TOOL_NAME,
                 )
@@ -189,8 +189,6 @@ export const POST: RequestHandler = async (event) => {
                     chatId,
                     approvalId: approval.id,
                     toolName: approval.toolName,
-                    sourceId: approval.sourceId,
-                    sourceType: approval.sourceType,
                     decision,
                     subagentRunId: approval.agentRunId,
                 }),
