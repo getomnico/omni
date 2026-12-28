@@ -1,6 +1,9 @@
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Body;
@@ -9,7 +12,7 @@ use axum::http::header;
 use axum::response::Response;
 use nix::fcntl::OFlag;
 use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use crate::executor::{
@@ -23,24 +26,41 @@ use crate::{AppState, SandboxConfig, SandboxError};
 /// The largest file that read_file and edit_file load. Matches the limit on /files/write.
 const MAX_TEXT_FILE_BYTES: usize = 50 * 1024 * 1024;
 
+/// The largest document that is copied and converted for a preview.
+const MAX_PREVIEW_SOURCE_BYTES: u64 = 100 * 1024 * 1024;
+
 /// Opens a file that user code may have replaced with something else, like a named pipe.
-async fn open_user_file(
-    options: &mut fs::OpenOptions,
+fn open_user_file(
+    options: &mut OpenOptions,
     path: &Path,
     name: &str,
-) -> Result<(fs::File, u64), SandboxError> {
+) -> Result<(File, u64), SandboxError> {
     let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot open file: {e}"));
     let file = options
         // Without this, opening a named pipe waits for its other end.
         .custom_flags(OFlag::O_NONBLOCK.bits())
         .open(path)
-        .await
         .map_err(failed)?;
-    let metadata = file.metadata().await.map_err(failed)?;
+    let metadata = file.metadata().map_err(failed)?;
     if !metadata.is_file() {
         return Err(SandboxError::BadRequest(format!("Not a file: {name}")));
     }
     Ok((file, metadata.len()))
+}
+
+async fn open_for_reading(path: &Path, name: &str) -> Result<(fs::File, u64), SandboxError> {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    let (file, size) =
+        run_blocking(move || open_user_file(OpenOptions::new().read(true), &path, &name)).await?;
+    Ok((fs::File::from_std(file), size))
+}
+
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, SandboxError> + Send + 'static,
+) -> Result<T, SandboxError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| SandboxError::Internal(format!("File operation failed: {e}")))?
 }
 
 async fn read_text_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError> {
@@ -50,7 +70,7 @@ async fn read_text_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError
             MAX_TEXT_FILE_BYTES / 1024 / 1024
         ))
     };
-    let (file, size) = open_user_file(fs::OpenOptions::new().read(true), path, name).await?;
+    let (file, size) = open_for_reading(path, name).await?;
     if size > MAX_TEXT_FILE_BYTES as u64 {
         return Err(too_big());
     }
@@ -67,14 +87,19 @@ async fn read_text_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError
     Ok(content)
 }
 
-async fn write_user_file(path: &Path, name: &str, content: &[u8]) -> Result<(), SandboxError> {
-    let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot write file: {e}"));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true);
-    let (mut file, _) = open_user_file(&mut options, path, name).await?;
-    file.set_len(0).await.map_err(failed)?;
-    file.write_all(content).await.map_err(failed)?;
-    file.flush().await.map_err(failed)
+/// Writes in one blocking step, which finishes even if the client disconnects. Otherwise that would
+/// leave the user's file cut off.
+async fn write_user_file(path: &Path, name: &str, content: Vec<u8>) -> Result<(), SandboxError> {
+    let (path, name) = (path.to_owned(), name.to_owned());
+    run_blocking(move || {
+        let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot write file: {e}"));
+        let mut options = OpenOptions::new();
+        options.write(true).create(true);
+        let (mut file, _) = open_user_file(&mut options, &path, &name)?;
+        file.set_len(0).map_err(failed)?;
+        file.write_all(&content).map_err(failed)
+    })
+    .await
 }
 
 fn file_body((file, size): (fs::File, u64)) -> Body {
@@ -249,7 +274,7 @@ pub async fn write_file(
     }
 
     let byte_count = req.content.len();
-    write_user_file(&file_path, &req.path, req.content.as_bytes()).await?;
+    write_user_file(&file_path, &req.path, req.content.into_bytes()).await?;
 
     versioning::commit(
         &state.config,
@@ -290,7 +315,7 @@ pub async fn write_file_binary(
         .map_err(|e| SandboxError::BadRequest(format!("Invalid base64 content: {e}")))?;
 
     let byte_count = decoded_bytes.len();
-    write_user_file(&file_path, &req.path, &decoded_bytes).await?;
+    write_user_file(&file_path, &req.path, decoded_bytes).await?;
 
     versioning::commit(
         &state.config,
@@ -357,7 +382,7 @@ async fn replace_in_file(
         content.replacen(&req.old_string, &req.new_string, 1)
     };
 
-    write_user_file(file_path, &req.path, updated.as_bytes()).await?;
+    write_user_file(file_path, &req.path, updated.into_bytes()).await?;
     Ok(replacements)
 }
 
@@ -643,9 +668,7 @@ async fn open_artifact(
     let file_path = validate_path(&chat_dir, &req.path)?;
 
     if let Some(version) = &req.version {
-        let file = versioning::read_version(&state.config, &chat_dir, version, &req.path)
-            .await
-            .map_err(SandboxError::NotFound)?;
+        let file = versioning::read_version(&state.config, &chat_dir, version, &req.path).await?;
         let metadata = file
             .metadata()
             .await
@@ -658,7 +681,7 @@ async fn open_artifact(
             req.path
         )));
     }
-    open_user_file(fs::OpenOptions::new().read(true), &file_path, &req.path).await
+    open_for_reading(&file_path, &req.path).await
 }
 
 pub async fn download_file(
@@ -697,25 +720,27 @@ pub async fn preview_pdf(
         .filter(|ext| CONVERTIBLE_EXTENSIONS.contains(&ext.as_str()))
         .ok_or_else(|| SandboxError::BadRequest("File type cannot be converted to PDF".into()))?;
 
-    let (document, _) = open_artifact(&state, &req).await?;
+    let (document, size) = open_artifact(&state, &req).await?;
+    if size > MAX_PREVIEW_SOURCE_BYTES {
+        return Err(SandboxError::BadRequest(format!(
+            "Files over {} MB cannot be previewed",
+            MAX_PREVIEW_SOURCE_BYTES / 1024 / 1024
+        )));
+    }
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| SandboxError::Internal(e.to_string()))?
-        .as_nanos();
     // Outside /tmp, which user code can write to. A chat id can't contain a dot, so this can't
-    // be a chat's folder.
-    let work_dir = state
-        .config
-        .scratch_dir
-        .join(format!(".preview-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&work_dir)
-        .await
+    // be a chat's folder. It's deleted when it goes out of scope, also if the client disconnects.
+    let work_dir = tempfile::Builder::new()
+        .prefix(".preview-")
+        .tempdir_in(&state.config.scratch_dir)
         .map_err(|e| SandboxError::Internal(format!("Cannot create work dir: {e}")))?;
-
-    let result = convert_to_pdf(&state.config, &work_dir, &extension, document).await;
-    let _ = fs::remove_dir_all(&work_dir).await;
-    let pdf = result?;
+    let pdf = convert_to_pdf(
+        &state.config,
+        work_dir.path(),
+        &extension,
+        document.take(size),
+    )
+    .await?;
 
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/pdf")
@@ -729,7 +754,7 @@ async fn convert_to_pdf(
     config: &SandboxConfig,
     work_dir: &Path,
     extension: &str,
-    mut document: fs::File,
+    mut document: impl AsyncRead + Unpin,
 ) -> Result<(fs::File, u64), SandboxError> {
     let staging_failed =
         |e: std::io::Error| SandboxError::Internal(format!("Cannot stage file: {e}"));
@@ -774,8 +799,8 @@ async fn convert_to_pdf(
     if !pdf.exists() {
         return Err(SandboxError::Internal("Conversion produced no PDF".into()));
     }
-    // The caller deletes the folder, but an open file stays readable.
-    open_user_file(fs::OpenOptions::new().read(true), &pdf, "input.pdf").await
+    // The caller's folder is deleted, but an open file stays readable.
+    open_for_reading(&pdf, "input.pdf").await
 }
 
 #[cfg(test)]

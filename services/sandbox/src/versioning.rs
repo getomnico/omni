@@ -17,8 +17,8 @@ use tokio::fs::File;
 use tokio::sync::{Mutex, Semaphore};
 use tracing::debug;
 
-use crate::SandboxConfig;
 use crate::executor::{bounded_output, sandboxed_command, write_new_file};
+use crate::{SandboxConfig, SandboxError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GIT_AUTHOR_NAME: &str = "omni-sandbox";
@@ -218,11 +218,12 @@ pub async fn read_version(
     chat_dir: &Path,
     sha: &str,
     rel_path: &str,
-) -> Result<File, String> {
+) -> Result<File, SandboxError> {
     if !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid version ref".into());
+        return Err(SandboxError::NotFound("Invalid version ref".into()));
     }
-    let failed = |e: std::io::Error| format!("Cannot store the file version: {e}");
+    let failed =
+        |e: std::io::Error| SandboxError::Internal(format!("Cannot store the file version: {e}"));
     // The file has no name, so user code can't reach it and it's gone once it's closed.
     let mut content = tempfile::tempfile_in(&config.scratch_dir).map_err(failed)?;
     run_git(
@@ -231,7 +232,8 @@ pub async fn read_version(
         &["show", &format!("{sha}:{}", sanitize_git_path(rel_path))],
         content.try_clone().map_err(failed)?.into(),
     )
-    .await?;
+    .await
+    .map_err(SandboxError::NotFound)?;
     content.rewind().map_err(failed)?;
     Ok(File::from_std(content))
 }

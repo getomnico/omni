@@ -294,6 +294,40 @@ async fn test_large_files_are_read_and_downloaded_in_parallel() {
     );
 }
 
+#[tokio::test]
+async fn test_a_disconnect_does_not_cut_off_an_edited_file() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "disconnect-edit-test";
+    const SIZE: usize = 50_000_000;
+    let create = format!("head -c {SIZE} /dev/zero | tr '\\0' x > big.txt; echo a >> big.txt");
+    bash(&f, chat_id, &create).await;
+
+    for wait in (20..200).step_by(15) {
+        let edit =
+            json!({ "path": "big.txt", "old_string": "a", "new_string": "a", "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/edit")).json(&edit);
+        let _ = resp.timeout(Duration::from_millis(wait)).send().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let size = bash(&f, chat_id, "stat -c %s big.txt").await;
+        assert_eq!(size.trim(), (SIZE + 2).to_string(), "after {wait} ms");
+    }
+}
+
+#[tokio::test]
+async fn test_preview_refuses_a_huge_document() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "huge-preview-test";
+    bash(
+        &f,
+        chat_id,
+        "truncate -s 3G x.docx; echo x.docx > .gitignore",
+    )
+    .await;
+    let query = [("path", "x.docx"), ("chat_id", chat_id)];
+    let resp = f.client.get(f.url("/files/preview-pdf")).query(&query);
+    assert_eq!(resp.send().await.unwrap().status(), 400);
+}
+
 // ---------------------------------------------------------------------------
 // File operation tests
 // ---------------------------------------------------------------------------
