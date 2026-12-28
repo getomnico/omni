@@ -233,6 +233,20 @@ async def test_text_of_an_earlier_result_is_not_repeated():
 
 
 @pytest.mark.asyncio
+async def test_result_with_only_repeated_text_keeps_an_excerpt():
+    """An email and the file attached to it can share a passage. The second one
+    must not reach the model without any text."""
+    passage = "The invoice is due in May. " * 20
+
+    results = await _search([_result("mail", [passage]), _result("file", [passage])])
+
+    assert _document_texts(results[0]) == [passage]
+    [excerpt] = _document_texts(results[1])
+    assert excerpt.endswith("…")
+    assert len(excerpt) <= _SHORT_EXCERPT_CHARS + 1
+
+
+@pytest.mark.asyncio
 async def test_search_inside_a_document_is_not_shortened():
     chunks = [str(i) * 3000 for i in range(4)]
 

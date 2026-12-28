@@ -129,9 +129,11 @@ def _shorten(text: str, max_chars: int) -> str:
 def _select_result_texts(results: list[SearchResult]) -> list[list[str]]:
     """Choose the text each result contributes, best-ranked results first.
 
-    Results keep their full highlights until the budget is used up, then a short
-    excerpt. Text that an earlier result already contributed is dropped, because
-    the same email or file is often indexed more than once.
+    Highlights are added in full until the budget is used up. One that an earlier
+    result already contributed is left out, because the same text is often indexed
+    more than once, for example as an email attachment and as a file. A result
+    that would end up without text keeps a short excerpt, so the model can still
+    tell what it is.
     """
     remaining = _RESULT_TEXT_BUDGET
     seen: set[str] = set()
@@ -140,14 +142,13 @@ def _select_result_texts(results: list[SearchResult]) -> list[list[str]]:
         texts: list[str] = []
         for highlight in result.highlights:
             key = " ".join(highlight.split())
-            if key in seen:
+            if key in seen or len(highlight) > remaining:
                 continue
             seen.add(key)
-            if len(highlight) <= remaining:
-                texts.append(highlight)
-                remaining -= len(highlight)
-            elif not texts:
-                texts.append(_shorten(highlight, _SHORT_EXCERPT_CHARS))
+            texts.append(highlight)
+            remaining -= len(highlight)
+        if not texts and result.highlights:
+            texts.append(_shorten(result.highlights[0], _SHORT_EXCERPT_CHARS))
         selected.append(texts)
     return selected
 
