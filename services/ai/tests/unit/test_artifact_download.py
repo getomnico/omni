@@ -1,8 +1,9 @@
 """The artifact download route against a stand-in for the sandbox."""
 
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
-from collections.abc import AsyncIterator
 from fastapi import HTTPException
 
 from routers.chat import download_artifact
@@ -33,6 +34,7 @@ def use_sandbox(monkeypatch: pytest.MonkeyPatch, status: int) -> Body:
             status, headers={"content-type": "video/mp4"}, stream=body
         )
 
+    monkeypatch.setattr("routers.chat.SANDBOX_URL", "http://sandbox.test")
     monkeypatch.setattr(
         httpx,
         "AsyncClient",
