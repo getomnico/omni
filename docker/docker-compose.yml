@@ -24,6 +24,9 @@ x-storage-config: &storage-config
   S3_BUCKET: ${S3_BUCKET}
   S3_REGION: ${S3_REGION}
 
+x-service-secrets-config: &service-secrets-config
+  SERVICE_SECRETS_DIR: /run/omni-secrets
+
 x-docling-config: &docling-config
   DOCLING_URL: ${DOCLING_URL:-http://docling:8003}
 
@@ -102,6 +105,27 @@ services:
       retries: 5
     logging: *default-logging
 
+  # Creates the secrets that Omni's services use to prove who they are to each other. Runs once
+  # and keeps the ones that exist.
+  service-secrets:
+    image: redis:7-alpine
+    <<: *resources-normal
+    container_name: omni-service-secrets
+    network_mode: none
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        umask 077
+        for name in WEB AI SEARCHER CONNECTOR_MANAGER; do
+          file="/run/omni-secrets/$${name}_SERVICE_SECRET"
+          [ -s "$$file" ] && continue
+          head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$file.tmp"
+          mv "$$file.tmp" "$$file"
+        done
+    volumes:
+      - service_secrets:/run/omni-secrets
+    logging: *default-logging
+
   migrator:
     image: ghcr.io/getomnico/omni/omni-migrator:${OMNI_VERSION:-latest}
     <<: *resources-background
@@ -128,14 +152,18 @@ services:
     expose:
       - "${SEARCHER_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${SEARCHER_PORT}
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       SEMANTIC_SEARCH_TIMEOUT_MS: ${SEMANTIC_SEARCH_TIMEOUT_MS}
+    volumes:
+      - service_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -181,7 +209,7 @@ services:
     expose:
       - "${AI_SERVICE_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config, *docling-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config, *docling-config, *service-secrets-config]
       # Service configuration
       PORT: ${AI_SERVICE_PORT}
       MODEL_PATH: ${MODEL_PATH}
@@ -216,8 +244,11 @@ services:
       - omni-network
       - sandbox-net
     volumes:
+      - service_secrets:/run/omni-secrets:ro
       - ai_models:/models
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -273,7 +304,7 @@ services:
     expose:
       - "${CONNECTOR_MANAGER_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${CONNECTOR_MANAGER_PORT}
       AI_SERVICE_URL: ${AI_SERVICE_URL}
@@ -289,10 +320,14 @@ services:
       SCHEDULER_POLL_INTERVAL_SECONDS: ${SCHEDULER_POLL_INTERVAL_SECONDS:-60}
       STALE_SYNC_TIMEOUT_MINUTES: ${STALE_SYNC_TIMEOUT_MINUTES:-10}
       CONNECTOR_DEMAND_URL: ${CONNECTOR_DEMAND_URL:-}
+    volumes:
+      - service_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
       - connector-net
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -891,7 +926,7 @@ services:
     expose:
       - "${WEB_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config, *service-secrets-config]
       RATE_LIMIT_CHAT_PER_MINUTE_USER: ${RATE_LIMIT_CHAT_PER_MINUTE_USER:-}
       RATE_LIMIT_CHAT_PER_MINUTE_WORKSPACE: ${RATE_LIMIT_CHAT_PER_MINUTE_WORKSPACE:-}
       RATE_LIMIT_UPLOADS_PER_DAY_USER: ${RATE_LIMIT_UPLOADS_PER_DAY_USER:-}
@@ -932,9 +967,13 @@ services:
       HIDDEN_CONNECTORS: ${HIDDEN_CONNECTORS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
+    volumes:
+      - service_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -995,6 +1034,8 @@ volumes:
     name: omni-postgres-data
   redis_data:
     name: omni-redis-data
+  service_secrets:
+    name: omni-service-secrets
   ai_models:
     name: omni-ai-models
   tei_models:

@@ -3,6 +3,7 @@
 
 mod common;
 
+use shared::test_utils::TEST_CALLER_SECRET;
 use std::collections::HashMap;
 
 use axum::{
@@ -65,7 +66,7 @@ async fn start_ai_service() -> String {
 async fn server(ai_service_url: String) -> (common::TestFixture, TestServer) {
     let fixture = common::setup_test_fixture().await.unwrap();
     let mut state = fixture.state.clone();
-    state.ai_client = AIClient::new(ai_service_url);
+    state.ai_client = AIClient::new(ai_service_url, TEST_CALLER_SECRET.to_string());
     let server = TestServer::new(create_app(state)).unwrap();
     (fixture, server)
 }

@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error } from '@sveltejs/kit'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
@@ -44,7 +45,9 @@ export const load: PageServerLoad = async ({ locals, fetch, params }) => {
     let oauthManifest: Record<string, unknown> | null = null
 
     try {
-        const response = await fetch(`${getConfig().services.connectorManagerUrl}/connectors`)
+        const response = await serviceFetch(
+            `${getConfig().services.connectorManagerUrl}/connectors`,
+        )
         if (response.ok) {
             const connectors = (await response.json()) as ConnectorInfo[]
             const entry = connectors.find(

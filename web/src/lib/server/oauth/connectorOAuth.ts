@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { createHash, randomBytes } from 'crypto'
 import { sql } from 'drizzle-orm'
 import { app, getConfig } from '../config'
@@ -88,17 +89,20 @@ export async function requestOAuthCredentialValidation(args: {
     flow: 'org_source' | 'connect_source' | 'user_read' | 'user_write'
     metadata?: Record<string, unknown>
 }): Promise<OAuthSourceBinding | null> {
-    const response = await fetch(`${getConfig().services.connectorManagerUrl}/oauth/validate`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-            source_id: args.sourceId,
-            provider: args.provider,
-            credentials: args.credentials,
-            flow: args.flow,
-            metadata: args.metadata ?? {},
-        }),
-    })
+    const response = await serviceFetch(
+        `${getConfig().services.connectorManagerUrl}/oauth/validate`,
+        {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                source_id: args.sourceId,
+                provider: args.provider,
+                credentials: args.credentials,
+                flow: args.flow,
+                metadata: args.metadata ?? {},
+            }),
+        },
+    )
     const body = (await response.json().catch(() => null)) as unknown
     if (!response.ok) {
         const message =
@@ -290,7 +294,7 @@ async function catalogEntriesOrEmpty(): Promise<ConnectorCatalogEntry[]> {
 }
 
 async function liveRemoteMcpEntries(): Promise<Record<string, unknown>[]> {
-    const resp = await fetch(`${getConfig().services.connectorManagerUrl}/connectors`)
+    const resp = await serviceFetch(`${getConfig().services.connectorManagerUrl}/connectors`)
     if (!resp.ok) return []
     const body: unknown = await resp.json().catch(() => null)
     if (!Array.isArray(body)) return []

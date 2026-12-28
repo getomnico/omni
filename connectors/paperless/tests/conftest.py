@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
+from omni_connector.testing.harness import WEB_CALLER_HEADERS
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -72,22 +73,24 @@ class MockPaperlessAPI:
         custom_fields: list[dict[str, Any]] | None = None,
         notes: list[dict[str, Any]] | None = None,
     ) -> None:
-        self.documents.append({
-            "id": doc_id,
-            "title": title,
-            "content": content,
-            "created": "2024-06-01T10:00:00Z",
-            "added": "2024-06-01T10:00:00Z",
-            "modified": "2024-06-02T12:00:00Z",
-            "original_file_name": f"doc_{doc_id}.pdf",
-            "correspondent": correspondent,
-            "document_type": document_type,
-            "tags": tags or [],
-            "storage_path": None,
-            "archive_serial_number": doc_id,
-            "custom_fields": custom_fields or [],
-            "notes": notes or [],
-        })
+        self.documents.append(
+            {
+                "id": doc_id,
+                "title": title,
+                "content": content,
+                "created": "2024-06-01T10:00:00Z",
+                "added": "2024-06-01T10:00:00Z",
+                "modified": "2024-06-02T12:00:00Z",
+                "original_file_name": f"doc_{doc_id}.pdf",
+                "correspondent": correspondent,
+                "document_type": document_type,
+                "tags": tags or [],
+                "storage_path": None,
+                "archive_serial_number": doc_id,
+                "custom_fields": custom_fields or [],
+                "notes": notes or [],
+            }
+        )
 
     def create_app(self) -> Starlette:
         mock = self
@@ -101,12 +104,14 @@ class MockPaperlessAPI:
             return None
 
         def _paginated(items: list[dict[str, Any]], request: Request) -> JSONResponse:
-            return JSONResponse({
-                "count": len(items),
-                "next": None,
-                "previous": None,
-                "results": items,
-            })
+            return JSONResponse(
+                {
+                    "count": len(items),
+                    "next": None,
+                    "previous": None,
+                    "results": items,
+                }
+            )
 
         async def api_root(request: Request) -> RedirectResponse:
             # Mirrors paperless-ngx, which redirects /api/ before any authentication.
@@ -289,6 +294,6 @@ async def source_id(
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
     async with httpx.AsyncClient(
-        base_url=harness.connector_manager_url, timeout=30
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
     ) as client:
         yield client

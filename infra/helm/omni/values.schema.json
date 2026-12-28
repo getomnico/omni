@@ -287,6 +287,15 @@
       },
       "additionalProperties": false
     },
+    "serviceSecrets": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "encryption": {
       "type": "object",
       "properties": {

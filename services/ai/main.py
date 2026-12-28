@@ -7,6 +7,7 @@ import os
 import uvicorn
 from fastapi import FastAPI
 
+from callers import ALLOWED_PATHS, RequireCaller, secret_from_env
 from config import PORT
 from db import ConfigurationRepository
 from extensions import start_extensions, stop_extensions
@@ -47,6 +48,10 @@ app = FastAPI(title="Omni AI Service", version="0.1.0")
 app.state = AppState()  # type: ignore[assignment]
 
 init_telemetry(app, "omni-ai")
+app.add_middleware(
+    RequireCaller,
+    secrets={service: secret_from_env(service) for service in ALLOWED_PATHS},
+)
 app.add_middleware(RefuseOutbound)
 
 # Include routers

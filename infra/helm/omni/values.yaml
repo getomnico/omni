@@ -44,6 +44,14 @@ config:
     # Defaults to the chart's appVersion.
     serviceVersion: ""
 
+# The secrets that Omni's services use to prove who they are to each other. The chart creates
+# them and keeps them across upgrades. If you render the chart with `helm template` or Argo CD,
+# it can't see the existing ones, so create a Secret yourself and name it here. It needs
+# WEB_SERVICE_SECRET, AI_SERVICE_SECRET, SEARCHER_SERVICE_SECRET and
+# CONNECTOR_MANAGER_SERVICE_SECRET, each with at least 32 characters.
+serviceSecrets:
+  existingSecret: ""
+
 # Used to encrypt connector credentials. Change both values before storing
 # real data, and keep them: losing them makes stored credentials unreadable.
 # To keep them out of the release, point existingSecret at a Secret you manage.

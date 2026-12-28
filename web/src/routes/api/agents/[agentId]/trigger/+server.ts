@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { requireAgentAccess } from '$lib/server/db/agents.js'
@@ -11,7 +12,7 @@ export const POST: RequestHandler = async ({ params, locals }) => {
     await requireAgentAccess(params.agentId, locals.user)
 
     const config = getConfig()
-    const response = await fetch(
+    const response = await serviceFetch(
         `${config.services.aiServiceUrl}/agents/${params.agentId}/trigger`,
         {
             method: 'POST',

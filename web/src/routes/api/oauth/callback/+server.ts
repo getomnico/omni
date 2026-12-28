@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
@@ -249,7 +250,7 @@ export const GET: RequestHandler = async (event) => {
     ): Promise<Record<string, unknown> | null> => {
         try {
             const cmUrl = getConfig().services.connectorManagerUrl
-            const resp = await fetch(`${cmUrl}/oauth/credential-ready`, {
+            const resp = await serviceFetch(`${cmUrl}/oauth/credential-ready`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
@@ -761,12 +762,12 @@ export const GET: RequestHandler = async (event) => {
         }
         try {
             const syncResponse = incrementalSyncSourceIds.has(sourceId)
-                ? await fetch(`${connectorManagerUrl}/sync`, {
+                ? await serviceFetch(`${connectorManagerUrl}/sync`, {
                       method: 'POST',
                       headers: { 'content-type': 'application/json' },
                       body: JSON.stringify({ source_id: sourceId, sync_mode: 'incremental' }),
                   })
-                : await fetch(`${connectorManagerUrl}/sync/${sourceId}`, {
+                : await serviceFetch(`${connectorManagerUrl}/sync/${sourceId}`, {
                       method: 'POST',
                   })
             if (!syncResponse.ok && syncResponse.status !== 409) {

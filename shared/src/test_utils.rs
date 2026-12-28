@@ -1,3 +1,4 @@
+use crate::callers::{Callers, Service};
 use crate::db::pool::DatabasePool;
 use crate::db::repositories::DocumentRepository;
 use crate::encryption::EncryptionService;
@@ -525,4 +526,16 @@ pub async fn store_encrypted_embedding_provider_config(
         updated.rows_affected()
     );
     Ok(())
+}
+
+/// Secrets for tests that go through the caller checks.
+pub const TEST_CALLER_SECRET: &str = "test-caller-secret-0123456789abcdef";
+pub const TEST_WEB_SECRET: &str = "test-web-secret-0123456789abcdef0123";
+pub const TEST_AI_SECRET: &str = "test-ai-secret-0123456789abcdef01234";
+
+pub fn test_callers() -> Callers {
+    Callers::new([
+        (Service::Web, TEST_WEB_SECRET),
+        (Service::Ai, TEST_AI_SECRET),
+    ])
 }

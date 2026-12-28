@@ -40,8 +40,6 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
 
     let test_env = TestEnvironment::new().await?;
 
-    let ai_client = shared::AIClient::new(test_env.mock_ai_server.base_url.clone());
-
     let embedding_queue =
         shared::embedding_queue::EmbeddingQueue::new(test_env.db_pool.pool().clone());
 
@@ -51,7 +49,6 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
     let app_state = AppState {
         db_pool: test_env.db_pool.clone(),
         redis_client: test_env.redis_client.clone(),
-        ai_client,
         embedding_queue,
         content_storage,
     };
@@ -266,15 +263,16 @@ pub async fn wait_for_embedding_queue_entry(
 ) -> Result<(), String> {
     let result = timeout(timeout_duration, async {
         loop {
-            let row: Option<(i64,)> =
-                sqlx::query_as("SELECT COUNT(*) FROM tasks
+            let row: Option<(i64,)> = sqlx::query_as(
+                "SELECT COUNT(*) FROM tasks
                      WHERE task_type = 'document_embedding'
                        AND deduplication_key = $1
-                       AND status IN ('pending', 'running')")
-                    .bind(document_id)
-                    .fetch_optional(pool)
-                    .await
-                    .unwrap();
+                       AND status IN ('pending', 'running')",
+            )
+            .bind(document_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
 
             if let Some((count,)) = row {
                 if count > 0 {

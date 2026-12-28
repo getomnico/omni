@@ -21,6 +21,7 @@ os.environ.setdefault("DATABASE_PASSWORD", "test")
 os.environ.setdefault("DATABASE_NAME", "test")
 os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:9090")
 os.environ.setdefault("AWS_REGION", "us-east-1")
+os.environ.setdefault("AI_SERVICE_SECRET", "test-ai-service-secret-0123456789abcdef")
 
 import asyncio
 import subprocess
@@ -318,12 +319,28 @@ def app_state(mock_embedding_provider, mock_llm_provider):
     state = AppState()
     state.embedding_provider = mock_embedding_provider
     from provider_cache import ResolvedModel
+
     async def _resolve_for_model(model_id: str):
-        return ResolvedModel(provider=mock_llm_provider, model_record_id=model_id, model_name="mock-model")
+        return ResolvedModel(
+            provider=mock_llm_provider,
+            model_record_id=model_id,
+            model_name="mock-model",
+        )
+
     async def _resolve_default():
-        return ResolvedModel(provider=mock_llm_provider, model_record_id="mock-model", model_name="mock-model")
+        return ResolvedModel(
+            provider=mock_llm_provider,
+            model_record_id="mock-model",
+            model_name="mock-model",
+        )
+
     async def _resolve_secondary_or_default():
-        return ResolvedModel(provider=mock_llm_provider, model_record_id="mock-model", model_name="mock-model")
+        return ResolvedModel(
+            provider=mock_llm_provider,
+            model_record_id="mock-model",
+            model_name="mock-model",
+        )
+
     state.provider_cache.resolve_for_model = _resolve_for_model
     state.provider_cache.resolve_default = _resolve_default
     state.provider_cache.resolve_secondary_or_default = _resolve_secondary_or_default

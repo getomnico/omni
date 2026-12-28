@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { readFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { json, error } from '@sveltejs/kit'
@@ -199,7 +200,7 @@ async function triggerTitleGeneration(
 
         logger.info('Triggering title generation', { chatId })
 
-        const response = await fetch(`${env.AI_SERVICE_URL}/chat/${chatId}/generate_title`, {
+        const response = await serviceFetch(`${env.AI_SERVICE_URL}/chat/${chatId}/generate_title`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -291,7 +292,7 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         if (lastEventId) {
             streamUrl += `${streamUrl.includes('?') ? '&' : '?'}last_event_id=${encodeURIComponent(lastEventId)}`
         }
-        const response = await fetch(streamUrl, {
+        const response = await serviceFetch(streamUrl, {
             signal: abortController.signal,
             headers: lastEventId ? { 'Last-Event-ID': lastEventId } : undefined,
         })

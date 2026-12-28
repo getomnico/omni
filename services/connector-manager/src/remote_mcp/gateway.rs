@@ -125,6 +125,7 @@ impl RemoteMcpGateway {
         action: &str,
         params: JsonValue,
         user_id: Option<&str>,
+        read_only: bool,
     ) -> Result<JsonValue, GatewayError> {
         ensure_active_remote_mcp_source(source)?;
         let config = parse_remote_mcp_config(source)?;
@@ -142,7 +143,7 @@ impl RemoteMcpGateway {
                 &config,
             )
             .await?;
-        if !actions.iter().any(|candidate| candidate.name == action) {
+        if !can_run(&actions, action, read_only) {
             return Err(GatewayError::ActionNotAvailable(action.to_string()));
         }
         let response = self
@@ -979,6 +980,12 @@ pub fn build_manifest(
     }
 }
 
+fn can_run(actions: &[ActionDefinition], name: &str, read_only: bool) -> bool {
+    actions
+        .iter()
+        .any(|action| action.name == name && (!read_only || action.mode == ActionMode::Read))
+}
+
 fn action_from_tool(tool: &JsonValue, config: &RemoteMcpConfig) -> Option<ActionDefinition> {
     if serde_json::to_vec(tool).ok()?.len() > MAX_MCP_SCHEMA_BYTES {
         return None;
@@ -1433,6 +1440,23 @@ mod tests {
         let write = json!({"name":"write","description":"w","annotations":{"readOnlyHint":false}});
         assert!(action_from_tool(&read, &tool_config(false, false)).is_some());
         assert!(action_from_tool(&write, &tool_config(false, false)).is_none());
+    }
+
+    #[test]
+    fn read_only_callers_cannot_run_write_tools() {
+        let config = tool_config(true, true);
+        let actions: Vec<_> = [
+            json!({"name": "look", "annotations": {"readOnlyHint": true}}),
+            json!({"name": "change", "annotations": {"readOnlyHint": false}}),
+        ]
+        .iter()
+        .filter_map(|tool| action_from_tool(tool, &config))
+        .collect();
+
+        assert!(can_run(&actions, "look", true));
+        assert!(!can_run(&actions, "change", true));
+        assert!(can_run(&actions, "change", false));
+        assert!(!can_run(&actions, "missing", false));
     }
 
     #[test]

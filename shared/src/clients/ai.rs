@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use tracing::error;
 
+use crate::callers::CALLER_SECRET_HEADER;
 use crate::telemetry::http_client::RequestBuilderExt;
 
 #[derive(Serialize)]
@@ -79,13 +80,16 @@ pub enum ExtractTextError {
 pub struct AIClient {
     client: Client,
     base_url: String,
+    caller_secret: String,
 }
 
 impl AIClient {
-    pub fn new(ai_service_url: String) -> Self {
+    /// `caller_secret` is the secret of the service that makes the calls.
+    pub fn new(ai_service_url: String, caller_secret: String) -> Self {
         Self {
             client: Client::new(),
             base_url: ai_service_url,
+            caller_secret,
         }
     }
 
@@ -119,6 +123,7 @@ impl AIClient {
         let response = self
             .client
             .post(format!("{}/embeddings", self.base_url))
+            .header(CALLER_SECRET_HEADER, &self.caller_secret)
             .json(&request)
             .with_trace_context()
             .send()
@@ -197,6 +202,7 @@ impl AIClient {
         let response = self
             .client
             .post(format!("{}/prompt", self.base_url))
+            .header(CALLER_SECRET_HEADER, &self.caller_secret)
             .json(&request)
             .with_trace_context()
             .send()
@@ -275,6 +281,7 @@ impl AIClient {
         let response = self
             .client
             .post(format!("{}/extract", self.base_url))
+            .header(CALLER_SECRET_HEADER, &self.caller_secret)
             .multipart(form)
             .with_trace_context()
             .send()

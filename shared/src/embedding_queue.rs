@@ -4,7 +4,7 @@
 //! owns provider gating and the current-model eligibility query, while lease,
 //! retry, fencing, and deduplication remain generic task-queue behavior.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use time::Duration;

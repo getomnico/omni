@@ -22,9 +22,14 @@ output "encryption_salt_secret_id" {
 
 output "all_secret_ids" {
   description = "List of all secret IDs for IAM binding"
-  value = [
+  value = concat([
     google_secret_manager_secret.database_password.secret_id,
     google_secret_manager_secret.encryption_key.secret_id,
     google_secret_manager_secret.encryption_salt.secret_id,
-  ]
+  ], [for secret in google_secret_manager_secret.service : secret.secret_id])
+}
+
+output "service_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each service, by service name"
+  value       = { for name, secret in google_secret_manager_secret.service : name => secret.secret_id }
 }
