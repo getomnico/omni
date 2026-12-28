@@ -901,6 +901,28 @@ async fn test_hybrid_pagination_matches_fused_ranking() -> Result<()> {
         "Hybrid pages should be slices of the same fused RRF ranking"
     );
 
+    // With no keyword matches, total_count exposes the semantic window.
+    for generated in [true, false] {
+        let (status, response) = fixture
+            .search_with_body(json!({
+                "query": "zzagentwindowneedle",
+                "mode": "hybrid",
+                "limit": 1,
+                "offset": 0,
+                "include_facets": false,
+                "is_generated_query": generated
+            }))
+            .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result_document_ids(&response).len(), 1);
+        if generated {
+            assert_eq!(response["total_count"], 1);
+        } else {
+            assert!(response["total_count"].as_i64().unwrap() > 1);
+        }
+        assert_eq!(response["has_more"], !generated);
+    }
+
     Ok(())
 }
 

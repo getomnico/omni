@@ -28,6 +28,19 @@ use tracing::{debug, error, info};
 // common queries even when the lexical candidate set is much larger.
 const SEMANTIC_WINDOW: i64 = 100;
 
+fn semantic_window(request: &SearchRequest) -> i64 {
+    // The agent tool asks for a single page without facets. Fetching the
+    // entire interactive window can exhaust its semantic timeout.
+    if request.is_generated_query == Some(true)
+        && *request.search_mode() == SearchMode::Hybrid
+        && request.offset() == 0
+        && !request.include_facets()
+    {
+        return request.limit();
+    }
+    SEMANTIC_WINDOW
+}
+
 struct Passage {
     index: i32,
     start: i32,
@@ -700,7 +713,7 @@ impl SearchEngine {
                 query.vector,
                 &query.model_name,
                 request,
-                SEMANTIC_WINDOW,
+                semantic_window(request),
                 0,
                 user_groups,
                 self.config.recency_boost_weight,
@@ -1088,6 +1101,7 @@ impl SearchEngine {
         let mut hasher = DefaultHasher::new();
         request.query.hash(&mut hasher);
         request.original_user_query.hash(&mut hasher);
+        request.is_generated_query.hash(&mut hasher);
         request.user_id.hash(&mut hasher);
         request.admin_access.hash(&mut hasher);
         user_groups.hash(&mut hasher);
@@ -1314,8 +1328,40 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchEngine, SearchRequest, build_active_filters, narrow_source_types};
+    use super::{
+        SearchEngine, SearchMode, SearchRequest, build_active_filters, narrow_source_types,
+        semantic_window,
+    };
     use shared::models::{DateFilter, UserConfiguration};
+
+    #[test]
+    fn agent_search_uses_its_own_candidate_window_and_cache_entry() {
+        let mut request = SearchRequest {
+            query: "report".into(),
+            mode: Some(SearchMode::Hybrid),
+            limit: Some(10),
+            include_facets: Some(false),
+            is_generated_query: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(semantic_window(&request), 10);
+        let agent_key = SearchEngine::generate_cache_key(&request, &[]).unwrap();
+        request.is_generated_query = None;
+        assert_ne!(
+            agent_key,
+            SearchEngine::generate_cache_key(&request, &[]).unwrap()
+        );
+        assert_eq!(semantic_window(&request), 100);
+        request.is_generated_query = Some(true);
+        request.offset = Some(10);
+        assert_eq!(semantic_window(&request), 100);
+        request.offset = None;
+        request.include_facets = Some(true);
+        assert_eq!(semantic_window(&request), 100);
+        request.include_facets = Some(false);
+        request.mode = Some(SearchMode::Semantic);
+        assert_eq!(semantic_window(&request), 100);
+    }
 
     #[test]
     fn date_labels_show_the_selected_days_in_the_users_timezone() {

@@ -6,4 +6,4 @@ Date filters include the selected calendar days in the user's time zone. Use an 
 
 Semantic search considers up to 100 documents. Hybrid search combines these with up to 10,000 keyword candidates. Fulltext queries with source or author boosts also rank up to 10,000 candidates before pagination. For these searches, `total_count` describes the distinct documents in the candidate window. Use `limit` and `offset` to page through them.
 
-If vector retrieval exceeds `SEMANTIC_SEARCH_TIMEOUT_MS`, hybrid search returns keyword results and retries vector retrieval on the next request. AI summaries use hybrid search and expand matching passages according to `RAG_CONTEXT_WINDOW`.
+The agent's search tool requests a single page and limits semantic candidates to the requested result count. If vector retrieval exceeds `SEMANTIC_SEARCH_TIMEOUT_MS`, hybrid search returns keyword results and retries vector retrieval on the next request. AI summaries use hybrid search and expand matching passages according to `RAG_CONTEXT_WINDOW`.
