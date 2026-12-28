@@ -1,6 +1,6 @@
-import { json } from '@sveltejs/kit'
+import { error, json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
-import { requireAgentAccess } from '$lib/server/db/agents.js'
+import { getAgentRun, requireAgentAccess } from '$lib/server/db/agents.js'
 import { getConfig } from '$lib/server/config.js'
 
 export const GET: RequestHandler = async ({ params, locals }) => {
@@ -10,9 +10,14 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 
     await requireAgentAccess(params.agentId, locals.user)
 
+    const run = await getAgentRun(params.runId)
+    if (!run || run.agentId !== params.agentId) {
+        throw error(404, 'Run not found')
+    }
+
     const config = getConfig()
     const response = await fetch(
-        `${config.services.aiServiceUrl}/agents/${params.agentId}/runs/${params.runId}/stream`,
+        `${config.services.aiServiceUrl}/agents/${params.agentId}/runs/${run.id}/stream`,
         {
             headers: { 'x-user-id': locals.user.id },
         },

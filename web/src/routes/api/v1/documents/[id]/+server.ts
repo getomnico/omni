@@ -1,5 +1,8 @@
 import { env } from '$env/dynamic/private'
 import { json } from '@sveltejs/kit'
+import { eq } from 'drizzle-orm'
+import { db } from '$lib/server/db'
+import { documents, sources } from '$lib/server/db/schema'
 import type { SearchResponse } from '$lib/types/search'
 import type { RequestHandler } from './$types'
 
@@ -13,6 +16,19 @@ export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
 
     if (!documentId) {
         return json({ error: 'Document ID is required' }, { status: 400 })
+    }
+
+    // Enforce API key source scoping
+    const allowedSources = locals.apiKeyAllowedSources
+    if (allowedSources) {
+        const [source] = await db
+            .select({ type: sources.sourceType })
+            .from(documents)
+            .innerJoin(sources, eq(documents.sourceId, sources.id))
+            .where(eq(documents.id, documentId))
+        if (!source || !allowedSources.includes(source.type)) {
+            return json({ error: 'Access denied for this source type' }, { status: 403 })
+        }
     }
 
     // Optional line range for large documents
@@ -86,12 +102,7 @@ export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
                 .join('\n\n')
         }
 
-        // Enforce API key source scoping
         const docSourceType = doc.attributes?.source_type ?? result.source_type
-        const allowedSources = locals.apiKeyAllowedSources
-        if (allowedSources && docSourceType && !allowedSources.includes(docSourceType)) {
-            return json({ error: 'Access denied for this source type' }, { status: 403 })
-        }
 
         return json({
             id: doc.id,

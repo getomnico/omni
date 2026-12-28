@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
-import { sources, serviceCredentials, syncRuns, documents } from '$lib/server/db/schema'
+import { sourcesRepository } from '$lib/server/repositories/sources'
+import { serviceCredentials, syncRuns, documents } from '$lib/server/db/schema'
 import { eq, inArray, sql, count } from 'drizzle-orm'
 
 export const GET: RequestHandler = async ({ locals }) => {
@@ -9,7 +10,7 @@ export const GET: RequestHandler = async ({ locals }) => {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    let allSources = await db.query.sources.findMany()
+    let allSources = await sourcesRepository.getVisibleTo(locals.user)
 
     // Filter by API key source scoping
     const allowedSources = locals.apiKeyAllowedSources
@@ -57,6 +58,8 @@ export const GET: RequestHandler = async ({ locals }) => {
 
     const result = allSources.map((source) => {
         const latestSync = syncRunMap.get(source.id)
+        // Errors can name internal hosts and accounts.
+        const seesDetails = locals.user?.role === 'admin' || source.createdBy === locals.user?.id
         return {
             id: source.id,
             name: source.name,
@@ -68,7 +71,7 @@ export const GET: RequestHandler = async ({ locals }) => {
             last_sync_at: latestSync?.completedAt ?? null,
             documents_scanned: latestSync?.documentsScanned ?? null,
             documents_processed: latestSync?.documentsProcessed ?? null,
-            sync_error: latestSync?.errorMessage ?? null,
+            sync_error: seesDetails ? (latestSync?.errorMessage ?? null) : null,
             created_at: source.createdAt,
         }
     })

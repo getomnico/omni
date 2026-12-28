@@ -544,3 +544,32 @@ async fn test_full_sync_lifecycle_via_api() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn test_sync_keeps_pages_when_nothing_could_be_read() -> Result<()> {
+    let fixture = WebConnectorTestFixture::new().await?;
+    let user_id = fixture.create_test_user("unreachable@example.com").await?;
+    let source_id = fixture
+        .create_test_source("Unreachable", &user_id, "https://unreachable.example.com")
+        .await?;
+
+    let page = create_test_html("Page", "Content");
+    let pages = MockPageSource::from_html_pages(vec![("https://unreachable.example.com/", &page)]);
+    let sync_run_id = fixture.create_sync_run(&source_id).await?;
+    let (config, prior_state, ctx) = fixture.build_sync_context(&sync_run_id, &source_id).await?;
+    fixture
+        .create_sync_manager(Arc::new(pages))
+        .run_sync(config, prior_state, ctx)
+        .await?;
+
+    let sync_run_id = fixture.create_sync_run(&source_id).await?;
+    let (config, prior_state, ctx) = fixture.build_sync_context(&sync_run_id, &source_id).await?;
+    let result = fixture
+        .create_sync_manager(Arc::new(MockPageSource::from_html_pages(vec![])))
+        .run_sync(config, prior_state, ctx)
+        .await;
+
+    assert!(result.unwrap_err().to_string().contains("were kept"));
+    assert_eq!(fixture.get_queued_events(&source_id).await?.len(), 1);
+    Ok(())
+}

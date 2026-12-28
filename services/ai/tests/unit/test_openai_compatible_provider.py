@@ -359,7 +359,10 @@ def test_convert_messages_ignores_non_base64_image_source():
             {
                 "role": "user",
                 "content": [
-                    {"type": "image", "source": {"type": "url", "url": "https://x.invalid/a.png"}},
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://x.invalid/a.png"},
+                    },
                     {"type": "text", "text": "hi"},
                 ],
             }
@@ -428,6 +431,20 @@ class _FakeStatusError(APIStatusError):
             ),
             body=body,
         )
+
+
+def _fake_probe_client(monkeypatch) -> None:
+    """Replaces the client of the metadata probes, but not the OpenAI SDK's."""
+    import providers.openai_compatible as oc
+
+    real = oc.outbound_client
+
+    def client(client_type=None, **kwargs):
+        return (
+            real(client_type, **kwargs) if client_type else _FakeAsyncClient(**kwargs)
+        )
+
+    monkeypatch.setattr(oc, "outbound_client", client)
 
 
 @pytest.fixture(autouse=True)
@@ -509,7 +526,10 @@ def test_vision_and_all_ids_from_catalog_parses_modalities():
     assert all_ids == frozenset(
         {"vendor/vision-model", "vendor/text-model", "vendor/no-architecture"}
     )
-    assert _vision_and_all_ids_from_catalog({"data": "junk"}) == (frozenset(), frozenset())
+    assert _vision_and_all_ids_from_catalog({"data": "junk"}) == (
+        frozenset(),
+        frozenset(),
+    )
     assert _vision_and_all_ids_from_catalog(None) == (frozenset(), frozenset())
 
 
@@ -540,7 +560,7 @@ def test_ollama_payload_vision_capability():
 async def test_openrouter_probe_reads_public_catalog(monkeypatch):
     import providers.openai_compatible as oc
 
-    monkeypatch.setattr(oc.httpx, "AsyncClient", _FakeAsyncClient)
+    _fake_probe_client(monkeypatch)
     _FakeAsyncClient.constructions = 0
     _FakeAsyncClient.routes = {
         ("GET", "https://openrouter.ai/api/v1/models"): _FakeResponse(_CATALOG)
@@ -559,9 +579,7 @@ async def test_openrouter_probe_reads_public_catalog(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_openrouter_unknown_model_falls_back_to_live_probe(monkeypatch):
-    import providers.openai_compatible as oc
-
-    monkeypatch.setattr(oc.httpx, "AsyncClient", _FakeAsyncClient)
+    _fake_probe_client(monkeypatch)
     _FakeAsyncClient.routes = {
         ("GET", "https://openrouter.ai/api/v1/models"): _FakeResponse(_CATALOG)
     }
@@ -573,11 +591,11 @@ async def test_openrouter_unknown_model_falls_back_to_live_probe(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_openrouter_probe_failure_falls_back_to_live_probe(monkeypatch):
-    import providers.openai_compatible as oc
-
-    monkeypatch.setattr(oc.httpx, "AsyncClient", _FakeAsyncClient)
+    _fake_probe_client(monkeypatch)
     _FakeAsyncClient.routes = {
-        ("GET", "https://openrouter.ai/api/v1/models"): _FakeResponse({}, status_code=500)
+        ("GET", "https://openrouter.ai/api/v1/models"): _FakeResponse(
+            {}, status_code=500
+        )
     }
     provider, calls = _provider_with_client(monkeypatch, outcome="ok")
 
@@ -589,7 +607,7 @@ async def test_openrouter_probe_failure_falls_back_to_live_probe(monkeypatch):
 async def test_ollama_probe_asks_api_show(monkeypatch):
     import providers.openai_compatible as oc
 
-    monkeypatch.setattr(oc.httpx, "AsyncClient", _FakeAsyncClient)
+    _fake_probe_client(monkeypatch)
     _FakeAsyncClient.routes = {
         ("POST", "http://localhost:11434/api/show"): _FakeResponse(
             {"capabilities": ["completion", "vision"]}
@@ -604,9 +622,7 @@ async def test_ollama_probe_asks_api_show(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_ollama_unknown_model_falls_back_to_live_probe(monkeypatch):
-    import providers.openai_compatible as oc
-
-    monkeypatch.setattr(oc.httpx, "AsyncClient", _FakeAsyncClient)
+    _fake_probe_client(monkeypatch)
     _FakeAsyncClient.routes = {
         ("POST", "http://localhost:11434/api/show"): _FakeResponse({}, status_code=404)
     }

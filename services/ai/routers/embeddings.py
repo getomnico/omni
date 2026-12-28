@@ -5,6 +5,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 
+from outbound import connection_failure_message
 from schemas import EmbeddingRequest, EmbeddingResponse
 
 logger = logging.getLogger(__name__)
@@ -47,4 +48,4 @@ async def generate_embeddings(request: Request, body: EmbeddingRequest):
 
     except Exception as e:
         logger.error(f"Failed to generate embeddings: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=connection_failure_message(e))

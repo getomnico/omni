@@ -50,6 +50,11 @@ export function encodeMarkdownUrl(value: string): string | null {
     }
 }
 
+/** The address of an indexed document if it is safe to link to. A connector or the document's author may have set it. */
+export function safeHref(url: string | null | undefined): string | undefined {
+    return url && encodeMarkdownUrl(url) !== null ? url : undefined
+}
+
 // Formatting tags without attributes cannot run anything, and models use them
 // (a <br> inside a table cell, <sup> for footnotes); every other tag is shown as text.
 const ALLOWED_RAW_TAGS = new Set([

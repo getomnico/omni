@@ -7,6 +7,7 @@ import {
     fetchProviderCatalog,
     makeProviderCurrent,
     removeProvider,
+    testEmbeddingConnection,
     toConfiguredProviders,
 } from '$lib/server/providers/catalog'
 import { logger } from '$lib/server/logger'
@@ -41,7 +42,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         const result = await withProviderEvent(event, 'embedding', 'added', store, form, () =>
-            addProvider('embedding', store, form, { testConnection: true }),
+            addProvider('embedding', store, form, testEmbeddingConnection),
         )
         if ('success' in result) {
             const created = await store.getProvider(result.providerId)
@@ -54,7 +55,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         return withProviderEvent(event, 'embedding', 'updated', store, form, () =>
-            editProvider('embedding', store, form, { testConnection: true }),
+            editProvider('embedding', store, form, testEmbeddingConnection),
         )
     },
 

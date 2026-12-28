@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createMarkdownParser, MARKDOWN_TABLE_SCROLL_CLASS } from './marked'
+import { createMarkdownParser, safeHref, MARKDOWN_TABLE_SCROLL_CLASS } from './marked'
 
 const RAW_HTML = [
     '<details>\n<summary>Rollout steps</summary>\n\n1. Tag the release\n\n</details>',
@@ -32,5 +32,14 @@ describe('createMarkdownParser', () => {
 
         expect(html).toMatch(new RegExp(`^<div class="${MARKDOWN_TABLE_SCROLL_CLASS}"><table>`))
         expect(html.trimEnd()).toMatch(/<\/table>\s*<\/div>$/)
+    })
+})
+
+describe('safeHref', () => {
+    it('keeps web links and drops links that run code', () => {
+        expect(safeHref('https://example.com/a b')).toBe('https://example.com/a b')
+        expect(safeHref('java\tscript:alert(1)')).toBeUndefined()
+        expect(safeHref('data:text/html,x')).toBeUndefined()
+        expect(safeHref(null)).toBeUndefined()
     })
 })
