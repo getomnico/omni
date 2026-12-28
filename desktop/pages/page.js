@@ -23,8 +23,17 @@ for (const el of document.querySelectorAll('[data-param]')) {
     if (value === null) {
         el.hidden = true;
     } else {
-        const target = el.querySelector('[data-value]') ?? el;
-        target.textContent = value;
+        const title = el.querySelector('[data-title]');
+        if (title !== null) {
+            // An alert shows the first sentence as its title and the rest under it.
+            const cut = value.indexOf('. ');
+            const first = cut === -1 ? value : value.slice(0, cut);
+            title.textContent = first.replace(/\.$/, '');
+            el.querySelector('[data-detail]').textContent = cut === -1 ? '' : value.slice(cut + 2);
+        } else {
+            const target = el.querySelector('[data-value]') ?? el;
+            target.textContent = value;
+        }
     }
 }
 

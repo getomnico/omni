@@ -9,29 +9,29 @@ main.approve {
     flex-direction: column;
 }
 main.approve h1 {
-    font-size: 18px;
+    font-size: 1.125rem;
 }
 pre {
     flex: 1;
-    min-height: 60px;
+    min-height: 3.75rem;
     overflow: auto;
-    margin: 8px 0 16px;
-    padding: 12px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--fg) 8%, transparent);
-    font-size: 13px;
+    margin: 0.5rem 0 1rem;
+    padding: 0.75rem;
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--foreground) 8%, transparent);
+    font-size: 0.8125rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 label {
     display: flex;
-    gap: 8px;
+    gap: 0.5rem;
     align-items: flex-start;
-    margin: 0 0 16px;
-    font-size: 14px;
+    margin: 0 0 1rem;
+    font-size: 0.875rem;
 }
 .actions {
     display: flex;
-    gap: 8px;
+    gap: 0.5rem;
     justify-content: flex-end;
 }

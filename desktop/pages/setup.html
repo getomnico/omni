@@ -8,12 +8,23 @@
     </head>
     <body>
         <main>
+            <picture>
+                <source srcset="logo-dark.png" media="(prefers-color-scheme: dark)" />
+                <img class="mark" src="logo-light.png" alt="Omni" />
+            </picture>
             <h1>Check Omni's settings</h1>
-            <p class="error" data-param="error"></p>
             <p data-param="settingsPath">
                 Fix <code>OMNI_WORKSPACE_URL</code>, or <code>workspaceUrl</code> in
                 <code data-value></code>, then restart Omni.
             </p>
+            <div class="alert" role="alert" data-param="error">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+                    <path d="M12 9v4" />
+                    <path d="M12 17h.01" />
+                </svg>
+                <div><strong data-title></strong><span data-detail></span></div>
+            </div>
         </main>
         <script src="bridge.js"></script>
         <script src="page.js"></script>
