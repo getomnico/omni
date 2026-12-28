@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 _SEARCH_TOOL_NAME = "search_chats"
 _LIST_TOOL_NAME = "list_chats"
 _READ_TOOL_NAME = "read_chat"
-_TOOL_NAMES = {_SEARCH_TOOL_NAME, _LIST_TOOL_NAME, _READ_TOOL_NAME}
+CHAT_HISTORY_TOOL_NAMES = {_SEARCH_TOOL_NAME, _LIST_TOOL_NAME, _READ_TOOL_NAME}
 
 _DEFAULT_SEARCH_LIMIT = 10
 _MAX_SEARCH_LIMIT = 20
@@ -459,7 +459,7 @@ class ChatHistoryToolHandler:
         return [_SEARCH_CHATS_TOOL, _LIST_CHATS_TOOL, _READ_CHAT_TOOL]
 
     def can_handle(self, tool_name: str) -> bool:
-        return tool_name in _TOOL_NAMES
+        return tool_name in CHAT_HISTORY_TOOL_NAMES
 
     def requires_approval(self, tool_name: str) -> bool:
         return False

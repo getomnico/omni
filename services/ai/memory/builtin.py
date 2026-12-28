@@ -84,8 +84,8 @@ class PostgresMemoryProvider:
         return replace(result, similar=similar)
 
     async def _similar_to(self, saved: Memory) -> list[Memory]:
-        # Compared with what a chat in the entry's location sees: a project entry
-        # against the user's own entries and that project's.
+        # Only entries in the same place. Merging a general entry into a project's would
+        # lose it everywhere else.
         hits = await self.repository.search(
             saved.user_id,
             f"{saved.subject} {saved.content}",
@@ -93,7 +93,7 @@ class PostgresMemoryProvider:
             limit=SIMILAR_ON_SAVE,
             exclude_id=saved.id,
         )
-        return [hit.memory for hit in hits]
+        return [hit.memory for hit in hits if hit.memory.location == saved.location]
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         deleted = await self.repository.delete(user_id, memory_id, view)
@@ -148,10 +148,19 @@ class PostgresMemoryProvider:
         return await self.repository.delete_expired()
 
     async def on_turn_started(
-        self, user_id: str, chat_id: str, project_id: str | None, message_seq: int
+        self,
+        user_id: str,
+        chat_id: str,
+        project_id: str | None,
+        message_seq: int | None,
     ) -> None:
-        # Queued before the reply, so a turn that is stopped or crashes is reviewed too.
-        await self.reviews.add(user_id, chat_id, message_seq - 1, REVIEW_QUIET_PERIOD)
+        # A resumed turn's question was queued when it was asked. The chat may have left
+        # a project since, so queueing it again could save that project's facts outside.
+        if message_seq is not None:
+            # Queued before the reply, so a turn that is stopped or crashes is reviewed too.
+            await self.reviews.add(
+                user_id, chat_id, project_id, message_seq - 1, REVIEW_QUIET_PERIOD
+            )
         await self.reviews.postpone(chat_id, REVIEW_QUIET_PERIOD, REVIEW_MAX_MESSAGES)
 
     async def on_turn_without_memory(self, user_id: str, chat_id: str) -> None:
