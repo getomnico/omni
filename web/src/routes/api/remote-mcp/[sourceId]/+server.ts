@@ -12,6 +12,7 @@ import {
     remoteMcpConfigFromInput,
     type RemoteMcpConfig,
 } from '$lib/server/mcp/client'
+import { refreshRemoteMcpCatalog } from '$lib/server/mcp/refreshCatalog'
 import { remoteMcpPutTransition } from '$lib/server/mcp/remoteMcpPutTransition'
 import {
     emitAdminEvent,
@@ -247,6 +248,9 @@ export const PUT: RequestHandler = async (event) => {
 
     if (existing.isActive && !updated.isActive) {
         await pruneRemoteMcpCapabilities(updated.id, fetch)
+    }
+    if (updated.isActive) {
+        await refreshRemoteMcpCatalog(updated.id)
     }
 
     const credential = await getOrgRemoteMcpCredential(updated.id)
