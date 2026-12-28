@@ -982,7 +982,8 @@ services:
 networks:
   omni-network:
     driver: bridge
-  # Connectors only. The connector manager is the only Omni service they can call directly.
+  # Connectors, the connector manager they call, and Caddy, which forwards webhooks to them.
+  # Keeps connectors off the network that Postgres, Redis and the other services use.
   connector-net:
     driver: bridge
   sandbox-net:
