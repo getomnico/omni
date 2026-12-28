@@ -328,7 +328,13 @@ impl SearchEngine {
 
         let search_future = async {
             let start_ts = Instant::now();
-            let res = match request.search_mode() {
+            // There is nothing to embed when all terms were filter operators.
+            let mode = if request.query.trim().is_empty() {
+                &SearchMode::Fulltext
+            } else {
+                request.search_mode()
+            };
+            let res = match mode {
                 SearchMode::Fulltext => {
                     self.fulltext_search(
                         &search_repo,
@@ -608,9 +614,6 @@ impl SearchEngine {
         let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
         let doc_repo = DocumentRepository::new(self.db_pool.pool());
 
-        let sources = request.source_types.as_deref();
-        let content_types = request.content_types.as_deref();
-
         // Recency boost is applied in SQL (inside find_similar_with_filters)
         // by over-fetching candidates and re-ranking with an exponential decay
         // factor, consistent with how FTS handles recency in search_repository.
@@ -618,13 +621,10 @@ impl SearchEngine {
             .find_similar_with_filters(
                 query_embedding.vector,
                 &query_embedding.model_name,
-                sources,
-                content_types,
+                request,
                 limit,
                 offset,
-                request.user_email().map(|e| e.as_str()),
                 user_groups,
-                request.document_id.as_deref(),
                 self.config.recency_boost_weight,
                 self.config.recency_half_life_days,
             )
@@ -1000,21 +1000,15 @@ impl SearchEngine {
         let embedding_repo = EmbeddingRepository::new(self.db_pool.pool());
         let doc_repo = DocumentRepository::new(self.db_pool.pool());
 
-        let sources = request.source_types.as_deref();
-        let content_types = request.content_types.as_deref();
-
         // Recency boost is applied in SQL (see find_similar_with_filters).
         let chunk_results = search_repo
             .find_similar_with_filters(
                 query_embedding.vector,
                 &query_embedding.model_name,
-                sources,
-                content_types,
+                request,
                 request.limit(),
                 request.offset(),
-                request.user_email().map(|e| e.as_str()),
                 user_groups,
-                None,
                 self.config.recency_boost_weight,
                 self.config.recency_half_life_days,
             )

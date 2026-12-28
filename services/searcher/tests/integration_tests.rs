@@ -1290,6 +1290,60 @@ async fn test_highlighting() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_search_modes_apply_the_same_document_filters() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    for (name, author, date, category) in [
+        ("included", "Alice", "2025-01-02T00:00:00Z", "finance"),
+        ("wrong author", "Bob", "2025-01-02T00:00:00Z", "finance"),
+        ("too early", "Alice", "2025-01-01T00:30:00+02:00", "finance"),
+        ("too late", "Alice", "2026-03-01T00:00:00Z", "finance"),
+        ("wrong category", "Alice", "2025-01-02T00:00:00Z", "sales"),
+    ] {
+        let id = insert_public_document_with_embedding(
+            pool,
+            TEST_SOURCE_ID,
+            name,
+            name,
+            "Budget report",
+            "budget",
+            date,
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE documents SET metadata = metadata || jsonb_build_object('author', $2::text),
+             attributes = jsonb_build_object('category', $3::text) WHERE id = $1",
+        )
+        .bind(id)
+        .bind(author)
+        .bind(category)
+        .execute(pool)
+        .await?;
+    }
+
+    for mode in ["fulltext", "semantic", "hybrid"] {
+        for term in ["budget", ""] {
+            let (status, response) = fixture
+                .search_with_body(json!({
+                    "query": format!("{term} by:alice after:2025 before:2025"),
+                    "mode": mode,
+                    "attribute_filters": {"category": "finance"},
+                    "include_facets": false
+                }))
+                .await?;
+            assert_eq!(status, StatusCode::OK, "{mode} {term}: {response}");
+            assert_eq!(result_titles(&response), ["included"], "{mode} {term}");
+            if term.is_empty() {
+                assert_eq!(response["results"][0]["match_type"], "fulltext");
+            } else {
+                assert_eq!(response["results"][0]["match_type"], mode);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_attribute_filtering() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
     let _doc_ids = fixture.seed_search_data().await?;

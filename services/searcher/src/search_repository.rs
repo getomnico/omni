@@ -1,3 +1,4 @@
+use crate::models::SearchRequest;
 use pgvector::Vector;
 use serde_json::Value as JsonValue;
 use shared::{
@@ -152,25 +153,12 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
 
         if document_id.is_some() {
             filters.push(format!("d.id = ${}", param_idx));
             param_idx += 1;
-        }
-
-        // Person filters: strict author filtering via BM25 index on metadata
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("d.metadata ||| 'author:{escaped}'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
         }
 
         let filter_where = if filters.is_empty() {
@@ -341,28 +329,8 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
-
-        // Apply person filters (from `by:Name` operators) here too — without
-        // this, an empty-query browse with `by:Alice` silently ignores the
-        // person filter and returns everything.
-        //
-        // Uses plain JSONB ILIKE instead of the `metadata ||| 'author:X'` BM25
-        // operator because BM25 operators require a BM25 scoring context
-        // (the `@@@` operator elsewhere in the query). In the filter-only path
-        // there's no `@@@`, so BM25 operators are no-ops and every row matches.
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("d.metadata->>'author' ILIKE '%{escaped}%'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
-        }
 
         let filter_where = if filters.is_empty() {
             String::new()
@@ -505,16 +473,16 @@ impl SearchDocumentRepository {
         &self,
         embedding: Vec<f32>,
         model_name: &str,
-        source_types: Option<&[String]>,
-        content_types: Option<&[String]>,
+        request: &SearchRequest,
         limit: i64,
         offset: i64,
-        user_email: Option<&str>,
         user_groups: &[String],
-        document_id: Option<&str>,
         recency_boost_weight: f32,
         recency_half_life_days: f32,
     ) -> Result<Vec<ChunkResult>, DatabaseError> {
+        let source_types = request.source_types.as_deref();
+        let content_types = request.content_types.as_deref();
+        let document_id = request.document_id.as_deref();
         let dims = embedding.len() as i16;
         let vector = Vector::from(embedding);
 
@@ -552,7 +520,13 @@ impl SearchDocumentRepository {
             }
         }
 
-        if let Some(email) = user_email {
+        add_metadata_filters(
+            &mut where_conditions,
+            request.attribute_filters.as_ref(),
+            request.date_filter.as_ref(),
+            request.person_filters.as_deref(),
+        );
+        if let Some(email) = request.user_email() {
             where_conditions.push(generate_permission_filter(email, user_groups));
         }
 
@@ -702,6 +676,7 @@ impl SearchDocumentRepository {
                 user_email,
                 user_groups,
                 date_filter,
+                person_filters,
             );
             let where_clause = if filters.is_empty() {
                 String::new()
@@ -745,20 +720,8 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
-
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("metadata ||| 'author:{escaped}'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
-        }
 
         let filter_where = if filters.is_empty() {
             String::new()
@@ -932,6 +895,7 @@ fn build_common_filters(
     user_email: Option<&str>,
     user_groups: &[String],
     date_filter: Option<&DateFilter>,
+    person_filters: Option<&[String]>,
 ) {
     if !source_ids.is_empty() {
         filters.push(format!("source_id = ANY(${})", param_idx));
@@ -942,6 +906,31 @@ fn build_common_filters(
     if has_content_types {
         filters.push(format!("content_type = ANY(${})", param_idx));
         *param_idx += 1;
+    }
+
+    if let Some(email) = user_email {
+        filters.push(generate_permission_filter(email, user_groups));
+    }
+    add_metadata_filters(filters, attribute_filters, date_filter, person_filters);
+}
+
+fn add_metadata_filters(
+    filters: &mut Vec<String>,
+    attribute_filters: Option<&HashMap<String, AttributeFilter>>,
+    date_filter: Option<&DateFilter>,
+    person_filters: Option<&[String]>,
+) {
+    // Match the author even when there is no BM25 scoring context (filter-only
+    // browsing or vector retrieval). Treat user input as a literal substring.
+    if let Some(persons) = person_filters.filter(|people| !people.is_empty()) {
+        let conditions: Vec<_> = persons
+            .iter()
+            .map(|person| {
+                let name = person.replace('\'', "''");
+                format!("strpos(lower(metadata->>'author'), lower('{name}')) > 0")
+            })
+            .collect();
+        filters.push(format!("({})", conditions.join(" OR ")));
     }
 
     if let Some(attr_filters) = attribute_filters {
@@ -994,27 +983,25 @@ fn build_common_filters(
     }
 
     if let Some(df) = date_filter {
-        if let Some(after) = &df.after {
-            let iso = after
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default();
+        // Connectors can send different UTC offsets. Compare instants and
+        // fall back to the creation date when no valid edit date exists.
+        let date = "CASE
+            WHEN pg_input_is_valid(metadata->>'updated_at', 'timestamptz')
+                THEN (metadata->>'updated_at')::timestamptz
+            WHEN pg_input_is_valid(metadata->>'created_at', 'timestamptz')
+                THEN (metadata->>'created_at')::timestamptz
+        END";
+        if let Some(after) = df.after {
             filters.push(format!(
-                "metadata->>'updated_at' >= '{}'",
-                iso.replace('\'', "''")
+                "{date} >= to_timestamp({})",
+                after.unix_timestamp()
             ));
         }
-        if let Some(before) = &df.before {
-            let iso = before
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default();
+        if let Some(before) = df.before {
             filters.push(format!(
-                "metadata->>'updated_at' <= '{}'",
-                iso.replace('\'', "''")
+                "{date} <= to_timestamp({})",
+                before.unix_timestamp()
             ));
         }
-    }
-
-    if let Some(email) = user_email {
-        filters.push(generate_permission_filter(email, user_groups));
     }
 }
