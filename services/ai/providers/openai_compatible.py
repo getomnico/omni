@@ -14,7 +14,6 @@ from collections.abc import AsyncGenerator, Mapping
 from typing import Any, ClassVar, cast
 from urllib.parse import urlsplit
 
-import httpx
 from anthropic.types import (
     DocumentBlockParam,
     ImageBlockParam,
@@ -39,7 +38,7 @@ from anthropic.types import (
 )
 from anthropic.types.message_stream_event import MessageStreamEvent
 from anthropic.types.raw_message_delta_event import Delta
-from openai import APIStatusError, AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.chat import (
     ChatCompletionAssistantMessageParam,
     ChatCompletionChunk,
@@ -58,6 +57,8 @@ from openai.types.chat.chat_completion_content_part_text_param import (
     ChatCompletionContentPartTextParam,
 )
 from openai.types.chat.chat_completion_message_tool_call_param import Function
+
+from outbound import outbound_client
 
 from . import LLMProvider, LLMProviderEmptyResponseError, TokenUsage
 from .anthropic_message_adapter import extract_text_document
@@ -216,7 +217,7 @@ async def _openrouter_supports_images(base_url: str, model_id: str) -> bool | No
         vision_ids, all_ids = cached[1], cached[2]
     else:
         try:
-            async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_S) as client:
+            async with outbound_client(timeout=_PROBE_TIMEOUT_S) as client:
                 resp = await client.get(f"{origin}/api/v1/models")
                 resp.raise_for_status()
             vision_ids, all_ids = _vision_and_all_ids_from_catalog(resp.json())
@@ -239,7 +240,7 @@ async def _ollama_model_supports_vision(base_url: str, model_id: str) -> bool | 
     if cached is not None and cached[0] >= now:
         return cached[1]
     try:
-        async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_S) as client:
+        async with outbound_client(timeout=_PROBE_TIMEOUT_S) as client:
             resp = await client.post(f"{origin}/api/show", json={"model": model_id})
             resp.raise_for_status()
         result = _ollama_supports_vision(resp.json())
@@ -532,6 +533,7 @@ class OpenAICompatibleProvider(LLMProvider):
         self.client = AsyncOpenAI(
             api_key=api_key or "unused",
             base_url=f"{self.base_url}/v1",
+            http_client=outbound_client(DefaultAsyncHttpxClient),
         )
 
     async def supports_vision(self, model_id: str) -> bool | None:

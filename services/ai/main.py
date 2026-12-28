@@ -15,6 +15,7 @@ from config import (
 from extensions import start_extensions, stop_extensions
 from logger import setup_logging
 from memory.providers import build_memory_provider
+from outbound import RefuseOutbound
 from routers import (
     agents_router,
     chat_router,
@@ -46,6 +47,7 @@ app = FastAPI(title="Omni AI Service", version="0.1.0")
 app.state = AppState()  # type: ignore[assignment]
 
 init_telemetry(app, "omni-ai")
+app.add_middleware(RefuseOutbound)
 
 # Include routers
 app.include_router(health_router)

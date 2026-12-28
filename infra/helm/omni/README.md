@@ -175,6 +175,7 @@ helm install omni ./infra/helm/omni \
 | `networkPolicy.dns` | Where the cluster DNS runs. Pods may only send DNS queries there. Change it if you use a node-local DNS cache. |
 | `networkPolicy.internetEgress.except` | Private, link-local and metadata ranges that pods with internet access can't reach. Remove an entry to allow it, such as a private LLM endpoint. If your pod or Service network uses public addresses, add it here. |
 | `networkPolicy.externalEgress.database` / `.redis` | Egress rules for a database or Redis outside the release. Added only to the pods that connect to it. |
+| `ai.env.ALLOW_PRIVATE_ADDRESSES` / `connectors.web.env.ALLOW_PRIVATE_ADDRESSES` | Set both to `"false"` if the people who are admins in Omni mustn't reach your private network. AI providers and web sources then only use public addresses. This also blocks the bundled embedding server. |
 | `podSecurity.restricted` | Runs every pod to the Kubernetes restricted standard: non-root, no privilege escalation, all capabilities dropped, default seccomp profile, and a read-only root filesystem where the image allows it. |
 | `podSecurity.runAsUser` | User and group for the Omni images, which don't set one. Default `10001`. |
 | `podSecurity.postgresql` / `.redis` | User and `fsGroup` for those images. Default `999`. |

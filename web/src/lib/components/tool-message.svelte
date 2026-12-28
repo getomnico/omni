@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { safeHref } from '$lib/markdown/marked'
     import * as Accordion from '$lib/components/ui/accordion'
     import {
         Search,
@@ -423,7 +424,7 @@
                                             {@const resultLabel = searchResultLabel(result)}
                                             {#if result.source.startsWith('http://') || result.source.startsWith('https://')}
                                                 <a
-                                                    href={result.source.split('#')[0]}
+                                                    href={safeHref(result.source.split('#')[0])}
                                                     target="_blank"
                                                     rel="external noopener noreferrer"
                                                     title={result.title}

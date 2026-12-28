@@ -18,6 +18,9 @@ pub struct WebSourceConfig {
     pub blacklist_patterns: Vec<String>,
     #[serde(default)]
     pub include_subdomains: bool,
+    /// Whether the site may have a private address. Only admins can set this.
+    #[serde(default)]
+    pub private_network: bool,
 }
 
 fn default_max_depth() -> usize {
@@ -166,7 +169,8 @@ impl WebSourceConfig {
 
         // Opt-in only: without SPIDER_CLOUD_API_KEY this is a no-op and the
         // crawl uses the same direct-fetch path as before.
-        if let Some(cloud) = spider_cloud() {
+        // A private site isn't reachable from there, and its URLs shouldn't leave the network.
+        if let Some(cloud) = spider_cloud().filter(|_| !self.private_network) {
             tracing::info!(
                 "Spider Cloud enabled ({:?}) for {}",
                 cloud.mode,
@@ -231,6 +235,7 @@ mod tests {
             user_agent: Some("TestBot/1.0".to_string()),
             blacklist_patterns: vec!["/admin".to_string()],
             include_subdomains: false,
+            private_network: false,
         };
 
         let website = config.build_spider_website();
@@ -247,6 +252,7 @@ mod tests {
             user_agent: None,
             blacklist_patterns: vec![],
             include_subdomains: false,
+            private_network: false,
         };
         let caps = CrawlCaps {
             force_robots_txt: true,
@@ -279,6 +285,7 @@ mod tests {
             user_agent: None,
             blacklist_patterns: vec![],
             include_subdomains: false,
+            private_network: false,
         };
 
         let website = config.build_spider_website().unwrap();

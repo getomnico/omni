@@ -66,16 +66,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
     addSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        return addProvider('web_search', searchStore, await request.formData(), {
-            testConnection: false,
-        })
+        return addProvider('web_search', searchStore, await request.formData())
     },
 
     editSearchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        return editProvider('web_search', searchStore, await request.formData(), {
-            testConnection: false,
-        })
+        return editProvider('web_search', searchStore, await request.formData())
     },
 
     deleteSearchProvider: async ({ request, locals }) => {
@@ -90,16 +86,12 @@ export const actions: Actions = {
 
     addFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        return addProvider('web_fetch', fetchStore, await request.formData(), {
-            testConnection: false,
-        })
+        return addProvider('web_fetch', fetchStore, await request.formData())
     },
 
     editFetchProvider: async ({ request, locals }) => {
         requireAdmin(locals)
-        return editProvider('web_fetch', fetchStore, await request.formData(), {
-            testConnection: false,
-        })
+        return editProvider('web_fetch', fetchStore, await request.formData())
     },
 
     deleteFetchProvider: async ({ request, locals }) => {

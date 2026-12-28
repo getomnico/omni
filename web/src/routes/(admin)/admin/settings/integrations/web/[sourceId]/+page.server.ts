@@ -58,6 +58,7 @@ export const actions: Actions = {
         const maxPages = parseInt(formData.get('maxPages') as string) || 10000
         const respectRobotsTxt = formData.has('respectRobotsTxt')
         const includeSubdomains = formData.has('includeSubdomains')
+        const privateNetwork = formData.has('privateNetwork')
         const blacklistPatterns = formData.getAll('blacklistPatterns') as string[]
         const userAgent = (formData.get('userAgent') as string) || null
 
@@ -72,6 +73,7 @@ export const actions: Actions = {
                 max_pages: maxPages,
                 respect_robots_txt: respectRobotsTxt,
                 include_subdomains: includeSubdomains,
+                private_network: privateNetwork,
                 blacklist_patterns: blacklistPatterns,
                 user_agent: userAgent,
             }

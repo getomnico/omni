@@ -42,6 +42,9 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
+    if (locals.user.role !== 'admin') {
+        throw error(403, 'Admin access required')
+    }
 
     const {
         sourceId,
@@ -64,11 +67,6 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
     const source = await getSourceById(sourceId)
     if (!source) {
         throw error(404, 'Source not found')
-    }
-
-    const isOwner = source.createdBy === locals.user.id
-    if (locals.user.role !== 'admin' && !isOwner) {
-        throw error(403, 'Forbidden')
     }
 
     const builtInProvider = Object.values(ServiceProvider).includes(provider)
@@ -239,6 +237,9 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
+    if (locals.user.role !== 'admin') {
+        throw error(403, 'Admin access required')
+    }
 
     const { sourceId, principalEmail, credentials, config } = await request.json()
 
@@ -249,11 +250,6 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
     const source = await getSourceById(sourceId)
     if (!source) {
         throw error(404, 'Source not found')
-    }
-
-    const isOwner = source.createdBy === locals.user.id
-    if (locals.user.role !== 'admin' && !isOwner) {
-        throw error(403, 'Forbidden')
     }
 
     const existing = await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)

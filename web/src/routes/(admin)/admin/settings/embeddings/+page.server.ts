@@ -7,6 +7,7 @@ import {
     fetchProviderCatalog,
     makeProviderCurrent,
     removeProvider,
+    testEmbeddingConnection,
     toConfiguredProviders,
 } from '$lib/server/providers/catalog'
 import { logger } from '$lib/server/logger'
@@ -38,9 +39,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
     add: async ({ request, locals }) => {
         requireAdmin(locals)
-        const result = await addProvider('embedding', store, await request.formData(), {
-            testConnection: true,
-        })
+        const result = await addProvider(
+            'embedding',
+            store,
+            await request.formData(),
+            testEmbeddingConnection,
+        )
         if ('success' in result) {
             const created = await store.getProvider(result.providerId)
             if (created?.isCurrent) await triggerReindex()
@@ -50,9 +54,7 @@ export const actions: Actions = {
 
     edit: async ({ request, locals }) => {
         requireAdmin(locals)
-        return editProvider('embedding', store, await request.formData(), {
-            testConnection: true,
-        })
+        return editProvider('embedding', store, await request.formData(), testEmbeddingConnection)
     },
 
     delete: async ({ request, locals }) => {

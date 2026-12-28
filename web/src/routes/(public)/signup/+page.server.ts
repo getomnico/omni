@@ -3,9 +3,8 @@ import { hash } from '@node-rs/argon2'
 import { startSession } from '$lib/server/auth.js'
 import { DomainService } from '$lib/server/domains.js'
 import { userRepository } from '$lib/server/db/users'
-import { createUser } from '$lib/server/users'
+import { createFirstAdmin } from '$lib/server/users'
 import { SystemFlags } from '$lib/server/system-flags'
-import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
@@ -14,34 +13,20 @@ export const load: PageServerLoad = async ({ locals }) => {
         throw redirect(302, '/')
     }
 
-    // Check if this is first-time setup
-    const isInitialized = await SystemFlags.isInitialized()
-    const isFirstUser = !isInitialized
-
-    if (!isFirstUser) {
-        const passwordEnabled = await isPasswordAuthEnabled()
-        if (!passwordEnabled) {
-            throw redirect(302, '/login')
-        }
-    }
-
     return {
-        isFirstUser,
+        isFirstUser: !(await SystemFlags.isInitialized()),
     }
 }
+
+const closed = { error: 'Ask an Omni admin to add you.', email: '' }
 
 export const actions: Actions = {
     default: async (event) => {
         const { request } = event
-        const isInitialized = await SystemFlags.isInitialized()
-        if (isInitialized) {
-            const passwordEnabled = await isPasswordAuthEnabled()
-            if (!passwordEnabled) {
-                return fail(403, {
-                    error: 'Password authentication is disabled.',
-                    email: '',
-                })
-            }
+        // This form only creates the first admin. It can't prove that someone owns the address they
+        // type, so everyone else is added by an admin or joins through single sign-on.
+        if (await SystemFlags.isInitialized()) {
+            return fail(403, closed)
         }
 
         const formData = await request.formData()
@@ -92,8 +77,6 @@ export const actions: Actions = {
             })
         }
 
-        const isFirstUser = !isInitialized
-
         try {
             // Check if email already exists
             const emailExists = await userRepository.emailExists(email)
@@ -116,18 +99,18 @@ export const actions: Actions = {
             const domain = DomainService.extractDomainFromEmail(email.toLowerCase())
 
             // Create user
-            const newUser = await createUser({
+            const newUser = await createFirstAdmin({
                 email,
                 passwordHash,
-                role: isFirstUser ? 'admin' : 'user',
                 method: 'signup',
                 authMethod: 'password',
                 request: requestInfo(event),
             })
+            if (!newUser) return fail(403, closed)
             const newUserId = newUser.id
 
-            // If this is the first user (admin), auto-approve their domain and mark system as initialized
-            if (isFirstUser && domain) {
+            // Approve the first admin's domain and mark the system as initialized
+            if (domain) {
                 await DomainService.autoApproveDomainForAdmin(newUserId)
                 await SystemFlags.markAsInitialized()
             }
@@ -148,6 +131,6 @@ export const actions: Actions = {
             })
         }
 
-        throw redirect(302, isFirstUser ? '/setup' : '/')
+        throw redirect(302, '/setup')
     },
 }

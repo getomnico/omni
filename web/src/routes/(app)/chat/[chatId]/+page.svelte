@@ -24,7 +24,7 @@
         ChevronsUpDown,
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
-    import { marked } from 'marked'
+    import { createMarkdownParser } from '$lib/markdown/marked'
     import { onDestroy, onMount } from 'svelte'
     import type { PageProps } from './$types'
     import type {
@@ -111,6 +111,8 @@
     } from '$lib/widgets/response'
     import WidgetResponseBubble from '$lib/components/widgets/widget-response-bubble.svelte'
     import type { ChatFeedbackType } from '$lib/extensions/types'
+
+    const userMessageMarkdown = createMarkdownParser()
 
     let { data }: PageProps = $props()
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
@@ -2793,7 +2795,7 @@
                         queued ? 'bg-chat-queued-message/40' : 'bg-muted',
                         'text-foreground w-fit rounded-xl px-4 py-2.5 text-base leading-7',
                     )}>
-                    {@html marked.parse(firstText.text)}
+                    {@html userMessageMarkdown.parse(firstText.text)}
                 </div>
             {/if}
             <div

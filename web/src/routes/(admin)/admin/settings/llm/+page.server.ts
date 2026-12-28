@@ -7,6 +7,7 @@ import {
     getModel,
     createProvider,
     updateProvider,
+    withDraftProvider,
     deleteProvider,
     listModelsByProvider,
     createModel,
@@ -30,7 +31,6 @@ import { logger } from '$lib/server/logger'
 import type {
     AvailableModel,
     ListProviderModelsResponse,
-    TestModelRequest,
     TestModelResponse,
 } from '$lib/types/model-provider'
 
@@ -76,7 +76,20 @@ function stripSecrets(config: Record<string, unknown>): Record<string, unknown> 
     return Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'apiKey'))
 }
 
-async function testProviderConnection(
+async function requestProviderTest(
+    providerId: string,
+    init?: RequestInit,
+): Promise<TestModelResponse> {
+    const resp = await fetch(`${env.AI_SERVICE_URL}/admin/providers/${providerId}/test`, {
+        method: 'POST',
+        ...init,
+    })
+    if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
+    return (await resp.json()) as TestModelResponse
+}
+
+/** Tests a config before it's saved. */
+async function testProviderConfig(
     providerType: ModelProviderType,
     config: ModelProviderConfig,
 ): Promise<{
@@ -85,29 +98,21 @@ async function testProviderConnection(
     statusCode?: number | null
     model?: string | null
 } | null> {
-    const built = buildTestRequest(providerType, config, null)
-    if ('error' in built) return { error: built.error }
-
-    try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/admin/provider/${providerType}/test`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(built),
-        })
-        if (!resp.ok) return { error: 'Could not test provider connection' }
-
-        const body = (await resp.json()) as TestModelResponse
-        if (body.ok) return null
-        return {
-            error: body.error || 'Connection failed',
-            provider: body.provider,
-            statusCode: body.status_code,
-            model: body.model,
+    return withDraftProvider({ name: 'Connection test', providerType, config }, async (id) => {
+        try {
+            const body = await requestProviderTest(id)
+            if (body.ok) return null
+            return {
+                error: body.error || 'Connection failed',
+                provider: body.provider,
+                statusCode: body.status_code,
+                model: body.model,
+            }
+        } catch (err) {
+            logger.error('Model test connection failed', err)
+            return { error: 'Could not test provider connection' }
         }
-    } catch (err) {
-        logger.error('Model test connection failed', err)
-        return { error: 'Could not reach AI service' }
-    }
+    })
 }
 
 interface ConnectionFailure {
@@ -121,25 +126,10 @@ async function checkProviderConnections(
 ): Promise<Record<string, ConnectionFailure>> {
     const failures = await Promise.all(
         providers.map(async (provider): Promise<[string, ConnectionFailure] | null> => {
-            const built = buildTestRequest(
-                provider.providerType as ModelProviderType,
-                provider.config as ModelProviderConfig,
-                null,
-            )
-            if ('error' in built) return [provider.id, { detail: built.error, statusCode: null }]
-
             try {
-                const resp = await fetch(
-                    `${env.AI_SERVICE_URL}/admin/provider/${provider.providerType}/test`,
-                    {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(built),
-                        signal: AbortSignal.timeout(20000),
-                    },
-                )
-                if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
-                const body = (await resp.json()) as TestModelResponse
+                const body = await requestProviderTest(provider.id, {
+                    signal: AbortSignal.timeout(20000),
+                })
                 if (body.ok) return null
                 return [
                     provider.id,
@@ -156,31 +146,21 @@ async function checkProviderConnections(
 }
 
 async function fetchProviderModels(
-    providerType: ModelProviderType,
-    config: ModelProviderConfig,
+    providerId: string,
     opts: { catalog?: boolean } = {},
 ): Promise<AvailableModel[]> {
-    const built = buildTestRequest(providerType, config, null)
-    if ('error' in built) return []
-
     // 'catalog' hits the unbounded-catalog endpoint used by the admin model
     // picker; the default endpoint returns the ranked shortlist.
-    const path = opts.catalog
-        ? `admin/provider/${providerType}/models/catalog`
-        : `admin/provider/${providerType}/models`
+    const path = `admin/providers/${providerId}/models${opts.catalog ? '/catalog' : ''}`
     try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/${path}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(built),
-        })
+        const resp = await fetch(`${env.AI_SERVICE_URL}/${path}`, { method: 'POST' })
         if (!resp.ok) return []
 
         const body = (await resp.json()) as ListProviderModelsResponse
         return body.models ?? []
     } catch (err) {
         logger.warn('Failed to fetch provider models', {
-            providerType,
+            providerId,
             catalog: !!opts.catalog,
             err,
         })
@@ -244,11 +224,11 @@ export const actions: Actions = {
         if (validation) return fail(400, { error: validation })
 
         try {
-            const connectionError = await testProviderConnection(providerType, config)
+            const connectionError = await testProviderConfig(providerType, config)
             if (connectionError) return fail(400, connectionError)
 
             const provider = await createProvider({ name, providerType, config })
-            const starters = await fetchProviderModels(providerType, config)
+            const starters = await fetchProviderModels(provider.id)
             await createModelSeeds(
                 provider.id,
                 starters.map((m) => ({ modelId: m.model_id, displayName: m.display_name })),
@@ -293,7 +273,7 @@ export const actions: Actions = {
         if (validation) return fail(400, { error: validation })
 
         try {
-            const connectionError = await testProviderConnection(providerType, config)
+            const connectionError = await testProviderConfig(providerType, config)
             if (connectionError) return fail(400, connectionError)
 
             await updateProvider(id, { name, config })
@@ -433,11 +413,7 @@ export const actions: Actions = {
             const provider = await getProvider(providerId)
             if (!provider) return fail(404, { error: 'Provider not found' })
 
-            const models = await fetchProviderModels(
-                provider.providerType as ModelProviderType,
-                provider.config as ModelProviderConfig,
-                { catalog: true },
-            )
+            const models = await fetchProviderModels(provider.id, { catalog: true })
             return {
                 models: models.map((m) => ({
                     modelId: m.model_id,
@@ -506,113 +482,6 @@ export const actions: Actions = {
             return fail(500, { error: 'Failed to set model tier' })
         }
     },
-
-    testConnection: async ({ request, locals }) => {
-        requireAdmin(locals)
-
-        const formData = await request.formData()
-        const id = (formData.get('id') as string) || null
-        const providerType = formData.get('providerType') as ModelProviderType
-
-        if (!providerType || !MODEL_PROVIDER_TYPES.includes(providerType))
-            return fail(400, { error: 'Invalid provider type' })
-
-        const config = parseConfig(formData)
-        let modelId = (formData.get('modelId') as string) || null
-
-        if (id) {
-            const existing = await getProvider(id)
-            if (!existing) return fail(404, { error: 'Provider not found' })
-            // The stored key would go to whatever URL the form names.
-            if (existing.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
-            if (!config.apiKey) {
-                config.apiKey = (existing.config as ModelProviderConfig).apiKey ?? null
-            }
-            if (!modelId) {
-                const providerModels = await listModelsByProvider(id)
-                modelId =
-                    providerModels.find((m) => m.isDefault)?.modelId ??
-                    providerModels[0]?.modelId ??
-                    null
-            }
-        }
-
-        const built = buildTestRequest(providerType, config, modelId)
-        if ('error' in built) return fail(400, { error: built.error })
-
-        try {
-            const resp = await fetch(`${env.AI_SERVICE_URL}/admin/provider/${providerType}/test`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(built),
-            })
-            const body = (await resp.json()) as TestModelResponse
-            if (body.ok) {
-                const detail = [body.model, body.latency_ms ? `${body.latency_ms}ms` : null]
-                    .filter((p): p is string => !!p)
-                    .join(' · ')
-                return {
-                    success: true,
-                    message: detail ? `Connected (${detail})` : 'Connected',
-                }
-            }
-            return fail(400, {
-                error: body.error || 'Connection failed',
-                provider: body.provider,
-                statusCode: body.status_code,
-                model: body.model,
-            })
-        } catch (err) {
-            logger.error('Model test connection failed', err)
-            return fail(500, { error: 'Could not reach AI service' })
-        }
-    },
-}
-
-function buildTestRequest(
-    providerType: ModelProviderType,
-    config: ModelProviderConfig,
-    modelId: string | null,
-): TestModelRequest | { error: string } {
-    switch (providerType) {
-        case 'anthropic':
-            if (!config.apiKey) return { error: 'API key is required for Anthropic' }
-            return { api_key: config.apiKey, model: modelId }
-        case 'openai':
-            if (!config.apiKey) return { error: 'API key is required for OpenAI' }
-            return { api_key: config.apiKey, model: modelId }
-        case 'gemini':
-            if (!config.apiKey) return { error: 'API key is required for Gemini' }
-            return { api_key: config.apiKey, model: modelId }
-        case 'bedrock':
-            return {
-                region_name: config.regionName ?? null,
-                model_id: modelId,
-            }
-        case 'vertex_ai':
-            if (!config.regionName) return { error: 'GCP Region is required for Vertex AI' }
-            if (!config.projectId) return { error: 'GCP Project ID is required for Vertex AI' }
-            return {
-                region: config.regionName,
-                project_id: config.projectId,
-                model: modelId,
-            }
-        case 'azure_foundry':
-            if (!config.apiUrl) return { error: 'Endpoint URL is required for Azure AI Foundry' }
-            return {
-                endpoint_url: config.apiUrl,
-                api_key: config.apiKey ?? null,
-                model: modelId,
-            }
-        case 'openai_compatible':
-            if (!config.apiUrl)
-                return { error: 'Base URL is required for OpenAI-compatible provider' }
-            return {
-                base_url: config.apiUrl,
-                api_key: config.apiKey ?? null,
-                model: modelId,
-            }
-    }
 }
 
 function parseConfig(formData: FormData): ModelProviderConfig {

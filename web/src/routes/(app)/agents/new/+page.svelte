@@ -217,7 +217,7 @@
                                     onCheckedChange={() => toggleSource(source.id)} />
                                 <span class="text-sm">{source.name}</span>
                                 <span class="text-muted-foreground text-xs"
-                                    >({source.source_type})</span>
+                                    >({source.sourceType})</span>
                             </div>
                             {#if selectedSources[source.id]}
                                 <div class="flex items-center gap-3 text-xs">

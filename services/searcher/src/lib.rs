@@ -105,6 +105,7 @@ pub fn create_app(state: AppState) -> Router {
         .layer(
             ServiceBuilder::new()
                 .layer(middleware::from_fn(telemetry::middleware::trace_layer))
+                .layer(middleware::from_fn(shared::net::refuse_outbound))
                 .layer(CorsLayer::permissive()),
         )
         .with_state(state)

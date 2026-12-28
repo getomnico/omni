@@ -7,6 +7,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { logger } from '$lib/server/logger'
 import { IntegrationType, SourceType, DEFAULT_SYNC_INTERVAL_SECONDS } from '$lib/types'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getSourcesByType } from '$lib/server/db/sources'
 import { isGoogleSourceType, requireGoogleDwd } from '$lib/server/google-dwd'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
@@ -61,7 +62,7 @@ export const GET: RequestHandler = async ({ locals }) => {
         throw error(401, 'Unauthorized')
     }
 
-    const allSources = await db.query.sources.findMany()
+    const allSources = await sourcesRepository.getVisibleTo(locals.user)
     logger.debug(`/api/sources: found ${allSources.length} sources.`)
 
     // Get service credentials for all sources
@@ -97,9 +98,11 @@ export const GET: RequestHandler = async ({ locals }) => {
 
     const sanitizedSources = allSources.map((source) => {
         const latestSync = syncRunMap.get(source.id)
-        let sourceConfig = source.config
+        // Settings and errors can name internal hosts and accounts.
+        const seesDetails = locals.user?.role === 'admin' || source.createdBy === locals.user?.id
+        let sourceConfig = seesDetails ? source.config : {}
         if (locals.user?.role !== 'admin' && source.sourceType === SourceType.DARWINBOX) {
-            const config = structuredClone((source.config ?? {}) as Record<string, unknown>)
+            const config = structuredClone((sourceConfig ?? {}) as Record<string, unknown>)
             delete config.authorization
             delete config.employee_scope
             sourceConfig = config
@@ -115,7 +118,7 @@ export const GET: RequestHandler = async ({ locals }) => {
             syncStatus: isSyncDisabled ? null : (latestSync?.status ?? null),
             isActive: source.isActive,
             lastSyncAt: isSyncDisabled ? null : (latestSync?.completedAt ?? null),
-            syncError: isSyncDisabled ? null : (latestSync?.errorMessage ?? null),
+            syncError: isSyncDisabled || !seesDetails ? null : (latestSync?.errorMessage ?? null),
             createdAt: source.createdAt,
             updatedAt: source.updatedAt,
             isConnected: credentialsMap.has(source.id),
@@ -129,6 +132,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     const user = locals.user
     if (!user) {
         throw error(401, 'Unauthorized')
+    }
+    // Many source settings hold an address that the server then fetches. People add
+    // their own sources through the OAuth flow, which doesn't use this route.
+    if (user.role !== 'admin') {
+        throw error(403, 'Admin access required')
     }
 
     const limited = await enforceLimit(LIMITS.sourcesPerHour, user.id)
@@ -178,9 +186,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         throw error(400, 'Remote MCP sources must be created through /api/remote-mcp')
     }
 
-    if (scope === 'org' && user.role !== 'admin') {
-        throw error(403, 'Only admins can create org-wide sources')
-    }
     const sourceTypeOwner = await getSourceTypeOwner(sourceType)
     if (!sourceTypeOwner) {
         throw error(400, `No connector is registered for sourceType ${sourceType}`)

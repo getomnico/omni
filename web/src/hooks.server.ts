@@ -21,6 +21,22 @@ export const init: ServerInit = () => {
     if (!building) startManagedProviderSync(db, process.env)
 }
 
+// Keys limited to some sources may only use the routes that check that limit. Chats and
+// agents read the owner's role from the database, so a limited key of an admin can't use them.
+// This takes the matched route, because a path can be spelled in several ways.
+function isRouteAllowedForKey(
+    routeId: string | null,
+    hasSourceLimit: boolean,
+    limitedAdmin: boolean,
+): boolean {
+    const route = routeId ?? ''
+    if (hasSourceLimit) return /^\/api\/(v1|documents)\//.test(route)
+    if (limitedAdmin) {
+        return route.startsWith('/api/') && !/^\/api\/(chat|agents)(\/|$)/.test(route)
+    }
+    return true
+}
+
 const handleAuth: Handle = async ({ event, resolve }) => {
     // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)
     const authHeader = event.request.headers.get('authorization')
@@ -42,10 +58,25 @@ const handleAuth: Handle = async ({ event, resolve }) => {
         const result = await validateApiKey(apiKeyValue)
         if (result) {
             recordUserActivity(result.user.id)
-            event.locals.user = result.user
+            const ownedByAdmin = result.user.role === 'admin'
+            // Only an admin key without a source limit may use admin routes. Other keys act
+            // as a regular user, even when an admin owns them. A source-limited admin key
+            // still searches everyone's documents of its source types, through /api/v1.
+            const actsAsAdmin = ownedByAdmin && result.scope === 'admin' && !result.allowedSources
+            const limitedAdmin = ownedByAdmin && !actsAsAdmin
+            if (!isRouteAllowedForKey(event.route.id, !!result.allowedSources, limitedAdmin)) {
+                return new Response(
+                    JSON.stringify({ error: "This API key can't be used for this request" }),
+                    { status: 403, headers: { 'Content-Type': 'application/json' } },
+                )
+            }
+            const role = limitedAdmin ? 'user' : result.user.role
+            event.locals.user = { ...result.user, role }
             event.locals.session = null
             event.locals.apiKeyAllowedSources = result.allowedSources
-            event.locals.apiKeyScope = result.scope
+            // An admin key loses its admin scope when its owner is no longer an admin.
+            event.locals.apiKeyScope =
+                result.scope === 'admin' && !ownedByAdmin ? 'user' : result.scope
             return resolve(event)
         }
         // Invalid API key on /api/ routes → 401 immediately

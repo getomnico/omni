@@ -43,6 +43,28 @@ pub struct SearchEngine {
     operator_registry: Arc<OperatorRegistry>,
 }
 
+/// Combines the caller's source types with those from `in:` in the query text.
+///
+/// The caller's list can be an access limit, such as an API key's, so the query
+/// text can narrow it but never add to it.
+fn narrow_source_types(requested: Option<Vec<String>>, parsed: Vec<String>) -> Option<Vec<String>> {
+    if parsed.is_empty() {
+        return requested;
+    }
+    match requested {
+        Some(requested) if !requested.is_empty() => {
+            let both: Vec<String> = requested
+                .iter()
+                .filter(|source| parsed.contains(source))
+                .cloned()
+                .collect();
+            // An empty list means "no filter", so keep the caller's list instead.
+            Some(if both.is_empty() { requested } else { both })
+        }
+        _ => Some(parsed),
+    }
+}
+
 impl SearchEngine {
     const CONTENT_SIZE_THRESHOLD: usize = 50_000; // 50KB threshold
 
@@ -237,14 +259,7 @@ impl SearchEngine {
         }
 
         // Merge parsed source types
-        if !parsed.source_types.is_empty() {
-            let sources = request.source_types.get_or_insert_with(Vec::new);
-            for source in parsed.source_types {
-                if !sources.contains(&source) {
-                    sources.push(source);
-                }
-            }
-        }
+        request.source_types = narrow_source_types(request.source_types, parsed.source_types);
 
         if parsed.date_filter.is_some() {
             request.date_filter = parsed.date_filter;
@@ -1557,4 +1572,34 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
     }
 
     filters
+}
+
+#[cfg(test)]
+mod narrow_source_types_tests {
+    use super::narrow_source_types;
+
+    fn types(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn query_text_narrows_but_never_widens() {
+        for (requested, parsed, expected) in [
+            (None, vec!["slack"], vec!["slack"]),
+            (Some(vec![]), vec!["slack"], vec!["slack"]),
+            (Some(vec!["gmail"]), vec![], vec!["gmail"]),
+            (Some(vec!["gmail"]), vec!["slack"], vec!["gmail"]),
+            (
+                Some(vec!["gmail", "slack"]),
+                vec!["slack", "jira"],
+                vec!["slack"],
+            ),
+        ] {
+            assert_eq!(
+                narrow_source_types(requested.map(|r| types(&r)), types(&parsed)),
+                Some(types(&expected))
+            );
+        }
+        assert_eq!(narrow_source_types(None, vec![]), None);
+    }
 }

@@ -59,21 +59,19 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
         : undefined
 
     if (allowedSources) {
-        if (sourceTypes) {
-            // Intersect: only allow sources that are both requested AND permitted
-            sourceTypes = sourceTypes.filter((s: string) => allowedSources.includes(s))
-            if (sourceTypes.length === 0) {
-                return json({
-                    results: [],
-                    total_count: 0,
-                    query_time_ms: 0,
-                    has_more: false,
-                    query,
-                })
-            }
-        } else {
-            // No explicit filter — restrict to allowed sources
-            sourceTypes = allowedSources
+        // Only sources that are both requested (if any are) and permitted
+        sourceTypes = sourceTypes
+            ? sourceTypes.filter((s: string) => allowedSources.includes(s))
+            : allowedSources
+        // The searcher reads an empty list as "no filter"
+        if (sourceTypes.length === 0) {
+            return json({
+                results: [],
+                total_count: 0,
+                query_time_ms: 0,
+                has_more: false,
+                query,
+            })
         }
     }
 
@@ -87,7 +85,12 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
         mode: ['fulltext', 'semantic', 'hybrid'].includes(body.mode as string)
             ? body.mode
             : 'hybrid',
-        include_facets: typeof body.include_facets === 'boolean' ? body.include_facets : undefined,
+        // Facets count matches in every source, so a source-limited key doesn't get them
+        include_facets: allowedSources
+            ? false
+            : typeof body.include_facets === 'boolean'
+              ? body.include_facets
+              : undefined,
         // Admin access is set by the server only after API-key scope validation.
         admin_access: locals.apiKeyScope === 'admin',
         user_email: locals.apiKeyScope === 'admin' ? undefined : locals.user.email,

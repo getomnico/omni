@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { safeHref } from '$lib/markdown/marked'
     import { FileText, Globe, Library, Mail } from '@lucide/svelte'
     import * as Sheet from '$lib/components/ui/sheet'
     import { Button } from '$lib/components/ui/button'
@@ -53,7 +54,7 @@
                     <ListRow
                         title={source.title}
                         meta={metaLine(source)}
-                        href={source.href ?? undefined}
+                        href={safeHref(source.href)}
                         external>
                         {#snippet icon()}
                             {#if source.iconSrc}
