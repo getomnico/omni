@@ -29,6 +29,7 @@ pub struct SearchHit {
     pub id: String,
     pub external_id: String,
     pub source_type: String,
+    pub author: Option<String>,
     pub score: f32,
     pub content_snippets: Option<Vec<String>>,
 }
@@ -221,9 +222,10 @@ impl SearchDocumentRepository {
             -- example two IMAP accounts seeing the same thread), but external_id is
             -- only considered canonical within a connector/source-type namespace.
             deduped_candidates AS MATERIALIZED (
-                SELECT id, score, external_id, source_type
+                SELECT id, score, external_id, source_type, author
                 FROM (
                     SELECT rc.id, rc.score, d.external_id, s.source_type::text AS source_type,
+                           d.metadata->>'author' AS author,
                            ROW_NUMBER() OVER (
                                PARTITION BY s.source_type, d.external_id
                                ORDER BY rc.score DESC,
@@ -244,7 +246,7 @@ impl SearchDocumentRepository {
                 SELECT COUNT(*)::bigint AS total_count FROM deduped_candidates
             ),
             ranked AS (
-                SELECT id, score, external_id, source_type
+                SELECT id, score, external_id, source_type, author
                 FROM deduped_candidates
                 ORDER BY score DESC, id
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
@@ -367,19 +369,19 @@ impl SearchDocumentRepository {
                 SELECT COUNT(*)::bigint AS total_count FROM deduped_scope
             ),
             ranked AS (
-                SELECT ds.id
-                FROM deduped_scope ds
-                JOIN documents d ON d.id = ds.id
-                ORDER BY COALESCE(
+                SELECT ds.id, COALESCE(
                     CASE WHEN d.metadata->>'updated_at' IS NOT NULL
                          AND pg_input_is_valid(d.metadata->>'updated_at', 'timestamptz')
                     THEN (d.metadata->>'updated_at')::timestamptz END,
-                    d.updated_at) DESC
+                    d.updated_at) AS sort_date
+                FROM deduped_scope ds
+                JOIN documents d ON d.id = ds.id
+                ORDER BY sort_date DESC, ds.id
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
             ),
             hits AS (
-                SELECT d.id, 0.0::real as score, d.external_id, d.updated_at,
-                       ARRAY[LEFT(d.content, 240)] as content_snippets,
+                SELECT d.id, 0.0::real as score, d.external_id, r.sort_date, d.metadata->>'author' AS author,
+                       CASE WHEN d.content IS NOT NULL THEN ARRAY[LEFT(d.content, 240)] END as content_snippets,
                        s.source_type::text as source_type
                 FROM ranked r
                 JOIN documents d ON d.id = r.id
@@ -388,7 +390,7 @@ impl SearchDocumentRepository {
             SELECT h.*, t.total_count
             FROM total t
             LEFT JOIN hits h ON TRUE
-            ORDER BY h.updated_at DESC NULLS LAST, h.id
+            ORDER BY h.sort_date DESC NULLS LAST, h.id
             "#,
             filter_where = filter_where,
             limit_idx = param_idx,
@@ -428,10 +430,10 @@ impl SearchDocumentRepository {
         let rows: Vec<(String, Option<Vec<String>>)> = sqlx::query_as(
             r#"
             SELECT id,
-                   ARRAY[ts_headline('english', content,
+                   CASE WHEN content IS NOT NULL THEN ARRAY[ts_headline('english', content,
                        plainto_tsquery('english', $2),
                        'StartSel=**, StopSel=**, MaxFragments=3, MaxWords=30, MinWords=10'
-                   )] as content_snippets
+                   )] END as content_snippets
             FROM documents
             WHERE id = ANY($1)
             "#,
@@ -568,6 +570,7 @@ impl SearchDocumentRepository {
                     c.chunk_index,
                     c.external_id,
                     c.doc_updated_at,
+                    c.doc_metadata->>'author' AS author,
                     c.source_type
                 FROM candidates c
             ),
@@ -594,7 +597,7 @@ impl SearchDocumentRepository {
                 FROM scored_candidates sc
                 JOIN deduped_candidates dc USING (document_id)
             )
-            SELECT document_id, external_id, source_type::text, distance,
+            SELECT document_id, external_id, source_type::text, author, distance,
                    chunk_start_offset, chunk_end_offset, chunk_index
             FROM passages
             WHERE passage_rank <= 5
@@ -641,6 +644,7 @@ impl SearchDocumentRepository {
                         external_id: row.get("external_id"),
                         source_type: row.get("source_type"),
                         score: similarity,
+                        author: row.get("author"),
                         content_snippets: None,
                     },
                     chunk_start_offset: row.get("chunk_start_offset"),
@@ -920,6 +924,30 @@ fn build_common_filters(
     add_metadata_filters(filters, attribute_filters, date_filter, person_filters);
 }
 
+fn attribute_match(key: &str, value: &JsonValue) -> String {
+    let escaped_key = key.replace('\'', "''");
+    let term = json_value_to_term_string(value).replace('\'', "''");
+    // A type is a single classification. A term query for "Invoice" would
+    // also select "Final Invoice". Other operators can address token lists.
+    if key == "document_type" {
+        return format!("lower(attributes->>'{escaped_key}') = lower('{term}')");
+    }
+    format!("attributes @@@ '{escaped_key}:{term}'")
+}
+
+fn attribute_bound(key: &str, op: &str, bound: &JsonValue) -> String {
+    let key = key.replace('\'', "''");
+    let field = format!("attributes->>'{key}'");
+    if let Some(number) = bound.as_number() {
+        // Documents from other connectors can store text under the same key.
+        return format!(
+            "CASE WHEN pg_input_is_valid({field}, 'numeric') THEN ({field})::numeric END {op} {number}"
+        );
+    }
+    let value = json_value_to_term_string(bound).replace('\'', "''");
+    format!("{field} {op} '{value}'")
+}
+
 fn add_metadata_filters(
     filters: &mut Vec<String>,
     attribute_filters: Option<&HashMap<String, AttributeFilter>>,
@@ -927,13 +955,14 @@ fn add_metadata_filters(
     person_filters: Option<&[String]>,
 ) {
     // Match the author even when there is no BM25 scoring context (filter-only
-    // browsing or vector retrieval). Treat user input as a literal substring.
+    // browsing or vector retrieval). A name can be part of a full name or
+    // email address, but it should not match inside another name.
     if let Some(persons) = person_filters.filter(|people| !people.is_empty()) {
         let conditions: Vec<_> = persons
             .iter()
             .map(|person| {
-                let name = person.replace('\'', "''");
-                format!("strpos(lower(metadata->>'author'), lower('{name}')) > 0")
+                let name = regex::escape(person).replace('\'', "''");
+                format!("metadata->>'author' ~* '(^|[^[:alnum:]]){name}([^[:alnum:]]|$)'")
             })
             .collect();
         filters.push(format!("({})", conditions.join(" OR ")));
@@ -942,46 +971,20 @@ fn add_metadata_filters(
     if let Some(attr_filters) = attribute_filters {
         for (key, filter) in attr_filters {
             match filter {
-                AttributeFilter::Exact(value) => {
-                    let term_value = json_value_to_term_string(value);
-                    filters.push(format!(
-                        "attributes @@@ '{}:{}'",
-                        key.replace('\'', "''"),
-                        term_value.replace('\'', "''")
-                    ));
-                }
+                AttributeFilter::Exact(value) => filters.push(attribute_match(key, value)),
                 AttributeFilter::AnyOf(values) => {
-                    let conditions: Vec<String> = values
+                    let conditions: Vec<_> = values
                         .iter()
-                        .map(|v| {
-                            let term_value = json_value_to_term_string(v);
-                            format!(
-                                "attributes @@@ '{}:{}'",
-                                key.replace('\'', "''"),
-                                term_value.replace('\'', "''")
-                            )
-                        })
+                        .map(|value| attribute_match(key, value))
                         .collect();
-                    if !conditions.is_empty() {
-                        filters.push(format!("({})", conditions.join(" OR ")));
-                    }
+                    filters.push(format!("({})", conditions.join(" OR ")));
                 }
                 AttributeFilter::Range { gte, lte } => {
-                    if let Some(gte_val) = gte {
-                        let gte_str = json_value_to_term_string(gte_val);
-                        filters.push(format!(
-                            "attributes->>'{}' >= '{}'",
-                            key.replace('\'', "''"),
-                            gte_str.replace('\'', "''")
-                        ));
+                    if let Some(bound) = gte {
+                        filters.push(attribute_bound(key, ">=", bound));
                     }
-                    if let Some(lte_val) = lte {
-                        let lte_str = json_value_to_term_string(lte_val);
-                        filters.push(format!(
-                            "attributes->>'{}' <= '{}'",
-                            key.replace('\'', "''"),
-                            lte_str.replace('\'', "''")
-                        ));
+                    if let Some(bound) = lte {
+                        filters.push(attribute_bound(key, "<=", bound));
                     }
                 }
             }
@@ -1005,7 +1008,7 @@ fn add_metadata_filters(
         }
         if let Some(before) = df.before {
             filters.push(format!(
-                "{date} <= to_timestamp({})",
+                "{date} < to_timestamp({})",
                 before.unix_timestamp()
             ));
         }

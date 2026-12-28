@@ -1461,14 +1461,173 @@ async fn test_highlighting() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_author_boost_applies_before_paging_and_separates_generated_queries() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    seed_people(pool).await;
+    let mut ids = Vec::new();
+    for key in ["one", "two"] {
+        ids.push(
+            insert_public_document_with_embedding(
+                pool,
+                TEST_SOURCE_ID,
+                key,
+                "Budget",
+                "Forecast",
+                "forecast",
+                "2025-01-02T00:00:00Z",
+            )
+            .await?,
+        );
+    }
+    ids.sort();
+    for (id, author) in ids.iter().zip(["Bob Malice", "Alice Smith"]) {
+        sqlx::query(
+            "UPDATE documents SET metadata = metadata || jsonb_build_object('author', $2::text)
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(author)
+        .execute(pool)
+        .await?;
+    }
+    for mode in ["hybrid", "semantic", "fulltext"] {
+        let request = |person: &str, limit, offset| {
+            json!({
+                "query":format!("forecast by {person}"), "original_user_query":"compare forecasts",
+                "mode":mode, "limit":limit, "offset":offset, "include_facets":false
+            })
+        };
+        let (status, both) = fixture.search_with_body(request("Alice", 2, 0)).await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {both}");
+        assert_eq!(
+            result_document_ids(&both),
+            [ids[1].clone(), ids[0].clone()],
+            "{mode}"
+        );
+        let (_, first) = fixture.search_with_body(request("Alice", 1, 0)).await?;
+        let (_, second) = fixture.search_with_body(request("Alice", 1, 1)).await?;
+        assert_eq!(result_document_ids(&first), ids[1..], "{mode}");
+        assert_eq!(result_document_ids(&second), ids[..1], "{mode}");
+        let (_, other) = fixture.search_with_body(request("Bob", 2, 0)).await?;
+        assert_eq!(result_document_ids(&other), ids, "{mode}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_exact_document_types_and_filter_only_pagination() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let mut redis = fixture
+        .test_env
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await?;
+    redis::cmd("SET")
+        .arg("search:operators")
+        .arg(
+            json!([{"operator":"doctype", "attribute_key":"document_type", "value_type":"text"}])
+                .to_string(),
+        )
+        .query_async::<()>(&mut redis)
+        .await?;
+    fixture.operator_registry.refresh().await?;
+    sqlx::query("UPDATE sources SET source_type = 'paperless_ngx' WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .execute(pool)
+        .await?;
+
+    for (name, source_date, index_date, amount) in [
+        ("Invoice", "2025-01-01", "2025-02-01", 9),
+        ("Final Invoice", "2025-02-01", "2025-01-01", 10),
+        ("Invoice Note", "2025-03-01", "2024-12-01", 100),
+    ] {
+        let id = insert_public_document_with_embedding(
+            pool,
+            TEST_SOURCE_ID,
+            name,
+            name,
+            "Budget",
+            "budget",
+            source_date,
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE documents SET attributes = jsonb_build_object('document_type', $2::text, 'amount', $3::int),
+             updated_at = $4::timestamptz WHERE id = $1",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(amount)
+        .bind(index_date)
+        .execute(pool)
+        .await?;
+    }
+    for mode in ["hybrid", "semantic", "fulltext"] {
+        let (status, typed) = fixture
+            .search_with_body(json!({
+                "query": r#"budget in:paperless type:document doctype:"Final Invoice""#,
+                "mode":mode, "include_facets":false
+            }))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {typed}");
+        assert_eq!(result_titles(&typed), ["Final Invoice"], "{mode}");
+        let (status, other_type) = fixture.search_with_body(json!({
+            "query": "in:paperless type:pdf doctype:Invoice", "mode":mode, "include_facets":false
+        })).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(result_titles(&other_type).is_empty());
+
+        for term in ["", "budget"] {
+            for (filters, expected) in [
+                (json!({"document_type":"invoice"}), vec!["Invoice"]),
+                (
+                    json!({"document_type":["Invoice", "Final Invoice"]}),
+                    vec!["Final Invoice", "Invoice"],
+                ),
+                (
+                    json!({"amount":{"gte":10, "lte":90}}),
+                    vec!["Final Invoice"],
+                ),
+            ] {
+                let (status, response) = fixture
+                    .search_with_body(json!({
+                        "query":term,"mode":mode,"attribute_filters":filters,"include_facets":false
+                    }))
+                    .await?;
+                assert_eq!(status, StatusCode::OK, "{mode} {term}: {response}");
+                let mut titles = result_titles(&response);
+                titles.sort();
+                assert_eq!(titles, expected, "{mode} {term} {filters}");
+            }
+        }
+    }
+    let (_, response) = fixture
+        .search_with_body(json!({"query":"after:2025", "limit":2}))
+        .await?;
+    assert_eq!(result_titles(&response), ["Invoice Note", "Final Invoice"]);
+    let (_, first) = fixture
+        .search_with_body(json!({"query":"after:2025", "limit":1}))
+        .await?;
+    assert_eq!(result_titles(&first), ["Invoice Note"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_search_modes_apply_the_same_document_filters() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
     let pool = fixture.test_env.db_pool.pool();
     for (name, author, date, category) in [
-        ("included", "Alice", "2025-01-02T00:00:00Z", "finance"),
-        ("wrong author", "Bob", "2025-01-02T00:00:00Z", "finance"),
+        (
+            "included",
+            "Alice Smith",
+            "2025-12-31T23:59:59.999999Z",
+            "finance",
+        ),
+        ("wrong author", "Malice", "2025-01-02T00:00:00Z", "finance"),
         ("too early", "Alice", "2025-01-01T00:30:00+02:00", "finance"),
-        ("too late", "Alice", "2026-03-01T00:00:00Z", "finance"),
+        ("too late", "Alice", "2026-01-01T00:00:00Z", "finance"),
         ("wrong category", "Alice", "2025-01-02T00:00:00Z", "sales"),
     ] {
         let id = insert_public_document_with_embedding(

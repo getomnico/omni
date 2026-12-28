@@ -22,6 +22,7 @@ pub struct SearcherTestFixture {
     pub test_env: TestEnvironment,
     pub app: Router,
     pub title_index: Arc<TitleIndex>,
+    pub operator_registry: Arc<OperatorRegistry>,
 }
 
 impl SearcherTestFixture {
@@ -60,6 +61,10 @@ impl SearcherTestFixture {
 
         let title_index = Arc::new(TitleIndex::new(test_env.db_pool.clone()));
 
+        let operator_registry = Arc::new(OperatorRegistry::new(
+            test_env.redis_client.clone(),
+            test_env.db_pool.pool().clone(),
+        ));
         let app_state = AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client: test_env.redis_client.clone(),
@@ -68,10 +73,7 @@ impl SearcherTestFixture {
             content_storage,
             suggested_questions_generator,
             title_index: title_index.clone(),
-            operator_registry: Arc::new(OperatorRegistry::new(
-                test_env.redis_client.clone(),
-                test_env.db_pool.pool().clone(),
-            )),
+            operator_registry: operator_registry.clone(),
         };
 
         let app = create_app(app_state);
@@ -80,6 +82,7 @@ impl SearcherTestFixture {
             test_env,
             app,
             title_index,
+            operator_registry,
         })
     }
 

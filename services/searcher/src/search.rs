@@ -17,7 +17,6 @@ use shared::{
     AIClient, DatabasePool, ObjectStorage, Repository, SearcherConfig, StorageFactory,
     UserRepository,
 };
-use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -95,6 +94,30 @@ fn fuse_rankings(fulltext: Vec<SearchHit>, semantic: Vec<SearchHit>, k: f32) -> 
     let mut seen = HashSet::new();
     results.retain(|r| seen.insert((r.hit.source_type.clone(), r.hit.external_id.clone())));
     results
+}
+
+fn apply_boosts(ranked: &mut [RankedHit], request: &SearchRequest) {
+    for result in ranked.iter_mut() {
+        // Implicit source words (e.g. "standup slack").
+        if request
+            .boosted_source_types
+            .contains(&result.hit.source_type)
+        {
+            result.hit.score *= 1.5;
+        }
+        // Natural language person patterns (e.g. "emails from john").
+        if !request.person_boosts.is_empty()
+            && let Some(author) = &result.hit.author
+            && author
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| request.person_boosts.iter().any(|name| word == name))
+        {
+            result.hit.score *= 2.0;
+        }
+    }
+    // Preserve the deterministic retrieval order for equal boosted scores.
+    ranked.sort_by(|a, b| b.hit.score.total_cmp(&a.hit.score));
 }
 
 /// A query vector and the embedding model that produced it.
@@ -306,17 +329,21 @@ impl SearchEngine {
         info!("Parsed query: {:?}", parsed);
         let has_parsed_filters = !parsed.attribute_filters.is_empty()
             || !parsed.source_types.is_empty()
-            || !parsed.boosted_source_types.is_empty()
             || !parsed.content_types.is_empty()
             || parsed.date_filter.is_some()
-            || !parsed.person_filters.is_empty()
-            || !parsed.person_boosts.is_empty();
+            || !parsed.person_filters.is_empty();
 
         // Preserve the original query (with operators) for display in the response
         request
             .original_user_query
             .get_or_insert(request.query.clone());
         request.query = parsed.cleaned_query;
+        request.boosted_source_types = parsed.boosted_source_types;
+        request.person_boosts = parsed
+            .person_boosts
+            .into_iter()
+            .map(|name| name.to_lowercase())
+            .collect();
 
         // Merge parsed attribute filters
         if !parsed.attribute_filters.is_empty() {
@@ -443,55 +470,10 @@ impl SearchEngine {
 
         let (search_result, facets) = tokio::join!(search_future, unfiltered_facets_future);
         let SearchPage {
-            mut results,
+            results,
             total_count,
             cacheable,
         } = search_result?;
-
-        // Apply source boost for implicit source words (e.g. "standup slack")
-        if !parsed.boosted_source_types.is_empty() {
-            let boosted_source_ids: Vec<String> = all_sources
-                .iter()
-                .filter(|(_, st)| parsed.boosted_source_types.contains(st))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !boosted_source_ids.is_empty() {
-                const SOURCE_BOOST_MULTIPLIER: f32 = 1.5;
-                for result in &mut results {
-                    if boosted_source_ids.contains(&result.document.source_id) {
-                        result.score *= SOURCE_BOOST_MULTIPLIER;
-                    }
-                }
-            }
-        }
-
-        // Apply person boost for natural language patterns (e.g. "emails from john")
-        if !parsed.person_boosts.is_empty() {
-            const PERSON_BOOST_MULTIPLIER: f32 = 2.0;
-            let boosts_lower: Vec<String> = parsed
-                .person_boosts
-                .iter()
-                .map(|p| p.to_lowercase())
-                .collect();
-            for result in &mut results {
-                if let Some(author) = result
-                    .document
-                    .metadata
-                    .get("author")
-                    .and_then(|a| a.as_str())
-                {
-                    let author_lower = author.to_lowercase();
-                    if boosts_lower.iter().any(|p| author_lower.contains(p)) {
-                        result.score *= PERSON_BOOST_MULTIPLIER;
-                    }
-                }
-            }
-        }
-
-        // Re-sort if any boosts were applied
-        if !parsed.boosted_source_types.is_empty() || !parsed.person_boosts.is_empty() {
-            results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
-        }
 
         let has_more = request.offset().saturating_add(request.limit()) < total_count;
         let query_time = start_time.elapsed().as_millis() as u64;
@@ -610,9 +592,18 @@ impl SearchEngine {
         };
 
         let mut cacheable = true;
-        let (ranked, total_count, context) = match mode {
+        let boosted = !request.query.trim().is_empty()
+            && (!request.boosted_source_types.is_empty() || !request.person_boosts.is_empty());
+        let sql_paged = *mode == SearchMode::Fulltext && !boosted;
+        let (mut ranked, total_count, context) = match mode {
             SearchMode::Fulltext => {
-                let (hits, total) = fulltext(limit, offset).await?;
+                let (hits, total) = if sql_paged {
+                    fulltext(limit, offset).await?
+                } else {
+                    let (hits, _) = fulltext(LEXICAL_WINDOW, 0).await?;
+                    let total = hits.len() as i64;
+                    (hits, total)
+                };
                 let ranked = hits
                     .into_iter()
                     .map(|hit| RankedHit {
@@ -674,13 +665,12 @@ impl SearchEngine {
             }
         };
 
-        // Direct fulltext pages are sliced in SQL. Fusion and deduplication
-        // must finish before slicing a page with vector candidates.
-        let skip = if *mode == SearchMode::Fulltext {
-            0
-        } else {
-            offset
-        };
+        // A boost can move a candidate across a page boundary. Only unboosted
+        // fulltext searches can safely apply the requested offset in SQL.
+        if boosted {
+            apply_boosts(&mut ranked, request);
+        }
+        let skip = if sql_paged { 0 } else { offset };
         let page: Vec<_> = ranked
             .into_iter()
             .skip(skip as usize)
@@ -1110,6 +1100,9 @@ impl SearchEngine {
         request.include_facets().hash(&mut hasher);
         request.user_email.hash(&mut hasher);
         request.person_filters.hash(&mut hasher);
+        request.boosted_source_types.hash(&mut hasher);
+        request.person_boosts.hash(&mut hasher);
+        request.user_configuration.hash(&mut hasher);
         if let Some(date) = &request.date_filter {
             date.after.hash(&mut hasher);
             date.before.hash(&mut hasher);
@@ -1249,13 +1242,22 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
         let mut values = Vec::new();
         if let Some(after) = date_filter.after {
             values.push(FacetValue {
-                value: format!("after:{}", after.date()),
+                value: format!(
+                    "after:{}",
+                    query_parser::local_date(after, &request.user_configuration)
+                ),
                 count: None,
             });
         }
         if let Some(before) = date_filter.before {
             values.push(FacetValue {
-                value: format!("before:{}", before.date()),
+                value: format!(
+                    "before:{}",
+                    query_parser::local_date(
+                        before - time::Duration::SECOND,
+                        &request.user_configuration
+                    )
+                ),
                 count: None,
             });
         }
@@ -1311,8 +1313,27 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
 }
 
 #[cfg(test)]
-mod narrow_source_types_tests {
-    use super::{SearchEngine, SearchRequest, narrow_source_types};
+mod tests {
+    use super::{SearchEngine, SearchRequest, build_active_filters, narrow_source_types};
+    use shared::models::{DateFilter, UserConfiguration};
+
+    #[test]
+    fn date_labels_show_the_selected_days_in_the_users_timezone() {
+        let request = SearchRequest {
+            user_configuration: UserConfiguration {
+                timezone: Some("Europe/Berlin".into()),
+                ..Default::default()
+            },
+            date_filter: Some(DateFilter {
+                after: Some(time::macros::datetime!(2025-03-29 23:00 UTC)),
+                before: Some(time::macros::datetime!(2025-03-30 22:00 UTC)),
+            }),
+            ..Default::default()
+        };
+        let filters = build_active_filters(&request);
+        assert_eq!(filters[0].values[0].value, "after:2025-03-30");
+        assert_eq!(filters[0].values[1].value, "before:2025-03-30");
+    }
 
     #[test]
     fn search_cache_distinguishes_filter_fields_and_membership() {
