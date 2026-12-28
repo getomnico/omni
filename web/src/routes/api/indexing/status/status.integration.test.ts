@@ -83,7 +83,7 @@ it('serves every stream over one connection, also after that connection is lost'
     await new Promise((resolve) => setTimeout(resolve, 1100))
     const later = streams.map((stream) => stream.next())
     await addSyncRun()
-    await Promise.all(later)
+    for (const update of await Promise.all(later)) expect(update).toContain('"completed"')
 
     await Promise.all(streams.map((stream) => stream.close()))
 }, 60_000)
