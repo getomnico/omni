@@ -548,6 +548,41 @@ async fn test_semantic_search() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn test_semantic_search_across_dimensions_and_beyond_the_first_hnsw_scan() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    // The default HNSW search visits 40 candidates. A larger page must still
+    // fill up when documents with a different embedding width coexist.
+    for i in 0..52 {
+        let id = insert_public_document_with_embedding(
+            pool,
+            TEST_SOURCE_ID,
+            &format!("note-{i}"),
+            &format!("Note {i}"),
+            "Field notes",
+            &format!("field notes {i}"),
+            "2026-03-01T00:00:00Z",
+        )
+        .await?;
+        if i == 0 {
+            sqlx::query("UPDATE embeddings SET embedding = array_fill(1::real, ARRAY[768])::vector, dimensions = 768 WHERE document_id = $1")
+                .bind(id)
+                .execute(pool)
+                .await?;
+        }
+    }
+
+    let (status, response) = fixture
+        .search("field notes", Some("semantic"), Some(51))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let titles = result_titles(&response);
+    assert_eq!(titles.len(), 51);
+    assert!(!titles.iter().any(|title| title == "Note 0"));
+    Ok(())
+}
+
 /// omni-web stores the embedding provider config encrypted, and the searcher
 /// has no key to read it. Semantic search and the RAG context have to match
 /// stored vectors by the model omni-ai names for the query embedding.
