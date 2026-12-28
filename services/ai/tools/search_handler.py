@@ -414,6 +414,9 @@ async def _execute_search_tool(
         original_user_query=original_user_query,
         user_configuration=user_configuration,
         include_facets=False,
+        # The model answers from the text of the results, so each one should
+        # carry the passage that fits the query, not only a keyword excerpt.
+        include_passages=tool_input.document_id is None,
         ignore_typos=True,
     )
     response: SearchResponse = await searcher_tool.handle(search_request)

@@ -13,6 +13,7 @@ use shared::db::repositories::{
 };
 use shared::models::DocumentPermissions;
 use shared::test_utils::TEST_USER_ID;
+use std::sync::atomic::Ordering;
 use tower::ServiceExt;
 use ulid::Ulid;
 
@@ -3664,5 +3665,241 @@ async fn test_typeahead_inactive_user_returns_empty() -> Result<()> {
     let (status, resp) = fixture.typeahead("doc", None).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(resp["results"].as_array().unwrap().is_empty());
+    Ok(())
+}
+
+/// Insert a public document whose content is `chunks` joined by blank lines,
+/// with one embedding per chunk.
+async fn insert_public_document_with_chunks(
+    pool: &sqlx::PgPool,
+    external_id: &str,
+    title: &str,
+    chunks: &[&str],
+) -> Result<String> {
+    let doc_id = Ulid::new().to_string();
+    let content = chunks.join("\n\n");
+    let content_storage = shared::ContentStorage::new(pool.clone());
+    let content_id = content_storage.store_text(content.clone()).await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO documents (id, source_id, external_id, title, content_id, content_type, content, metadata, permissions, attributes, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 'document', $6, '{}', '{"public": true, "users": [], "groups": []}', '{}', NOW(), NOW())
+        "#,
+    )
+    .bind(&doc_id)
+    .bind(TEST_SOURCE_ID)
+    .bind(external_id)
+    .bind(title)
+    .bind(&content_id)
+    .bind(&content)
+    .execute(pool)
+    .await?;
+
+    let mut start = 0;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let end = start + chunk.chars().count() as i32;
+        sqlx::query(
+            r#"
+            INSERT INTO embeddings (id, document_id, chunk_index, chunk_start_offset, chunk_end_offset, embedding, model_name, dimensions, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, 'test-model', 1024, NOW())
+            "#,
+        )
+        .bind(Ulid::new().to_string())
+        .bind(&doc_id)
+        .bind(index as i32)
+        .bind(start)
+        .bind(end)
+        .bind(shared::test_environment::generate_test_embedding(chunk))
+        .execute(pool)
+        .await?;
+        // The separating blank line belongs to no chunk.
+        start = end + 2;
+    }
+
+    Ok(doc_id)
+}
+
+fn highlights_of(response: &Value, title: &str) -> Vec<String> {
+    let results = response["results"].as_array().expect("results array");
+    let result = results
+        .iter()
+        .find(|result| result["document"]["title"] == title)
+        .unwrap_or_else(|| panic!("no result titled {title:?} in {response}"));
+    result["highlights"]
+        .as_array()
+        .expect("highlights array")
+        .iter()
+        .map(|highlight| highlight.as_str().expect("highlight text").to_string())
+        .collect()
+}
+
+const TENANCY_INTRO: &str =
+    "This tenancy agreement covers the flat on Mill Road. The tenant moves in on the first of May.";
+const TENANCY_NOTICE: &str =
+    "Either party may end the tenancy with a notice period of three months.";
+
+/// The keyword excerpt is cut around the query words. The agent also needs the
+/// passage that answers the query, and the search page must not get it unasked.
+#[tokio::test]
+async fn test_keyword_match_gets_its_closest_passage_on_request() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    fixture.seed_search_data().await?;
+    insert_public_document_with_chunks(
+        fixture.test_env.db_pool.pool(),
+        "tenancy-agreement",
+        "Tenancy Agreement",
+        &[TENANCY_INTRO, TENANCY_NOTICE],
+    )
+    .await?;
+    let query = "tenancy notice period";
+
+    let (status, response) = fixture
+        .search_with_body(json!({"query": query, "mode": "fulltext"}))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let excerpts = highlights_of(&response, "Tenancy Agreement");
+    assert!(
+        !excerpts.iter().any(|excerpt| excerpt == TENANCY_NOTICE),
+        "the search page asked for no passage: {excerpts:?}"
+    );
+
+    let (status, response) = fixture
+        .search_with_body(json!({"query": query, "mode": "fulltext", "include_passages": true}))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let with_passage = highlights_of(&response, "Tenancy Agreement");
+    assert_eq!(
+        with_passage.last().map(String::as_str),
+        Some(TENANCY_NOTICE),
+        "expected the closest chunk after the keyword excerpt: {with_passage:?}"
+    );
+    assert_eq!(with_passage[..with_passage.len() - 1], excerpts[..]);
+
+    Ok(())
+}
+
+/// A hybrid search embeds the query to find documents. Choosing the passages
+/// must reuse that vector, because a second request to the embedding provider
+/// would slow down every agent search.
+#[tokio::test]
+async fn test_hybrid_search_with_passages_embeds_the_query_once() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    fixture.seed_search_data().await?;
+    insert_public_document_with_chunks(
+        fixture.test_env.db_pool.pool(),
+        "tenancy-agreement",
+        "Tenancy Agreement",
+        &[TENANCY_INTRO, TENANCY_NOTICE],
+    )
+    .await?;
+    let query = "tenancy notice period";
+
+    let (status, response) = fixture
+        .search_with_body(json!({"query": query, "mode": "hybrid", "include_passages": true}))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let highlights = highlights_of(&response, "Tenancy Agreement");
+    assert_eq!(
+        highlights
+            .iter()
+            .filter(|highlight| *highlight == TENANCY_NOTICE)
+            .count(),
+        1,
+        "expected the closest chunk exactly once: {highlights:?}"
+    );
+
+    let embedded = fixture
+        .test_env
+        .mock_ai_server
+        .embedding_requests
+        .lock()
+        .unwrap();
+    assert_eq!(*embedded, vec![query.to_string()]);
+
+    Ok(())
+}
+
+/// Embeddings are optional. A document without chunks keeps its keyword excerpt.
+#[tokio::test]
+async fn test_passage_request_keeps_documents_without_embeddings() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let doc_id = insert_public_document_with_chunks(
+        pool,
+        "tenancy-agreement",
+        "Tenancy Agreement",
+        &[TENANCY_INTRO, TENANCY_NOTICE],
+    )
+    .await?;
+    sqlx::query("DELETE FROM embeddings WHERE document_id = $1")
+        .bind(&doc_id)
+        .execute(pool)
+        .await?;
+
+    let (status, response) = fixture
+        .search_with_body(json!({
+            "query": "tenancy notice period",
+            "mode": "fulltext",
+            "include_passages": true
+        }))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let highlights = highlights_of(&response, "Tenancy Agreement");
+    assert!(!highlights.is_empty(), "the keyword excerpt is missing");
+    assert!(
+        highlights.iter().all(|highlight| highlight.contains("**")),
+        "expected keyword excerpts only: {highlights:?}"
+    );
+
+    Ok(())
+}
+
+/// An outage of the embedding provider costs the passages, not the search. The
+/// next search after it must find them, so the poorer response is not cached.
+#[tokio::test]
+async fn test_provider_outage_keeps_excerpts_and_allows_a_retry() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    insert_public_document_with_chunks(
+        fixture.test_env.db_pool.pool(),
+        "tenancy-agreement",
+        "Tenancy Agreement",
+        &[TENANCY_INTRO, TENANCY_NOTICE],
+    )
+    .await?;
+    let outage = &fixture.test_env.mock_ai_server.embeddings_unavailable;
+
+    // Different queries, because the query embedding stays in Redis for a while.
+    for (mode, query) in [
+        ("fulltext", "tenancy notice period"),
+        ("hybrid", "tenancy notice months"),
+    ] {
+        let request = json!({"query": query, "mode": mode, "include_passages": true});
+
+        outage.store(true, Ordering::SeqCst);
+        let (status, response) = fixture.search_with_body(request.clone()).await?;
+        assert_eq!(status, StatusCode::OK);
+        let excerpts = highlights_of(&response, "Tenancy Agreement");
+        assert!(
+            !excerpts.is_empty(),
+            "{mode}: the keyword excerpt is missing"
+        );
+        assert!(
+            excerpts.iter().all(|excerpt| excerpt.contains("**")),
+            "{mode}: expected keyword excerpts only: {excerpts:?}"
+        );
+
+        outage.store(false, Ordering::SeqCst);
+        let (status, response) = fixture.search_with_body(request).await?;
+        assert_eq!(status, StatusCode::OK);
+        let highlights = highlights_of(&response, "Tenancy Agreement");
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight == TENANCY_NOTICE),
+            "{mode}: the response from the outage was cached: {highlights:?}"
+        );
+    }
+
     Ok(())
 }

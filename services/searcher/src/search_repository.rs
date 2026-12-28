@@ -58,6 +58,15 @@ impl SearchHitWithTotalRow {
     }
 }
 
+/// The chunk of a document that is closest to a query vector.
+#[derive(FromRow)]
+pub struct BestChunk {
+    pub document_id: String,
+    pub content_id: Option<String>,
+    pub chunk_start_offset: i32,
+    pub chunk_end_offset: i32,
+}
+
 pub struct SearchDocumentRepository {
     pool: PgPool,
 }
@@ -499,6 +508,41 @@ impl SearchDocumentRepository {
                 }
             })
             .collect())
+    }
+
+    /// Finds, for each document, the chunk closest to the query vector.
+    ///
+    /// The scan is exact. It only reads the chunks of the given documents,
+    /// which the caller has already ranked and checked for access.
+    pub async fn find_best_chunks(
+        &self,
+        embedding: &[f32],
+        model_name: &str,
+        document_ids: &[String],
+    ) -> Result<Vec<BestChunk>, DatabaseError> {
+        let chunks = sqlx::query_as(
+            r#"
+            SELECT DISTINCT ON (e.document_id)
+                   e.document_id,
+                   d.content_id,
+                   e.chunk_start_offset,
+                   e.chunk_end_offset
+            FROM embeddings e
+            JOIN documents d ON d.id = e.document_id
+            WHERE e.document_id = ANY($2)
+              AND e.model_name = $3
+              AND e.dimensions = $4
+            ORDER BY e.document_id, e.embedding <=> $1
+            "#,
+        )
+        .bind(Vector::from(embedding.to_vec()))
+        .bind(document_ids)
+        .bind(model_name)
+        .bind(embedding.len() as i16)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(chunks)
     }
 
     pub async fn find_similar_with_filters(

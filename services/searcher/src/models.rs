@@ -33,6 +33,10 @@ pub struct SearchRequest {
     pub offset: Option<i64>,
     pub mode: Option<SearchMode>,
     pub include_facets: Option<bool>,
+    /// Add the passage closest to the query to the highlights of each keyword
+    /// match. The agent asks for it because it reads results. The search page
+    /// shows short excerpts and leaves it off.
+    pub include_passages: Option<bool>,
     pub user_email: Option<String>,
     pub user_id: Option<String>,
     #[serde(default)]
@@ -69,6 +73,10 @@ impl SearchRequest {
 
     pub fn include_facets(&self) -> bool {
         self.include_facets.unwrap_or(true)
+    }
+
+    pub fn include_passages(&self) -> bool {
+        self.include_passages.unwrap_or(false)
     }
 
     pub fn user_email(&self) -> Option<&String> {

@@ -6,6 +6,7 @@ use crate::query_parser;
 use crate::search_repository::SearchDocumentRepository;
 use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
+use serde::{Deserialize, Serialize};
 use shared::clients::ai::TextEmbedding;
 use shared::db::repositories::{
     DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
@@ -34,7 +35,12 @@ fn rank_order(a: &SearchResult, b: &SearchResult) -> Ordering {
         .then_with(|| a.document.id.cmp(&b.document.id))
 }
 
+// Long enough to cover the AI summary that follows a search. Short enough
+// that a new embedding model takes over quickly.
+const QUERY_EMBEDDING_TTL_SECS: u64 = 60;
+
 /// A query vector and the embedding model that produced it.
+#[derive(Serialize, Deserialize)]
 struct QueryEmbedding {
     vector: Vec<f32>,
     model_name: String,
@@ -438,6 +444,13 @@ impl SearchEngine {
         self.populate_fulltext_highlights(&search_repo, &request.query, &mut results)
             .await?;
 
+        let mut cacheable = true;
+        if request.include_passages() {
+            cacheable = self
+                .add_best_passages(&search_repo, &request, &mut results)
+                .await;
+        }
+
         let has_more = request.offset() + request.limit() < total_count;
         let query_time = start_time.elapsed().as_millis() as u64;
 
@@ -477,8 +490,11 @@ impl SearchEngine {
             },
         };
 
-        // Cache the response for 5 minutes
-        if let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await {
+        // Cache the response for 5 minutes. A short outage must not hide the
+        // passages for that long.
+        if cacheable
+            && let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await
+        {
             if let Ok(response_json) = serde_json::to_string(&response) {
                 let _: Result<(), _> = conn.set_ex(&cache_key, response_json, 300).await;
             }
@@ -515,6 +531,110 @@ impl SearchEngine {
         }
 
         Ok(())
+    }
+
+    /// Adds the passage closest to the query to each keyword match.
+    ///
+    /// A keyword excerpt shows where the query words occur. That is often not
+    /// where the answer is, and its word matching follows English rules. The
+    /// embedded chunks give a passage in any language. A failure keeps the
+    /// excerpts, as a failed vector search keeps the keyword results.
+    ///
+    /// Returns false after a failure, because the same search can find the
+    /// passages later.
+    async fn add_best_passages(
+        &self,
+        repo: &SearchDocumentRepository,
+        request: &SearchRequest,
+        results: &mut [SearchResult],
+    ) -> bool {
+        let timeout = Duration::from_millis(self.config.semantic_search_timeout_ms);
+        let passages = self.find_best_passages(repo, request, results);
+        match tokio::time::timeout(timeout, passages).await {
+            Ok(Ok(passages)) => {
+                for result in results.iter_mut() {
+                    if let Some(passage) = passages.get(&result.document.id)
+                        && !result.highlights.contains(passage)
+                    {
+                        result.highlights.push(passage.clone());
+                    }
+                }
+                true
+            }
+            Ok(Err(e)) => {
+                info!("Passage selection failed: {}, keeping keyword excerpts", e);
+                false
+            }
+            Err(_) => {
+                info!(
+                    "Passage selection timed out after {:?}, keeping keyword excerpts",
+                    timeout
+                );
+                false
+            }
+        }
+    }
+
+    async fn find_best_passages(
+        &self,
+        repo: &SearchDocumentRepository,
+        request: &SearchRequest,
+        results: &[SearchResult],
+    ) -> Result<HashMap<String, String>> {
+        // A document read returns content, not matches. Semantic matches
+        // already carry the chunks that vector search found.
+        let document_ids: Vec<String> = results
+            .iter()
+            .filter(|result| matches!(result.match_type.as_str(), "fulltext" | "hybrid"))
+            .map(|result| result.document.id.clone())
+            .collect();
+        if document_ids.is_empty()
+            || request.document_id.is_some()
+            || request.query.trim().is_empty()
+        {
+            return Ok(HashMap::new());
+        }
+
+        // Embeddings are optional. Without a provider there are no chunks to choose from.
+        let providers = EmbeddingProviderRepository::new(self.db_pool.pool());
+        if !providers.has_active_provider().await? {
+            return Ok(HashMap::new());
+        }
+
+        let query = match self.cached_query_embedding(&request.query).await {
+            Some(query) => query,
+            // Hybrid search has just tried to embed this query. Trying again
+            // while the provider is down would double the wait.
+            None if *request.search_mode() == SearchMode::Hybrid => {
+                return Err(anyhow::anyhow!("vector search left no query embedding"));
+            }
+            None => self.generate_query_embedding(&request.query).await?,
+        };
+        let chunks = repo
+            .find_best_chunks(&query.vector, &query.model_name, &document_ids)
+            .await?;
+        let content_ids = chunks
+            .iter()
+            .filter_map(|chunk| chunk.content_id.clone())
+            .collect();
+        let contents = self.content_storage.batch_get_text(content_ids).await?;
+
+        let mut passages = HashMap::new();
+        for chunk in chunks {
+            let Some(content) = chunk.content_id.as_ref().and_then(|id| contents.get(id)) else {
+                continue;
+            };
+            let passage = self.extract_chunk_from_content(
+                content,
+                chunk.chunk_start_offset,
+                chunk.chunk_end_offset,
+            );
+            let passage = passage.trim();
+            if !passage.is_empty() {
+                passages.insert(chunk.document_id, passage.to_owned());
+            }
+        }
+        Ok(passages)
     }
 
     /// Run fulltext search for a specific fetch window.
@@ -957,7 +1077,32 @@ impl SearchEngine {
         Ok(results)
     }
 
+    fn query_embedding_cache_key(query: &str) -> String {
+        let mut hasher = DefaultHasher::new();
+        query.hash(&mut hasher);
+        format!("query_embedding:{:x}", hasher.finish())
+    }
+
+    /// One search can need the query vector twice: to find documents and to
+    /// choose their passages. The AI summary of the same query needs it again.
+    async fn cached_query_embedding(&self, query: &str) -> Option<QueryEmbedding> {
+        let mut conn = self
+            .redis_client
+            .get_multiplexed_async_connection()
+            .await
+            .ok()?;
+        let cached: String = conn
+            .get(Self::query_embedding_cache_key(query))
+            .await
+            .ok()?;
+        serde_json::from_str(&cached).ok()
+    }
+
     async fn generate_query_embedding(&self, query: &str) -> Result<QueryEmbedding> {
+        if let Some(embedding) = self.cached_query_embedding(query).await {
+            return Ok(embedding);
+        }
+
         debug!("Generating query embeddings for query '{}'", query);
         let embeddings = self
             .ai_client
@@ -980,7 +1125,14 @@ impl SearchEngine {
         let Some(vector) = chunk_embeddings.into_iter().next() else {
             return Err(anyhow::anyhow!("Failed to generate embedding for query"));
         };
-        Ok(QueryEmbedding { vector, model_name })
+        let embedding = QueryEmbedding { vector, model_name };
+        if let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await
+            && let Ok(cached) = serde_json::to_string(&embedding)
+        {
+            let key = Self::query_embedding_cache_key(query);
+            let _: Result<(), _> = conn.set_ex(key, cached, QUERY_EMBEDDING_TTL_SECS).await;
+        }
+        Ok(embedding)
     }
 
     /// Get semantic search results enhanced with expanded context for RAG
@@ -1297,6 +1449,7 @@ impl SearchEngine {
         }
 
         request.include_facets().hash(&mut hasher);
+        request.include_passages().hash(&mut hasher);
 
         if let Some(attribute_filters) = &request.attribute_filters {
             let json = serde_json::to_string(attribute_filters).unwrap_or_default();

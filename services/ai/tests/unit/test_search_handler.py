@@ -144,3 +144,21 @@ async def test_results_carry_the_document_content_type():
         block for block in result.content if block["type"] == "search_result"
     ]
     assert search_result["content_type"] == "email_thread"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("document_id", "include_passages"), [(None, True), ("_ref:d1", False)]
+)
+async def test_passages_are_requested_unless_searching_inside_a_document(
+    document_id: str | None, include_passages: bool
+):
+    handler, searcher = _handler(_empty_response())
+
+    await handler.execute(
+        "search",
+        {"query": "roadmap", "document_id": document_id},
+        ToolContext(chat_id="c1", user_id="u1", user_email="u1@example.com"),
+    )
+
+    assert _sent_request(searcher).include_passages is include_passages
