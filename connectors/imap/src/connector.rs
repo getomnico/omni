@@ -92,15 +92,7 @@ impl Connector for ImapConnector {
                 description: "Test IMAP connection with the provided credentials".to_string(),
                 mode: omni_connector_sdk::ActionMode::Read,
                 credential_scope: ActionCredentialScope::Org,
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "host": { "type": "string" },
-                        "port": { "type": "integer" },
-                        "encryption": { "type": "string" }
-                    },
-                    "required": ["host"]
-                }),
+                input_schema: json!({ "type": "object", "properties": {} }),
                 // Setup/util action with no chat-facing use: hidden from every
                 // chat/MCP tool surface, admins included, but still in the
                 // manifest (Read mode) and dispatchable by name.
@@ -116,15 +108,7 @@ impl Connector for ImapConnector {
                 description: "List accessible IMAP mailbox folders".to_string(),
                 mode: omni_connector_sdk::ActionMode::Read,
                 credential_scope: ActionCredentialScope::Org,
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "host": { "type": "string" },
-                        "port": { "type": "integer" },
-                        "encryption": { "type": "string" }
-                    },
-                    "required": ["host"]
-                }),
+                input_schema: json!({ "type": "object", "properties": {} }),
                 // Setup/util action with no chat-facing use: hidden from every
                 // chat/MCP tool surface, admins included, but still in the
                 // manifest (Read mode) and dispatchable by name.
@@ -176,14 +160,22 @@ impl Connector for ImapConnector {
     async fn execute_action(
         &self,
         action: &str,
-        params: JsonValue,
+        _params: JsonValue,
         credentials: Option<ServiceCredential>,
-        _source: Option<Source>,
+        source: Option<Source>,
         _actor_email: Option<String>,
     ) -> Result<Response> {
         match action {
             "validate_credentials" | "list_folders" => {
-                let config = match ImapAccountConfig::from_source_config(&params) {
+                let Some(source) = source else {
+                    return Ok(ActionResponse::failure(
+                        "IMAP actions require a saved source".to_string(),
+                    )
+                    .into_response());
+                };
+                // The login goes to the host in this config, so it never comes from the
+                // caller's params.
+                let config = match ImapAccountConfig::from_source_config(&source.config) {
                     Ok(c) => c,
                     Err(e) => return Ok(ActionResponse::failure(e.to_string()).into_response()),
                 };

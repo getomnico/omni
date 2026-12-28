@@ -113,6 +113,33 @@ describe('extension request handles', () => {
     })
 })
 
+describe('request bodies on public pages', () => {
+    const route = '/(public)/auth/request-magic-link'
+
+    async function post(path: string, body: string, length: string | null) {
+        const event = makeEvent(path, { sessionToken: null })
+        const headers = new Headers({ 'content-type': 'text/plain' })
+        if (length !== null) headers.set('content-length', length)
+        event.request = new Request(event.url, { method: 'POST', body, headers })
+        const resolve = vi.fn(async () => new Response('core'))
+        const response = await handle({ event, resolve })
+        return { status: response.status, reachedRoute: resolve.mock.calls.length > 0 }
+    }
+
+    it('are refused when they are too large or have no length', async () => {
+        const refused = { reachedRoute: false }
+        expect(await post(route, 'x', String(300 * 1024))).toEqual({ status: 413, ...refused })
+        expect(await post(route, 'x', 'abc')).toEqual({ status: 413, ...refused })
+        expect(await post(route, 'x', null)).toEqual({ status: 411, ...refused })
+    })
+
+    it('are accepted when small, and other routes keep their own limit', async () => {
+        const accepted = { status: 200, reachedRoute: true }
+        expect(await post(route, 'x', '1')).toEqual(accepted)
+        expect(await post('/api/uploads', 'x', String(40 * 1024 * 1024))).toEqual(accepted)
+    })
+})
+
 describe('user activity', () => {
     afterEach(() => {
         recordUserActivity.mockClear()
