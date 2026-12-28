@@ -322,3 +322,138 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
         vec![NOTES.file_id, REPORT.file_id, MINUTES.file_id],
     );
 }
+
+/// How a listing request for one folder goes wrong.
+#[derive(Debug, Clone, Copy)]
+enum ListingFailure {
+    Status(u16),
+    Truncated,
+    NotWebDav,
+}
+
+impl ListingFailure {
+    fn response(self) -> ResponseTemplate {
+        match self {
+            Self::Status(status) => ResponseTemplate::new(status),
+            Self::Truncated => ResponseTemplate::new(207).set_body_string(format!(
+                r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>{DAV_ROOT}/</d:href></d:response>"#
+            )),
+            Self::NotWebDav => ResponseTemplate::new(200)
+                .set_body_string("<html><body>Down for maintenance</body></html>"),
+        }
+    }
+}
+
+fn collection_entry(href: &str) -> String {
+    format!(
+        r#"<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>"#
+    )
+}
+
+fn multistatus(entries: &[String]) -> ResponseTemplate {
+    ResponseTemplate::new(207).set_body_string(format!(
+        r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">{}</d:multistatus>"#,
+        entries.join("")
+    ))
+}
+
+async fn mount_propfind(server: &MockServer, url: &str, depth: &str, response: ResponseTemplate) {
+    Mock::given(method("PROPFIND"))
+        .and(path(url))
+        .and(header("Depth", depth))
+        .respond_with(response)
+        .mount(server)
+        .await;
+}
+
+/// Runs a sync over two previously indexed files, one of which only a complete listing could
+/// find, and asserts that it fails without deleting anything or promoting a checkpoint.
+async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServer) {
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    let run_id = fixture
+        .new_run(&source_id, SyncType::Incremental)
+        .await
+        .unwrap();
+    let ctx = fixture.context(&source_id, &run_id, SyncType::Incremental);
+    let config = NextcloudConfig {
+        server_url: server.uri(),
+        base_path: "/".to_string(),
+        extension_allowlist: vec![],
+        extension_denylist: vec![],
+        max_file_size: 0,
+        sync_enabled: true,
+    };
+    let credentials = NextcloudCredentials {
+        username: "alice".to_string(),
+        password: "secret".to_string(),
+    };
+    let prior = NextcloudConnectorState {
+        etags: HashMap::from([
+            (NOTES.file_id.to_string(), NOTES.etag.to_string()),
+            (REPORT.file_id.to_string(), REPORT.etag.to_string()),
+        ]),
+        known_files: vec![NOTES.file_id.to_string(), REPORT.file_id.to_string()],
+    };
+
+    let error = run_sync(config, credentials, Some(prior), ctx)
+        .await
+        .expect_err("an incomplete listing must fail the sync");
+    assert!(
+        error.to_string().contains("Failed to list directory"),
+        "unexpected error: {error}"
+    );
+
+    assert_eq!(
+        fixture.events(&run_id).await.unwrap(),
+        Vec::<JsonValue>::new()
+    );
+    assert_eq!(
+        fixture.sdk_client.get_checkpoint(&source_id).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn unlistable_root_fails_the_sync() {
+    let fixture = Fixture::new().await.unwrap();
+    for failure in [
+        ListingFailure::Status(503),
+        ListingFailure::Status(404),
+        ListingFailure::Truncated,
+        ListingFailure::NotWebDav,
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("PROPFIND"))
+            .respond_with(failure.response())
+            .mount(&server)
+            .await;
+        assert_sync_fails_without_deleting(&fixture, &server).await;
+    }
+}
+
+#[tokio::test]
+async fn unlistable_subfolder_fails_the_sync() {
+    let fixture = Fixture::new().await.unwrap();
+    let docs = format!("{DAV_ROOT}/docs");
+    for failure in [
+        ListingFailure::Status(500),
+        ListingFailure::Status(404),
+        ListingFailure::Truncated,
+    ] {
+        let server = MockServer::start().await;
+        mount_propfind(&server, DAV_ROOT, "infinity", ResponseTemplate::new(403)).await;
+        mount_propfind(
+            &server,
+            DAV_ROOT,
+            "1",
+            multistatus(&[
+                collection_entry(&format!("{DAV_ROOT}/")),
+                propfind_entry(&NOTES),
+                collection_entry(&format!("{docs}/")),
+            ]),
+        )
+        .await;
+        mount_propfind(&server, &format!("{docs}/"), "1", failure.response()).await;
+        assert_sync_fails_without_deleting(&fixture, &server).await;
+    }
+}

@@ -145,7 +145,12 @@ impl NextcloudClient {
             .text()
             .await
             .context("Failed to read PROPFIND response body")?;
-        parse_multistatus(&xml)
+        let entries = parse_multistatus(&xml)?;
+        // A real listing always contains at least the requested collection itself.
+        if entries.is_empty() {
+            anyhow::bail!("PROPFIND returned no entries for {}", url);
+        }
+        Ok(entries)
     }
 
     /// Download a file by its WebDAV URL. Returns raw bytes.
@@ -273,6 +278,7 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
     let mut entries: Vec<DavEntry> = Vec::new();
     let mut current: Option<DavEntry> = None;
     let mut text_buf = String::new();
+    let mut multistatus_closed = false;
 
     loop {
         match reader.read_event() {
@@ -301,6 +307,9 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
                     if let Some(ref mut entry) = current {
                         entry.is_collection = true;
                     }
+                }
+                if local_name == "multistatus" {
+                    multistatus_closed = true;
                 }
                 // Self-closing element; no matching End event follows.
             }
@@ -354,15 +363,21 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
                     }
                 }
 
+                if local_name == "multistatus" {
+                    multistatus_closed = true;
+                }
+
                 text_buf.clear();
             }
             Ok(Event::Eof) => break,
-            Err(e) => {
-                warn!("XML parse error: {}", e);
-                break;
-            }
+            Err(e) => return Err(e).context("Malformed PROPFIND response"),
             _ => {}
         }
+    }
+
+    // Also rejects a non-WebDAV page served with a success status.
+    if !multistatus_closed {
+        anyhow::bail!("Incomplete PROPFIND response: no complete <multistatus> element");
     }
 
     Ok(entries)
