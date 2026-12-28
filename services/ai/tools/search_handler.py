@@ -51,8 +51,10 @@ _OPERATOR_VALUES_CACHE_KEY = "search:operator_values"
 _OPERATOR_VALUES_CACHE_TTL = 300  # 5 minutes
 
 # Text from the results that one search may add to the conversation. Every later
-# model call reads it again, so it is bounded however long the passages are.
-_RESULT_TEXT_BUDGET = 6000
+# model call reads it again, so it is bounded however long the passages are. It
+# fits about seven passages: with less, the best vector match often lost its
+# passage, because results found by both keywords and vectors rank above it.
+_RESULT_TEXT_BUDGET = 10_000
 # Below the budget a result keeps this much, enough to judge whether to open it.
 _SHORT_EXCERPT_CHARS = 200
 
