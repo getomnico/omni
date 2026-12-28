@@ -14,6 +14,7 @@ import {
     validateRemoteMcpSlug,
     type RemoteMcpConfig,
 } from '$lib/server/mcp/client'
+import { refreshRemoteMcpCatalog } from '$lib/server/mcp/refreshCatalog'
 import { emitCredentialsSaved, emitSourceEvent } from '$lib/server/extensions/admin-events'
 
 type RemoteMcpSourceResponse = {
@@ -240,6 +241,11 @@ export const POST: RequestHandler = async (event) => {
             config: {},
             secretReplaced: true,
         })
+    }
+
+    // OAuth servers stay inactive until authorized, which refreshes the catalog itself.
+    if (created.isActive) {
+        await refreshRemoteMcpCatalog(created.id, event.fetch)
     }
 
     return json(

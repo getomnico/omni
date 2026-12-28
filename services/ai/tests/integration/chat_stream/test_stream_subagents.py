@@ -16,6 +16,7 @@ from ulid import ULID
 import routers.chat as chat_module
 from db import MessagesRepository
 from db.models import Source
+from extensions.registry import set_active_extensions
 from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
 from db.tool_approvals import (
     ToolApproval,
@@ -35,6 +36,7 @@ from tests.integration.chat_stream.support import (
     _build_chat_app,
     _client,
 )
+from tests.unit.test_tool_call_events import Recorder
 from tools import ToolRegistry, ToolResult
 from tools.omni_tool_result import OAuthRequiredPayload
 
@@ -1842,3 +1844,40 @@ class TestRunsRepository:
         assert runs[stale.id].status == SubagentStatus.FAILED
         assert runs[stale.id].error == INTERRUPTED_ERROR
         assert runs[live.id].status == SubagentStatus.RUNNING
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+class TestToolCallEvents:
+    async def test_main_and_subagent_calls_each_reach_the_hook_once(
+        self, seeded_chat, redis_client, db_pool
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        llm = ScriptedLLM(
+            model_id,
+            {
+                MAIN: [
+                    search("mine", "toolu_main"),
+                    delegate({"title": "Acme", "instructions": "Research Acme"}),
+                    text("Acme renews in March."),
+                ],
+                "Research Acme": [
+                    search("acme", "toolu_a1"),
+                    text("Acme renews in March [citation:1]."),
+                ],
+            },
+        )
+        recorder = Recorder()
+        set_active_extensions([recorder])
+        try:
+            await run_chat(llm, redis_client, model_id, chat_id)
+        finally:
+            set_active_extensions([])
+
+        run = (await runs_by_title(chat_id))["Acme"]
+        by_call = {event.tool_call_id: event for event in recorder.events}
+        assert len(by_call) == len(recorder.events)
+        assert {"toolu_main", "toolu_a1", DELEGATE_ID} <= set(by_call)
+        assert by_call["toolu_main"].agent_run_id is None
+        assert by_call["toolu_a1"].agent_run_id == run.id
+        for event in recorder.events:
+            assert (event.chat_id, event.user_id) == (chat_id, user_id)

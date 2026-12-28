@@ -1,15 +1,16 @@
 use crate::credential_service::CredentialService;
 use crate::models::ConnectorManifest;
 use crate::remote_mcp::oauth::parse_oauth_config;
+use crate::remote_mcp::tool_result::McpToolResult;
 use futures::StreamExt;
 use redis::AsyncCommands;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use shared::models::{
-    ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType, IntegrationType,
-    McpPromptArgument, McpPromptDefinition, McpResourceDefinition, ServiceCredential,
-    ServiceProvider, Source,
+    ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, ActionResponse, AuthType,
+    IntegrationType, McpPromptArgument, McpPromptDefinition, McpResourceDefinition,
+    ServiceCredential, ServiceProvider, Source,
 };
 use shared::{DatabasePool, net::is_public_ip, traits::Repository};
 use std::net::SocketAddr;
@@ -125,7 +126,7 @@ impl RemoteMcpGateway {
         action: &str,
         params: JsonValue,
         user_id: Option<&str>,
-    ) -> Result<JsonValue, GatewayError> {
+    ) -> Result<ActionResponse, GatewayError> {
         ensure_active_remote_mcp_source(source)?;
         let config = parse_remote_mcp_config(source)?;
         let headers = self.runtime_auth_headers(source, &config, user_id).await?;
@@ -161,11 +162,10 @@ impl RemoteMcpGateway {
                 }),
             )
             .await?;
-        Ok(response
-            .body
-            .get("result")
-            .cloned()
-            .unwrap_or(response.body))
+        let result = response.body.get("result").cloned().ok_or_else(|| {
+            GatewayError::Protocol("tools/call response has no result".to_string())
+        })?;
+        Ok(serde_json::from_value::<McpToolResult>(result)?.into_action_response())
     }
 
     pub async fn read_resource(
@@ -1145,13 +1145,22 @@ fn map_credential_service_error(
 
 fn parse_mcp_response_body(text: &str, content_type: &str) -> Result<JsonValue, GatewayError> {
     if content_type.contains("text/event-stream") {
-        let event_data = text
+        // A server may send notifications (progress, logging) on the stream
+        // before the response to the request.
+        for event_data in text
             .lines()
             .filter_map(|line| line.strip_prefix("data:"))
             .map(str::trim)
-            .find(|line| !line.is_empty() && *line != "[DONE]")
-            .ok_or_else(|| GatewayError::Protocol("empty MCP event stream".to_string()))?;
-        Ok(serde_json::from_str(event_data)?)
+            .filter(|line| !line.is_empty() && *line != "[DONE]")
+        {
+            let message: JsonValue = serde_json::from_str(event_data)?;
+            if message.get("result").is_some() || message.get("error").is_some() {
+                return Ok(message);
+            }
+        }
+        Err(GatewayError::Protocol(
+            "MCP event stream has no response".to_string(),
+        ))
     } else if text.trim().is_empty() {
         Ok(json!({}))
     } else {
@@ -1290,6 +1299,18 @@ mod tests {
             updated_at: OffsetDateTime::now_utc(),
             created_by: "admin".to_string(),
         }
+    }
+
+    #[test]
+    fn event_stream_skips_notifications_before_the_response() {
+        let stream = concat!(
+            "event: message\n",
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n",
+            "event: message\n",
+            "data: {\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[]}}\n\n",
+        );
+        let body = parse_mcp_response_body(stream, "text/event-stream").unwrap();
+        assert_eq!(body["id"], 10);
     }
 
     #[test]

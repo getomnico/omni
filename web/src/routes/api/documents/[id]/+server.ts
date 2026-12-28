@@ -1,9 +1,11 @@
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
-import { parseDocumentPreview } from '$lib/server/document-preview'
+import { documentSourceId, parseDocumentPreview } from '$lib/server/document-preview'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 import type { RequestHandler } from './$types'
 
-export const GET: RequestHandler = async ({ params, fetch, locals }) => {
+export const GET: RequestHandler = async (event) => {
+    const { params, fetch, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -39,7 +41,8 @@ export const GET: RequestHandler = async ({ params, fetch, locals }) => {
             return json({ error: 'Service unavailable' }, { status: 502 })
         }
 
-        const preview = parseDocumentPreview(await response.json())
+        const payload: unknown = await response.json()
+        const preview = parseDocumentPreview(payload)
         if (!preview) {
             return json({ error: 'Document content not available' }, { status: 404 })
         }
@@ -51,6 +54,13 @@ export const GET: RequestHandler = async ({ params, fetch, locals }) => {
         ) {
             return json({ error: 'Access denied for this source type' }, { status: 403 })
         }
+
+        await emitRequestEvent(event, 'document.opened', {
+            documentId,
+            sourceId: documentSourceId(payload),
+            sourceType: preview.sourceType,
+            via: 'preview',
+        })
 
         return json(preview)
     } catch (error) {

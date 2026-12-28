@@ -4,6 +4,7 @@ import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
 import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
 
 type ActiveToolCallContext = {
@@ -28,7 +29,8 @@ async function activeToolCallContext(chatId: string): Promise<ActiveToolCallCont
     return { toolCallIds, parentMessageIdsByToolCallId }
 }
 
-export const POST: RequestHandler = async ({ params, locals, request }) => {
+export const POST: RequestHandler = async (event) => {
+    const { params, locals, request } = event
     const logger = locals.logger.child('chat-approve')
 
     const chatId = params.chatId
@@ -167,6 +169,31 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             toolNames: approvals.map((approval) => approval.toolName),
             denialMessageId,
         })
+
+        // Only where the stored decision changed, so a resubmitted request emits nothing.
+        const resolvedIds = new Set(resolvedApprovals.map((approval) => approval.id))
+        const decided = new Map(
+            approvals
+                .filter(
+                    (approval) =>
+                        resolvedIds.has(approval.id) &&
+                        approval.status !== decision &&
+                        approval.approvalType === 'approval' &&
+                        approval.toolName !== ASK_USER_TOOL_NAME,
+                )
+                .map((approval) => [approval.id, approval]),
+        )
+        await Promise.all(
+            [...decided.values()].map((approval) =>
+                emitRequestEvent(event, 'toolApproval.decided', {
+                    chatId,
+                    approvalId: approval.id,
+                    toolName: approval.toolName,
+                    decision,
+                    subagentRunId: approval.agentRunId,
+                }),
+            ),
+        )
 
         return json({
             status: decision,
