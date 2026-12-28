@@ -46,8 +46,8 @@ export async function handleSsoCallback(
     const code = url.searchParams.get('code')
     const state = url.searchParams.get('state')
     const error = url.searchParams.get('error')
-    const emitFailure = (reason: LoginFailureReason) =>
-        emitEvent('auth.login', {
+    const emitFailure = async (reason: LoginFailureReason) =>
+        await emitEvent('auth.login', {
             ...requestContext(event, anonymousActor),
             method: provider,
             success: false,
@@ -58,13 +58,13 @@ export async function handleSsoCallback(
     if (error) {
         const errorDescription = url.searchParams.get('error_description') || 'Unknown OAuth error'
         logger.error(`${provider} OAuth callback error:`, errorDescription)
-        emitFailure('provider_error')
+        await emitFailure('provider_error')
         redirect(302, '/login?error=oauth_error')
     }
 
     if (!code || !state) {
         logger.error('Missing required OAuth parameters')
-        emitFailure('provider_error')
+        await emitFailure('provider_error')
         redirect(302, '/login?error=invalid_oauth_response')
     }
 
@@ -108,7 +108,7 @@ export async function handleSsoCallback(
         await startSession(event, user.id, provider, false)
 
         const actor = userActor(user)
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, actor),
             method: provider,
             success: true,
@@ -142,7 +142,7 @@ export async function handleSsoCallback(
         successUrl = redirectUrl.toString()
     } catch (error) {
         logger.error(`${provider} OAuth callback error:`, error)
-        emitFailure(
+        await emitFailure(
             error instanceof Error && error.message.includes('domain')
                 ? 'domain_not_approved'
                 : 'error',

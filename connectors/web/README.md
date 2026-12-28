@@ -22,6 +22,7 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 | `user_agent` | — | Custom user agent |
 | `blacklist_patterns` | `[]` | URL patterns to skip |
 | `include_subdomains` | `false` | Follow links to subdomains |
+| `private_network` | `false` | Allow the site to have a private address. Only the source's own host is allowed, and its subdomains if those are included |
 
 ## Environment Variables
 
@@ -29,6 +30,7 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 |---|---|---|
 | `WEB_CONNECTOR_PORT` | `4004` | Port exposed by the connector |
 | `WEB_SYNC_INTERVAL_SECONDS` | `86400` | Recrawl interval |
+| `ALLOW_PRIVATE_ADDRESSES` | `true` | Set to `false` if Omni admins mustn't reach the server's private network. `private_network` then has no effect |
 | `RUST_LOG` | — | Log level (e.g. `debug`, `info`) |
 
 ## Spider Cloud (optional)

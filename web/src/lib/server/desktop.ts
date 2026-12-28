@@ -225,7 +225,8 @@ export async function authenticateDeviceToken(token: string): Promise<DeviceAuth
 /** A device token is only accepted on the desktop routes; it is not an API key. */
 export function isDesktopDeviceRequest(event: RequestEvent): boolean {
     return (
-        event.url.pathname.startsWith('/api/desktop/') &&
+        // The matched route, because a path can be spelled in several ways.
+        (event.route.id?.startsWith('/api/desktop/') ?? false) &&
         (event.request.headers.get('authorization')?.startsWith(`Bearer ${DEVICE_TOKEN_PREFIX}`) ??
             false)
     )

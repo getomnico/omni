@@ -141,6 +141,8 @@ module "compute" {
   alb_target_group_arn = module.loadbalancer.target_group_arn
   alb_dns_name         = module.loadbalancer.dns_name
   custom_domain        = var.custom_domain
+  # web only accepts connections from the ALB, which lives in the VPC.
+  trusted_proxies = var.vpc_cidr
 
   task_cpu      = var.ecs_task_cpu
   task_memory   = var.ecs_task_memory

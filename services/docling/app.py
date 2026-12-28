@@ -23,8 +23,8 @@ from docling.datamodel.pipeline_options import (
     TableFormerMode,
 )
 from docling.document_converter import DocumentConverter, PdfFormatOption
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -405,6 +405,14 @@ async def _run_job(job: Job, data: bytes, filename: str) -> None:
 
 
 app = FastAPI(title="docling", version="1.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def refuse_outbound(request: Request, call_next):
+    """Refuses requests that Omni sent to an address an admin entered."""
+    if "omni-outbound" in request.headers:
+        return Response(status_code=403)
+    return await call_next(request)
 
 
 @app.get("/health")

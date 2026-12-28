@@ -8,6 +8,7 @@ use std::time::Instant;
 use tokio::sync::{Mutex, mpsc};
 use tracing::{debug, info};
 
+use crate::address_guard::AddressGuard;
 use crate::config::WebSourceConfig;
 use crate::models::{PageSyncState, WebConnectorState, WebPage};
 
@@ -27,7 +28,11 @@ pub trait PageSource: Send + Sync {
 }
 
 /// Real implementation using spider library
-pub struct SpiderPageSource;
+#[derive(Default)]
+pub struct SpiderPageSource {
+    /// Replaces the source's own guard in tests.
+    pub(crate) guard: Option<AddressGuard>,
+}
 
 #[async_trait]
 impl PageSource for SpiderPageSource {
@@ -36,7 +41,15 @@ impl PageSource for SpiderPageSource {
         config: &WebSourceConfig,
         tx: mpsc::Sender<WebPage>,
     ) -> Result<CrawlResult> {
+        let guard = self
+            .guard
+            .clone()
+            .unwrap_or_else(|| AddressGuard::for_source(config));
+        guard.check_url(&config.root_url).await?;
+
         let mut website = config.build_spider_website()?;
+        let client = guard.build_client(&mut website)?;
+        website.set_http_client(client);
 
         let mut rx = website.subscribe(32);
 
@@ -83,7 +96,7 @@ pub struct SyncManager {
 
 impl SyncManager {
     pub fn new(sdk_client: SdkClient) -> Self {
-        Self::with_page_source(sdk_client, Arc::new(SpiderPageSource))
+        Self::with_page_source(sdk_client, Arc::new(SpiderPageSource::default()))
     }
 
     pub fn with_page_source(sdk_client: SdkClient, page_source: Arc<dyn PageSource>) -> Self {
@@ -178,6 +191,13 @@ impl SyncManager {
         // in the current crawl is treated as deleted. Emit the event and drop
         // it from the state so the next sync doesn't re-emit.
         let current = current_doc_ids.lock().await.clone();
+        if current.is_empty() && !previous_doc_ids.is_empty() {
+            // More likely an unreachable website than one with every page removed.
+            anyhow::bail!(
+                "No pages could be read from {}. The pages from earlier syncs were kept",
+                config.root_url
+            );
+        }
         let deleted_doc_ids: Vec<String> = previous_doc_ids.difference(&current).cloned().collect();
         info!(
             "Detected {} deleted pages for source {}",

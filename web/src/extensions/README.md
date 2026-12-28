@@ -6,7 +6,7 @@ Each subfolder is one extension:
 
 - `index.ts` (optional) runs in the browser and on the server. It default-exports an `OmniExtension`.
 - `server.ts` (optional) runs on the server only. It default-exports an `OmniServerExtension`.
-  It can add a request `handle`, which runs after core's own handles so `event.locals.user` is set, and listeners for core events under `on` (see `src/lib/server/extensions/events.ts`).
+  It can add a request `handle`, which runs after core's own handles so `event.locals.user` is set, and listeners for core events under `on` and `onAwaited` (see [Core events](#core-events)).
 
 A downstream build can also add `web/vite.extensions.ts`. If it exists, its default export is merged into the Vite config.
 
@@ -15,6 +15,36 @@ The registries in `src/lib/extensions` and `src/lib/server/extensions` find thes
 ## Routes
 
 Core never creates a route group named `(extensions)`. A downstream build can use that name for its own pages, for example `src/routes/(admin)/admin/settings/(extensions)/usage/`.
+
+## Core events
+
+Core emits an event after a change has been made. `src/lib/server/extensions/events.ts` lists every event and its payload.
+
+A listener under `on` runs after the caller has moved on, so it can lose an event if the process stops. A listener under `onAwaited` is waited for, for up to 2 seconds. Use it when the event has to be saved before the request is answered. If it throws or takes longer, core logs it and carries on, and the user's action still succeeds. A listener that takes too long isn't cancelled.
+
+`actor` says who did it. When a request is authenticated with an API key, the actor is still `type: 'user'` for the key's owner, and `apiKeyId` names the key.
+
+Admin changes are covered by these events:
+
+| Event                        | When it's emitted                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `user.deleted`               | An admin deletes a user.                                                                                   |
+| `user.passwordChanged`       | An admin resets a password, or the user resets or changes it.                                              |
+| `user.twoFactorChanged`      | A user changes their own two-step verification: authenticator app, passkeys or recovery codes.             |
+| `user.twoFactorReset`        | An admin resets a user's two-step verification.                                                            |
+| `source.created`             | A source is added.                                                                                         |
+| `source.updated`             | A source's settings change, including being turned on or off.                                              |
+| `source.disconnected`        | An admin disconnects a source, which also removes it. For a push source, its access is revoked.            |
+| `source.deleted`             | A source is deleted.                                                                                       |
+| `serviceCredentials.changed` | A source's credentials are added, updated or removed on their own.                                         |
+| `connectorConfig.changed`    | A connector's config, such as its OAuth client, is added or updated.                                       |
+| `provider.changed`           | A model, embedding, web search, web fetch or email provider is added, changed or removed, or made current. |
+| `model.changed`              | A model is added, changed or removed.                                                                      |
+| `settings.changed`           | A sign-in or workspace setting changes.                                                                    |
+
+A request that changes a source and its credentials emits one event for each. A save that changes nothing emits nothing, and storing a secret again counts as a change. Credentials removed because their source was removed don't get their own event.
+
+`changes` names the fields that changed. It has the old and new values only for fields that are known to be safe, so a payload never holds a password, key or token.
 
 ## Calling core from an extension
 
@@ -40,8 +70,10 @@ Then import these from `$lib/server/sources/push-sources`:
 
 - `createPushSource({ name, sourceType, config, actor })` creates an org-wide source with no sync interval and returns it. It throws `NotAPushSourceTypeError` unless a push connector owns `sourceType`. `actor` must be a user actor, who is recorded as the source's creator.
 - `pushPersonEvents(sourceId, { upserts, deletedEmails })` sends a batch of changes: a `person_sync` event for each `PersonSyncRecord` in `upserts` and a `person_deleted` event for each email in `deletedEmails`. The events go into the source's open sync run, which is opened on the first call and completed after 30 seconds without calls, so a burst of calls is one run. If another web server already has a run open for the source, the call joins it. The indexer stores each person in `people.source_data` for this source, as it does for a connector. If sending fails, it marks the run failed and throws `ConnectorManagerRequestError`.
-- `revokePushSource(sourceId)` turns the source off when whatever pushes into it loses its access, for example a revoked SCIM token. The source and what it reported stay, and the Sources page shows it as revoked. It throws `PushSourceNotFoundError` if there is no such source.
-- `deletePushSource(sourceId)` deletes the source. Background cleanup then removes everything it reported, including its entries on people. It throws `PushSourceNotFoundError` if there is no such source.
+- `revokePushSource(sourceId, { actor, request })` turns the source off when whatever pushes into it loses its access, for example a revoked SCIM token. The source and what it reported stay, and the Sources page shows it as revoked. It throws `PushSourceNotFoundError` if there is no such source.
+- `deletePushSource(sourceId, { actor, request })` deletes the source. Background cleanup then removes everything it reported, including its entries on people. It throws `PushSourceNotFoundError` if there is no such source.
+
+Creating, revoking and deleting a push source emit `source.created`, `source.disconnected` and `source.deleted`. Pass `request` with `requestInfo(event)` when there is one. `actor` and `request` are optional on revoke and delete. Without an actor, the event names the extension as a system actor.
 
 Call it once for each change as it happens. There's no need to batch changes yourself. `completeOpenRuns()` completes every open run at once, for example on shutdown.
 
@@ -65,7 +97,7 @@ These are the places an extension can hook into core:
 | Chat page data                    | `OmniServerExtension.chatPageLoad` (`ChatPageLoadContext`)                                                                  |
 | Setup steps                       | `OmniServerExtension.setupSteps` (`SetupStepDefinition`) and `OmniExtension.setupSteps` (`SetupStepProps`)                  |
 | Request handle                    | `OmniServerExtension.handle`                                                                                                |
-| Core event listeners              | `OmniServerExtension.on` (`OmniEvents`)                                                                                     |
+| Core event listeners              | `OmniServerExtension.on` and `onAwaited` (`OmniEvents`)                                                                     |
 | Pages in the `(extensions)` group | SvelteKit routes                                                                                                            |
 | Vite config                       | `web/vite.extensions.ts`                                                                                                    |
 | User functions                    | `createUser`, `updateUserProfile`, `setUserActive`                                                                          |

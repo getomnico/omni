@@ -1,4 +1,6 @@
+import { sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
+import { db } from '$lib/server/db'
 import type * as table from '$lib/server/db/schema'
 import { userRepository } from '$lib/server/db/users'
 import { DomainService } from '$lib/server/domains'
@@ -84,7 +86,7 @@ export async function createUser(input: CreateUserInput): Promise<UserRecord> {
         throw error
     }
 
-    emitEvent('user.created', {
+    await emitEvent('user.created', {
         actor: input.actor ?? userActor({ id, email }),
         occurredAt: new Date(),
         ...input.request,
@@ -94,6 +96,25 @@ export async function createUser(input: CreateUserInput): Promise<UserRecord> {
         method: input.method,
     })
     return created
+}
+
+const FIRST_ADMIN_LOCK_KEY = 7402
+
+/**
+ * Creates the first admin, or returns null when there already is one or another request is
+ * creating it. The lock keeps two sign-ups at the same moment from both becoming admins. It never
+ * waits, because the insert needs a second connection from the pool.
+ */
+export async function createFirstAdmin(
+    input: Omit<CreateUserInput, 'role'>,
+): Promise<UserRecord | null> {
+    return await db.transaction(async (tx) => {
+        const [lock] = await tx.execute<{ locked: boolean }>(
+            sql`SELECT pg_try_advisory_xact_lock(${FIRST_ADMIN_LOCK_KEY}) AS locked`,
+        )
+        if (!lock?.locked || (await userRepository.hasAnyAdminUsers())) return null
+        return await createUser({ ...input, role: 'admin' })
+    })
 }
 
 export interface UpdateUserProfileInput {
@@ -139,7 +160,7 @@ export async function updateUserProfile(input: UpdateUserProfileInput): Promise<
         throw error
     }
 
-    emitEvent('user.profileChanged', {
+    await emitEvent('user.profileChanged', {
         actor: input.actor,
         occurredAt: new Date(),
         ...input.request,
@@ -178,7 +199,7 @@ export async function setUserActive(input: SetUserActiveInput): Promise<UserReco
         await invalidateUserSessions(input.userId)
     }
 
-    emitEvent('user.activeChanged', {
+    await emitEvent('user.activeChanged', {
         actor: input.actor,
         occurredAt: new Date(),
         ...input.request,

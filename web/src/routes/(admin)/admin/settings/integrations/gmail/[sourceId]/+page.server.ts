@@ -8,6 +8,7 @@ import { serviceCredentialsRepository } from '$lib/server/repositories/service-c
 import { userRepository } from '$lib/server/db/users'
 import { getConfig } from '$lib/server/config'
 import { AuthType, SourceType } from '$lib/types'
+import { emitCredentialsSaved, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -49,7 +50,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals, fetch }) => {
+    default: async (event) => {
+        const { request, params, locals, fetch } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -112,13 +114,24 @@ export const actions: Actions = {
                     }
                 }
 
-                await serviceCredentialsRepository.updateBySourceId(source.id, {
+                const updated = await serviceCredentialsRepository.updateBySourceId(source.id, {
                     principalEmail,
                     config: { domain },
                     credentials: serviceAccountJson
                         ? { service_account_key: serviceAccountJson }
                         : null,
                 })
+                if (updated) {
+                    await emitCredentialsSaved(event, {
+                        sourceId: source.id,
+                        provider: updated.provider,
+                        ownerUserId: null,
+                        before: existingCreds,
+                        principalEmail: updated.principalEmail,
+                        config: updated.config,
+                        secretReplaced: Boolean(serviceAccountJson),
+                    })
+                }
 
                 await updateSourceById(source.id, {
                     isActive,
@@ -127,9 +140,11 @@ export const actions: Actions = {
                     userBlacklist,
                     config: { domain },
                 })
+                await emitSourceUpdated(event, source)
             } else {
                 // OAuth or other auth types — admin can only toggle enabled.
                 await updateSourceById(source.id, { isActive })
+                await emitSourceUpdated(event, source)
             }
 
             if (isActive) {

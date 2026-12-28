@@ -34,6 +34,11 @@ export interface OmniServerExtension {
     /** Listeners for core events. See `emitEvent` for when they run. */
     on?: OmniEventListeners
     /**
+     * Listeners the caller waits for, after the action has committed, so what they write isn't
+     * lost if the server stops right after answering. Keep them quick: see `emitEvent`.
+     */
+    onAwaited?: OmniEventListeners
+    /**
      * Loads this extension's data for the chat page. The result reaches the
      * `chat.afterMessages` slot as `extensionData`. A throw or timeout is
      * logged and the extension gets undefined.

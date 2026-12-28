@@ -7,6 +7,7 @@ import {
 } from '$lib/server/password-reset'
 import { rateLimit } from '$lib/server/rateLimit'
 import type { Actions, PageServerLoad } from './$types'
+import { emitEvent, requestContext, userActor } from '$lib/server/extensions/events'
 
 export const load: PageServerLoad = async ({ url }) => {
     const token = url.searchParams.get('token')
@@ -49,6 +50,13 @@ export const actions: Actions = {
                 error: 'This reset link has expired or was already used. Ask for a new one.',
             })
         }
+        // The reset link identifies the user, who isn't signed in.
+        await emitEvent('user.passwordChanged', {
+            ...requestContext(event, userActor({ id: result.userId, email: result.email })),
+            userId: result.userId,
+            email: result.email,
+            method: 'reset_link',
+        })
         throw redirect(303, '/login?reset=done')
     },
 }

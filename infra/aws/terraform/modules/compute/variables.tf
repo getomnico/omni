@@ -59,6 +59,11 @@ variable "custom_domain" {
   type        = string
 }
 
+variable "trusted_proxies" {
+  description = "Addresses the load balancer connects to web from"
+  type        = string
+}
+
 variable "task_cpu" {
   description = "ECS task CPU units"
   type        = string

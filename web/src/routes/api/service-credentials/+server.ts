@@ -16,6 +16,7 @@ import {
 import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { ServiceProvider, AuthType, IntegrationType, supportsDataSync } from '$lib/types'
+import { emitAdminEvent, emitCredentialsSaved } from '$lib/server/extensions/admin-events'
 
 /**
  * Validate an org credential and derive its admin-owned source binding for
@@ -38,9 +39,13 @@ async function validateOrgSourceBinding(
     })
 }
 
-export const POST: RequestHandler = async ({ request, locals, fetch }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals, fetch } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
+    }
+    if (locals.user.role !== 'admin') {
+        throw error(403, 'Admin access required')
     }
 
     const {
@@ -64,11 +69,6 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
     const source = await getSourceById(sourceId)
     if (!source) {
         throw error(404, 'Source not found')
-    }
-
-    const isOwner = source.createdBy === locals.user.id
-    if (locals.user.role !== 'admin' && !isOwner) {
-        throw error(403, 'Forbidden')
     }
 
     const builtInProvider = Object.values(ServiceProvider).includes(provider)
@@ -99,6 +99,11 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
             )
         }
     }
+
+    const ownerUserId = source.scope === 'user' ? source.createdBy : null
+    const replaced = ownerUserId
+        ? await serviceCredentialsRepository.getByUserAndSource(sourceId, ownerUserId)
+        : await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)
 
     try {
         // Personal-source creds belong to the source's owner (per-user row).
@@ -150,6 +155,16 @@ export const POST: RequestHandler = async ({ request, locals, fetch }) => {
                           .returning()
                       return credential
                   })
+
+        await emitCredentialsSaved(event, {
+            sourceId,
+            provider: created.provider,
+            ownerUserId,
+            before: replaced,
+            principalEmail: created.principalEmail,
+            config: created.config,
+            secretReplaced: true,
+        })
 
         if (triggerSync && supportsDataSync(source.integrationType)) {
             try {
@@ -235,9 +250,13 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     }
 }
 
-export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
+export const PATCH: RequestHandler = async (event) => {
+    const { request, locals, fetch } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
+    }
+    if (locals.user.role !== 'admin') {
+        throw error(403, 'Admin access required')
     }
 
     const { sourceId, principalEmail, credentials, config } = await request.json()
@@ -249,11 +268,6 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
     const source = await getSourceById(sourceId)
     if (!source) {
         throw error(404, 'Source not found')
-    }
-
-    const isOwner = source.createdBy === locals.user.id
-    if (locals.user.role !== 'admin' && !isOwner) {
-        throw error(403, 'Forbidden')
     }
 
     const existing = await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)
@@ -273,6 +287,18 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
             config: config !== undefined ? config || {} : undefined,
             credentials: hasNewCredentials ? credentials : null,
         })
+
+        if (updated) {
+            await emitCredentialsSaved(event, {
+                sourceId,
+                provider: updated.provider,
+                ownerUserId: null,
+                before: existing,
+                principalEmail: updated.principalEmail,
+                config: updated.config,
+                secretReplaced: Boolean(hasNewCredentials),
+            })
+        }
 
         if (hasNewCredentials && supportsDataSync(source.integrationType)) {
             try {
@@ -316,7 +342,8 @@ export const PATCH: RequestHandler = async ({ request, locals, fetch }) => {
     }
 }
 
-export const DELETE: RequestHandler = async ({ url, locals }) => {
+export const DELETE: RequestHandler = async (event) => {
+    const { url, locals } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -332,7 +359,19 @@ export const DELETE: RequestHandler = async ({ url, locals }) => {
     }
 
     try {
+        const removed = await db.query.serviceCredentials.findFirst({
+            where: eq(serviceCredentials.sourceId, sourceId),
+        })
         await serviceCredentialsRepository.deleteBySourceId(sourceId)
+        if (removed) {
+            await emitAdminEvent(event, 'serviceCredentials.changed', {
+                sourceId,
+                provider: removed.provider,
+                action: 'removed',
+                ownerUserId: null,
+                changes: [{ field: 'credentials' }],
+            })
+        }
         return json({ success: true })
     } catch (err) {
         console.error('Error deleting service credentials:', err)

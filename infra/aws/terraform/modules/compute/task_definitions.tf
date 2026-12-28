@@ -109,6 +109,7 @@ resource "aws_ecs_task_definition" "web" {
       { name = "OMNI_DOMAIN", value = var.custom_domain },
       { name = "ORIGIN", value = local.app_url },
       { name = "APP_URL", value = local.app_url },
+      { name = "TRUSTED_PROXIES", value = var.trusted_proxies },
       { name = "AI_ANSWER_ENABLED", value = var.ai_answer_enabled },
       { name = "AGENTS_ENABLED", value = var.agents_enabled }
     ])

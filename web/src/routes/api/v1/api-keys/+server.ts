@@ -59,10 +59,11 @@ export const POST: RequestHandler = async (event) => {
     if (allowed_sources != null) {
         if (
             !Array.isArray(allowed_sources) ||
+            allowed_sources.length === 0 ||
             !allowed_sources.every((s) => typeof s === 'string')
         ) {
             return json(
-                { error: 'allowed_sources must be an array of source type strings' },
+                { error: 'allowed_sources must be a non-empty array of source type strings' },
                 { status: 400 },
             )
         }
@@ -80,6 +81,21 @@ export const POST: RequestHandler = async (event) => {
         scope = 'user'
     }
 
+    // A key can't create a key that reads more than it does itself.
+    if (locals.apiKeyScope) {
+        const scopes = ['public', 'user', 'admin']
+        const limit = locals.apiKeyAllowedSources
+        if (
+            scopes.indexOf(scope) > scopes.indexOf(locals.apiKeyScope) ||
+            (limit && !allowedSources?.every((source) => limit.includes(source)))
+        ) {
+            return json(
+                { error: 'An API key can only create keys with the same or fewer permissions' },
+                { status: 403 },
+            )
+        }
+    }
+
     try {
         const result = await createApiKey(
             locals.user.id,
@@ -88,7 +104,7 @@ export const POST: RequestHandler = async (event) => {
             allowedSources,
             scope,
         )
-        emitEvent('apiKey.created', {
+        await emitEvent('apiKey.created', {
             ...requestContext(event, userActor(locals.user)),
             keyId: result.id,
             userId: locals.user.id,
@@ -136,7 +152,7 @@ export const PATCH: RequestHandler = async (event) => {
         if (!revoked) {
             return json({ error: 'API key not found' }, { status: 404 })
         }
-        emitEvent('apiKey.revoked', {
+        await emitEvent('apiKey.revoked', {
             ...requestContext(event, userActor(locals.user)),
             keyId: id,
             userId: locals.user.id,
@@ -169,7 +185,7 @@ export const DELETE: RequestHandler = async (event) => {
     if (!deleted) {
         return json({ error: 'API key not found' }, { status: 404 })
     }
-    emitEvent('apiKey.revoked', {
+    await emitEvent('apiKey.revoked', {
         ...requestContext(event, userActor(locals.user)),
         keyId: id,
         userId: locals.user.id,

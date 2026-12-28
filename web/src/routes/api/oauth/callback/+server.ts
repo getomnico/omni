@@ -27,6 +27,11 @@ import { getConfig } from '$lib/server/config'
 import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
+import {
+    emitCredentialsSaved,
+    emitSourceEvent,
+    emitSourceUpdated,
+} from '$lib/server/extensions/admin-events'
 import { IntegrationType, SourceType, supportsDataSync } from '$lib/types'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
 
@@ -138,7 +143,8 @@ async function completeLinkedCallback(
     }
 }
 
-async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser): Promise<never> {
+async function completeCallback(event: RequestEvent, user: CallbackUser): Promise<never> {
+    const { url, fetch } = event
     const code = url.searchParams.get('code')
     const stateToken = url.searchParams.get('state')
     const oauthError = url.searchParams.get('error')
@@ -386,10 +392,21 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
             })
         })
 
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: null,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: existing?.config ?? {},
+            secretReplaced: true,
+        })
+
         const credentialReady = await notifyOAuthCredentialReady(flow.sourceId)
 
         if (source.integrationType === IntegrationType.REMOTE_MCP) {
             if (credentialReady?.status !== 'completed') {
+                await emitSourceUpdated(event, source)
                 throw redirect(
                     302,
                     withErrorParam(
@@ -402,8 +419,10 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
                 .update(sources)
                 .set({ isActive: true, updatedAt: new Date() })
                 .where(eq(sources.id, flow.sourceId))
+            await emitSourceUpdated(event, source)
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
+        await emitSourceUpdated(event, source)
 
         // Called directly rather than through /api/sources/:id/sync, which needs a
         // session the browser may not have when the flow came from a desktop link.
@@ -539,6 +558,16 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
                 expiresAt: credentialExpiryFor(existingCredentials),
             })
         }
+        await emitSourceUpdated(event, source)
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: storedGrantedScopes },
+            secretReplaced: true,
+        })
         if (flow.type === 'user_write' && flow.approvalId) {
             if (!flow.approvalChatId || !flow.sourceType) {
                 throw error(400, 'OAuth approval state is incomplete')
@@ -633,6 +662,17 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
                         .delete(serviceCredentials)
                         .where(eq(serviceCredentials.sourceId, existing.id))
                 })
+                await emitSourceEvent(event, 'source.deleted', existing)
+                await emitSourceEvent(event, 'source.created', { ...existing, id: replacementId })
+                await emitCredentialsSaved(event, {
+                    sourceId: replacementId,
+                    provider: credentialProvider,
+                    ownerUserId: user.id,
+                    before: null,
+                    principalEmail: principalEmail ?? null,
+                    config: { granted_scopes: effectiveGrantedScopes },
+                    secretReplaced: true,
+                })
                 connectedSourceIds.push(replacementId)
                 continue
             }
@@ -686,6 +726,16 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
                     config: { granted_scopes: effectiveGrantedScopes },
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
+            })
+            await emitSourceUpdated(event, existing)
+            await emitCredentialsSaved(event, {
+                sourceId: existing.id,
+                provider: credentialProvider,
+                ownerUserId: user.id,
+                before: existingCredential,
+                principalEmail: principalEmail ?? null,
+                config: { granted_scopes: effectiveGrantedScopes },
+                secretReplaced: true,
             })
             connectedSourceIds.push(existing.id)
             if (sourceType === SourceType.GOOGLE_DRIVE) {
@@ -755,6 +805,16 @@ async function completeCallback({ url, fetch }: RequestEvent, user: CallbackUser
                 .where(eq(sources.id, newSource.id))
         }
         connectedSourceIds.push(newSource.id)
+        await emitSourceEvent(event, 'source.created', newSource)
+        await emitCredentialsSaved(event, {
+            sourceId: newSource.id,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: null,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: effectiveGrantedScopes },
+            secretReplaced: true,
+        })
 
         logger.info(`Created personal source ${newSource.id} (${sourceType}) for user ${user.id}`)
     }

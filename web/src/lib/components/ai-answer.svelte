@@ -81,7 +81,8 @@
         const found: AnswerSource[] = []
         const seen = new SvelteSet<string>()
         for (const [, title, url] of answer.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
-            if (seen.has(url)) continue
+            // The answer can repeat a link from an indexed document, so its scheme is untrusted.
+            if (seen.has(url) || !/^https?:\/\//i.test(url)) continue
             seen.add(url)
             found.push({ title, url })
         }

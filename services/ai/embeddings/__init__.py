@@ -15,6 +15,14 @@ class Chunk:
     embedding: list[float]
 
 
+class EmbeddingRequestError(Exception):
+    """The embedding API answered with an error."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class EmbeddingProvider(ABC):
     """Abstract base class for embedding providers."""
 
@@ -78,6 +86,7 @@ def create_embedding_provider(
 __all__ = [
     "EmbeddingProvider",
     "Chunk",
+    "EmbeddingRequestError",
     "JinaEmbeddingProvider",
     "BedrockEmbeddingProvider",
     "OpenAIEmbeddingProvider",

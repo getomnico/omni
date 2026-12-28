@@ -16,6 +16,7 @@ import { orgSourceCoversUser } from '$lib/connector-setup'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
 import { fetchConnectorRunState, type ConnectorRunState } from '$lib/server/connector-catalog'
 import type { PageServerLoad, Actions } from './$types'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
 
@@ -178,7 +179,8 @@ function parsePersonalDriveScope(formData: FormData): {
 }
 
 export const actions: Actions = {
-    disable: async ({ request, locals }) => {
+    disable: async (event) => {
+        const { request, locals } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -204,9 +206,11 @@ export const actions: Actions = {
         }
 
         await updateSourceById(sourceId, { isActive: false })
+        await emitSourceUpdated(event, source)
     },
 
-    enable: async ({ request, locals }) => {
+    enable: async (event) => {
+        const { request, locals } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -240,9 +244,11 @@ export const actions: Actions = {
         }
 
         await updateSourceById(sourceId, { isActive: true })
+        await emitSourceUpdated(event, source)
     },
 
-    configureDrive: async ({ request, locals, fetch }) => {
+    configureDrive: async (event) => {
+        const { request, locals, fetch } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -280,6 +286,7 @@ export const actions: Actions = {
         }
 
         await updateSourceById(source.id, { isActive: true, config: nextConfig })
+        await emitSourceUpdated(event, source)
 
         try {
             const response = await fetch(`${getConfig().services.connectorManagerUrl}/sync`, {
