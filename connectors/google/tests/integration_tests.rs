@@ -1,11 +1,17 @@
 mod common;
 
 use anyhow::Result;
+use omni_connector_sdk::SdkClient;
+use omni_google_connector::admin::AdminClient;
 use omni_google_connector::models::WebhookNotification;
+use omni_google_connector::routes;
+use omni_google_connector::sync::SyncManager;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::SyncStatus;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::net::TcpListener;
 
 use common::GoogleConnectorTestFixture;
 
@@ -137,6 +143,76 @@ async fn test_webhook_debounce_buffers_and_flushes() -> Result<()> {
         "failed sync run should record an error message"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webhook_ignores_unknown_sources() -> Result<()> {
+    let fixture = GoogleConnectorTestFixture::new().await?;
+    let real = fixture.source_id().to_string();
+
+    let user_id = fixture.create_test_user("webhook@example.com").await?;
+    let mut unusable = Vec::new();
+    for (source_type, change) in [
+        ("google_drive", "is_active = false"),
+        ("google_drive", "is_deleted = true"),
+        ("slack", "is_active = true"),
+    ] {
+        let id = fixture
+            .create_test_source("Unusable", source_type.to_string(), &user_id)
+            .await?;
+        sqlx::query(&format!("UPDATE sources SET {change} WHERE id = $1"))
+            .bind(&id)
+            .execute(fixture.pool())
+            .await?;
+        unusable.push(id);
+    }
+
+    for token in unusable.into_iter().chain([
+        shared::utils::generate_ulid(),
+        "x".repeat(6000),
+        format!("../source/{real}"),
+        format!("{real}?a=b"),
+    ]) {
+        fixture
+            .sync_manager
+            .handle_webhook_notification(WebhookNotification {
+                channel_id: "forged".to_string(),
+                resource_state: "change".to_string(),
+                resource_id: None,
+                resource_uri: None,
+                changed: None,
+                source_id: Some(token),
+            })
+            .await?;
+    }
+
+    assert!(fixture.sync_manager.webhook_debounce.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webhook_asks_google_to_retry_when_the_manager_is_down() -> Result<()> {
+    let admin_client = Arc::new(AdminClient::new());
+    let sync_manager = Arc::new(SyncManager::new(
+        Arc::clone(&admin_client),
+        SdkClient::new("http://127.0.0.1:1"),
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/webhook", listener.local_addr()?);
+    let router = routes::build_router(sync_manager, admin_client);
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("x-goog-channel-id", "channel")
+        .header("x-goog-resource-state", "change")
+        .header("x-goog-channel-token", shared::utils::generate_ulid())
+        .send()
+        .await?;
+
+    assert_eq!(response.status().as_u16(), 503);
     Ok(())
 }
 

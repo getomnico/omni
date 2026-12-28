@@ -26,6 +26,7 @@ pub const MAX_EXTRACT_INPUT_BYTES: usize = 4096;
 pub struct Fixture {
     pub test_env: TestEnvironment,
     pub sdk_client: SdkClient,
+    pub manager_url: String,
     _server: tokio::task::JoinHandle<()>,
 }
 
@@ -101,6 +102,7 @@ impl Fixture {
         Ok(Self {
             test_env,
             sdk_client: SdkClient::new(&format!("http://{addr}")),
+            manager_url: format!("http://{addr}"),
             _server: server,
         })
     }

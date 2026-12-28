@@ -7,7 +7,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.responses import JSONResponse, Response
-from omni_connector import ActionDefinition, ActionResponse, Connector, SyncContext, SyncMode
+from omni_connector import (
+    ActionDefinition,
+    ActionResponse,
+    Connector,
+    Source,
+    SyncContext,
+    SyncMode,
+)
 
 from .client import AuthenticationError, ForbiddenError, NotionClient, NotionError
 from .config import CHECKPOINT_INTERVAL, RATE_LIMIT_DELAY
@@ -167,6 +174,8 @@ class NotionConnector(Connector):
         action: str,
         params: dict[str, Any],
         credentials: dict[str, Any],
+        source: Source | None = None,
+        actor_email: str | None = None,
     ) -> JSONResponse | Response:
         if action != "export_data_source_csv":
             return ActionResponse.not_supported(action).to_response(status_code=404)
@@ -183,7 +192,8 @@ class NotionConnector(Connector):
                 "Missing data_source_id or database_id parameter"
             ).to_response(status_code=400)
 
-        api_url = params.get("api_url")
+        # The token goes to this address, so it never comes from the caller's params.
+        api_url = source.config.get("api_url") if source else None
         client = NotionClient(
             token=token,
             base_url=api_url,

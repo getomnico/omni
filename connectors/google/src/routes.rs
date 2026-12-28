@@ -55,17 +55,15 @@ async fn handle_webhook(
         notification.channel_id, notification.resource_state, notification.source_id
     );
 
-    let sync_manager = state.sync_manager.clone();
-    let notification_clone = notification.clone();
-
-    tokio::spawn(async move {
-        if let Err(e) = sync_manager
-            .handle_webhook_notification(notification_clone)
-            .await
-        {
+    // Google sends the notification again after a 503.
+    state
+        .sync_manager
+        .handle_webhook_notification(notification)
+        .await
+        .map_err(|e| {
             error!("Failed to handle webhook notification: {}", e);
-        }
-    });
+            StatusCode::SERVICE_UNAVAILABLE
+        })?;
 
     Ok(StatusCode::OK)
 }
