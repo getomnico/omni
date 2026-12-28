@@ -26,6 +26,10 @@ export async function stopTestDb(): Promise<void> {
     await container.stop()
 }
 
+export function getTestDbUrl(): string {
+    return container.getConnectionUri()
+}
+
 export function getTestDb(): PostgresJsDatabase<typeof schema> {
     return db
 }
