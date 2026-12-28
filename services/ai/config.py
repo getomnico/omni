@@ -138,13 +138,12 @@ SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
 AI_EXTRACTION_WORKERS = get_env_positive_int("AI_EXTRACTION_WORKERS", 2)
 DOCLING_URL: str | None = os.getenv("DOCLING_URL") or None
 # OCR of scanned PDFs, and of image files when OCR_IMAGES_ENABLED is set.
-# Off by default: OCR can take minutes per file.
-OCR_ENABLED = get_env_flag("OCR_ENABLED", False)
+OCR_ENABLED = get_env_flag("OCR_ENABLED", True)
 # Tesseract language codes joined with '+'; each needs its language pack in
 # the image (build argument OCR_LANGUAGE_PACKS).
 OCR_LANGUAGES = get_optional_env("OCR_LANGUAGES", "eng").strip()
 OCR_DPI = get_env_positive_int("OCR_DPI", 300)
-OCR_MAX_PAGES = get_env_positive_int("OCR_MAX_PAGES", 50)
+OCR_MAX_PAGES = get_env_positive_int("OCR_MAX_PAGES", 20)
 OCR_MIN_PAGE_TEXT_CHARS = get_env_positive_int("OCR_MIN_PAGE_TEXT_CHARS", 50)
 OCR_TIMEOUT_SECONDS = get_env_positive_int("OCR_TIMEOUT_SECONDS", 600)
 OCR_IMAGES_ENABLED = get_env_flag("OCR_IMAGES_ENABLED", False)

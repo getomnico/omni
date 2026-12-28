@@ -235,14 +235,13 @@ ai:
   # OCR during the text extraction of synced documents, for PDF pages without a
   # text layer. Docling, when enabled, converts those files instead.
   ocr:
-    # Off by default: OCR can take minutes per file.
-    enabled: false
+    enabled: true
     # Tesseract languages, e.g. "deu+eng". The published image ships English
     # only; other languages need an image built with OCR_LANGUAGE_PACKS.
     languages: eng
     # Also OCR image files (scans). Photos and small images yield no text.
     images: false
-    maxPages: 50
+    maxPages: 20
     timeoutSeconds: 600
   # Volume for downloaded models, mounted at modelPath.
   persistence:
