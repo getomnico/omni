@@ -421,7 +421,11 @@ class TestLocalTools:
         assert chat is not None
 
         result = await chat_module._build_registry(
-            SimpleNamespace(app=app), chat, is_admin=False, loaded_toolsets=set()
+            SimpleNamespace(app=app),
+            chat,
+            is_admin=False,
+            loaded_toolsets=set(),
+            memory_enabled=False,
         )
 
         assert result.local_tool_handler is not None
