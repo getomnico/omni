@@ -1438,6 +1438,7 @@ class StreamChatHandler:
             pending_interventions=pending_interventions,
             transform_steering_message=transform_steering_message,
             subagents=subagents,
+            agent_id=chat.agent_id,
         )
         if routed:
             gen = _with_leading_event(await _model_selected_event(chat), gen)

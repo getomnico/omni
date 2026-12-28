@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from routing.types import ModelRouter
@@ -52,6 +52,36 @@ class UsageEnricher(Protocol):
     async def enrich(self, ctx: UsageContext) -> UsageAttribution: ...
 
 
+ToolCallOutcome = Literal["success", "error", "cancelled"]
+
+
+@dataclass(frozen=True)
+class ToolCallEvent:
+    """A tool call that finished. It never holds the call's input or result."""
+
+    tool_name: str
+    # The person the call was made for. None for an org agent's scheduled run.
+    user_id: str | None
+    user_email: str | None
+    # None for an agent's scheduled run, which has no chat.
+    chat_id: str | None
+    agent_id: str | None
+    # The agent run or sub-agent run that made the call.
+    agent_run_id: str | None
+    tool_call_id: str | None
+    # The approval that let the call run, when it needed one.
+    approval_id: str | None
+    # The source and action of a connector tool; all None for other tools.
+    source_id: str | None
+    source_type: str | None
+    source_name: str | None
+    action_name: str | None
+    is_write: bool | None
+    outcome: ToolCallOutcome
+    started_at: datetime
+    duration_ms: int
+
+
 class AIExtension:
     """Base class for omni-ai extensions registered under the
     ``omni_ai.extensions`` entry point group."""
@@ -73,6 +103,11 @@ class AIExtension:
         """Tools to add to core's built-in toolsets, which the model loads only
         when it needs them. Called like ``tool_handlers``."""
         return []
+
+    async def on_tool_call(self, event: ToolCallEvent) -> None:
+        """Called after each tool call in a chat, sub-agent or agent run.
+        A call waits up to 2 seconds for it."""
+        return None
 
     async def shutdown(self) -> None:
         return None

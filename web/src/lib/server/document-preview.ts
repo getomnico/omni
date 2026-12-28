@@ -60,6 +60,18 @@ function stripLineNumbers(text: string): string {
         .join('\n')
 }
 
+const documentSourceSchema = z.object({
+    results: z
+        .tuple([z.object({ document: z.object({ source_id: z.string() }) })])
+        .rest(z.unknown()),
+})
+
+/** The source of the document in a read-by-document-id response, if it names one. */
+export function documentSourceId(payload: unknown): string | null {
+    const parsed = documentSourceSchema.safeParse(payload)
+    return parsed.success ? parsed.data.results[0].document.source_id : null
+}
+
 /**
  * Converts the searcher's read-by-document-id response into a preview.
  * Returns null when the searcher found no readable content for the document.

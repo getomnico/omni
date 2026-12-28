@@ -46,6 +46,17 @@ A request that changes a source and its credentials emits one event for each. A 
 
 `changes` names the fields that changed. It has the old and new values only for fields that are known to be safe, so a payload never holds a password, key or token.
 
+What people do in chats and with documents is covered by these:
+
+| Event                  | When it's emitted                                                             |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `chat.created`         | A user starts a chat.                                                         |
+| `chat.deleted`         | A user deletes a chat.                                                        |
+| `document.opened`      | A document's content is returned, to the in-app preview or the documents API. |
+| `toolApproval.decided` | A user approves or denies a tool call.                                        |
+
+Their payloads hold ids and types only. They never carry a title, a message, a tool's input or an answer. A document's title can be an email's subject, which an admin may not be allowed to read. A tool call that runs without asking has no `toolApproval.decided`, and neither does an answer to a question the agent asked.
+
 ## Calling core from an extension
 
 Server code in an extension can import these functions from `$lib/server/users`. They are the same ones core's own routes use, so the same events fire.

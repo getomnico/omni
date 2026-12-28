@@ -5,6 +5,7 @@ from importlib.metadata import entry_points
 from typing import TYPE_CHECKING
 
 from .registry import set_active_extensions
+from .tool_calls import drain_tool_call_hooks
 from .types import AIExtension
 
 if TYPE_CHECKING:
@@ -95,6 +96,7 @@ async def start_extensions(app_state: AppState) -> None:
 
 
 async def stop_extensions(app_state: AppState) -> None:
+    await drain_tool_call_hooks()
     await _shutdown_all(app_state.extensions)
     app_state.extensions = []
     set_active_extensions([])

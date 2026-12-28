@@ -1,5 +1,6 @@
 """Non-interactive agent executor — mirrors the chat loop but without streaming/approval."""
 
+import dataclasses
 import json
 import logging
 from dataclasses import dataclass
@@ -555,6 +556,8 @@ async def _run_agent_loop(
         user_groups=agent_user_groups,
         user_configuration=agent_user_configuration,
         skip_permission_check=is_org_agent,
+        agent_id=agent.id,
+        agent_run_id=run.id,
     )
 
     # Compaction support — use secondary model for summarization when available
@@ -825,7 +828,11 @@ async def _run_agent_loop(
                 "Agent %s run %s: executing tool %s", agent.id, run.id, tool_name
             )
 
-            result = await registry.execute(tool_name, tool_call["input"], context)
+            result = await registry.execute(
+                tool_name,
+                tool_call["input"],
+                dataclasses.replace(context, tool_call_id=tool_call["id"]),
+            )
             tool_result = ToolResultBlockParam(
                 type="tool_result",
                 tool_use_id=tool_call["id"],

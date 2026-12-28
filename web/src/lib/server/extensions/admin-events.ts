@@ -8,11 +8,8 @@ import { getSourceById } from '$lib/server/db/sources'
 import type { Model, Source } from '$lib/server/db/schema'
 import { createLogger } from '$lib/server/logger'
 import {
-    anonymousActor,
-    emitEvent,
-    requestContext,
-    userActor,
-    type EventContext,
+    emitRequestEvent as emitAdminEvent,
+    type EventDetails,
     type FieldChange,
     type OmniEvents,
     type SettingValue,
@@ -23,22 +20,8 @@ const logger = createLogger('admin-events')
 
 export type AdminRequest = Pick<RequestEvent, 'request' | 'getClientAddress' | 'locals'>
 
-export type EventDetails<K extends keyof OmniEvents> = Omit<OmniEvents[K], keyof EventContext>
-
 /** Emits `name` with the current request's user as the actor. */
-export async function emitAdminEvent<K extends keyof OmniEvents>(
-    event: AdminRequest,
-    name: K,
-    details: EventDetails<K>,
-): Promise<void> {
-    try {
-        const user = event.locals.user
-        const context = requestContext(event, user ? userActor(user) : anonymousActor)
-        await emitEvent(name, { ...context, ...details } as OmniEvents[K])
-    } catch (error) {
-        logger.error('Failed to emit event', error as Error, { event: name })
-    }
-}
+export { emitAdminEvent }
 
 /**
  * For a change a user made to their own second factors. `readEnabled` says whether two-step
