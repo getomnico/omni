@@ -375,7 +375,7 @@ resource "aws_ecs_task_definition" "google_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4001" },
       { name = "CONNECTOR_HOST_NAME", value = "google-connector" },
       { name = "GOOGLE_MAX_AGE_DAYS", value = var.google_max_age_days },
@@ -383,10 +383,7 @@ resource "aws_ecs_task_definition" "google_connector" {
       { name = "WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS", value = var.webhook_renewal_check_interval_seconds }
     ])
 
-    secrets = [
-      { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
-      { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
-    ]
+    secrets = []
   }])
 
   tags = merge(local.common_tags, {
@@ -425,7 +422,7 @@ resource "aws_ecs_task_definition" "atlassian_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4003" },
       { name = "CONNECTOR_HOST_NAME", value = "atlassian-connector" }
     ])
@@ -469,7 +466,7 @@ resource "aws_ecs_task_definition" "web_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4004" },
       { name = "CONNECTOR_HOST_NAME", value = "web-connector" }
     ])

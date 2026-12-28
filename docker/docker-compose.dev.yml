@@ -254,7 +254,6 @@ services:
       context: ..
       dockerfile: connectors/filesystem/Dockerfile
     environment:
-      <<: *dev-database-url
       RUST_BACKTRACE: full
 
   paperless-connector:

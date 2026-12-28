@@ -307,9 +307,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `connectors.<name>.enabled` | `true` for `web` only | Deploy the connector |
 | `connectors.<name>.port` | `4001` to `4021` | Connector port, as in Compose |
 | `connectors.<name>.image` | `omni-<name>-connector` | Image repository under `image.registry` |
-| `connectors.<name>.redis` | as in Compose | Pass `REDIS_URL` |
-| `connectors.<name>.encryption` | `true` for `google` | Pass the encryption key and salt |
-| `connectors.<name>.database` | `true` for `filesystem` | Pass the database settings |
+| `connectors.<name>.redis` | `false` | Pass `REDIS_URL`. No built-in connector needs it |
+| `connectors.<name>.encryption` | `false` | Pass the encryption key and salt. No built-in connector needs them |
+| `connectors.<name>.database` | `false` | Pass the database settings. No built-in connector needs them |
 | `connectors.<name>.domain` | `true` for `google` | Pass `OMNI_DOMAIN`, the host of `config.appUrl` |
 | `connectors.<name>.volumes` / `.volumeMounts` | unset | Raw Kubernetes volumes and mounts for the pod |
 | `docling.enabled` | `false` | Deploy Docling |
