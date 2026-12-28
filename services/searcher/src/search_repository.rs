@@ -575,6 +575,9 @@ impl SearchDocumentRepository {
                 / (86400.0 * $6::double precision)))::real"
         );
 
+        // A generic plan cannot estimate a parameterized LIMIT and may sort
+        // the entire embedding table. Expose the integer bound to the planner.
+        let candidate_limit = limit.saturating_add(offset).saturating_mul(3);
         let query_str = format!(
             r#"
             WITH candidates AS MATERIALIZED (
@@ -593,7 +596,7 @@ impl SearchDocumentRepository {
                 JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
                 {where_clause}
                 ORDER BY {distance}
-                LIMIT ($2 + $3) * 3
+                LIMIT {candidate_limit}
             ),
             scored_candidates AS (
                 SELECT
