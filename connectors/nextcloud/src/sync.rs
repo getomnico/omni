@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use omni_connector_sdk::{
     ConnectorEvent, DocumentMetadata, DocumentPermissions, SyncContext, SyncType,
 };
@@ -143,8 +143,11 @@ async fn execute_sync(
                 skipped_server_keys.insert(key);
             }
         }
-        Err(_) => {
-            info!("Depth: infinity not supported, using paginated directory traversal");
+        Err(e) => {
+            info!(
+                "Depth: infinity listing failed, using paginated directory traversal: {:#}",
+                e
+            );
 
             let mut dir_queue = std::collections::VecDeque::new();
             dir_queue.push_back(base_url.clone());
@@ -163,13 +166,13 @@ async fn execute_sync(
                     continue;
                 }
 
-                let entries = match client.list_directory(&dir_url).await {
-                    Ok(e) => e,
-                    Err(e) => {
-                        warn!("Failed to list directory {}: {}", dir_url, e);
-                        continue;
-                    }
-                };
+                // Deletions are inferred from what the listing lacks, so any gap in it fails
+                // the run. That includes a 404: a folder that was really removed is absent
+                // from its parent's listing on the next run.
+                let entries = client
+                    .list_directory(&dir_url)
+                    .await
+                    .map_err(|e| anyhow!("Failed to list directory {}: {:#}", dir_url, e))?;
 
                 let parent_path = canonical;
                 let mut page_files = Vec::new();
