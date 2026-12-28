@@ -21,8 +21,7 @@ async function listen(): Promise<void> {
 
 /**
  * Calls `notify` whenever a sync run changes, until the returned function is called. LISTEN needs
- * a connection of its own, so all subscribers share one: with one each, a single person could
- * use up the database's connections.
+ * a connection of its own, so all subscribers share one.
  */
 export async function onSyncRunUpdate(notify: () => void): Promise<() => void> {
     listening ??= listen().catch((error) => {
