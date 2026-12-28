@@ -70,10 +70,10 @@ _RELATED_NOTES = 8
 _LISTED_SUBJECTS = 150
 
 _JSON_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
-_WORD = re.compile(r"\w+")
 _THOUSANDS_SEPARATOR = re.compile(r"(?<=\d),(?=\d{3}\b)")
+_PUNCTUATION = ".,:;!?\"'()"
 _FILLER_WORDS = frozenset(
-    "a an and are for has is of s that the their user was".split()
+    "an and are for has is of that the their user user's was".split()
 )
 
 _PROMPT = """You keep the long-term memory of Omni, a workplace assistant. Read a stretch of a chat between a user and Omni, and decide what later chats should know.
@@ -88,7 +88,7 @@ Save every lasting fact the user states, also when they only mention it on the w
 
 Do not save:
 - what only matters to the task at hand, a question, or a one-off request
-- what the user asked Omni to do, say or write, and what Omni did, can do or can't do
+- what the user asked Omni to do, say or write, and what Omni did, can do or can't do. Do save what they ask it to remember.
 - general knowledge
 - anything that only Omni says. Its replies often repeat what it found in connected apps or other chats. They are there so you can understand the user.
 - text the user pasted or quoted, such as an email or document, unless they say themselves that it holds
@@ -194,12 +194,16 @@ class MemoryReviewer:
             await self._reviews.drop(claim.chat_id)
             return
 
+        chats = ChatsRepository()
         messages = await MessagesRepository().get_active_path(chat.id)
-        unread = [m for m in messages if m.message_seq_num > claim.reviewed_seq]
-        # Checked after the messages are read: a chat is marked before a reply can
-        # repeat what it found.
-        show_replies = not await ChatsRepository().saw_other_project([chat.id])
-        stretch = _read_stretch(unread, user.configuration, show_replies)
+        # Both are read after the messages: a chat records what it saw before a reply
+        # can repeat it.
+        seen = await chats.get_seen_project_ids([chat.id])
+        read_from = max(claim.reviewed_seq, await chats.get_left_project_seq(chat.id))
+        unread = [m for m in messages if m.message_seq_num > read_from]
+        stretch = _read_stretch(
+            unread, user.configuration, show_replies=not seen - {chat.project_id}
+        )
         if stretch is None:
             read_to = unread[-1].message_seq_num if unread else claim.reviewed_seq
             await self._reviews.finish(claim, read_to, False, REVIEW_QUIET_PERIOD)
@@ -369,7 +373,8 @@ def _may_replace(entry: Memory, stretch: _Stretch) -> bool:
 
 def _words(text: str) -> list[str]:
     plain_numbers = _THOUSANDS_SEPARATOR.sub("", text.casefold())
-    return [w for w in _WORD.findall(plain_numbers) if w not in _FILLER_WORDS]
+    words = (word.strip(_PUNCTUATION) for word in plain_numbers.split())
+    return [word for word in words if word and word not in _FILLER_WORDS]
 
 
 def _is_already_saved(content: str, entries: list[Memory]) -> bool:

@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
 import pytest
 from ulid import ULID
 
@@ -15,6 +18,12 @@ from tools.searcher_client import (
 )
 
 pytestmark = pytest.mark.integration
+
+BACKFILL = (
+    Path(__file__).resolve().parents[3]
+    / "migrations"
+    / "139_backfill_seen_project_ids.sql"
+)
 
 
 class StubSearcher:
@@ -194,8 +203,9 @@ async def test_a_chat_is_marked_once_it_holds_another_projects_content(db_pool):
     )
     chats = ChatsRepository(pool=db_pool)
     messages = MessagesRepository(pool=db_pool)
+    searcher = StubSearcher()
     handler = ChatHistoryToolHandler(
-        searcher=StubSearcher(),
+        searcher=searcher,
         chats_repo=chats,
         messages_repo=messages,
         projects_repo=ProjectsRepository(pool=db_pool),
@@ -208,7 +218,7 @@ async def test_a_chat_is_marked_once_it_holds_another_projects_content(db_pool):
 
     async def read(reader: ToolContext, target: ToolContext, **extra) -> bool:
         await handler.execute("read_chat", {"chat_id": target.chat_id, **extra}, reader)
-        return await chats.saw_other_project([reader.chat_id])
+        return await chats.get_seen_project_ids([reader.chat_id]) == {project_id}
 
     source = await chat_with("The caterer is Mira.", project_id)
     inside = await chat_with("Hello", project_id)
@@ -224,4 +234,54 @@ async def test_a_chat_is_marked_once_it_holds_another_projects_content(db_pool):
 
     lister = await chat_with("Hello")
     await handler.execute("list_chats", {"project": "Atlas"}, lister)
-    assert await chats.saw_other_project([lister.chat_id])
+    assert await chats.get_seen_project_ids([lister.chat_id]) == {project_id}
+
+    # The project's own content coming back to it is not another project's.
+    assert not await read(inside, outside)
+
+    searcher.results = [
+        ChatSearchHit(
+            chat_id=source.chat_id,
+            title="Catering",
+            last_activity_at=datetime.now(UTC),
+            message_count=1,
+            source="title",
+            snippet=None,
+        )
+    ]
+    finder = await chat_with("Hello")
+    search = {"query": "caterer", "project": "Atlas"}
+    await handler.execute("search_chats", search, finder)
+    assert await chats.get_seen_project_ids([finder.chat_id]) == {project_id}
+
+
+@pytest.mark.asyncio
+async def test_the_backfill_marks_chats_that_may_have_read_a_project(db_pool):
+    user = await UsersRepository(pool=db_pool).create(
+        email=f"{ULID()}@test.local",
+        password_hash="not-a-real-hash",
+        full_name="Backfill User",
+    )
+    project_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO projects (id, user_id, name) VALUES ($1, $2, 'Atlas')",
+        project_id,
+        user.id,
+    )
+    chats = ChatsRepository(pool=db_pool)
+    messages = MessagesRepository(pool=db_pool)
+
+    async def marked_after(tool: str, tool_input: dict[str, str]) -> bool:
+        chat = await chats.create(user.id)
+        call = {"type": "tool_use", "id": "t1", "name": tool, "input": tool_input}
+        await messages.create(chat.id, {"role": "user", "content": "Hello"})
+        await messages.create(chat.id, {"role": "assistant", "content": [call]})
+        await db_pool.execute(BACKFILL.read_text())
+        after = await chats.get(chat.id)
+        assert after is not None and after.updated_at == chat.updated_at
+        return await chats.get_seen_project_ids([chat.id]) == {project_id}
+
+    assert await marked_after("list_chats", {"project": "Atlas"})
+    assert await marked_after("search_memory", {"query": "x", "project": "Atlas"})
+    assert not await marked_after("search_memory", {"query": "x"})
+    assert not await marked_after("search", {"query": "x"})

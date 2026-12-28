@@ -333,7 +333,8 @@ class MemoryToolHandler:
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
         params = _SaveInput.model_validate(tool_input)
-        if await self._chats.saw_other_project([context.chat_id]):
+        seen = await self._chats.get_seen_project_ids([context.chat_id])
+        if seen - {context.project_id}:
             return _text(_SAW_OTHER_PROJECT, is_error=True)
         view = MemoryView.chat(context.project_id)
         location = MemoryLocation.of_chat(context.project_id)
@@ -391,11 +392,12 @@ class MemoryToolHandler:
             kind=params.kind,
             limit=params.limit,
         )
-        if any(
-            hit.memory.location.project_id not in (None, context.project_id)
-            for hit in hits
+        if (
+            project is not None
+            and project.id != context.project_id
+            and any(hit.memory.location.project_id == project.id for hit in hits)
         ):
-            await self._chats.mark_saw_other_project(context.chat_id)
+            await self._chats.add_seen_project_ids(context.chat_id, {project.id})
         found = (
             _list([hit.memory for hit in hits])
             if hits

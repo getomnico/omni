@@ -480,18 +480,22 @@ class ChatHistoryToolHandler:
             is_error=True,
         )
 
-    async def _track_other_project(
+    async def _track_projects_seen(
         self, context: ToolContext, project: Project | None, chat_ids: list[str]
     ) -> None:
-        """Mark the current chat if these chats hold something from another project.
+        """Record on the current chat which other projects these chats hold content from.
 
-        They also do when they are outside it but read it themselves.
+        A chat outside a project can hold some too, if it read the project itself.
         """
         if not chat_ids:
             return
-        is_other = project is not None and project.id != context.project_id
-        if is_other or await self._chats.saw_other_project(chat_ids):
-            await self._chats.mark_saw_other_project(context.chat_id)
+        seen = await self._chats.get_seen_project_ids(chat_ids)
+        if project is not None:
+            seen.add(project.id)
+        if context.project_id is not None:
+            seen.discard(context.project_id)
+        if seen:
+            await self._chats.add_seen_project_ids(context.chat_id, seen)
 
     async def _execute_search(
         self, tool_input: dict, context: ToolContext
@@ -540,7 +544,7 @@ class ChatHistoryToolHandler:
                 )
             )
             hits = response.results
-            await self._track_other_project(
+            await self._track_projects_seen(
                 context, project, [hit.chat_id for hit in hits]
             )
         except Exception:
@@ -590,7 +594,7 @@ class ChatHistoryToolHandler:
                 until=until,
                 exclude_chat_id=context.chat_id,
             )
-            await self._track_other_project(
+            await self._track_projects_seen(
                 context, project, [item.chat_id for item in items]
             )
         except Exception:
@@ -652,7 +656,7 @@ class ChatHistoryToolHandler:
             path = await self._messages.get_active_path(
                 params.chat_id, message_id=params.message_id
             )
-            await self._track_other_project(context, other_project, [chat.id])
+            await self._track_projects_seen(context, other_project, [chat.id])
         except Exception:
             logger.exception(
                 "Chat history read failed for chat %s and user %s",

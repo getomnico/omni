@@ -432,7 +432,7 @@ async def test_a_project_fact_stays_in_its_project(world):
 
 async def test_replies_are_left_out_once_a_chat_read_another_project(world):
     await world.say("Who is the caterer for Gamma?", "Let me look.")
-    await ChatsRepository(world.pool).mark_saw_other_project(world.chat_id)
+    await ChatsRepository(world.pool).add_seen_project_ids(world.chat_id, {str(ULID())})
     await world.say("Thanks. By the way, I prefer tea.", "Mira caters for Gamma.")
     await world.review()
     [prompt] = world.model.prompts
@@ -446,7 +446,12 @@ async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_
     await _move_into_project(world)
     await world.say("Mira caters", "Mira it is.")
     await _move(world, None)
-    assert await world.waiting() is None
+    await world.review()
+    assert world.model.prompts == []
+    # A turn paused inside the project and resumed outside starts from its old question.
+    await world.provider.on_turn_started(world.user_id, world.chat_id, None, 1)
+    await world.review()
+    assert world.model.prompts == []
     await world.say("I prefer tea", "Tea noted, and Mira caters.")
     await world.review()
     [prompt] = world.model.prompts
@@ -458,7 +463,8 @@ async def test_moving_a_chat_into_a_project_keeps_its_review(world):
     await world.say("Mira caters")
     await _move_into_project(world)
     assert await world.waiting() is not None
-    assert not await ChatsRepository(world.pool).saw_other_project([world.chat_id])
+    await world.review()
+    assert "Mira caters" in world.model.prompts[0]
 
 
 async def test_a_deleted_project_entry_is_not_named_to_other_chats(world):
@@ -483,9 +489,12 @@ async def test_a_fact_is_not_saved_twice_under_another_subject(world):
         _entry("Launch budget", "The launch budget is 40,000 euros."),
         _entry("Budget", "Launch budget: 40000 euros"),
         _entry("Old budget", "The launch budget is not 40,000 euros."),
+        _entry("Backend", "Prefers C++."),
+        _entry("Tools", "Prefers C#."),
     ]
     await world.review()
-    assert {e.subject for e in await world.entries()} == {"Launch budget", "Old budget"}
+    subjects = {e.subject for e in await world.entries()}
+    assert subjects == {"Launch budget", "Old budget", "Backend", "Tools"}
 
 
 async def test_tool_results_are_not_shown_to_the_review(world):

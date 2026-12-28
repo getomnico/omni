@@ -1,7 +1,11 @@
--- True once a chat may hold something learned from a project it isn't in: it read
--- that project's chats or memory, or it was in the project before. Nothing Omni says
--- in such a chat is saved to memory, or one project's facts would leave the project.
-ALTER TABLE chats ADD COLUMN saw_other_project BOOLEAN NOT NULL DEFAULT FALSE;
+-- Projects whose content a chat may hold: it read their chats or memory, or it was in
+-- them before. Nothing Omni says in a chat that saw another project is saved to memory,
+-- or that project's facts would leave the project.
+ALTER TABLE chats ADD COLUMN seen_project_ids TEXT[] NOT NULL DEFAULT '{}';
+
+-- The last message_seq_num when the chat last left a project. The memory review never
+-- reads up to it, or what was written inside would be saved as if written outside.
+ALTER TABLE chats ADD COLUMN left_project_seq INTEGER NOT NULL DEFAULT 0;
 
 CREATE OR REPLACE FUNCTION update_chats_before_update()
 RETURNS TRIGGER AS $$
@@ -10,30 +14,17 @@ BEGIN
         NEW.memory_snapshot = NULL;
         NEW.updated_at = NOW();
         IF OLD.project_id IS NOT NULL THEN
-            NEW.saw_other_project = TRUE;
-            -- What was written while the chat was in the project must not be reviewed
-            -- as if it had been written outside.
-            DELETE FROM chat_memory_reviews WHERE chat_id = OLD.id;
+            NEW.seen_project_ids = ARRAY(
+                SELECT DISTINCT unnest(NEW.seen_project_ids || OLD.project_id::text)
+            );
+            NEW.left_project_seq = COALESCE(
+                (SELECT MAX(message_seq_num) FROM chat_messages WHERE chat_id = OLD.id), 0
+            );
         END IF;
     ELSIF NEW.memory_snapshot IS NOT DISTINCT FROM OLD.memory_snapshot
-        AND NEW.saw_other_project IS NOT DISTINCT FROM OLD.saw_other_project THEN
+        AND NEW.seen_project_ids = OLD.seen_project_ids THEN
         NEW.updated_at = NOW();
     END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
-
--- Chats that may have read a project before this was tracked.
-UPDATE chats c SET saw_other_project = TRUE
-WHERE EXISTS (SELECT 1 FROM projects p WHERE p.user_id = c.user_id)
-  AND EXISTS (
-      SELECT 1 FROM chat_messages m
-      WHERE m.chat_id = c.id
-        AND jsonb_path_exists(
-            m.message,
-            '$.content[*] ? (@.type == "tool_use" && (
-                @.name == "search_chats" || @.name == "read_chat" || @.name == "delegate"
-                || (@.name == "search_memory" && exists(@.input.project))
-            ))'
-        )
-  );

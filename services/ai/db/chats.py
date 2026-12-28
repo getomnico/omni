@@ -216,28 +216,37 @@ class ChatsRepository:
         )
         return status == "UPDATE 1"
 
-    async def saw_other_project(self, chat_ids: list[str]) -> bool:
-        """Whether any of the chats may hold something from a project it isn't in."""
+    async def get_seen_project_ids(self, chat_ids: list[str]) -> set[str]:
+        """Projects whose content any of the chats may hold, besides the one it is in."""
         pool = await self._get_pool()
-        saw = await pool.fetchval(
+        rows = await pool.fetch(
             """
-            SELECT EXISTS (
-                SELECT 1 FROM chats WHERE id = ANY($1::bpchar[]) AND saw_other_project
-            )
+            SELECT DISTINCT unnest(seen_project_ids) AS project_id
+            FROM chats WHERE id = ANY($1::bpchar[])
             """,
             chat_ids,
         )
-        return bool(saw)
+        return {row["project_id"] for row in rows}
 
-    async def mark_saw_other_project(self, chat_id: str) -> None:
+    async def add_seen_project_ids(self, chat_id: str, project_ids: set[str]) -> None:
         """Call before the chat gets the content, so that it can never save it first."""
         pool = await self._get_pool()
         await pool.execute(
             """
-            UPDATE chats SET saw_other_project = TRUE
-            WHERE id = $1 AND NOT saw_other_project
+            UPDATE chats SET seen_project_ids = ARRAY(
+                SELECT DISTINCT unnest(seen_project_ids || $2::text[])
+            )
+            WHERE id = $1 AND NOT seen_project_ids @> $2::text[]
             """,
             chat_id,
+            list(project_ids),
+        )
+
+    async def get_left_project_seq(self, chat_id: str) -> int:
+        """The last message_seq_num when the chat last left a project, or 0."""
+        pool = await self._get_pool()
+        return await pool.fetchval(
+            "SELECT left_project_seq FROM chats WHERE id = $1", chat_id
         )
 
     async def clear_memory_snapshots(self, user_id: str) -> None:

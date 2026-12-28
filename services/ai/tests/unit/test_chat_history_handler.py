@@ -37,17 +37,16 @@ class FakeChatsRepository:
         self.chat = chat
         self.list_args: dict[str, Any] | None = None
         self.listed: list[ChatListItem] = []
-        self.marked: list[str] = []
 
     async def list_recent(self, **kwargs: Any) -> list[ChatListItem]:
         self.list_args = kwargs
         return self.listed
 
-    async def saw_other_project(self, chat_ids: list[str]) -> bool:
-        return False
+    async def get_seen_project_ids(self, chat_ids: list[str]) -> set[str]:
+        return set()
 
-    async def mark_saw_other_project(self, chat_id: str) -> None:
-        self.marked.append(chat_id)
+    async def add_seen_project_ids(self, chat_id: str, project_ids: set[str]) -> None:
+        return None
 
     async def get(self, chat_id: str) -> Chat | None:
         return self.chat if self.chat is not None and self.chat.id == chat_id else None
