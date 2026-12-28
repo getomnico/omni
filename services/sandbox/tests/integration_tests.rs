@@ -143,6 +143,31 @@ async fn test_output_truncation() {
     );
 }
 
+#[tokio::test]
+async fn test_long_output_keeps_the_exit_code() {
+    let f = SandboxTestFixture::shared().await;
+
+    let resp = f
+        .client
+        .post(f.url("/execute/bash"))
+        .json(&json!({
+            "command": "head -c 1000000000 /dev/zero; head -c 1000000000 /dev/zero >&2; exit 3",
+            "chat_id": "long-output-test"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["exit_code"], 3);
+    for stream in ["stdout", "stderr"] {
+        let text = body[stream].as_str().unwrap();
+        assert!(text.len() < 110_000, "{stream} has {} bytes", text.len());
+        assert!(text.ends_with("... (output truncated)"));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // File operation tests
 // ---------------------------------------------------------------------------
