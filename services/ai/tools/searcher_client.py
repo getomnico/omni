@@ -37,6 +37,7 @@ class SearchRequest(BaseModel):
     document_content_start_line: int | None = None
     document_content_end_line: int | None = None
     include_facets: bool | None = None
+    include_passages: bool | None = None
     ignore_typos: bool | None = None
     attribute_filters: dict | None = None
 

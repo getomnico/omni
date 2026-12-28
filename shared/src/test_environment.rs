@@ -3,7 +3,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::Result;
 use redis::Client as RedisClient;
@@ -323,6 +326,10 @@ pub struct MockAIServer {
     pub base_url: String,
     /// Request bodies received on `/prompt`, oldest first.
     pub prompt_requests: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// Texts received on `/embeddings`, oldest first.
+    pub embedding_requests: Arc<Mutex<Vec<String>>>,
+    /// While true, `/embeddings` answers with HTTP 503.
+    pub embeddings_unavailable: Arc<AtomicBool>,
     /// File names that `/extract` cannot read (HTTP 422). Other files come
     /// back as they are for `text/*` types, and without text otherwise.
     pub unreadable_files: Arc<Mutex<HashSet<String>>>,
@@ -379,7 +386,18 @@ impl MockAIServer {
             response: String,
         }
 
-        async fn mock_embeddings(Json(req): Json<EmbeddingRequest>) -> Json<EmbeddingResponse> {
+        let embedding_requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded_embeddings = Arc::clone(&embedding_requests);
+        let embeddings_unavailable = Arc::new(AtomicBool::new(false));
+        let unavailable = Arc::clone(&embeddings_unavailable);
+        let mock_embeddings = move |Json(req): Json<EmbeddingRequest>| async move {
+            if unavailable.load(Ordering::SeqCst) {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            recorded_embeddings
+                .lock()
+                .unwrap()
+                .extend(req.texts.iter().cloned());
             let mut embeddings = Vec::new();
             let mut chunks_count = Vec::new();
             let mut chunks = Vec::new();
@@ -397,7 +415,8 @@ impl MockAIServer {
                 chunks,
                 model_name: "test-model".to_string(),
             })
-        }
+            .into_response()
+        };
 
         async fn mock_rag(Json(req): Json<RagRequest>) -> Json<RagResponse> {
             let answer = format!(
@@ -477,6 +496,8 @@ impl MockAIServer {
         Ok(Self {
             base_url: format!("http://127.0.0.1:{}", port),
             prompt_requests,
+            embedding_requests,
+            embeddings_unavailable,
             unreadable_files,
             _server_handle: server_handle,
         })
