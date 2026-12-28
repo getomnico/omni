@@ -826,6 +826,7 @@ async def prepare_and_stream_chat(
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
     subagents: SubagentSupervisor | None = None,
+    agent_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
     continue_compaction = asyncio.Event()
@@ -935,6 +936,7 @@ async def prepare_and_stream_chat(
                 model_name=model_name,
                 transform_steering_message=transform_steering_message,
                 subagents=subagents,
+                agent_id=agent_id,
             )
         ) as events:
             async for event in events:
@@ -1001,6 +1003,7 @@ async def stream_generator(
     accept_steering: bool = True,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
     agent_run_id: str | None = None,
+    agent_id: str | None = None,
     subagents: SubagentSupervisor | None = None,
     inbox: Callable[[], list[MessageParam]] | None = None,
 ) -> AsyncGenerator[str, None]:
@@ -1247,6 +1250,9 @@ async def stream_generator(
             project_id=project_id,
             original_user_query=original_user_query_final,
             skip_permission_check=tool_skip_perm,
+            agent_id=agent_id,
+            agent_run_id=agent_run_id,
+            acting_user_id=chat_user_id,
         )
         if blocked_intervention_queue:
             latest_steering = _user_message_text(
