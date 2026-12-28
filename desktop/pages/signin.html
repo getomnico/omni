@@ -8,11 +8,36 @@
     </head>
     <body>
         <main>
-            <h1>Sign in to Omni</h1>
-            <p class="error" data-param="error"></p>
+            <picture>
+                <source srcset="logo-dark.png" media="(prefers-color-scheme: dark)" />
+                <img class="mark" src="logo-light.png" alt="Omni" />
+            </picture>
             <div data-hide-if="waiting">
-                <div data-hide-if="checking">
-                    <p>Omni opens your browser so you can sign in.</p>
+                <h1>Sign in to Omni</h1>
+                <p data-hide-if="checking">Omni opens your browser so you can sign in.</p>
+            </div>
+            <div data-show-if="waiting">
+                <h1>Finish signing in in your browser</h1>
+                <p>This window updates on its own once you are signed in.</p>
+            </div>
+            <div class="alert warning" role="status" data-param="notice">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+                    <path d="M12 9v4" />
+                    <path d="M12 17h.01" />
+                </svg>
+                <div><strong data-title></strong><span data-detail></span></div>
+            </div>
+            <div class="alert" role="alert" data-param="error">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+                    <path d="M12 9v4" />
+                    <path d="M12 17h.01" />
+                </svg>
+                <div><strong data-title></strong><span data-detail></span></div>
+            </div>
+            <div data-hide-if="waiting">
+                <div class="stack" data-hide-if="checking">
                     <button type="button" data-action="sign-in">Sign in with Omni Cloud</button>
                     <div class="divider"><span>or use your own server</span></div>
                     <form id="server-form" class="server">
@@ -33,16 +58,15 @@
                         </div>
                     </form>
                 </div>
-                <div data-show-if="checking">
-                    <div class="spinner"></div>
-                    <p class="below-spinner">Checking the server…</p>
-                </div>
+                <p class="status" role="status" data-show-if="checking">
+                    <span class="spinner"></span>Checking the server…
+                </p>
             </div>
             <div data-show-if="waiting">
-                <p>Finish signing in in your browser. This window updates on its own.</p>
+                <p class="status" role="status"><span class="spinner"></span>Waiting for your browser…</p>
                 <div class="actions">
                     <button type="button" id="reopen" class="secondary">Open the browser again</button>
-                    <button type="button" data-action="cancel-sign-in" class="secondary">Cancel</button>
+                    <button type="button" data-action="cancel-sign-in" class="ghost">Cancel</button>
                 </div>
             </div>
         </main>

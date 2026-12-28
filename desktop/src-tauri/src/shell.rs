@@ -32,7 +32,7 @@ const WAKE_POLL: Duration = Duration::from_secs(3);
 /// A workspace that sends us back to its login page this soon after we renewed the session there is left alone.
 const SESSION_RETRY: Duration = Duration::from_secs(60);
 pub const MAIN_WINDOW_PREFIX: &str = "main-";
-const SIGNED_OUT_ERROR: &str = "This device was signed out. Sign in again.";
+const SIGNED_OUT_NOTICE: &str = "This device was signed out. Sign in again.";
 
 const BRIDGE_SCRIPT: &str = include_str!("workspace_bridge.js");
 
@@ -861,7 +861,7 @@ impl Shell {
                     return;
                 }
                 if matches!(err, CloudError::Revoked) {
-                    return self.signed_out(Some(SIGNED_OUT_ERROR));
+                    return self.signed_out(Some(SIGNED_OUT_NOTICE));
                 }
                 tracing::warn!("The workspace couldn't be reached: {err}");
                 let host = Url::parse(&account.origin)
@@ -932,13 +932,13 @@ impl Shell {
             on_revoked: Box::new(move || {
                 let Some(shell) = weak.upgrade() else { return };
                 if shell.state().account.as_ref() == Some(&revoked_account) {
-                    shell.signed_out(Some(SIGNED_OUT_ERROR));
+                    shell.signed_out(Some(SIGNED_OUT_NOTICE));
                 }
             }),
         });
     }
 
-    fn signed_out(self: &Arc<Self>, error: Option<&str>) {
+    fn signed_out(self: &Arc<Self>, notice: Option<&str>) {
         self.local.disconnect();
         let account = {
             let mut state = self.state();
@@ -952,8 +952,8 @@ impl Shell {
             self.accounts.clear(&account);
         }
         self.menu_changed();
-        match error {
-            Some(error) => self.show_sign_in(&[("error", error)]),
+        match notice {
+            Some(notice) => self.show_sign_in(&[("notice", notice)]),
             None => self.show_sign_in(&[]),
         }
     }

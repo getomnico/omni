@@ -8,9 +8,13 @@
     </head>
     <body>
         <main>
+            <picture>
+                <source srcset="logo-dark.png" media="(prefers-color-scheme: dark)" />
+                <img class="mark" src="logo-light.png" alt="Omni" />
+            </picture>
             <h1 data-param="title"><span data-value></span></h1>
             <p data-param="message"></p>
-            <div class="spinner" data-show-if="spinner" role="status" aria-label="Loading"></div>
+            <p class="status" data-show-if="spinner" role="status" aria-label="Loading"><span class="spinner"></span></p>
             <div class="actions">
                 <button type="button" data-action="retry" data-show-if="retry">Try again</button>
                 <button

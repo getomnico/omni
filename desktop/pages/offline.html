@@ -8,9 +8,13 @@
     </head>
     <body data-retry-when-online="true">
         <main>
+            <picture>
+                <source srcset="logo-dark.png" media="(prefers-color-scheme: dark)" />
+                <img class="mark" src="logo-light.png" alt="Omni" />
+            </picture>
             <h1>You're offline</h1>
             <p>Omni needs an internet connection. Check your connection and try again.</p>
-            <button id="retry" type="button">Try again</button>
+            <div class="actions"><button id="retry" type="button">Try again</button></div>
         </main>
         <script src="bridge.js"></script>
         <script src="page.js"></script>
