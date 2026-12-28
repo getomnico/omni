@@ -63,6 +63,7 @@ impl GoogleConnectorTestFixture {
             sync_max_consecutive_failures: 10,
             extraction_concurrency: 2,
             extraction_retry_after_seconds: 1,
+            connector_demand_url: None,
         };
 
         let content_storage: Arc<dyn ObjectStorage> =

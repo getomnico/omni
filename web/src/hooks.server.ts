@@ -37,6 +37,22 @@ function isRouteAllowedForKey(
     return true
 }
 
+// Public pages only take small forms, but the global body limit has to fit file uploads. Without
+// this, a few large requests from anyone could use up the server's memory.
+const PUBLIC_BODY_LIMIT_BYTES = 256 * 1024
+
+const handlePublicBodyLimit: Handle = async ({ event, resolve }) => {
+    const { request } = event
+    if (request.body && event.route.id?.startsWith('/(public)/')) {
+        const length = request.headers.get('content-length')
+        if (length === null) return new Response('Content-Length required', { status: 411 })
+        if (!(Number(length) <= PUBLIC_BODY_LIMIT_BYTES)) {
+            return new Response('Request body too large', { status: 413 })
+        }
+    }
+    return resolve(event)
+}
+
 const handleAuth: Handle = async ({ event, resolve }) => {
     // 1. Try API key auth (Authorization: Bearer omni_* or X-API-Key header)
     const authHeader = event.request.headers.get('authorization')
@@ -207,6 +223,7 @@ const extensionHandles = serverExtensions.flatMap((extension) =>
 export const handle = sequence(
     handleLogging,
     handleCredentialPages,
+    handlePublicBodyLimit,
     handleAuth,
     handlePasswordChange,
     handleTwoFactorRequirement,
