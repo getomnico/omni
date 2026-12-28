@@ -16,9 +16,13 @@ from collections.abc import AsyncGenerator
 from typing import Any, ClassVar
 
 from anthropic import AsyncAnthropicFoundry
+from anthropic import DefaultAsyncHttpxClient as AnthropicHttpxClient
 from anthropic.types.message_stream_event import MessageStreamEvent
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from openai import AsyncOpenAI
+from openai import DefaultAsyncHttpxClient as OpenAIHttpxClient
+
+from outbound import outbound_client
 
 from . import ContextWindowInfo, LLMProvider, TokenUsage
 from .anthropic import AnthropicProvider
@@ -75,19 +79,27 @@ class AzureFoundryProvider(LLMProvider):
 
     def _build_anthropic_client(self, api_key: str | None) -> AsyncAnthropicFoundry:
         base_url = f"{self.endpoint_url}/anthropic/"
+        http_client = outbound_client(AnthropicHttpxClient)
         if api_key:
-            return AsyncAnthropicFoundry(api_key=api_key, base_url=base_url)
+            return AsyncAnthropicFoundry(
+                api_key=api_key, base_url=base_url, http_client=http_client
+            )
         token_provider = get_bearer_token_provider(
             DefaultAzureCredential(), ANTHROPIC_TOKEN_SCOPE
         )
         return AsyncAnthropicFoundry(
-            azure_ad_token_provider=token_provider, base_url=base_url
+            azure_ad_token_provider=token_provider,
+            base_url=base_url,
+            http_client=http_client,
         )
 
     def _build_openai_client(self, api_key: str | None) -> AsyncOpenAI:
         base_url = f"{self.endpoint_url}/openai/v1/"
+        http_client = outbound_client(OpenAIHttpxClient)
         if api_key:
-            return AsyncOpenAI(api_key=api_key, base_url=base_url)
+            return AsyncOpenAI(
+                api_key=api_key, base_url=base_url, http_client=http_client
+            )
 
         sync_token_provider = get_bearer_token_provider(
             DefaultAzureCredential(), OPENAI_TOKEN_SCOPE
@@ -96,7 +108,9 @@ class AzureFoundryProvider(LLMProvider):
         async def _async_token_provider() -> str:
             return await asyncio.to_thread(sync_token_provider)
 
-        return AsyncOpenAI(api_key=_async_token_provider, base_url=base_url)
+        return AsyncOpenAI(
+            api_key=_async_token_provider, base_url=base_url, http_client=http_client
+        )
 
     async def get_context_window_tokens(self) -> ContextWindowInfo:
         return await self._delegate.get_context_window_tokens()

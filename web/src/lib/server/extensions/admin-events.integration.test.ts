@@ -129,6 +129,9 @@ const capture: OmniServerExtension = {
 const admin = { id: ulid(), email: 'admin@example.com', role: 'admin', isActive: true }
 const actor = { type: 'user', id: admin.id, email: admin.email }
 
+const testedRows: { found: boolean; isDeleted?: boolean; body: unknown }[] = []
+let testsPass = true
+
 // Stands in for the AI service and the connector manager.
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = String(input)
@@ -173,6 +176,16 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
             error: null,
             config: { ...existing_config, ...config },
         })
+    }
+    // Provider tests name a saved row, and never carry an address or key.
+    const tested = /\/(?:admin\/providers|provider-catalog\/embedding\/saved)\/(\w+)\/test$/.exec(
+        url,
+    )
+    if (tested) {
+        const table = url.includes('embedding') ? schema.embeddingProviders : schema.modelProviders
+        const [row] = await getTestDb().select().from(table).where(eq(table.id, tested[1]))
+        testedRows.push({ found: !!row, isDeleted: row?.isDeleted, body: init?.body })
+        return Response.json({ ok: testsPass, error: testsPass ? null : 'refused' })
     }
     if (url.includes('/admin/')) return Response.json({ ok: true, models: [] })
     return Response.json({})
@@ -799,6 +812,43 @@ describe('providers and models', () => {
         ])
         expect(await emittedBy(() => actions.delete(request({ form: { id } })))).toEqual([])
         expect(await emittedBy(() => actions.add(request({ form: {} })))).toEqual([])
+    })
+
+    it('tests a new config through a temporary row and saves nothing when it fails', async () => {
+        const llm = await import('../../../routes/(admin)/admin/settings/llm/+page.server')
+        const embeddings =
+            await import('../../../routes/(admin)/admin/settings/embeddings/+page.server')
+        const count = async () => [
+            await getTestDb().$count(schema.modelProviders),
+            await getTestDb().$count(schema.embeddingProviders),
+        ]
+        const before = await count()
+        testedRows.length = 0
+        testsPass = false
+        try {
+            const results = [
+                await llm.actions.add(
+                    request({
+                        form: {
+                            name: 'Local',
+                            providerType: 'openai_compatible',
+                            apiUrl: 'http://10.0.0.1',
+                        },
+                    }),
+                ),
+                await embeddings.actions.add(
+                    request({ form: { providerType: 'openai', 'config.model': 'small' } }),
+                ),
+            ]
+            expect(results).toMatchObject([{ status: 400 }, { status: 400 }])
+        } finally {
+            testsPass = true
+        }
+        expect(testedRows).toEqual([
+            { found: true, isDeleted: true, body: undefined },
+            { found: true, isDeleted: true, body: undefined },
+        ])
+        expect(await count()).toEqual(before)
     })
 
     it('reports email providers', async () => {

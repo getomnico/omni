@@ -48,6 +48,11 @@ function buildConnectorUrl(): string {
 
 export function createServer(connector: Connector): Express {
   const app = express();
+  // Omni sent these to an address a person entered, not to a connector.
+  app.use((req, res, next) => {
+    if (req.headers['omni-outbound'] !== undefined) res.sendStatus(403);
+    else next();
+  });
   app.use(express.json());
 
   // Realtime watchers and scheduled scans occupy independent slots per source.

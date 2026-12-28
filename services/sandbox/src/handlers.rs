@@ -7,12 +7,11 @@ use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::Response;
 use tokio::fs;
-use tokio::process::Command;
 
-use crate::executor::{run_command, truncate_output};
+use crate::executor::{run_command, sandboxed_command, truncate_output, write_new_file};
 use crate::models::*;
 use crate::versioning;
-use crate::{AppState, SandboxError};
+use crate::{AppState, SandboxConfig, SandboxError};
 
 fn get_chat_dir(scratch_dir: &Path, chat_id: &str) -> Result<PathBuf, SandboxError> {
     if chat_id.is_empty()
@@ -57,6 +56,12 @@ fn validate_path(chat_dir: &Path, relative_path: &str) -> Result<PathBuf, Sandbo
     } else {
         let mut ancestor = full_path.as_path();
         while !ancestor.exists() {
+            // A link to something that doesn't exist yet. Writing would create its target.
+            if ancestor.is_symlink() {
+                return Err(SandboxError::BadRequest(
+                    "Path traversal not allowed".into(),
+                ));
+            }
             ancestor = ancestor
                 .parent()
                 .ok_or_else(|| SandboxError::BadRequest("Invalid path".into()))?;
@@ -112,6 +117,7 @@ pub async fn execute_bash(
         .map_err(|e| SandboxError::Internal(e))?;
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
@@ -132,7 +138,8 @@ pub async fn execute_python(
         .map_err(|e| SandboxError::Internal(format!("Cannot create chat dir: {e}")))?;
 
     let script_path = chat_dir.join("_script.py");
-    fs::write(&script_path, &req.code)
+    let _ = fs::remove_file(&script_path).await;
+    write_new_file(&script_path, req.code.as_bytes())
         .await
         .map_err(|e| SandboxError::Internal(format!("Cannot write script: {e}")))?;
 
@@ -145,6 +152,7 @@ pub async fn execute_python(
     let _ = fs::remove_file(&script_path).await;
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
@@ -178,6 +186,7 @@ pub async fn write_file(
         .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
@@ -220,6 +229,7 @@ pub async fn write_file_binary(
         .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
@@ -291,6 +301,7 @@ pub async fn edit_file(
         .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
@@ -439,13 +450,14 @@ pub async fn build_component(
     }
 
     versioning::commit(
+        &state.config,
         &chat_dir,
         &req.chat_id,
         &state.git_locks,
         &versioning::commit_message("build_component", Some(&req.output_path)),
     )
     .await;
-    let version = versioning::head_version(&chat_dir, &req.output_path).await;
+    let version = versioning::head_version(&state.config, &chat_dir, &req.output_path).await;
 
     Ok(Json(BuildComponentResponse {
         path: req.output_path,
@@ -493,8 +505,8 @@ pub async fn file_stat(
 
     // present_artifact pins the artifact to the version being presented, so a
     // later edit never changes what an earlier artifact card shows.
-    versioning::ensure_repo(&chat_dir).await;
-    let version = versioning::head_version(&chat_dir, &req.path).await;
+    versioning::ensure_repo(&state.config, &chat_dir).await;
+    let version = versioning::head_version(&state.config, &chat_dir, &req.path).await;
 
     Ok(Json(FileStatResponse {
         path: req.path,
@@ -523,7 +535,7 @@ pub async fn file_versions(
         )));
     }
 
-    let versions = versioning::list_versions(&chat_dir, &req.path)
+    let versions = versioning::list_versions(&state.config, &chat_dir, &req.path)
         .await
         .map_err(SandboxError::Internal)?;
 
@@ -552,7 +564,7 @@ async fn read_artifact_bytes(
     let file_path = validate_path(&chat_dir, &req.path)?;
 
     let body = if let Some(version) = &req.version {
-        versioning::read_version(&chat_dir, version, &req.path)
+        versioning::read_version(&state.config, &chat_dir, version, &req.path)
             .await
             .map_err(SandboxError::NotFound)?
     } else {
@@ -610,13 +622,17 @@ pub async fn preview_pdf(
         .duration_since(UNIX_EPOCH)
         .map_err(|e| SandboxError::Internal(e.to_string()))?
         .as_nanos();
-    let work_dir =
-        std::env::temp_dir().join(format!("omni-preview-{}-{nanos}", std::process::id()));
+    // Outside /tmp, which user code can write to. A chat id can't contain a dot, so this can't
+    // be a chat's folder.
+    let work_dir = state
+        .config
+        .scratch_dir
+        .join(format!(".preview-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&work_dir)
         .await
         .map_err(|e| SandboxError::Internal(format!("Cannot create work dir: {e}")))?;
 
-    let result = convert_to_pdf(&work_dir, &extension, &body).await;
+    let result = convert_to_pdf(&state.config, &work_dir, &extension, &body).await;
     let _ = fs::remove_dir_all(&work_dir).await;
     let pdf = result?;
 
@@ -628,6 +644,7 @@ pub async fn preview_pdf(
 }
 
 async fn convert_to_pdf(
+    config: &SandboxConfig,
     work_dir: &Path,
     extension: &str,
     body: &[u8],
@@ -638,23 +655,22 @@ async fn convert_to_pdf(
         .map_err(|e| SandboxError::Internal(format!("Cannot stage file: {e}")))?;
 
     // A private profile dir lets concurrent conversions run side by side.
-    let profile = work_dir.join("profile");
-    let child = Command::new("soffice")
-        .arg(format!(
-            "-env:UserInstallation=file://{}",
-            profile.display()
-        ))
-        .args([
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-        ])
-        .arg(work_dir)
-        .arg(&input)
-        .kill_on_drop(true)
-        .output();
+    let profile = format!(
+        "-env:UserInstallation=file://{}",
+        work_dir.join("profile").display()
+    );
+    let args = [
+        "soffice",
+        &profile,
+        "--headless",
+        "--norestore",
+        "--convert-to",
+        "pdf",
+        "--outdir",
+        &work_dir.to_string_lossy(),
+        &input.to_string_lossy(),
+    ];
+    let child = sandboxed_command(config, work_dir, &args).output();
 
     let output = tokio::time::timeout(PDF_CONVERSION_TIMEOUT, child)
         .await

@@ -1,6 +1,8 @@
 """Shared embedding request option handling."""
 
 DEFAULT_CHUNK_SIZE = 512
+# The most seconds to wait before a retry, whatever the server asks for.
+MAX_RETRY_DELAY = 60.0
 
 
 def resolve_chunk_size(chunk_size: int | None, max_model_len: int | None = None) -> int:

@@ -150,6 +150,13 @@ def create_app(connector: "Connector", config: SdkConfig | None = None) -> FastA
         lifespan=lifespan,
     )
 
+    @app.middleware("http")
+    async def refuse_outbound(request: Request, call_next: Any) -> Response:
+        # Omni sent this to an address a person entered, not to a connector.
+        if "omni-outbound" in request.headers:
+            return Response(status_code=403)
+        return await call_next(request)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "healthy", "service": connector.name}

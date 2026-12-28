@@ -27,7 +27,9 @@ pub use shared::models::{
     DirectoryTier, DocumentMetadata, DocumentPermissions, IntegrationType, McpPromptDefinition,
     McpResourceDefinition, OAuthCredentialFlow, OAuthCredentialValidationRequest,
     OAuthCredentialValidationResponse, OAuthSourceBinding, PersonSyncRecord, SearchOperator,
-    ServiceCredential, ServiceProvider, Source, SourceTypeAliases, SyncRun, SyncStatus, SyncType,
+    ServiceCredential, ServiceProvider, Source, SourceScope, SourceTypeAliases, SyncRun,
+    SyncStatus, SyncType,
 };
+pub use shared::net::{OUTBOUND_HEADER, is_private_network_ip, is_public_ip};
 pub use shared::rate_limiter::{RateLimiter, RetryableError};
 pub use shared::telemetry;

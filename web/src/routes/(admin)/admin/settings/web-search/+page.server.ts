@@ -69,7 +69,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         return withProviderEvent(event, 'web_search', 'added', searchStore, form, () =>
-            addProvider('web_search', searchStore, form, { testConnection: false }),
+            addProvider('web_search', searchStore, form),
         )
     },
 
@@ -77,7 +77,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         return withProviderEvent(event, 'web_search', 'updated', searchStore, form, () =>
-            editProvider('web_search', searchStore, form, { testConnection: false }),
+            editProvider('web_search', searchStore, form),
         )
     },
 
@@ -101,7 +101,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         return withProviderEvent(event, 'web_fetch', 'added', fetchStore, form, () =>
-            addProvider('web_fetch', fetchStore, form, { testConnection: false }),
+            addProvider('web_fetch', fetchStore, form),
         )
     },
 
@@ -109,7 +109,7 @@ export const actions: Actions = {
         requireAdmin(event.locals)
         const form = await event.request.formData()
         return withProviderEvent(event, 'web_fetch', 'updated', fetchStore, form, () =>
-            editProvider('web_fetch', fetchStore, form, { testConnection: false }),
+            editProvider('web_fetch', fetchStore, form),
         )
     },
 
