@@ -168,7 +168,7 @@ pub fn replace_managed_files(
         return Ok(changes);
     }
 
-    // .env belongs to the user and is only ever appended to. .env.example is the
+    // .env belongs to the user, so it is never replaced. .env.example is the
     // release's reference copy, so it is refreshed without local-edit checks.
     for relative in MANAGED_FILES.iter().chain([&".env.example"]) {
         let source = release_root.join(relative);
