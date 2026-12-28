@@ -26,15 +26,12 @@ pub fn truncate_output(output: &str) -> String {
 }
 
 /// Reads to the end but keeps only the start. Reading on lets the command finish normally.
-async fn read_start(
-    stream: Option<impl AsyncRead + Unpin>,
-    max_bytes: usize,
-) -> std::io::Result<Vec<u8>> {
+async fn read_start(stream: Option<impl AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
     let mut start = Vec::new();
     if let Some(mut stream) = stream {
-        // One byte over the limit tells the caller that there was more.
+        // One byte over the limit tells truncate_output that there was more.
         (&mut stream)
-            .take(max_bytes as u64 + 1)
+            .take(MAX_OUTPUT_SIZE as u64 + 1)
             .read_to_end(&mut start)
             .await?;
         tokio::io::copy(&mut stream, &mut tokio::io::sink()).await?;
@@ -42,12 +39,12 @@ async fn read_start(
     Ok(start)
 }
 
-/// Like `Command::output`, but keeps at most `max_bytes + 1` of each stream. User code decides how
-/// much a command prints, and this process is shared by every chat.
-pub async fn bounded_output(mut cmd: Command, max_bytes: usize) -> std::io::Result<Output> {
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let stdout = read_start(child.stdout.take(), max_bytes);
-    let stderr = read_start(child.stderr.take(), max_bytes);
+/// Like `Command::output`, but keeps only the start of each stream. User code decides how much a
+/// command prints, and this process is shared by every chat.
+pub async fn bounded_output(mut cmd: Command) -> std::io::Result<Output> {
+    let mut child = cmd.spawn()?;
+    let stdout = read_start(child.stdout.take());
+    let stderr = read_start(child.stderr.take());
     let (status, stdout, stderr) = tokio::try_join!(child.wait(), stdout, stderr)?;
     Ok(Output {
         status,
@@ -94,7 +91,9 @@ pub fn sandboxed_command(config: &SandboxConfig, dir: &Path, args: &[&str]) -> C
         ]);
         cmd
     };
-    cmd.kill_on_drop(true);
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     cmd
 }
 
@@ -105,7 +104,7 @@ pub async fn run_command(
 ) -> Result<ExecutionResult, String> {
     let cmd = sandboxed_command(config, chat_dir, args);
     let deadline = Duration::from_secs(config.execution_timeout);
-    match timeout(deadline, bounded_output(cmd, MAX_OUTPUT_SIZE)).await {
+    match timeout(deadline, bounded_output(cmd)).await {
         Ok(Ok(output)) => Ok(ExecutionResult {
             stdout: truncate_output(&String::from_utf8_lossy(&output.stdout)),
             stderr: truncate_output(&String::from_utf8_lossy(&output.stderr)),
@@ -137,7 +136,7 @@ mod tests {
     #[tokio::test]
     async fn read_start_keeps_a_bounded_part_of_a_long_stream() {
         let stream = tokio::io::repeat(b'x').take(500_000_000);
-        let start = read_start(Some(stream), MAX_OUTPUT_SIZE).await.unwrap();
+        let start = read_start(Some(stream)).await.unwrap();
         assert_eq!(start.len(), MAX_OUTPUT_SIZE + 1);
         assert!(start.capacity() < 4 * MAX_OUTPUT_SIZE);
     }

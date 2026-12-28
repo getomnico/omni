@@ -3,12 +3,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::Response;
 use nix::fcntl::OFlag;
 use tokio::fs;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::io::ReaderStream;
 
 use crate::executor::{
     MAX_OUTPUT_SIZE, bounded_output, run_command, sandboxed_command, truncate_output,
@@ -18,36 +20,65 @@ use crate::models::*;
 use crate::versioning;
 use crate::{AppState, SandboxConfig, SandboxError};
 
-/// The largest file this service or the AI service holds in memory.
-pub const MAX_FILE_BYTES: usize = 100_000_000;
+/// The largest file that read_file and edit_file load. Matches the limit on /files/write.
+const MAX_TEXT_FILE_BYTES: usize = 50 * 1024 * 1024;
 
-/// Reads a file that user code may have made too big, or may have replaced with a pipe that never
-/// ends.
-async fn read_user_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError> {
-    let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot read file: {e}"));
-    let file = fs::OpenOptions::new()
-        .read(true)
-        // Without this, opening a named pipe waits for a writer.
+/// Opens a file that user code may have replaced with something else, like a named pipe.
+async fn open_user_file(
+    options: &mut fs::OpenOptions,
+    path: &Path,
+    name: &str,
+) -> Result<(fs::File, u64), SandboxError> {
+    let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot open file: {e}"));
+    let file = options
+        // Without this, opening a named pipe waits for its other end.
         .custom_flags(OFlag::O_NONBLOCK.bits())
         .open(path)
         .await
         .map_err(failed)?;
-    if !file.metadata().await.map_err(failed)?.is_file() {
+    let metadata = file.metadata().await.map_err(failed)?;
+    if !metadata.is_file() {
         return Err(SandboxError::BadRequest(format!("Not a file: {name}")));
+    }
+    Ok((file, metadata.len()))
+}
+
+async fn read_text_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError> {
+    let too_big = || {
+        SandboxError::BadRequest(format!(
+            "File {name} is over the {} MB limit. Use run_bash to work with it.",
+            MAX_TEXT_FILE_BYTES / 1024 / 1024
+        ))
+    };
+    let (file, size) = open_user_file(fs::OpenOptions::new().read(true), path, name).await?;
+    if size > MAX_TEXT_FILE_BYTES as u64 {
+        return Err(too_big());
     }
 
     let mut content = Vec::new();
-    file.take(MAX_FILE_BYTES as u64 + 1)
+    // The file can still grow while it's being read.
+    file.take(MAX_TEXT_FILE_BYTES as u64 + 1)
         .read_to_end(&mut content)
         .await
-        .map_err(failed)?;
-    if content.len() > MAX_FILE_BYTES {
-        return Err(SandboxError::BadRequest(format!(
-            "File {name} is over the {} MB limit. Use run_bash to work with it.",
-            MAX_FILE_BYTES / 1_000_000
-        )));
+        .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?;
+    if content.len() > MAX_TEXT_FILE_BYTES {
+        return Err(too_big());
     }
     Ok(content)
+}
+
+async fn write_user_file(path: &Path, name: &str, content: &[u8]) -> Result<(), SandboxError> {
+    let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot write file: {e}"));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true);
+    let (mut file, _) = open_user_file(&mut options, path, name).await?;
+    file.set_len(0).await.map_err(failed)?;
+    file.write_all(content).await.map_err(failed)?;
+    file.flush().await.map_err(failed)
+}
+
+fn file_body((file, size): (fs::File, u64)) -> Body {
+    Body::from_stream(ReaderStream::new(file.take(size)))
 }
 
 fn get_chat_dir(scratch_dir: &Path, chat_id: &str) -> Result<PathBuf, SandboxError> {
@@ -218,9 +249,7 @@ pub async fn write_file(
     }
 
     let byte_count = req.content.len();
-    fs::write(&file_path, &req.content)
-        .await
-        .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
+    write_user_file(&file_path, &req.path, req.content.as_bytes()).await?;
 
     versioning::commit(
         &state.config,
@@ -261,9 +290,7 @@ pub async fn write_file_binary(
         .map_err(|e| SandboxError::BadRequest(format!("Invalid base64 content: {e}")))?;
 
     let byte_count = decoded_bytes.len();
-    fs::write(&file_path, &decoded_bytes)
-        .await
-        .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
+    write_user_file(&file_path, &req.path, &decoded_bytes).await?;
 
     versioning::commit(
         &state.config,
@@ -280,22 +307,13 @@ pub async fn write_file_binary(
     }))
 }
 
-pub async fn edit_file(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<FileEditRequest>,
-) -> Result<Json<FileResult>, SandboxError> {
-    let chat_dir = get_chat_dir(&state.config.scratch_dir, &req.chat_id)?;
-
-    let file_path = validate_path(&chat_dir, &req.path)?;
-
-    if !file_path.exists() {
-        return Err(SandboxError::NotFound(format!(
-            "File not found: {}",
-            req.path
-        )));
-    }
-
-    let raw = read_user_file(&file_path, &req.path).await?;
+async fn replace_in_file(
+    state: &AppState,
+    file_path: &Path,
+    req: &FileEditRequest,
+) -> Result<usize, SandboxError> {
+    let _permit = state.text_file_permit().await;
+    let raw = read_text_file(file_path, &req.path).await?;
 
     let content = String::from_utf8(raw).map_err(|_| {
         SandboxError::BadRequest(format!(
@@ -327,10 +345,10 @@ pub async fn edit_file(
     let replacements = if replace_all { match_count } else { 1 };
     let updated_len =
         content.len() - replacements * req.old_string.len() + replacements * req.new_string.len();
-    if updated_len > MAX_FILE_BYTES {
+    if updated_len > MAX_TEXT_FILE_BYTES {
         return Err(SandboxError::BadRequest(format!(
             "The edited file would be over the {} MB limit",
-            MAX_FILE_BYTES / 1_000_000
+            MAX_TEXT_FILE_BYTES / 1024 / 1024
         )));
     }
     let updated = if replace_all {
@@ -339,9 +357,26 @@ pub async fn edit_file(
         content.replacen(&req.old_string, &req.new_string, 1)
     };
 
-    fs::write(&file_path, updated)
-        .await
-        .map_err(|e| SandboxError::Internal(format!("Cannot write file: {e}")))?;
+    write_user_file(file_path, &req.path, updated.as_bytes()).await?;
+    Ok(replacements)
+}
+
+pub async fn edit_file(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<FileEditRequest>,
+) -> Result<Json<FileResult>, SandboxError> {
+    let chat_dir = get_chat_dir(&state.config.scratch_dir, &req.chat_id)?;
+
+    let file_path = validate_path(&chat_dir, &req.path)?;
+
+    if !file_path.exists() {
+        return Err(SandboxError::NotFound(format!(
+            "File not found: {}",
+            req.path
+        )));
+    }
+
+    let replacements = replace_in_file(&state, &file_path, &req).await?;
 
     versioning::commit(
         &state.config,
@@ -379,7 +414,8 @@ pub async fn read_file(
         )));
     }
 
-    let raw = String::from_utf8(read_user_file(&file_path, &req.path).await?)
+    let _permit = state.text_file_permit().await;
+    let raw = String::from_utf8(read_text_file(&file_path, &req.path).await?)
         .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?;
 
     let total = raw.lines().count();
@@ -409,7 +445,9 @@ pub async fn read_file(
             if number > start {
                 content.push('\n');
             }
-            content.push_str(&format!("{number} | {line}"));
+            content.push_str(&format!("{number} | "));
+            // truncate_output cuts the rest, so a very long line isn't copied in full.
+            content.extend(line.chars().take(MAX_OUTPUT_SIZE + 1));
         }
     }
 
@@ -592,10 +630,10 @@ pub async fn file_versions(
     ))
 }
 
-async fn read_artifact_bytes(
+async fn open_artifact(
     state: &AppState,
     req: &FileDownloadQuery,
-) -> Result<(PathBuf, Vec<u8>), SandboxError> {
+) -> Result<(fs::File, u64), SandboxError> {
     let chat_dir = get_chat_dir(&state.config.scratch_dir, &req.chat_id)?;
 
     if !chat_dir.exists() {
@@ -604,38 +642,42 @@ async fn read_artifact_bytes(
 
     let file_path = validate_path(&chat_dir, &req.path)?;
 
-    let body = if let Some(version) = &req.version {
-        versioning::read_version(&state.config, &chat_dir, version, &req.path)
+    if let Some(version) = &req.version {
+        let file = versioning::read_version(&state.config, &chat_dir, version, &req.path)
             .await
-            .map_err(SandboxError::NotFound)?
-    } else {
-        if !file_path.exists() {
-            return Err(SandboxError::NotFound(format!(
-                "File not found: {}",
-                req.path
-            )));
-        }
-        read_user_file(&file_path, &req.path).await?
-    };
-    Ok((file_path, body))
+            .map_err(SandboxError::NotFound)?;
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|e| SandboxError::Internal(format!("Cannot read file version: {e}")))?;
+        return Ok((file, metadata.len()));
+    }
+    if !file_path.exists() {
+        return Err(SandboxError::NotFound(format!(
+            "File not found: {}",
+            req.path
+        )));
+    }
+    open_user_file(fs::OpenOptions::new().read(true), &file_path, &req.path).await
 }
 
 pub async fn download_file(
     State(state): State<Arc<AppState>>,
     Query(req): Query<FileDownloadQuery>,
 ) -> Result<Response, SandboxError> {
-    let (file_path, body) = read_artifact_bytes(&state, &req).await?;
+    let artifact = open_artifact(&state, &req).await?;
 
-    let content_type = mime_guess::from_path(&file_path)
+    let content_type = mime_guess::from_path(&req.path)
         .first_or_octet_stream()
         .to_string();
 
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_LENGTH, artifact.1)
         // Artifact bytes may be read by sandboxed iframe previews (unique
         // origin), so allow cross-origin reads; auth is path-based.
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(axum::body::Body::from(body))
+        .body(file_body(artifact))
         .unwrap())
 }
 
@@ -655,7 +697,7 @@ pub async fn preview_pdf(
         .filter(|ext| CONVERTIBLE_EXTENSIONS.contains(&ext.as_str()))
         .ok_or_else(|| SandboxError::BadRequest("File type cannot be converted to PDF".into()))?;
 
-    let (_, body) = read_artifact_bytes(&state, &req).await?;
+    let (document, _) = open_artifact(&state, &req).await?;
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -671,14 +713,15 @@ pub async fn preview_pdf(
         .await
         .map_err(|e| SandboxError::Internal(format!("Cannot create work dir: {e}")))?;
 
-    let result = convert_to_pdf(&state.config, &work_dir, &extension, &body).await;
+    let result = convert_to_pdf(&state.config, &work_dir, &extension, document).await;
     let _ = fs::remove_dir_all(&work_dir).await;
     let pdf = result?;
 
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/pdf")
+        .header(header::CONTENT_LENGTH, pdf.1)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(axum::body::Body::from(pdf))
+        .body(file_body(pdf))
         .unwrap())
 }
 
@@ -686,12 +729,16 @@ async fn convert_to_pdf(
     config: &SandboxConfig,
     work_dir: &Path,
     extension: &str,
-    body: &[u8],
-) -> Result<Vec<u8>, SandboxError> {
+    mut document: fs::File,
+) -> Result<(fs::File, u64), SandboxError> {
+    let staging_failed =
+        |e: std::io::Error| SandboxError::Internal(format!("Cannot stage file: {e}"));
     let input = work_dir.join(format!("input.{extension}"));
-    fs::write(&input, body)
+    let mut staged = fs::File::create(&input).await.map_err(staging_failed)?;
+    tokio::io::copy(&mut document, &mut staged)
         .await
-        .map_err(|e| SandboxError::Internal(format!("Cannot stage file: {e}")))?;
+        .map_err(staging_failed)?;
+    staged.flush().await.map_err(staging_failed)?;
 
     // A private profile dir lets concurrent conversions run side by side.
     let profile = format!(
@@ -710,7 +757,7 @@ async fn convert_to_pdf(
         &input.to_string_lossy(),
     ];
     let command = sandboxed_command(config, work_dir, &args);
-    let child = bounded_output(command, MAX_OUTPUT_SIZE);
+    let child = bounded_output(command);
 
     let output = tokio::time::timeout(PDF_CONVERSION_TIMEOUT, child)
         .await
@@ -723,7 +770,12 @@ async fn convert_to_pdf(
         )));
     }
 
-    read_user_file(&work_dir.join("input.pdf"), "input.pdf").await
+    let pdf = work_dir.join("input.pdf");
+    if !pdf.exists() {
+        return Err(SandboxError::Internal("Conversion produced no PDF".into()));
+    }
+    // The caller deletes the folder, but an open file stays readable.
+    open_user_file(fs::OpenOptions::new().read(true), &pdf, "input.pdf").await
 }
 
 #[cfg(test)]
