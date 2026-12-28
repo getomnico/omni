@@ -445,9 +445,12 @@ async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_
 ):
     await _move_into_project(world)
     await world.say("Mira caters", "Mira it is.")
+    entry = await world.remember(
+        "Caterer", "Mira caters.", location=MemoryLocation.project(world.project_id)
+    )
+    await world.provider.delete(world.user_id, entry.id, MemoryView.everything())
     await _move(world, None)
-    await world.review()
-    assert world.model.prompts == []
+    assert await world.waiting() is None
     # A turn paused inside the project and resumed outside starts from its old question.
     await world.provider.on_turn_started(world.user_id, world.chat_id, None, 1)
     await world.review()

@@ -20,6 +20,9 @@ BEGIN
             NEW.left_project_seq = COALESCE(
                 (SELECT MAX(message_seq_num) FROM chat_messages WHERE chat_id = OLD.id), 0
             );
+            -- The waiting review may name deleted entries of the project, and would also
+            -- read a message queued inside it but stored after the move.
+            DELETE FROM chat_memory_reviews WHERE chat_id = OLD.id;
         END IF;
     ELSIF NEW.memory_snapshot IS NOT DISTINCT FROM OLD.memory_snapshot
         AND NEW.seen_project_ids = OLD.seen_project_ids THEN
