@@ -148,10 +148,19 @@ class PostgresMemoryProvider:
         return await self.repository.delete_expired()
 
     async def on_turn_started(
-        self, user_id: str, chat_id: str, project_id: str | None, message_seq: int
+        self,
+        user_id: str,
+        chat_id: str,
+        project_id: str | None,
+        message_seq: int | None,
     ) -> None:
-        # Queued before the reply, so a turn that is stopped or crashes is reviewed too.
-        await self.reviews.add(user_id, chat_id, message_seq - 1, REVIEW_QUIET_PERIOD)
+        # A resumed turn's question was queued when it was asked. The chat may have left
+        # a project since, so queueing it again could save that project's facts outside.
+        if message_seq is not None:
+            # Queued before the reply, so a turn that is stopped or crashes is reviewed too.
+            await self.reviews.add(
+                user_id, chat_id, project_id, message_seq - 1, REVIEW_QUIET_PERIOD
+            )
         await self.reviews.postpone(chat_id, REVIEW_QUIET_PERIOD, REVIEW_MAX_MESSAGES)
 
     async def on_turn_without_memory(self, user_id: str, chat_id: str) -> None:

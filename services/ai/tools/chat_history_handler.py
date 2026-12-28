@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 _SEARCH_TOOL_NAME = "search_chats"
 _LIST_TOOL_NAME = "list_chats"
 _READ_TOOL_NAME = "read_chat"
-_TOOL_NAMES = {_SEARCH_TOOL_NAME, _LIST_TOOL_NAME, _READ_TOOL_NAME}
+CHAT_HISTORY_TOOL_NAMES = {_SEARCH_TOOL_NAME, _LIST_TOOL_NAME, _READ_TOOL_NAME}
 
 _DEFAULT_SEARCH_LIMIT = 10
 _MAX_SEARCH_LIMIT = 20
@@ -459,7 +459,7 @@ class ChatHistoryToolHandler:
         return [_SEARCH_CHATS_TOOL, _LIST_CHATS_TOOL, _READ_CHAT_TOOL]
 
     def can_handle(self, tool_name: str) -> bool:
-        return tool_name in _TOOL_NAMES
+        return tool_name in CHAT_HISTORY_TOOL_NAMES
 
     def requires_approval(self, tool_name: str) -> bool:
         return False
@@ -479,23 +479,6 @@ class ChatHistoryToolHandler:
             ],
             is_error=True,
         )
-
-    async def _track_projects_seen(
-        self, context: ToolContext, project: Project | None, chat_ids: list[str]
-    ) -> None:
-        """Record on the current chat which other projects these chats hold content from.
-
-        A chat outside a project can hold some too, if it read the project itself.
-        """
-        if not chat_ids:
-            return
-        seen = await self._chats.get_seen_project_ids(chat_ids)
-        if project is not None:
-            seen.add(project.id)
-        if context.project_id is not None:
-            seen.discard(context.project_id)
-        if seen:
-            await self._chats.add_seen_project_ids(context.chat_id, seen)
 
     async def _execute_search(
         self, tool_input: dict, context: ToolContext
@@ -544,9 +527,6 @@ class ChatHistoryToolHandler:
                 )
             )
             hits = response.results
-            await self._track_projects_seen(
-                context, project, [hit.chat_id for hit in hits]
-            )
         except Exception:
             logger.exception("Chat history search failed for user %s", context.user_id)
             return ToolResult(
@@ -593,9 +573,6 @@ class ChatHistoryToolHandler:
                 since=since,
                 until=until,
                 exclude_chat_id=context.chat_id,
-            )
-            await self._track_projects_seen(
-                context, project, [item.chat_id for item in items]
             )
         except Exception:
             logger.exception("Chat history listing failed for user %s", context.user_id)
@@ -656,7 +633,6 @@ class ChatHistoryToolHandler:
             path = await self._messages.get_active_path(
                 params.chat_id, message_id=params.message_id
             )
-            await self._track_projects_seen(context, other_project, [chat.id])
         except Exception:
             logger.exception(
                 "Chat history read failed for chat %s and user %s",

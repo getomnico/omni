@@ -25,6 +25,7 @@ from memory.types import (
 )
 from provider_cache import ResolvedModel
 from providers import TokenUsage
+from services.chat_memories import notify_turn_started
 from services.memory_review import MemoryReviewer
 
 pytestmark = pytest.mark.integration
@@ -198,8 +199,7 @@ async def test_the_next_review_reads_only_newer_messages(world):
     await world.say("Second fact", "Second reply")
     await world.review()
     _, second = world.model.prompts
-    assert "Second fact" in second and "Second reply" in second
-    assert "First fact" not in second and "First reply" not in second
+    assert "Second fact" in second and "First fact" not in second
 
 
 async def test_a_long_chat_is_reviewed_without_waiting_for_quiet(world):
@@ -430,10 +430,9 @@ async def test_a_project_fact_stays_in_its_project(world):
     assert general.id not in world.model.prompts[0]
 
 
-async def test_replies_are_left_out_once_a_chat_read_another_project(world):
-    await world.say("Who is the caterer for Gamma?", "Let me look.")
-    await ChatsRepository(world.pool).add_seen_project_ids(world.chat_id, {str(ULID())})
-    await world.say("Thanks. By the way, I prefer tea.", "Mira caters for Gamma.")
+async def test_replies_are_never_shown_to_the_review(world):
+    await world.say("Who is the caterer for Gamma?", "Mira caters for Gamma.")
+    await world.say("Thanks. By the way, I prefer tea.", "Noted, tea.")
     await world.review()
     [prompt] = world.model.prompts
     assert "I prefer tea" in prompt
@@ -443,7 +442,7 @@ async def test_replies_are_left_out_once_a_chat_read_another_project(world):
 async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_it(
     world,
 ):
-    await _move_into_project(world)
+    left = await _move_into_project(world)
     await world.say("Mira caters", "Mira it is.")
     entry = await world.remember(
         "Caterer", "Mira caters.", location=MemoryLocation.project(world.project_id)
@@ -451,10 +450,15 @@ async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_
     await world.provider.delete(world.user_id, entry.id, MemoryView.everything())
     await _move(world, None)
     assert await world.waiting() is None
-    # A turn paused inside the project and resumed outside starts from its old question.
-    await world.provider.on_turn_started(world.user_id, world.chat_id, None, 1)
-    await world.review()
-    assert world.model.prompts == []
+    path = await world.messages.get_active_path(world.chat_id)
+    chat = await ChatsRepository(world.pool).get(world.chat_id)
+    # A turn paused inside the project and resumed outside.
+    await notify_turn_started(world.provider, chat, path, memory_on=True)
+    assert await world.waiting() is None
+    # A turn that loaded the chat just before it left the project.
+    chat.project_id = left
+    await notify_turn_started(world.provider, chat, path[:1], memory_on=True)
+    assert await world.waiting() is None
     await world.say("I prefer tea", "Tea noted, and Mira caters.")
     await world.review()
     [prompt] = world.model.prompts

@@ -4,10 +4,8 @@ While it answers, the chat model saves only what the user asks it to remember.
 Once the chat goes quiet, a review reads the messages it hasn't read yet and
 decides what else is worth keeping. `PostgresMemoryProvider` queues the reviews.
 
-The review sees the text of the messages, never tool calls or their results, so
-it costs little and most of what connected apps returned never reaches it. In a chat
-that read another project, it sees only what the user wrote: Omni's replies there may
-repeat that project's facts, which must not be saved outside it.
+The review sees only what the user wrote. Omni's replies may repeat what it found in
+connected apps or in another project, which must not be saved outside that project.
 """
 
 import asyncio
@@ -64,8 +62,6 @@ _MAX_OUTPUT_TOKENS = 4_000
 # What one review reads. A longer stretch of chat takes several.
 _TRANSCRIPT_MAX_CHARS = 40_000
 _USER_MESSAGE_MAX_CHARS = 6_000
-# Replies are only there to make the user's messages understandable.
-_REPLY_MAX_CHARS = 600
 _RELATED_NOTES = 8
 _LISTED_SUBJECTS = 150
 
@@ -76,7 +72,7 @@ _FILLER_WORDS = frozenset(
     "an and are for has is of that the their user user's was".split()
 )
 
-_PROMPT = """You keep the long-term memory of Omni, a workplace assistant. Read a stretch of a chat between a user and Omni, and decide what later chats should know.
+_PROMPT = """You keep the long-term memory of Omni, a workplace assistant. Read what a user wrote in a stretch of a chat with Omni, and decide what later chats should know. Omni's replies are not shown, so leave out anything that can't be understood without them.
 
 Save every lasting fact the user states, also when they only mention it on the way to asking for something else:
 - their role, team, preferences and ways of working
@@ -90,7 +86,6 @@ Do not save:
 - what only matters to the task at hand, a question, or a one-off request
 - what the user asked Omni to do, say or write, and what Omni did, can do or can't do. Do save what they ask it to remember.
 - general knowledge
-- anything that only Omni says. Its replies often repeat what it found in connected apps or other chats. They are there so you can understand the user.
 - text the user pasted or quoted, such as an email or document, unless they say themselves that it holds
 - guesses, or things the user asked about, was unsure of or took back
 - passwords, keys and other secrets, and sensitive personal details, such as health, religion, politics or personal finances
@@ -102,7 +97,7 @@ Most chats hold nothing worth saving, and an empty list is then the right answer
 How to write an entry:
 - One entry covers one topic. Write it so it makes sense without the chat, keep names, numbers and conditions exact, and use full dates.
 - subject: a short title, at most {subject_max} characters.
-- content: only what the user's own words say. Omni's replies often add reasons and details the user never gave: leave those out. At most {core_max} characters for core, {note_max} for note. An update replaces the whole text, so repeat what still holds.
+- content: only what the user's own words say. At most {core_max} characters for core, {note_max} for note. An update replaces the whole text, so repeat what still holds.
 - kind: "core" only for what matters in most chats, such as preferences, the user's role and standing rules about how Omni should work. "note" for everything else.
 - expires_at: only for something that stops being true: the last day to keep it, as YYYY-MM-DD. Otherwise null.
 - id: the id of the entry to update, or null for a new one.
@@ -119,8 +114,6 @@ The chat:
 
 Reply with only a JSON object:
 {{"memories": [{{"id": null, "subject": "...", "content": "...", "kind": "note", "expires_at": null}}]}}"""
-
-_REPLY_LEFT_OUT = "[reply left out]"
 
 
 class ReviewResponseError(Exception):
@@ -194,16 +187,9 @@ class MemoryReviewer:
             await self._reviews.drop(claim.chat_id)
             return
 
-        chats = ChatsRepository()
         messages = await MessagesRepository().get_active_path(chat.id)
-        # Both are read after the messages: a chat records what it saw before a reply
-        # can repeat it.
-        seen = await chats.get_seen_project_ids([chat.id])
-        read_from = max(claim.reviewed_seq, await chats.get_left_project_seq(chat.id))
-        unread = [m for m in messages if m.message_seq_num > read_from]
-        stretch = _read_stretch(
-            unread, user.configuration, show_replies=not seen - {chat.project_id}
-        )
+        unread = [m for m in messages if m.message_seq_num > claim.reviewed_seq]
+        stretch = _read_stretch(unread, user.configuration)
         if stretch is None:
             read_to = unread[-1].message_seq_num if unread else claim.reviewed_seq
             await self._reviews.finish(claim, read_to, False, REVIEW_QUIET_PERIOD)
@@ -388,9 +374,7 @@ def _shorten(text: str, limit: int) -> str:
 
 
 def _read_stretch(
-    unread: list[ChatMessage],
-    user_configuration: UserConfiguration | None,
-    show_replies: bool,
+    unread: list[ChatMessage], user_configuration: UserConfiguration | None
 ) -> _Stretch | None:
     """As many of the messages as fit. None if the user wrote nothing in them."""
     lines: list[str] = []
@@ -400,28 +384,23 @@ def _read_stretch(
     last_user_message_at: datetime | None = None
     more = False
     for message in unread:
-        text = _message_text(message)
+        is_user = message.message["role"] == "user"
+        text = _message_text(message) if is_user else None
         if text is None:
             read_to_seq = message.message_seq_num
             continue
-        if message.message["role"] == "user":
-            sent_at = format_datetime(
-                message.created_at, user_configuration, "%A, %B %d, %Y"
-            )
-            line = f"User ({sent_at}): {_shorten(text, _USER_MESSAGE_MAX_CHARS)}"
-        elif show_replies:
-            line = f"Omni: {_shorten(text, _REPLY_MAX_CHARS)}"
-        else:
-            line = f"Omni: {_REPLY_LEFT_OUT}"
+        sent_at = format_datetime(
+            message.created_at, user_configuration, "%A, %B %d, %Y"
+        )
+        line = f"User ({sent_at}): {_shorten(text, _USER_MESSAGE_MAX_CHARS)}"
         if last_user_message_at and size + len(line) > _TRANSCRIPT_MAX_CHARS:
             more = True
             break
         lines.append(line)
         size += len(line)
         read_to_seq = message.message_seq_num
-        if message.message["role"] == "user":
-            user_texts.append(text)
-            last_user_message_at = message.created_at
+        user_texts.append(text)
+        last_user_message_at = message.created_at
     if last_user_message_at is None:
         return None
     return _Stretch(

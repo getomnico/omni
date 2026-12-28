@@ -65,17 +65,20 @@ async def notify_turn_started(
         logger.exception("Memory hook failed before a turn of chat %s", chat.id)
 
 
-def _question_seq(chat_messages: list[ChatMessage]) -> int:
-    """Of the last message a person wrote. Tool results are stored as user messages too."""
-    for message in reversed(chat_messages):
-        if message.message["role"] != "user":
-            continue
-        content = message.message["content"]
-        if isinstance(content, str) or any(
-            block["type"] != "tool_result" for block in content
-        ):
-            return message.message_seq_num
-    raise ValueError("The chat has no user message")
+def _question_seq(chat_messages: list[ChatMessage]) -> int | None:
+    """Of the message a person wrote that this turn answers. None if it resumes a turn.
+
+    Tool results are stored as user messages too.
+    """
+    last = chat_messages[-1]
+    if last.message["role"] != "user":
+        return None
+    content = last.message["content"]
+    if isinstance(content, str) or any(
+        block["type"] != "tool_result" for block in content
+    ):
+        return last.message_seq_num
+    return None
 
 
 async def notify_chat_finished(

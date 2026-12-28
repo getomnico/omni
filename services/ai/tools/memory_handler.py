@@ -16,8 +16,8 @@ from zoneinfo import ZoneInfo
 from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from db.chats import ChatsRepository
-from db.models import Project, UserConfiguration
+from db.messages import MessagesRepository
+from db.models import ChatMessage, Project, UserConfiguration
 from db.projects import ProjectsRepository
 from memory import MemoryProvider
 from memory.block import describe_expiry, fence_memory
@@ -38,6 +38,8 @@ from memory.types import (
     SaveMemoryRequest,
     SaveMemoryResult,
 )
+from subagents.models import DELEGATE_TOOL_NAME
+from tools.chat_history_handler import CHAT_HISTORY_TOOL_NAMES
 from tools.project_lookup import (
     PROJECT_PROPERTY,
     find_project,
@@ -53,12 +55,14 @@ SAVE_MEMORY = "save_memory"
 SEARCH_MEMORY = "search_memory"
 DELETE_MEMORY = "delete_memory"
 
+_PROJECT_LOOKUP_TOOLS = {*CHAT_HISTORY_TOOL_NAMES, SEARCH_MEMORY}
+
 _NEVER_EXPIRES = "never"
 _DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _SAW_OTHER_PROJECT = (
-    "Not saved. This chat holds content from another project, which must not leave that "
-    "project, so this tool can't save from it. Tell the user what applies: a fact they "
+    "Not saved. This chat may have read another project, whose content must not leave it, "
+    "so this tool can't save from this chat. Tell the user what applies: a fact they "
     "typed here themselves is saved automatically once the chat has been quiet for about "
     "10 minutes; anything else they can add in Settings > Memory."
 )
@@ -210,6 +214,35 @@ def _text(text: str, *, is_error: bool = False) -> ToolResult:
     return ToolResult(content=[{"type": "text", "text": text}], is_error=is_error)
 
 
+def _may_have_read_another_project(
+    messages: list[ChatMessage], projects: list[Project], current_project_id: str | None
+) -> bool:
+    """Whether a lookup in the chat named another project, or a sub-agent may have.
+
+    A name that matches no project counts: it may have been renamed or deleted since.
+    """
+    if not any(project.id != current_project_id for project in projects):
+        return False
+    for message in messages:
+        content = message.message["content"]
+        if isinstance(content, str):
+            continue
+        for block in content:
+            if block["type"] != "tool_use":
+                continue
+            if block["name"] == DELEGATE_TOOL_NAME:
+                return True
+            if block["name"] not in _PROJECT_LOOKUP_TOOLS:
+                continue
+            reference = block["input"].get("project")
+            if not isinstance(reference, str) or not reference.strip():
+                continue
+            project = find_project(projects, reference)
+            if project is None or project.id != current_project_id:
+                return True
+    return False
+
+
 def parse_expiry(raw: str, user_configuration: UserConfiguration | None) -> datetime:
     """A date keeps the entry through that day. Times without a zone are the user's."""
     timezone = user_configuration.timezone if user_configuration else None
@@ -287,13 +320,15 @@ class MemoryToolHandler:
         provider: MemoryProvider,
         tools: list[str],
         projects_repo: ProjectsRepository | None = None,
-        chats_repo: ChatsRepository | None = None,
+        messages_repo: MessagesRepository | None = None,
     ) -> None:
         self._provider = provider
         self._projects = (
             projects_repo if projects_repo is not None else ProjectsRepository()
         )
-        self._chats = chats_repo if chats_repo is not None else ChatsRepository()
+        self._messages = (
+            messages_repo if messages_repo is not None else MessagesRepository()
+        )
         available: dict[
             str,
             tuple[ToolParam, Callable[[dict, str, ToolContext], Awaitable[ToolResult]]],
@@ -333,8 +368,11 @@ class MemoryToolHandler:
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
         params = _SaveInput.model_validate(tool_input)
-        seen = await self._chats.get_seen_project_ids([context.chat_id])
-        if seen - {context.project_id}:
+        if _may_have_read_another_project(
+            await self._messages.get_active_path(context.chat_id),
+            await self._projects.list_for_user(user_id),
+            context.project_id,
+        ):
             return _text(_SAW_OTHER_PROJECT, is_error=True)
         view = MemoryView.chat(context.project_id)
         location = MemoryLocation.of_chat(context.project_id)
@@ -392,12 +430,6 @@ class MemoryToolHandler:
             kind=params.kind,
             limit=params.limit,
         )
-        if (
-            project is not None
-            and project.id != context.project_id
-            and any(hit.memory.location.project_id == project.id for hit in hits)
-        ):
-            await self._chats.add_seen_project_ids(context.chat_id, {project.id})
         found = (
             _list([hit.memory for hit in hits])
             if hits

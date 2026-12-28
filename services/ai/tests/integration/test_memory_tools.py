@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import db.connection
-from db import ChatsRepository
+from db import ChatsRepository, MessagesRepository
 from db.memories import MemoriesRepository
 from db.models import UserConfiguration
 from memory.builtin import PostgresMemoryProvider
@@ -130,18 +130,48 @@ async def test_naming_a_project_reads_its_memory_from_outside(tools, db_pool, us
     note = _entry("Launch date", "9 March")
     _saved_id(await tools.execute("save_memory", note, inside))
     outside = await _context(db_pool, user_id)
-    _saved_id(await tools.execute("save_memory", _entry("Tea", "Oolong"), outside))
 
     search = {"query": "launch date", "project": f"project {project_id}"}
     found = _text(await tools.execute("search_memory", search, outside))
     assert "9 March" in found and "can't be saved to memory" in found
-    refused = await tools.execute("save_memory", note, outside)
-    assert refused.is_error and "another project" in _text(refused)
-    _saved_id(await tools.execute("save_memory", note, inside))
 
     stranger = await _context(db_pool, await _create_user(db_pool))
     refused = await tools.execute("search_memory", search, stranger)
     assert refused.is_error and "9 March" not in _text(refused)
+
+
+async def test_a_chat_that_may_have_read_another_project_cannot_save(
+    tools, db_pool, user_id
+):
+    messages = MessagesRepository(db_pool)
+
+    async def saves(tool: str, tool_input: dict[str, str], project_id=None) -> bool:
+        context = await _context(db_pool, user_id, project_id)
+        asked = await messages.create(
+            context.chat_id, {"role": "user", "content": "Hello"}
+        )
+        call = {"type": "tool_use", "id": "t1", "name": tool, "input": tool_input}
+        await messages.create(
+            context.chat_id, {"role": "assistant", "content": [call]}, asked.id
+        )
+        entry = _entry(f"Fact {context.chat_id}", "Mira caters")
+        result = await tools.execute("save_memory", entry, context)
+        assert not result.is_error or "another project" in _text(result)
+        return not result.is_error
+
+    assert await saves("delegate", {})
+    gamma = await _create_project(db_pool, user_id)
+    assert await saves("delegate", {}, gamma)
+    delta = await _create_project(db_pool, user_id)
+    for tool in ("search_chats", "list_chats", "read_chat", "search_memory"):
+        assert not await saves(tool, {"project": gamma})
+        assert not await saves(tool, {"project": delta}, gamma)
+        assert await saves(tool, {"project": gamma}, gamma)
+        assert await saves(tool, {"project": ""})
+        assert await saves(tool, {})
+    assert not await saves("search_chats", {"project": "Renamed since"})
+    assert not await saves("delegate", {})
+    assert await saves("search", {"query": "caterer"})
 
 
 async def test_saving_with_an_id_updates_the_entry(tools, repo, db_pool, user_id):

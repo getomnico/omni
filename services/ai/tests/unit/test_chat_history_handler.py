@@ -42,12 +42,6 @@ class FakeChatsRepository:
         self.list_args = kwargs
         return self.listed
 
-    async def get_seen_project_ids(self, chat_ids: list[str]) -> set[str]:
-        return set()
-
-    async def add_seen_project_ids(self, chat_id: str, project_ids: set[str]) -> None:
-        return None
-
     async def get(self, chat_id: str) -> Chat | None:
         return self.chat if self.chat is not None and self.chat.id == chat_id else None
 

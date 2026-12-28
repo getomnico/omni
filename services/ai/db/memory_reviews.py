@@ -38,20 +38,31 @@ class MemoryReviewsRepository:
         return await get_db_pool()
 
     async def add(
-        self, user_id: str, chat_id: str, reviewed_seq: int, quiet: timedelta
+        self,
+        user_id: str,
+        chat_id: str,
+        project_id: str | None,
+        reviewed_seq: int,
+        quiet: timedelta,
     ) -> None:
-        """Make sure the chat has a review waiting. One that already is keeps its start."""
+        """Make sure the chat has a review waiting. One that already is keeps its start.
+
+        Does nothing if the chat is no longer in that project: the messages were written
+        in the project it left.
+        """
         pool = await self._get_pool()
         await pool.execute(
             """
             INSERT INTO chat_memory_reviews (chat_id, user_id, reviewed_seq, due_at)
-            VALUES ($1, $2, $3, NOW() + $4)
+            SELECT id, $2, $3, NOW() + $4 FROM chats
+            WHERE id = $1 AND project_id IS NOT DISTINCT FROM $5
             ON CONFLICT (chat_id) DO NOTHING
             """,
             chat_id,
             user_id,
             reviewed_seq,
             quiet,
+            project_id,
         )
 
     async def postpone(self, chat_id: str, quiet: timedelta, max_messages: int) -> None:
