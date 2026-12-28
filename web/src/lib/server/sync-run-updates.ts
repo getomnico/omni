@@ -7,13 +7,16 @@ let listening: Promise<void> | null = null
 async function listen(): Promise<void> {
     const client = postgres(constructDatabaseUrl(), { max: 1 })
     // An open connection would keep the process from exiting.
-    process.once('SIGTERM', () => client.end())
-    process.once('SIGINT', () => client.end())
+    const close = () => client.end()
+    process.once('SIGTERM', close)
+    process.once('SIGINT', close)
     try {
         await client.listen('sync_run_update', () => {
             for (const notify of subscribers) notify()
         })
     } catch (error) {
+        process.off('SIGTERM', close)
+        process.off('SIGINT', close)
         await client.end()
         throw error
     }

@@ -56,7 +56,6 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
         if (!contentType) {
             throw error(502, 'Artifact response did not include a content type')
         }
-        const body = await response.arrayBuffer()
         // Version-pinned artifact URLs are immutable; unpinned ones track the
         // latest file content and must not be cached long.
         const cacheControl = version
@@ -65,7 +64,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
         // Generated HTML gets a CSP sandbox as a second isolation boundary;
         // it applies even when the artifact URL is opened directly.
-        return new Response(body, {
+        return new Response(response.body, {
             headers: artifactResponseHeaders(contentType, cacheControl),
         })
     } catch (err) {

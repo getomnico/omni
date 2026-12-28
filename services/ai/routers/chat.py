@@ -11,7 +11,8 @@ import asyncio
 import json
 import logging
 import pathlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
@@ -23,7 +24,7 @@ from anthropic.types import (
     TextBlockParam,
 )
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from agents.executor import _build_source_filter
 from agents.models import Agent
@@ -1635,6 +1636,14 @@ async def generate_chat_title(
 # ---------------------------------------------------------------------------
 
 
+async def _stream_and_close(
+    resp: httpx.Response, connection: AsyncExitStack[bool | None]
+) -> AsyncIterator[bytes]:
+    async with connection:
+        async for chunk in resp.aiter_bytes():
+            yield chunk
+
+
 @router.get("/chat/{chat_id}/artifacts/{path:path}")
 async def download_artifact(
     request: Request,
@@ -1652,9 +1661,14 @@ async def download_artifact(
         if v:
             params["version"] = v
         endpoint = "/files/preview-pdf" if preview == "pdf" else "/files/download"
-        # Office conversions can take a while on large decks.
-        async with httpx.AsyncClient(timeout=120.0 if preview else 30.0) as client:
-            resp = await client.get(f"{SANDBOX_URL}{endpoint}", params=params)
+        async with AsyncExitStack() as connection:
+            # Office conversions can take a while on large decks.
+            client = await connection.enter_async_context(
+                httpx.AsyncClient(timeout=120.0 if preview else 30.0)
+            )
+            resp = await connection.enter_async_context(
+                client.stream("GET", f"{SANDBOX_URL}{endpoint}", params=params)
+            )
 
             if resp.status_code == 404:
                 raise HTTPException(status_code=404, detail="Artifact not found")
@@ -1689,8 +1703,10 @@ async def download_artifact(
                     "frame-ancestors 'self'; navigate-to 'none'; "
                     "sandbox allow-scripts allow-downloads"
                 )
-            return Response(
-                content=resp.content, media_type=content_type, headers=headers
+            return StreamingResponse(
+                _stream_and_close(resp, connection.pop_all()),
+                media_type=content_type,
+                headers=headers,
             )
     except HTTPException:
         raise
