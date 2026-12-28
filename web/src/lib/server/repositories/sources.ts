@@ -12,6 +12,21 @@ export class SourcesRepository {
             .orderBy(desc(sources.createdAt))
     }
 
+    /** The sources a user may know about: all for admins, else shared ones and their own. */
+    async getVisibleTo(user: { id: string; role: string }): Promise<Source[]> {
+        return await db
+            .select()
+            .from(sources)
+            .where(
+                and(
+                    eq(sources.isDeleted, false),
+                    user.role === 'admin'
+                        ? undefined
+                        : or(eq(sources.scope, 'org'), eq(sources.createdBy, user.id)),
+                ),
+            )
+    }
+
     async getVisibleActiveForUser(userId: string): Promise<Source[]> {
         return await db
             .select()

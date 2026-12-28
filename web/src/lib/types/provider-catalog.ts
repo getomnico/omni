@@ -39,6 +39,11 @@ export const validateConfigResponseSchema = z.object({
     config: z.record(z.string(), configValueSchema).nullable(),
 })
 
+export const testConnectionResponseSchema = z.object({
+    ok: z.boolean(),
+    error: z.string().nullable(),
+})
+
 /** A saved provider row as sent to the browser: secret fields are removed. */
 export interface ConfiguredProvider {
     id: string

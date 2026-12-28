@@ -5,7 +5,7 @@
     import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
     import { SourceLogo } from '$lib/components/app'
     import { FileText } from '@lucide/svelte'
-    import { createMarkdownParser } from '$lib/markdown/marked'
+    import { createMarkdownParser, safeHref } from '$lib/markdown/marked'
     import { formatDate } from '$lib/utils/datetime'
 
     let { result, sourcesLookup }: { result: SearchResult; sourcesLookup: Map<string, string> } =
@@ -173,7 +173,7 @@
     </div>
     <!-- eslint-disable svelte/no-navigation-without-resolve -- external document link -->
     <a
-        href={result.document.url || '#'}
+        href={safeHref(result.document.url) ?? '#'}
         target="_blank"
         rel="noopener noreferrer"
         class="text-foreground focus-visible:ring-ring mt-1 block rounded-sm text-base font-medium outline-none hover:underline focus-visible:ring-2">

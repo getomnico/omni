@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use omni_connector_sdk::{
-    Connector, SdkClient, ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
+    Connector, SdkClient, ServiceCredential, Source, SourceScope, SourceTypeAliases, SyncContext,
+    SyncType,
 };
 use serde_json::Value as JsonValue;
 use std::sync::Arc;
@@ -76,8 +77,42 @@ impl Connector for WebConnector {
         state: Option<WebConnectorState>,
         ctx: SyncContext,
     ) -> Result<()> {
-        let source_config: WebSourceConfig =
-            serde_json::from_value(source.config).context("Failed to decode web source config")?;
+        let source_config = source_config(source)?;
         self.sync_manager.run_sync(source_config, state, ctx).await
+    }
+}
+
+fn source_config(source: Source) -> Result<WebSourceConfig> {
+    let mut config: WebSourceConfig =
+        serde_json::from_value(source.config).context("Failed to decode web source config")?;
+    // Only admins can set up org sources. Older versions let anyone save a personal web source,
+    // with any settings.
+    config.private_network &= source.scope == SourceScope::Org;
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_org_sources_can_be_on_a_private_network() {
+        for (scope, private) in [("org", true), ("user", false)] {
+            let source: Source = serde_json::from_value(serde_json::json!({
+                "id": "s",
+                "name": "wiki",
+                "source_type": "web",
+                "config": {"root_url": "http://wiki.corp.example/", "private_network": true},
+                "is_active": true,
+                "is_deleted": false,
+                "scope": scope,
+                "user_filter_mode": "all",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "created_by": "u",
+            }))
+            .unwrap();
+            assert_eq!(source_config(source).unwrap().private_network, private);
+        }
     }
 }

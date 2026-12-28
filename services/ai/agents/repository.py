@@ -89,7 +89,10 @@ class AgentRepository:
         return [Agent.from_row(dict(r)) for r in rows]
 
     async def find_due_agents(self, now: datetime) -> list[Agent]:
-        """Find enabled agents whose schedule is due and that have no active run."""
+        """Find enabled agents whose schedule is due and that have no active run.
+
+        A deactivated user's own agents stop; organisation agents keep running.
+        """
         pool = await self._get_pool()
         query = """
             WITH latest_runs AS (
@@ -106,9 +109,11 @@ class AgentRepository:
                    a.is_enabled, a.is_deleted, a.created_at, a.updated_at,
                    COALESCE(lr.completed_at, a.created_at) AS last_run_time
             FROM agents a
+            JOIN users u ON u.id = a.user_id
             LEFT JOIN latest_runs lr ON lr.agent_id = a.id
             WHERE a.is_enabled = TRUE
               AND a.is_deleted = FALSE
+              AND (u.is_active OR a.agent_type = 'org')
               AND NOT EXISTS (
                   SELECT 1
                   FROM agent_runs active
@@ -127,10 +132,14 @@ class AgentRepository:
             last_run_time = row_dict.pop("last_run_time")
             agent = Agent.from_row(row_dict)
             try:
-                if is_due(agent.schedule_type, agent.schedule_value, last_run_time, now):
+                if is_due(
+                    agent.schedule_type, agent.schedule_value, last_run_time, now
+                ):
                     due_agents.append(agent)
             except Exception as e:
-                logger.warning("Failed to compute schedule for agent %s: %s", agent.id, e)
+                logger.warning(
+                    "Failed to compute schedule for agent %s: %s", agent.id, e
+                )
 
         return due_agents
 
@@ -157,7 +166,10 @@ class AgentRunRepository:
         run_id = str(ULID())
         async with pool.acquire() as conn:
             async with conn.transaction():
-                await conn.execute("SELECT pg_advisory_xact_lock($1::bigint)", _advisory_lock_key(agent_id))
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock($1::bigint)",
+                    _advisory_lock_key(agent_id),
+                )
                 active_row = await conn.fetchrow(
                     f"""
                     SELECT {_AGENT_RUN_COLUMNS}
@@ -338,7 +350,10 @@ class AgentRunRepository:
 
         async with pool.acquire() as conn:
             async with conn.transaction():
-                await conn.execute("SELECT pg_advisory_xact_lock($1::bigint)", _AGENT_RUN_CLAIM_LOCK_KEY)
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock($1::bigint)",
+                    _AGENT_RUN_CLAIM_LOCK_KEY,
+                )
                 active_count = await conn.fetchval(
                     """
                     SELECT COUNT(*)

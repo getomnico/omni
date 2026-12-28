@@ -345,3 +345,42 @@ async def test_executor_recovers_interrupted_tool_call_from_run_logs(
     assert (
         await run_repo.get_run(claim.run.id)
     ).summary == "Recovered interrupted run."
+
+
+@pytest.mark.asyncio
+async def test_scheduler_skips_agents_of_deactivated_users(db_pool, _patch_db_pool):
+    user_id, _ = await create_test_user(db_pool)
+    own_agent = await _create_agent(db_pool, user_id)
+    org_agent = await _create_agent(db_pool, user_id)
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE agents SET agent_type = 'org' WHERE id = $1", org_agent
+        )
+        await conn.execute("UPDATE users SET is_active = false WHERE id = $1", user_id)
+
+    due = await AgentRepository(pool=db_pool).find_due_agents(datetime.now(UTC))
+
+    due_ids = {agent.id for agent in due}
+    assert own_agent not in due_ids
+    assert org_agent in due_ids
+
+
+@pytest.mark.asyncio
+async def test_waiting_run_fails_once_its_owner_is_deactivated(db_pool, _patch_db_pool):
+    user_id, _ = await create_test_user(db_pool)
+    agent_id = await _create_agent(db_pool, user_id)
+    repo = AgentRunRepository(pool=db_pool)
+    await repo.create_run(agent_id, AgentRunTriggerType.SCHEDULED)
+    claim = await repo.claim_next_run(10, timedelta(minutes=5), _policy())
+    assert claim is not None
+    async with db_pool.acquire() as conn:
+        await conn.execute("UPDATE users SET is_active = false WHERE id = $1", user_id)
+
+    llm = AsyncMock()
+    await _execute_claimed_run(_app_state_with_llm(llm), claim, _policy())
+
+    failed = await repo.get_run(claim.run.id)
+    assert failed is not None
+    assert failed.status == "failed"
+    assert "deactivated" in failed.error_message
+    llm.stream_response.assert_not_called()

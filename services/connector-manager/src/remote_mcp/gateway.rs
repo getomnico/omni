@@ -12,8 +12,8 @@ use shared::models::{
     IntegrationType, McpPromptArgument, McpPromptDefinition, McpResourceDefinition,
     ServiceCredential, ServiceProvider, Source,
 };
-use shared::{DatabasePool, traits::Repository};
-use std::net::{IpAddr, SocketAddr};
+use shared::{DatabasePool, net::is_public_ip, traits::Repository};
+use std::net::SocketAddr;
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
@@ -1209,7 +1209,7 @@ async fn validated_remote_mcp_addrs(
     }
     for addr in &addrs {
         let ip = addr.ip();
-        if is_disallowed_ip(ip) {
+        if !is_public_ip(ip) {
             return Err(GatewayError::DisallowedAddress(ip.to_string()));
         }
     }
@@ -1240,40 +1240,6 @@ fn ensure_active_remote_mcp_source(source: &Source) -> Result<(), GatewayError> 
         return Err(GatewayError::SourceInactive(source.id.clone()));
     }
     Ok(())
-}
-
-fn is_disallowed_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_disallowed_ipv4(ip),
-        IpAddr::V6(ip) => {
-            if let Some(mapped) = ip.to_ipv4_mapped() {
-                return is_disallowed_ipv4(mapped);
-            }
-            ip.is_loopback()
-                || ip.is_multicast()
-                || ip.is_unspecified()
-                || ((ip.segments()[0] & 0xfe00) == 0xfc00)
-                || ((ip.segments()[0] & 0xffc0) == 0xfe80)
-                || ip.segments()[0] == 0x2002
-                || (ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8)
-        }
-    }
-}
-
-fn is_disallowed_ipv4(ip: std::net::Ipv4Addr) -> bool {
-    ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_multicast()
-        || ip.is_broadcast()
-        || ip.is_documentation()
-        || ip.is_unspecified()
-        || ip.octets()[0] == 0
-        || ip.octets()[0] >= 224
-        || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]))
-        || (ip.octets()[0] == 192 && ip.octets()[1] == 0 && ip.octets()[2] == 0)
-        || (ip.octets()[0] == 192 && ip.octets()[1] == 88 && ip.octets()[2] == 99)
-        || (ip.octets()[0] == 198 && (18..=19).contains(&ip.octets()[1]))
 }
 
 #[cfg(test)]
@@ -1626,43 +1592,6 @@ mod tests {
         )
         .unwrap();
         assert!(parsed.get("result").is_some());
-    }
-
-    #[test]
-    fn gateway_ssrf_filter_blocks_reserved_ipv6_and_mapped_ipv4_ranges() {
-        for ip in [
-            "::1",
-            "fc00::1",
-            "fe80::1",
-            "2001:db8::1",
-            "2002:c000:0201::1",
-            "::ffff:127.0.0.1",
-            "::ffff:169.254.169.254",
-        ] {
-            assert!(
-                is_disallowed_ip(ip.parse().unwrap()),
-                "expected {ip} to be blocked"
-            );
-        }
-        assert!(!is_disallowed_ip("2001:4860:4860::8888".parse().unwrap()));
-    }
-
-    #[test]
-    fn gateway_ssrf_filter_blocks_additional_reserved_ipv4_ranges() {
-        for ip in [
-            "0.0.0.0",
-            "100.64.0.1",
-            "192.0.0.8",
-            "192.88.99.1",
-            "198.18.0.1",
-            "203.0.113.10",
-        ] {
-            assert!(
-                is_disallowed_ip(ip.parse().unwrap()),
-                "expected {ip} to be blocked"
-            );
-        }
-        assert!(!is_disallowed_ip("8.8.8.8".parse().unwrap()));
     }
 
     #[test]

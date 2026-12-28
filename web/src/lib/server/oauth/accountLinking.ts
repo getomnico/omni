@@ -27,7 +27,7 @@ export interface OAuthAuthResult {
 export class AccountLinkingService {
     static async authenticateOrCreateUser(
         provider: OAuthSignInProvider,
-        profile: OAuthProfile,
+        providerProfile: OAuthProfile,
         tokens: OAuthTokens,
         request: RequestInfo,
     ): Promise<OAuthAuthResult> {
@@ -35,7 +35,7 @@ export class AccountLinkingService {
         logger.info(`Checking for existing OAuth credential for provider: ${provider}`)
         const existingCredential = await UserOAuthCredentialsService.findByProviderProfile(
             provider,
-            profile.id,
+            providerProfile.id,
         )
 
         if (existingCredential) {
@@ -44,7 +44,7 @@ export class AccountLinkingService {
             await UserOAuthCredentialsService.updateTokens(
                 existingCredential.user_id,
                 provider,
-                profile.id,
+                providerProfile.id,
                 tokens,
             )
 
@@ -55,6 +55,16 @@ export class AccountLinkingService {
                 isNewUser: false,
                 isLinkedAccount: false,
             }
+        }
+
+        // Omni stores addresses in lowercase, and some providers don't.
+        const profile = { ...providerProfile, email: providerProfile.email.toLowerCase() }
+
+        // Google says whether the person has proven they own the address. An unproven one must
+        // not create an account or get into someone else's. Okta and Entra addresses are set by
+        // the organization.
+        if (provider === 'google' && profile.email_verified !== true) {
+            throw new Error('Google has not verified this account')
         }
 
         // Check if a user exists with this email
@@ -137,9 +147,11 @@ export class AccountLinkingService {
         await UserOAuthCredentialsService.saveCredentials(userId, provider, profile, tokens)
     }
 
+    /** Older versions stored some addresses in mixed case. */
     private static async findUserByEmail(email: string): Promise<User | null> {
         const rows = await db.execute(sql`
-            SELECT * FROM users WHERE email = ${email} LIMIT 1
+            SELECT * FROM users WHERE lower(email) = ${email}
+            ORDER BY (email = ${email}) DESC LIMIT 1
         `)
 
         if (!rows.length) {

@@ -12,6 +12,7 @@
         maxPages?: number
         respectRobotsTxt?: boolean
         includeSubdomains?: boolean
+        privateNetwork?: boolean
         blacklistPatterns?: string[]
         userAgent?: string
         disabled?: boolean
@@ -23,6 +24,7 @@
         maxPages = $bindable(10000),
         respectRobotsTxt = $bindable(true),
         includeSubdomains = $bindable(false),
+        privateNetwork = $bindable(false),
         blacklistPatterns = $bindable([]),
         userAgent = $bindable(''),
         disabled = false,
@@ -111,6 +113,24 @@
             <Label for="includeSubdomains" class="cursor-pointer font-normal">
                 Include subdomains (e.g., crawl both docs.example.com and blog.example.com)
             </Label>
+        </div>
+
+        <div class="flex items-start space-x-2">
+            <Checkbox
+                id="privateNetwork"
+                name="privateNetwork"
+                bind:checked={privateNetwork}
+                class="mt-0.5"
+                {disabled} />
+            <div class="space-y-1">
+                <Label for="privateNetwork" class="cursor-pointer font-normal">
+                    This site is on a private network
+                </Label>
+                <p class="text-muted-foreground text-sm">
+                    Turn this on for an internal site, such as a company wiki. Otherwise Omni only
+                    crawls public addresses.
+                </p>
+            </div>
         </div>
     </div>
 
