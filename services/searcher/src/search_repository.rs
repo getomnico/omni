@@ -4,7 +4,7 @@ use serde_json::Value as JsonValue;
 use shared::{
     db::error::DatabaseError,
     db::repositories::document,
-    models::{AttributeFilter, ChunkResult, DateFilter, Document, Facet, FacetValue},
+    models::{AttributeFilter, DateFilter, Facet, FacetValue},
 };
 use sqlx::{FromRow, PgPool, Row, postgres::PgRow};
 use std::collections::{HashMap, HashSet};
@@ -14,24 +14,30 @@ use tracing::debug;
 /// doesn't miss relevant results.
 const CANDIDATE_PADDING: i64 = 200;
 
-/// Maximum candidates considered for facet counts. TopN pushes this limit into
+/// Shared candidate window for hybrid search and facets. TopN pushes this limit into
 /// the Tantivy index scan, avoiding full result-set materialisation.
-const FACET_CANDIDATE_LIMIT: i64 = 10_000;
+pub const LEXICAL_WINDOW: i64 = 10_000;
 
 /// Drop weak fulltext matches relative to the strongest recency-adjusted score.
 /// Keep this in SQL so `total_count` and pagination use the same row universe
 /// as displayed fulltext hits.
 const MIN_SCORE_RATIO: f32 = 0.15;
 
+/// Fetch only ranking and deduplication fields until the final page is known.
 #[derive(FromRow)]
 pub struct SearchHit {
-    #[sqlx(flatten)]
-    pub document: Document,
+    pub id: String,
+    pub external_id: String,
+    pub source_type: String,
     pub score: f32,
-    #[sqlx(default)]
     pub content_snippets: Option<Vec<String>>,
-    #[sqlx(default)]
-    pub source_type: Option<String>,
+}
+
+pub struct ChunkResult {
+    pub hit: SearchHit,
+    pub chunk_start_offset: i32,
+    pub chunk_end_offset: i32,
+    pub chunk_index: i32,
 }
 
 struct SearchHitWithTotalRow {
@@ -215,9 +221,9 @@ impl SearchDocumentRepository {
             -- example two IMAP accounts seeing the same thread), but external_id is
             -- only considered canonical within a connector/source-type namespace.
             deduped_candidates AS MATERIALIZED (
-                SELECT id, score
+                SELECT id, score, external_id, source_type
                 FROM (
-                    SELECT rc.id, rc.score,
+                    SELECT rc.id, rc.score, d.external_id, s.source_type::text AS source_type,
                            ROW_NUMBER() OVER (
                                PARTITION BY s.source_type, d.external_id
                                ORDER BY rc.score DESC,
@@ -238,31 +244,15 @@ impl SearchDocumentRepository {
                 SELECT COUNT(*)::bigint AS total_count FROM deduped_candidates
             ),
             ranked AS (
-                SELECT dc.id, dc.score
-                FROM deduped_candidates dc
-                ORDER BY score DESC
+                SELECT id, score, external_id, source_type
+                FROM deduped_candidates
+                ORDER BY score DESC, id
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
-            ),
-            hits AS (
-                SELECT r.id, r.score,
-                       d.source_id, d.external_id, d.title, d.content_id, d.content_type,
-                       d.file_size, d.file_extension, d.url,
-                       d.metadata, d.permissions, d.attributes, d.created_at, d.updated_at, d.last_indexed_at,
-                       NULL::text[] as content_snippets,
-                       s.source_type::text as source_type
-                FROM ranked r
-                JOIN documents d ON d.id = r.id
-                JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
             )
-            SELECT h.id, h.score,
-                   h.source_id, h.external_id, h.title, h.content_id, h.content_type,
-                   h.file_size, h.file_extension, h.url,
-                   h.metadata, h.permissions, h.attributes, h.created_at, h.updated_at, h.last_indexed_at,
-                   h.content_snippets, h.source_type,
-                   t.total_count
+            SELECT r.*, NULL::text[] AS content_snippets, t.total_count
             FROM total t
-            LEFT JOIN hits h ON TRUE
-            ORDER BY h.score DESC NULLS LAST"#,
+            LEFT JOIN ranked r ON TRUE
+            ORDER BY r.score DESC NULLS LAST, r.id"#,
             filter_where = filter_where,
             recency_expr = recency_expr,
             candidate_limit_idx = candidate_limit_idx,
@@ -287,7 +277,11 @@ impl SearchDocumentRepository {
             query_builder = query_builder.bind(doc_id);
         }
 
-        let candidate_limit = FACET_CANDIDATE_LIMIT.max(offset + limit + CANDIDATE_PADDING);
+        let candidate_limit = LEXICAL_WINDOW.max(
+            offset
+                .saturating_add(limit)
+                .saturating_add(CANDIDATE_PADDING),
+        );
         query_builder = query_builder
             .bind(candidate_limit)
             .bind(limit)
@@ -384,23 +378,17 @@ impl SearchDocumentRepository {
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
             ),
             hits AS (
-                SELECT d.id, 0.0::real as score, d.source_id, d.external_id, d.title, d.content_id, d.content_type,
-                       d.file_size, d.file_extension, d.url,
-                       d.metadata, d.permissions, d.attributes, d.created_at, d.updated_at, d.last_indexed_at,
+                SELECT d.id, 0.0::real as score, d.external_id, d.updated_at,
                        ARRAY[LEFT(d.content, 240)] as content_snippets,
                        s.source_type::text as source_type
                 FROM ranked r
                 JOIN documents d ON d.id = r.id
                 JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
             )
-            SELECT h.id, h.score, h.source_id, h.external_id, h.title, h.content_id, h.content_type,
-                   h.file_size, h.file_extension, h.url,
-                   h.metadata, h.permissions, h.attributes, h.created_at, h.updated_at, h.last_indexed_at,
-                   h.content_snippets, h.source_type,
-                   t.total_count
+            SELECT h.*, t.total_count
             FROM total t
             LEFT JOIN hits h ON TRUE
-            ORDER BY h.updated_at DESC NULLS LAST
+            ORDER BY h.updated_at DESC NULLS LAST, h.id
             "#,
             filter_where = filter_where,
             limit_idx = param_idx,
@@ -473,16 +461,22 @@ impl SearchDocumentRepository {
         &self,
         embedding: Vec<f32>,
         model_name: &str,
-        request: &SearchRequest,
+        SearchRequest {
+            source_types,
+            content_types,
+            document_id,
+            attribute_filters,
+            date_filter,
+            person_filters,
+            user_email,
+            ..
+        }: &SearchRequest,
         limit: i64,
         offset: i64,
         user_groups: &[String],
         recency_boost_weight: f32,
         recency_half_life_days: f32,
     ) -> Result<Vec<ChunkResult>, DatabaseError> {
-        let source_types = request.source_types.as_deref();
-        let content_types = request.content_types.as_deref();
-        let document_id = request.document_id.as_deref();
         let dims = embedding.len() as i16;
         let vector = Vector::from(embedding);
 
@@ -522,11 +516,11 @@ impl SearchDocumentRepository {
 
         add_metadata_filters(
             &mut where_conditions,
-            request.attribute_filters.as_ref(),
-            request.date_filter.as_ref(),
-            request.person_filters.as_deref(),
+            attribute_filters.as_ref(),
+            date_filter.as_ref(),
+            person_filters.as_deref(),
         );
-        if let Some(email) = request.user_email() {
+        if let Some(email) = user_email {
             where_conditions.push(generate_permission_filter(email, user_groups));
         }
 
@@ -578,7 +572,7 @@ impl SearchDocumentRepository {
                 FROM candidates c
             ),
             deduped_candidates AS (
-                SELECT document_id, distance, chunk_start_offset, chunk_end_offset, chunk_index
+                SELECT document_id, distance
                 FROM (
                     SELECT sc.*,
                            ROW_NUMBER() OVER (
@@ -588,16 +582,23 @@ impl SearchDocumentRepository {
                     FROM scored_candidates sc
                 ) ranked_candidates
                 WHERE dedupe_rank = 1
+                ORDER BY distance, document_id
+                LIMIT $2 OFFSET $3
+            ),
+            -- A document consumes one rank even when several passages match.
+            passages AS (
+                SELECT sc.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY sc.document_id ORDER BY sc.distance, sc.chunk_index
+                       ) AS passage_rank
+                FROM scored_candidates sc
+                JOIN deduped_candidates dc USING (document_id)
             )
-            SELECT
-                dc.document_id,
-                dc.distance,
-                dc.chunk_start_offset,
-                dc.chunk_end_offset,
-                dc.chunk_index
-            FROM deduped_candidates dc
-            ORDER BY distance
-            LIMIT $2 OFFSET $3
+            SELECT document_id, external_id, source_type::text, distance,
+                   chunk_start_offset, chunk_end_offset, chunk_index
+            FROM passages
+            WHERE passage_rank <= 5
+            ORDER BY distance, document_id, chunk_index
             "#,
             where_clause = where_clause,
             recency_expr = recency_expr,
@@ -635,8 +636,13 @@ impl SearchDocumentRepository {
                 let distance: Option<f64> = row.get("distance");
                 let similarity = (1.0 - distance.unwrap_or(1.0)) as f32;
                 ChunkResult {
-                    document_id: row.get("document_id"),
-                    similarity_score: similarity,
+                    hit: SearchHit {
+                        id: row.get("document_id"),
+                        external_id: row.get("external_id"),
+                        source_type: row.get("source_type"),
+                        score: similarity,
+                        content_snippets: None,
+                    },
                     chunk_start_offset: row.get("chunk_start_offset"),
                     chunk_end_offset: row.get("chunk_end_offset"),
                     chunk_index: row.get("chunk_index"),
@@ -762,7 +768,7 @@ impl SearchDocumentRepository {
             }
         }
 
-        query_builder = query_builder.bind(FACET_CANDIDATE_LIMIT);
+        query_builder = query_builder.bind(LEXICAL_WINDOW);
 
         let facet_rows = query_builder.fetch_all(&self.pool).await?;
         Ok(rows_to_facets(facet_rows))

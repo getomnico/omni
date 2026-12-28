@@ -622,6 +622,177 @@ async fn test_semantic_search_matches_the_query_embedding_model() -> Result<()> 
 }
 
 #[tokio::test]
+async fn test_hybrid_keeps_passages_and_counts_semantic_only_hits() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let query = "budgetneedle";
+    let first = "Budgetneedle résumé.";
+    let second = "Additional evidence in the second passage.";
+    let id = insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "budget",
+        "Budget report",
+        &format!("{first} {second}"),
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    let split = first.chars().count() as i32;
+    sqlx::query(
+        "INSERT INTO embeddings (id, document_id, chunk_index, chunk_start_offset, chunk_end_offset,
+                                 embedding, model_name, dimensions, created_at)
+         SELECT $1, document_id, 1, $2, chunk_end_offset, embedding, model_name, dimensions, NOW()
+         FROM embeddings WHERE document_id = $3",
+    )
+    .bind(Ulid::new().to_string())
+    .bind(split + 1)
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE embeddings SET chunk_end_offset = $1 WHERE document_id = $2 AND chunk_index = 0",
+    )
+    .bind(split)
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "forecast",
+        "Forecast",
+        "Financial outlook",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+
+    for mode in ["semantic", "hybrid"] {
+        let page = |offset| json!({"query":query, "mode":mode, "limit":1, "offset":offset, "include_facets":false});
+        let (status, response) = fixture.search_with_body(page(0)).await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {response}");
+        assert_eq!(result_titles(&response), ["Budget report"]);
+        assert_eq!(response["total_count"], 2);
+        assert_eq!(response["has_more"], true);
+        let hit = &response["results"][0];
+        assert_eq!(hit["match_type"], mode);
+        let snippets = hit["highlights"].as_array().unwrap();
+        assert_eq!(snippets[0], first);
+        assert_eq!(snippets[1], second);
+        if mode == "hybrid" {
+            assert!(
+                snippets
+                    .iter()
+                    .any(|s| s.as_str().unwrap().contains("**Budgetneedle**"))
+            );
+        }
+        let (status, response) = fixture.search_with_body(page(1)).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result_titles(&response), ["Forecast"]);
+        assert_eq!(response["total_count"], 2);
+        assert_eq!(response["has_more"], false);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_large_document_and_summary_have_excerpts_without_embeddings() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    sqlx::query("UPDATE embedding_providers SET is_current = FALSE")
+        .execute(pool)
+        .await?;
+    let query = "archivekeyword";
+    let content = format!(
+        "{}Archivekeyword evidence from the report.",
+        "padding ".repeat(6500)
+    );
+    let id = insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "archived",
+        "Archived report",
+        &content,
+        query,
+        "2024-01-01T00:00:00Z",
+    )
+    .await?;
+    insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "excluded",
+        "Excluded report",
+        "Archivekeyword outside the filter",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    let (status, response) = fixture
+        .search_with_body(json!({"query":query, "document_id":id}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(result_titles(&response), ["Archived report"]);
+    assert!(
+        response["results"][0]["highlights"][0]
+            .as_str()
+            .unwrap()
+            .contains("evidence")
+    );
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/search/ai-answer")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"query":format!("{query} before:2024"), "user_id":TEST_USER_ID}).to_string(),
+        ))?;
+    let response = fixture.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let prompts = fixture
+        .test_env
+        .mock_ai_server
+        .prompt_requests
+        .lock()
+        .unwrap();
+    let prompt = prompts[0]["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Archived report"), "{prompt}");
+    assert!(prompt.contains("evidence"), "{prompt}");
+    assert!(!prompt.contains("Excluded report"), "{prompt}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_hybrid_timeout_is_not_cached() -> Result<()> {
+    let fixture = SearcherTestFixture::with_semantic_timeout(0).await?;
+    fixture.seed_search_data().await?;
+    let (status, response) = fixture
+        .search("rust programming", Some("hybrid"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!result_titles(&response).is_empty());
+    assert!(
+        response["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit["match_type"] == "fulltext")
+    );
+    let mut conn = fixture
+        .test_env
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await?;
+    let keys: Vec<String> = redis::cmd("KEYS")
+        .arg("search:*")
+        .query_async(&mut conn)
+        .await?;
+    assert!(keys.is_empty(), "A timeout must allow an immediate retry");
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_hybrid_search() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
     let _doc_ids = fixture.seed_search_data().await?;

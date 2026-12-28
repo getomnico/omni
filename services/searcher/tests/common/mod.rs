@@ -26,6 +26,10 @@ pub struct SearcherTestFixture {
 
 impl SearcherTestFixture {
     pub async fn new() -> Result<Self> {
+        Self::with_semantic_timeout(5000).await
+    }
+
+    pub async fn with_semantic_timeout(semantic_search_timeout_ms: u64) -> Result<Self> {
         let test_env = TestEnvironment::new().await?;
 
         // Create test AI client and config
@@ -36,7 +40,7 @@ impl SearcherTestFixture {
             redis: test_env.redis_config(),
             ai_service_url: test_env.mock_ai_server.base_url.clone(),
             rrf_k: 60.0,
-            semantic_search_timeout_ms: 5000,
+            semantic_search_timeout_ms,
             rag_context_window: 2,
             recency_boost_weight: 0.2,
             recency_half_life_days: 30.0,
