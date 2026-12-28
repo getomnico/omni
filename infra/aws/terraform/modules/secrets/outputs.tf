@@ -23,4 +23,5 @@ output "encryption_salt_arn" {
 output "service_secret_arns" {
   description = "ARNs of the secrets that identify each service, by service name"
   value       = { for name, secret in aws_secretsmanager_secret.service : name => secret.arn }
+  depends_on  = [aws_secretsmanager_secret_version.service]
 }

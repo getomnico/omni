@@ -105,8 +105,8 @@ services:
       retries: 5
     logging: *default-logging
 
-  # Creates the secrets that Omni's services use to prove who they are to each other. Runs once
-  # and keeps the ones that exist.
+  # Creates the secrets that Omni's services use to prove who they are to each other, and gives
+  # each service only the ones it needs. Runs once and keeps the ones that exist.
   service-secrets:
     image: redis:7-alpine
     <<: *resources-normal
@@ -116,14 +116,27 @@ services:
     command:
       - |
         umask 077
+        # The AI service needs all of them, so its volume is where they are created.
         for name in WEB AI SEARCHER CONNECTOR_MANAGER; do
-          file="/run/omni-secrets/$${name}_SERVICE_SECRET"
+          file="/secrets/ai/$${name}_SERVICE_SECRET"
           [ -s "$$file" ] && continue
           head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$file.tmp"
           mv "$$file.tmp" "$$file"
         done
+        give() {
+          to="$$1"; shift
+          for name in "$$@"; do
+            cp "/secrets/ai/$${name}_SERVICE_SECRET" "/secrets/$$to/"
+          done
+        }
+        give web WEB
+        give searcher SEARCHER
+        give connector-manager CONNECTOR_MANAGER WEB AI
     volumes:
-      - service_secrets:/run/omni-secrets
+      - web_secrets:/secrets/web
+      - ai_secrets:/secrets/ai
+      - searcher_secrets:/secrets/searcher
+      - connector_manager_secrets:/secrets/connector-manager
     logging: *default-logging
 
   migrator:
@@ -158,7 +171,7 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       SEMANTIC_SEARCH_TIMEOUT_MS: ${SEMANTIC_SEARCH_TIMEOUT_MS}
     volumes:
-      - service_secrets:/run/omni-secrets:ro
+      - searcher_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
     depends_on:
@@ -244,7 +257,7 @@ services:
       - omni-network
       - sandbox-net
     volumes:
-      - service_secrets:/run/omni-secrets:ro
+      - ai_secrets:/run/omni-secrets:ro
       - ai_models:/models
     depends_on:
       service-secrets:
@@ -321,7 +334,7 @@ services:
       STALE_SYNC_TIMEOUT_MINUTES: ${STALE_SYNC_TIMEOUT_MINUTES:-10}
       CONNECTOR_DEMAND_URL: ${CONNECTOR_DEMAND_URL:-}
     volumes:
-      - service_secrets:/run/omni-secrets:ro
+      - connector_manager_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
       - connector-net
@@ -968,7 +981,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
     volumes:
-      - service_secrets:/run/omni-secrets:ro
+      - web_secrets:/run/omni-secrets:ro
     networks:
       - omni-network
     depends_on:
@@ -1034,8 +1047,14 @@ volumes:
     name: omni-postgres-data
   redis_data:
     name: omni-redis-data
-  service_secrets:
-    name: omni-service-secrets
+  web_secrets:
+    name: omni-web-secrets
+  ai_secrets:
+    name: omni-ai-secrets
+  searcher_secrets:
+    name: omni-searcher-secrets
+  connector_manager_secrets:
+    name: omni-connector-manager-secrets
   ai_models:
     name: omni-ai-models
   tei_models:

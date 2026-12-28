@@ -54,3 +54,9 @@ async def test_refuses_a_wrong_secret(client: httpx.AsyncClient) -> None:
             "/embeddings", headers={CALLER_SECRET_HEADER: "x" * 40}
         )
     assert response.status_code == 401
+
+
+def test_the_app_requires_a_known_caller():
+    from main import app
+
+    assert RequireCaller in [middleware.cls for middleware in app.user_middleware]

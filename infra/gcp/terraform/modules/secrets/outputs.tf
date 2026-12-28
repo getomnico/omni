@@ -32,4 +32,5 @@ output "all_secret_ids" {
 output "service_secret_ids" {
   description = "Secret Manager IDs of the secrets that identify each service, by service name"
   value       = { for name, secret in google_secret_manager_secret.service : name => secret.secret_id }
+  depends_on  = [google_secret_manager_secret_version.service]
 }

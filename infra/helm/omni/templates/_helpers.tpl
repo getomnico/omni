@@ -166,7 +166,8 @@ DATABASE_PASSWORD
 
 {{/* ---- Secrets for calls between services ---- */}}
 {{- define "omni.serviceSecrets.secretName" -}}
-{{- default (printf "%s-service-secrets" (include "omni.fullname" .)) .Values.serviceSecrets.existingSecret -}}
+{{- /* `helm upgrade --reuse-values` leaves serviceSecrets unset on older releases. */ -}}
+{{- default (printf "%s-service-secrets" (include "omni.fullname" .)) ((.Values.serviceSecrets).existingSecret) -}}
 {{- end }}
 
 {{/* Call with a dict: root, services (list of names such as WEB). */}}

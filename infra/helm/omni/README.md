@@ -58,6 +58,8 @@ helm install omni ./infra/helm/omni \
   --set postgresql.auth.existingSecret=omni-db
 ```
 
+If you also set `serviceSecrets.existingSecret` (see below), the chart renders no credentials at all.
+
 ### If you render the chart with `helm template` or Argo CD
 
 Omni's services use secrets to prove who they are to each other. The chart creates them on install and keeps them on every `helm upgrade`. When you only render the chart, it can't see the ones already in your cluster, so it would make new ones each time. Create them yourself instead, and set `serviceSecrets.existingSecret=omni-service-secrets`:
@@ -69,8 +71,6 @@ kubectl create secret generic omni-service-secrets \
   --from-literal=SEARCHER_SERVICE_SECRET="$(openssl rand -hex 32)" \
   --from-literal=CONNECTOR_MANAGER_SERVICE_SECRET="$(openssl rand -hex 32)"
 ```
-
-When every credential comes from an existing Secret, the chart renders no credentials at all.
 
 ## External Postgres
 
