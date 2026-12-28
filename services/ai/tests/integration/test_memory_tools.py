@@ -145,7 +145,7 @@ async def test_a_chat_that_may_have_read_another_project_cannot_save(
 ):
     messages = MessagesRepository(db_pool)
 
-    async def saves(tool: str, tool_input: dict[str, str], project_id=None) -> bool:
+    async def saves(tool: str, tool_input: object, project_id=None) -> bool:
         context = await _context(db_pool, user_id, project_id)
         asked = await messages.create(
             context.chat_id, {"role": "user", "content": "Hello"}
@@ -160,6 +160,9 @@ async def test_a_chat_that_may_have_read_another_project_cannot_save(
         return not result.is_error
 
     assert await saves("delegate", {})
+    # The user's only project, deleted after the chat read it.
+    assert not await saves("search_chats", {"project": "Deleted since"})
+    assert await saves("search_chats", ["not an object"])
     gamma = await _create_project(db_pool, user_id)
     assert await saves("delegate", {}, gamma)
     delta = await _create_project(db_pool, user_id)
@@ -206,6 +209,13 @@ async def test_similar_entries_are_listed_and_their_failure_keeps_the_save(
         "save_memory", _entry("Drinks", "Oolong tea, no sugar"), context
     )
     assert "Likes oolong tea" in json.loads(_text(second))["similar"]
+    # Merging a general entry into a project's would lose it everywhere else.
+    project_id = await _create_project(db_pool, user_id)
+    inside = await _context(db_pool, user_id, project_id)
+    in_project = await tools.execute(
+        "save_memory", _entry("Team tea", "Oolong tea"), inside
+    )
+    assert "similar" not in json.loads(_text(in_project))
 
     monkeypatch.setattr(repo, "search", AsyncMock(side_effect=RuntimeError("down")))
     third = await tools.execute("save_memory", _entry("Tea time", "At four"), context)

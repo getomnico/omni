@@ -84,8 +84,8 @@ class PostgresMemoryProvider:
         return replace(result, similar=similar)
 
     async def _similar_to(self, saved: Memory) -> list[Memory]:
-        # Compared with what a chat in the entry's location sees: a project entry
-        # against the user's own entries and that project's.
+        # Only entries in the same place. Merging a general entry into a project's would
+        # lose it everywhere else.
         hits = await self.repository.search(
             saved.user_id,
             f"{saved.subject} {saved.content}",
@@ -93,7 +93,7 @@ class PostgresMemoryProvider:
             limit=SIMILAR_ON_SAVE,
             exclude_id=saved.id,
         )
-        return [hit.memory for hit in hits]
+        return [hit.memory for hit in hits if hit.memory.location == saved.location]
 
     async def delete(self, user_id: str, memory_id: str, view: MemoryView) -> bool:
         deleted = await self.repository.delete(user_id, memory_id, view)

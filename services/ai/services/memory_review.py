@@ -90,7 +90,7 @@ Do not save:
 - guesses, or things the user asked about, was unsure of or took back
 - passwords, keys and other secrets, and sensitive personal details, such as health, religion, politics or personal finances
 - what the user asked Omni to forget or not to remember
-- what memory already says, in any wording. If the chat changes or adds to an entry shown in full, update it by its id instead.
+- what memory already says, in any wording. If the chat changes or adds to an entry shown in full, update it by its id instead. If that entry can't be updated, add a new one that says what is different here.
 
 Most chats hold nothing worth saving, and an empty list is then the right answer.
 

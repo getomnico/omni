@@ -459,6 +459,20 @@ async def test_what_was_said_in_a_project_is_not_reviewed_after_the_chat_leaves_
     chat.project_id = left
     await notify_turn_started(world.provider, chat, path[:1], memory_on=True)
     assert await world.waiting() is None
+    # The same, with the move not committed yet.
+    await _move(world, left)
+    async with world.pool.acquire() as connection:
+        async with connection.transaction():
+            await connection.execute(
+                "UPDATE chats SET project_id = NULL WHERE id = $1", world.chat_id
+            )
+            started = asyncio.create_task(
+                notify_turn_started(world.provider, chat, path[:1], memory_on=True)
+            )
+            await asyncio.sleep(0.3)
+    await started
+    world.project_id = None
+    assert await world.waiting() is None
     await world.say("I prefer tea", "Tea noted, and Mira caters.")
     await world.review()
     [prompt] = world.model.prompts

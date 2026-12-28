@@ -221,8 +221,7 @@ def _may_have_read_another_project(
 
     A name that matches no project counts: it may have been renamed or deleted since.
     """
-    if not any(project.id != current_project_id for project in projects):
-        return False
+    has_other_projects = any(project.id != current_project_id for project in projects)
     for message in messages:
         content = message.message["content"]
         if isinstance(content, str):
@@ -230,9 +229,12 @@ def _may_have_read_another_project(
         for block in content:
             if block["type"] != "tool_use":
                 continue
-            if block["name"] == DELEGATE_TOOL_NAME:
+            if block["name"] == DELEGATE_TOOL_NAME and has_other_projects:
                 return True
             if block["name"] not in _PROJECT_LOOKUP_TOOLS:
+                continue
+            # The model's input is stored as it came, also when it isn't an object.
+            if not isinstance(block["input"], dict):
                 continue
             reference = block["input"].get("project")
             if not isinstance(reference, str) or not reference.strip():

@@ -48,7 +48,7 @@ class MemoryReviewsRepository:
         """Make sure the chat has a review waiting. One that already is keeps its start.
 
         Does nothing if the chat is no longer in that project: the messages were written
-        in the project it left.
+        in the project it left. The lock waits for a move that is under way.
         """
         pool = await self._get_pool()
         await pool.execute(
@@ -56,6 +56,7 @@ class MemoryReviewsRepository:
             INSERT INTO chat_memory_reviews (chat_id, user_id, reviewed_seq, due_at)
             SELECT id, $2, $3, NOW() + $4 FROM chats
             WHERE id = $1 AND project_id IS NOT DISTINCT FROM $5
+            FOR SHARE
             ON CONFLICT (chat_id) DO NOTHING
             """,
             chat_id,
