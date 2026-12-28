@@ -134,8 +134,8 @@ SANDBOX_URL: str | None = os.getenv("SANDBOX_URL") or None
 
 
 # Content extraction for connectors (POST /extract): processes that read files
-# per omni-ai worker process.
-EXTRACTION_CONCURRENCY = get_env_positive_int("EXTRACTION_CONCURRENCY", 2)
+# per omni-ai worker process, so AI_WORKERS times this in all.
+AI_EXTRACTION_WORKERS = get_env_positive_int("AI_EXTRACTION_WORKERS", 2)
 DOCLING_URL: str | None = os.getenv("DOCLING_URL") or None
 # OCR of scanned PDFs, and of image files when OCR_IMAGES_ENABLED is set.
 OCR_ENABLED = get_env_flag("OCR_ENABLED", True)
@@ -143,7 +143,7 @@ OCR_ENABLED = get_env_flag("OCR_ENABLED", True)
 # the image (build argument OCR_LANGUAGE_PACKS).
 OCR_LANGUAGES = get_optional_env("OCR_LANGUAGES", "eng").strip()
 OCR_DPI = get_env_positive_int("OCR_DPI", 300)
-OCR_MAX_PAGES = get_env_positive_int("OCR_MAX_PAGES", 50)
+OCR_MAX_PAGES = get_env_positive_int("OCR_MAX_PAGES", 20)
 OCR_MIN_PAGE_TEXT_CHARS = get_env_positive_int("OCR_MIN_PAGE_TEXT_CHARS", 50)
 OCR_TIMEOUT_SECONDS = get_env_positive_int("OCR_TIMEOUT_SECONDS", 600)
 OCR_IMAGES_ENABLED = get_env_flag("OCR_IMAGES_ENABLED", False)

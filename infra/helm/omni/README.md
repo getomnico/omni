@@ -286,6 +286,7 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `indexer.port` | `3002` | Service and container port |
 | `ai.port` | `3003` | Service and container port |
 | `ai.workers` | `2` | `AI_WORKERS` |
+| `ai.extractionWorkers` | `1` | `AI_EXTRACTION_WORKERS`, text extraction processes per worker |
 | `ai.modelPath` | `/models` | `MODEL_PATH`, where the models volume is mounted |
 | `ai.cudaVisibleDevices` | `0` | `CUDA_VISIBLE_DEVICES` |
 | `ai.awsRegion` | `""` | `AWS_REGION` |
