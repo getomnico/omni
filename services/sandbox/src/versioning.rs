@@ -15,7 +15,8 @@ use tokio::sync::{Mutex, Semaphore};
 use tracing::debug;
 
 use crate::SandboxConfig;
-use crate::executor::{sandboxed_command, write_new_file};
+use crate::executor::{bounded_output, sandboxed_command, write_new_file};
+use crate::handlers::MAX_FILE_BYTES;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GIT_AUTHOR_NAME: &str = "omni-sandbox";
@@ -70,11 +71,11 @@ async fn run_git(
     command.extend_from_slice(args);
 
     let output = tokio::time::timeout(GIT_TIMEOUT, async {
-        sandboxed_command(config, chat_dir, &command)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        let mut git = sandboxed_command(config, chat_dir, &command);
+        git.env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
+            .env("GIT_TERMINAL_PROMPT", "0");
+        bounded_output(git, MAX_FILE_BYTES)
             .await
             .map_err(|e| format!("git spawn failed: {e}"))
     })
@@ -87,6 +88,12 @@ async fn run_git(
             "git {} failed: {}",
             args.first().unwrap_or(&""),
             String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    if output.stdout.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "git {} returned too much",
+            args.first().unwrap_or(&"")
         ));
     }
     Ok(output.stdout)
