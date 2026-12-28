@@ -8,7 +8,7 @@ export const POST: RequestHandler = async (event) => {
     if (locals.session) {
         await invalidateSession(locals.session)
         if (locals.user) {
-            emitEvent('auth.logout', {
+            await emitEvent('auth.logout', {
                 ...requestContext(event, userActor(locals.user)),
                 userId: locals.user.id,
             })

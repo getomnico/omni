@@ -23,6 +23,15 @@ describe('remote MCP client validation', () => {
         expect(isRemoteMcpBlockedIp('::ffff:127.0.0.1')).toBe(true)
     })
 
+    it('opens only RFC1918 addresses when private ones are allowed', () => {
+        const policy = { allowPrivate: true }
+        expect(isRemoteMcpBlockedIp('10.1.2.3', policy)).toBe(false)
+        expect(isRemoteMcpBlockedIp('192.168.1.10', policy)).toBe(false)
+        for (const address of ['127.0.0.1', '169.254.169.254', '100.64.0.1', '::ffff:10.1.2.3']) {
+            expect(isRemoteMcpBlockedIp(address, policy)).toBe(true)
+        }
+    })
+
     it('allows public routable addresses', () => {
         expect(isRemoteMcpBlockedIp('8.8.8.8')).toBe(false)
         expect(isRemoteMcpBlockedIp('1.1.1.1')).toBe(false)

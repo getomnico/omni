@@ -3,9 +3,10 @@ import time
 import httpx
 import asyncio
 
-from . import EmbeddingProvider, Chunk
-from .options import resolve_chunk_size
+from . import EmbeddingProvider, EmbeddingRequestError, Chunk
+from .options import MAX_RETRY_DELAY, resolve_chunk_size
 from .usage import EmbeddingUsage, input_tokens_from_response, record_embedding_usage
+from outbound import outbound_client
 from processing import Chunker
 from provider_registry import ProviderSpec
 from .registry import (
@@ -208,7 +209,7 @@ class OpenAIEmbeddingClient:
         self.dimensions = dimensions
         self.embeddings_url = f"{base_url}/embeddings"
 
-        self.client = httpx.AsyncClient(
+        self.client = outbound_client(
             timeout=httpx.Timeout(60.0, connect=10.0),
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
         )
@@ -249,7 +250,7 @@ class OpenAIEmbeddingClient:
                     logger.warning(
                         f"Rate limited, retrying after {retry_after} seconds. Response: {response.text}"
                     )
-                    await asyncio.sleep(retry_after)
+                    await asyncio.sleep(min(retry_after, MAX_RETRY_DELAY))
                 else:
                     error_msg = (
                         f"OpenAI API error: {response.status_code} - {response.text}"
@@ -258,7 +259,7 @@ class OpenAIEmbeddingClient:
                         logger.warning(f"{error_msg}, retrying...")
                         await asyncio.sleep(OPENAI_RETRY_DELAY * (2**attempt))
                     else:
-                        raise Exception(error_msg)
+                        raise EmbeddingRequestError(error_msg, response.status_code)
 
             except httpx.RequestError as e:
                 if attempt < OPENAI_MAX_RETRIES - 1:

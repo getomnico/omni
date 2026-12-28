@@ -175,6 +175,16 @@ web:
   replicas: 1
   port: 3000
   bodySizeLimit: 50M
+  # How web finds the client's address behind a proxy. It only reads the header
+  # on connections from a trusted proxy.
+  clientIp:
+    # Comma-separated IPs, CIDR ranges, hostnames or "private" (every private
+    # range). "auto" means private when ingress.enabled is true, otherwise none.
+    # Set to "" to trust none.
+    trustedProxies: auto
+    # How many proxies in a row append to the header.
+    proxyCount: 1
+    header: x-forwarded-for
   resources:
     requests:
       cpu: 100m
@@ -373,6 +383,7 @@ embeddings:
 #   redis     pass REDIS_URL
 #   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
 #   database  pass the DATABASE_* and DB_* settings
+#             No built-in connector needs these three. Leave them off.
 #   domain    pass OMNI_DOMAIN, taken from config.appUrl (used for webhooks)
 #   volumes, volumeMounts  raw Kubernetes entries added to the pod
 #   env       extra environment variables, as a map
@@ -381,7 +392,7 @@ connectors:
   web:
     enabled: true
     port: 4004
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
@@ -395,8 +406,8 @@ connectors:
   google:
     enabled: false
     port: 4001
-    redis: true
-    encryption: true
+    redis: false
+    encryption: false
     domain: true
     resources:
       requests:
@@ -431,7 +442,7 @@ connectors:
   atlassian:
     enabled: false
     port: 4003
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
@@ -674,7 +685,7 @@ connectors:
     port: 4013
     redis: false
     encryption: false
-    database: true
+    database: false
     resources:
       requests:
         cpu: 50m

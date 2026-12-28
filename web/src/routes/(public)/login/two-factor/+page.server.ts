@@ -44,7 +44,7 @@ export const actions: Actions = {
 
         const kind = await verifySecondFactorCode(user.id, code)
         if (!kind) {
-            emitEvent('auth.login', {
+            await emitEvent('auth.login', {
                 ...requestContext(event, userActor(user)),
                 method: challenge.method,
                 success: false,
@@ -56,7 +56,7 @@ export const actions: Actions = {
         }
 
         await passChallenge(event, challenge)
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, userActor(user)),
             method: challenge.method,
             success: true,

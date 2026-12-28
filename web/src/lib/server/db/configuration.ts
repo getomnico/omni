@@ -26,6 +26,18 @@ interface GlobalConfigurationValueByKey {
 }
 
 export type GlobalConfigurationKey = keyof GlobalConfigurationValueByKey
+
+// The fields of each known key whose values may be shown outside core, e.g. in events.
+const SAFE_FIELDS: { [K in GlobalConfigurationKey]: (keyof GlobalConfigurationValueByKey[K])[] } = {
+    docling_enabled: ['enabled'],
+    docling_quality_preset: ['preset'],
+    memory_mode_default: ['value'],
+    require_two_factor: ['enabled'],
+}
+
+export function safeConfigurationFields(key: string): readonly string[] {
+    return Object.hasOwn(SAFE_FIELDS, key) ? SAFE_FIELDS[key as GlobalConfigurationKey] : []
+}
 const VALID_DOCLING_PRESETS = new Set<GlobalConfiguration['doclingQualityPreset']>([
     'fast',
     'balanced',

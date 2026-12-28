@@ -118,6 +118,10 @@ resource "google_cloud_run_v2_service" "web" {
           OMNI_DOMAIN           = var.custom_domain
           ORIGIN                = local.app_url
           APP_URL               = local.app_url
+          # Cloud Run's front end connects from a link-local address. Behind the load
+          # balancer the header ends "client, load balancer", hence two hops.
+          TRUSTED_PROXIES       = "169.254.0.0/16,${var.load_balancer_ip}"
+          TRUSTED_PROXY_COUNT   = "2"
           AI_ANSWER_ENABLED     = var.ai_answer_enabled
           AGENTS_ENABLED        = var.agents_enabled
         })
@@ -580,7 +584,7 @@ resource "google_cloud_run_v2_service" "google_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
+        for_each = merge(local.otel_env, {
           PORT                                   = "4001"
           CONNECTOR_HOST_NAME                    = "google-connector"
           CONNECTOR_MANAGER_URL                  = local.service_url["connector-mgr"]
@@ -591,26 +595,6 @@ resource "google_cloud_run_v2_service" "google_connector" {
         content {
           name  = env.key
           value = env.value
-        }
-      }
-
-      env {
-        name = "ENCRYPTION_KEY"
-        value_source {
-          secret_key_ref {
-            secret  = var.encryption_key_secret_id
-            version = "latest"
-          }
-        }
-      }
-
-      env {
-        name = "ENCRYPTION_SALT"
-        value_source {
-          secret_key_ref {
-            secret  = var.encryption_salt_secret_id
-            version = "latest"
-          }
         }
       }
     }
@@ -669,7 +653,7 @@ resource "google_cloud_run_v2_service" "atlassian_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
+        for_each = merge(local.otel_env, {
           PORT                  = "4003"
           CONNECTOR_HOST_NAME   = "atlassian-connector"
           CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]
@@ -731,7 +715,7 @@ resource "google_cloud_run_v2_service" "web_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
+        for_each = merge(local.otel_env, {
           PORT                  = "4004"
           CONNECTOR_HOST_NAME   = "web-connector"
           CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]

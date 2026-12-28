@@ -4,6 +4,7 @@ import type { RequestHandler } from './$types.js'
 import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
 import { chatRepository } from '$lib/server/db/chats'
 import { ProjectRepository } from '$lib/server/db/projects.js'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 
 const createChatSchema = z.object({
     modelId: z.string().nullish(),
@@ -11,7 +12,8 @@ const createChatSchema = z.object({
     modelSelection: z.enum(['manual', 'auto']).default('manual'),
 })
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals } = event
     const logger = locals.logger.child('chat')
 
     if (!locals.user?.id) {
@@ -60,6 +62,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         logger.info('Chat created successfully', {
             userId,
             chatId: chat.id,
+        })
+
+        await emitRequestEvent(event, 'chat.created', {
+            chatId: chat.id,
+            projectId: chat.projectId,
+            agentId: chat.agentId,
         })
 
         return json({ chatId: chat.id }, { status: 200 })

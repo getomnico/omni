@@ -27,7 +27,7 @@ export const load: PageServerLoad = async (event) => {
     const verificationResult = await MagicLinkService.verifyMagicLink(token)
 
     if (!verificationResult.success) {
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, anonymousActor),
             method: 'magic_link',
             success: false,
@@ -41,7 +41,7 @@ export const load: PageServerLoad = async (event) => {
         const existingUser = verificationResult.user
         const next = await completeLocalSignIn(event, existingUser.id, 'magic_link')
         if (next !== SECOND_FACTOR_PATH) {
-            emitEvent('auth.login', {
+            await emitEvent('auth.login', {
                 ...requestContext(event, userActor(existingUser)),
                 method: 'magic_link',
                 success: true,
@@ -74,7 +74,7 @@ export const load: PageServerLoad = async (event) => {
         const isDomainApproved = await DomainService.isDomainApproved(domain)
 
         if (!isDomainApproved) {
-            emitEvent('auth.login', {
+            await emitEvent('auth.login', {
                 ...requestContext(event, anonymousActor),
                 method: 'magic_link',
                 success: false,
@@ -96,7 +96,7 @@ export const load: PageServerLoad = async (event) => {
         const actor = userActor(newUser)
 
         const next = await completeLocalSignIn(event, userId, 'magic_link')
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, actor),
             method: 'magic_link',
             success: true,

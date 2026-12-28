@@ -6,6 +6,8 @@ import { getConfig } from '$lib/server/config'
 import { decryptConfig } from '$lib/server/crypto/encryption'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { SourceType } from '$lib/types'
+import { emitCredentialsSaved, emitSourceUpdated } from '$lib/server/extensions/admin-events'
+import { type ServiceCredential } from '$lib/server/db/schema'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -32,7 +34,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals }) => {
+    default: async (event) => {
+        const { request, params, locals } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -69,6 +72,7 @@ export const actions: Actions = {
         }
 
         let mergedCredentials: Record<string, unknown> | null = null
+        let replacedCredential: ServiceCredential | null = null
         if (Object.keys(credentialUpdates).length > 0) {
             const existingCredentials = await serviceCredentialsRepository.getOrgCredsBySourceId(
                 source.id,
@@ -78,6 +82,7 @@ export const actions: Actions = {
                 throw error(404, 'No Slack credentials exist for this source')
             }
 
+            replacedCredential = existingCredentials
             try {
                 mergedCredentials = {
                     ...decryptConfig(existingCredentials.credentials),
@@ -94,6 +99,7 @@ export const actions: Actions = {
                 isActive,
                 config: source.config || {},
             })
+            await emitSourceUpdated(event, source)
 
             if (mergedCredentials) {
                 const updatedCredentials = await serviceCredentialsRepository.updateBySourceId(
@@ -106,6 +112,15 @@ export const actions: Actions = {
                 if (!updatedCredentials) {
                     throw new Error('Failed to update Slack credentials')
                 }
+                await emitCredentialsSaved(event, {
+                    sourceId: source.id,
+                    provider: updatedCredentials.provider,
+                    ownerUserId: null,
+                    before: replacedCredential,
+                    principalEmail: updatedCredentials.principalEmail,
+                    config: updatedCredentials.config,
+                    secretReplaced: true,
+                })
             }
 
             if (isActive) {

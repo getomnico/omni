@@ -4,6 +4,7 @@ import { hashPassword, verifyPassword } from '$lib/server/password-utils'
 import { userRepository } from '$lib/server/db/users'
 import { invalidateOtherUserSessions } from '$lib/server/auth'
 import type { PageServerLoad, Actions } from './$types'
+import { emitAdminEvent } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals }) => {
     const { user } = requireActiveUser(locals)
@@ -14,7 +15,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, locals }) => {
+    default: async (event) => {
+        const { request, locals } = event
         const { user, session } = requireActiveUser(locals)
 
         const formData = await request.formData()
@@ -77,6 +79,11 @@ export const actions: Actions = {
                 updatedAt: new Date(),
             })
             await invalidateOtherUserSessions(user.id, session.id)
+            await emitAdminEvent(event, 'user.passwordChanged', {
+                userId: user.id,
+                email: user.email,
+                method: 'self_service',
+            })
 
             return {
                 success: true,

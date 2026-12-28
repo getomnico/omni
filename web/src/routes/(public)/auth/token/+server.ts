@@ -31,8 +31,8 @@ export const GET: RequestHandler = async (event) => {
     const token = url.searchParams.get('token')
     if (!token) throw error(400, 'This sign-in link is missing its token.')
 
-    const failed = (reason: LoginFailureReason, attemptedEmail: string | null) =>
-        emitEvent('auth.login', {
+    const failed = async (reason: LoginFailureReason, attemptedEmail: string | null) =>
+        await emitEvent('auth.login', {
             ...requestContext(event, anonymousActor),
             method: 'sign_in_token',
             success: false,
@@ -44,29 +44,29 @@ export const GET: RequestHandler = async (event) => {
     const audience = new URL(getConfig().app.publicUrl).hostname
     const result = verifySignInToken(token, issuer, audience, now)
     if (!result.ok) {
-        failed('invalid_token', null)
+        await failed('invalid_token', null)
         throw error(400, 'This sign-in link is invalid or has expired. Go back and try again.')
     }
     const { claims } = result
     if (!(await claimSignInToken(issuer, claims, now))) {
-        failed('invalid_token', claims.email)
+        await failed('invalid_token', claims.email)
         throw error(400, 'This sign-in link was already used. Go back and try again.')
     }
 
     const user = await userRepository.findByEmail(claims.email)
     if (!user) {
-        failed('unknown_user', claims.email)
+        await failed('unknown_user', claims.email)
         throw error(403, `There is no account for ${claims.email} here. Ask an admin to add you.`)
     }
     if (!user.isActive) {
-        failed('account_inactive', claims.email)
+        await failed('account_inactive', claims.email)
         throw error(403, 'Your account has been deactivated. Please contact an administrator.')
     }
 
     // The issuer checked who the user is, as an SSO provider would, so Omni's own 2FA policy
     // doesn't apply to this session.
     await startSession(event, user.id, 'sign_in_token', false)
-    emitEvent('auth.login', {
+    await emitEvent('auth.login', {
         ...requestContext(event, userActor(user)),
         method: 'sign_in_token',
         success: true,

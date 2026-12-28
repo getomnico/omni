@@ -31,7 +31,7 @@ export const POST: RequestHandler = async (event) => {
 
     const result = await finishPasskeyAuthentication(event.cookies, assertion)
     if (!result) {
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, anonymousActor),
             method: 'passkey',
             success: false,
@@ -51,7 +51,7 @@ export const POST: RequestHandler = async (event) => {
             throw error(401, 'Sign in again')
         }
         await passChallenge(event, challenge)
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, userActor(user)),
             method: challenge.method,
             success: true,
@@ -62,7 +62,7 @@ export const POST: RequestHandler = async (event) => {
 
     if (!(await isPasswordAuthEnabled())) throw error(403, 'Passkey sign-in is turned off')
     await startSession(event, user.id, 'passkey', true)
-    emitEvent('auth.login', {
+    await emitEvent('auth.login', {
         ...requestContext(event, userActor(user)),
         method: 'passkey',
         success: true,

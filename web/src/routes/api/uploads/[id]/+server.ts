@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
+import { encodeUpstreamPath } from '$lib/server/ai-service-path.js'
 
 type UploadMetadataResponse = {
     id: string
@@ -22,10 +23,14 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     if (!id) {
         return json({ error: 'id is required' }, { status: 400 })
     }
+    const upstreamId = encodeUpstreamPath(id)
+    if (!upstreamId) {
+        return json({ error: 'Invalid upload id' }, { status: 400 })
+    }
 
     let resp: Response
     try {
-        resp = await fetch(`${env.AI_SERVICE_URL}/uploads/${id}`)
+        resp = await fetch(`${env.AI_SERVICE_URL}/uploads/${upstreamId}`)
     } catch (err) {
         logger.error('Upload fetch failed', err as Error, {
             aiServiceUrl: env.AI_SERVICE_URL,

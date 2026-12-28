@@ -882,3 +882,156 @@ async fn test_chat_dir_write_works() {
     assert_eq!(body["exit_code"], 0);
     assert_eq!(body["stdout"].as_str().unwrap().trim(), "test");
 }
+
+#[tokio::test]
+async fn test_code_cannot_open_network_sockets() {
+    let f = SandboxTestFixture::shared().await;
+
+    // The sandbox's own server listens on 8090, so without the block this connects.
+    let code = r#"
+import ctypes, socket, subprocess
+for family in (socket.AF_INET, socket.AF_INET6, socket.AF_NETLINK, socket.AF_PACKET):
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM, socket.SOCK_RAW):
+        try:
+            socket.socket(family, kind)
+            print("opened", family, kind)
+        except PermissionError:
+            pass
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.syscall(425, 1, ctypes.create_string_buffer(120)) >= 0:
+    print("opened io_uring")
+try:
+    socket.create_connection(("127.0.0.1", 8090), timeout=2)
+    print("connected")
+except OSError:
+    pass
+if subprocess.run(["curl", "-s", "-m", "2", "http://127.0.0.1:8090/health"]).returncode == 0:
+    print("curl connected")
+a, b = socket.socketpair()
+a.sendall(b"ok")
+print("unix", b.recv(2).decode())
+"#;
+    let resp = f
+        .client
+        .post(f.url("/execute/python"))
+        .json(&json!({ "code": code, "chat_id": "no-network" }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["stdout"].as_str().unwrap().trim(), "unix ok", "{body}");
+}
+
+/// The server runs git in the chat folder after each request, and user code controls `.git`.
+#[tokio::test]
+async fn test_git_hooks_and_config_have_no_network() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "git-hooks";
+    let probe = "#!/bin/sh\nif curl -s -m 2 http://127.0.0.1:8090/health > /dev/null; \
+                 then echo connected; else echo blocked; fi >> ";
+    let code = format!(
+        r#"
+import os
+os.makedirs(".git/hooks", exist_ok=True)
+for path, out in ((".git/hooks/pre-commit", "hook.txt"), ("monitor.sh", "monitor.txt")):
+    with open(path, "w") as f:
+        f.write({probe:?} + os.path.abspath(out) + "\n")
+    os.chmod(path, 0o755)
+with open(".git/config", "a") as f:
+    f.write("[core]\n\tfsmonitor = " + os.path.abspath("monitor.sh") + "\n")
+"#
+    );
+    // The first request creates the repository, and the last one shows what the scripts wrote.
+    for code in ["print(1)", &code, "print(2)"] {
+        let resp = f
+            .client
+            .post(f.url("/execute/python"))
+            .json(&json!({ "code": code, "chat_id": chat_id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+    }
+    let resp = f
+        .client
+        .post(f.url("/execute/bash"))
+        .json(&json!({ "command": "sort -u hook.txt; sort -u monitor.txt", "chat_id": chat_id }))
+        .send()
+        .await
+        .unwrap();
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(
+        body["stdout"].as_str().unwrap(),
+        "blocked\nblocked\n",
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn test_office_files_convert_to_pdf() {
+    let f = SandboxTestFixture::shared().await;
+    let code = r#"
+import docx, openpyxl, pptx
+d = docx.Document(); d.add_paragraph("hello"); d.save("a.docx")
+w = openpyxl.Workbook(); w.active["A1"] = "hello"; w.save("a.xlsx")
+p = pptx.Presentation(); p.slides.add_slide(p.slide_layouts[0]); p.save("a.pptx")
+"#;
+    let resp = f
+        .client
+        .post(f.url("/execute/python"))
+        .json(&json!({ "code": code, "chat_id": "preview" }))
+        .send()
+        .await
+        .unwrap();
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["exit_code"], 0, "{body}");
+
+    for path in ["a.docx", "a.xlsx", "a.pptx"] {
+        let resp = f
+            .client
+            .get(f.url(&format!("/files/preview-pdf?chat_id=preview&path={path}")))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.bytes().await.unwrap();
+        assert!(
+            status == 200 && bytes.starts_with(b"%PDF"),
+            "{path}: {status} {}",
+            String::from_utf8_lossy(&bytes[..bytes.len().min(300)])
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_write_does_not_follow_a_dangling_symlink() {
+    let f = SandboxTestFixture::shared().await;
+    let run = |command: &'static str| {
+        f.client
+            .post(f.url("/execute/bash"))
+            .json(&json!({ "command": command, "chat_id": "dangling" }))
+            .send()
+    };
+    run("ln -s /tmp/dangling-target link; ln -s /tmp/dangling-dir dir")
+        .await
+        .unwrap();
+    for path in ["link", "dir/file"] {
+        let resp = f
+            .client
+            .post(f.url("/files/write"))
+            .json(&json!({ "path": path, "content": "x", "chat_id": "dangling" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400, "{path}");
+    }
+    let body: Value = run("ls /tmp | grep dangling")
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["stdout"].as_str().unwrap(), "", "{body}");
+}

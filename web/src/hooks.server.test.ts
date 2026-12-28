@@ -79,6 +79,7 @@ function makeEvent(
     const sessionToken = opts.sessionToken === undefined ? 'session-token' : opts.sessionToken
     return {
         url,
+        route: { id: path },
         request: new Request(url, { headers: opts.headers }),
         cookies: { get: () => sessionToken ?? undefined, set: vi.fn(), delete: vi.fn() },
         locals: {},
@@ -109,6 +110,33 @@ describe('extension request handles', () => {
         expect(await response.text()).toBe('core')
         expect(resolve).toHaveBeenCalledTimes(1)
         expect(seenUsers).toEqual([sessionUser])
+    })
+})
+
+describe('request bodies on public pages', () => {
+    const route = '/(public)/auth/request-magic-link'
+
+    async function post(path: string, body: string, length: string | null) {
+        const event = makeEvent(path, { sessionToken: null })
+        const headers = new Headers({ 'content-type': 'text/plain' })
+        if (length !== null) headers.set('content-length', length)
+        event.request = new Request(event.url, { method: 'POST', body, headers })
+        const resolve = vi.fn(async () => new Response('core'))
+        const response = await handle({ event, resolve })
+        return { status: response.status, reachedRoute: resolve.mock.calls.length > 0 }
+    }
+
+    it('are refused when they are too large or have no length', async () => {
+        const refused = { reachedRoute: false }
+        expect(await post(route, 'x', String(300 * 1024))).toEqual({ status: 413, ...refused })
+        expect(await post(route, 'x', 'abc')).toEqual({ status: 413, ...refused })
+        expect(await post(route, 'x', null)).toEqual({ status: 411, ...refused })
+    })
+
+    it('are accepted when small, and other routes keep their own limit', async () => {
+        const accepted = { status: 200, reachedRoute: true }
+        expect(await post(route, 'x', '1')).toEqual(accepted)
+        expect(await post('/api/uploads', 'x', String(40 * 1024 * 1024))).toEqual(accepted)
     })
 })
 
@@ -150,4 +178,62 @@ describe('user activity', () => {
 
         expect(recordUserActivity).not.toHaveBeenCalled()
     })
+})
+
+describe('API key rights', () => {
+    afterEach(() => {
+        validateApiKey.mockReset()
+        seenUsers.length = 0
+    })
+
+    async function request(
+        owner: string,
+        scope: string,
+        allowedSources: string[] | null,
+        path: string,
+    ) {
+        validateApiKey.mockResolvedValue({
+            user: { ...sessionUser, role: owner },
+            allowedSources,
+            scope,
+        })
+        const event = makeEvent(path, { headers: { authorization: 'Bearer omni_test' } })
+        const response = await handle({ event, resolve: async () => new Response('core') })
+        return {
+            status: response.status,
+            role: event.locals.user?.role,
+            scope: event.locals.apiKeyScope,
+        }
+    }
+
+    it.each([
+        ['admin', 'public', null, { role: 'user', scope: 'public' }],
+        ['admin', 'user', null, { role: 'user', scope: 'user' }],
+        ['admin', 'admin', ['web'], { role: 'user', scope: 'admin' }],
+        ['admin', 'admin', null, { role: 'admin', scope: 'admin' }],
+        ['user', 'admin', null, { role: 'user', scope: 'user' }],
+    ])('%s with a %s key limited to %j', async (owner, scope, sources, expected) => {
+        expect(await request(owner, scope, sources, '/api/v1/search')).toEqual({
+            status: 200,
+            ...expected,
+        })
+    })
+
+    it.each([
+        ['user', 'user', ['web'], '/api/search', 403],
+        ['user', 'user', ['web'], '/(app)/agents/new', 403],
+        ['user', 'user', ['web'], '/api/documents/[id]', 200],
+        ['admin', 'public', null, '/api/chat', 403],
+        ['admin', 'public', null, '/api/chat/[chatId]/messages', 403],
+        ['admin', 'public', null, '/api/agents', 403],
+        ['admin', 'public', null, '/(app)/agents/new', 403],
+        ['admin', 'public', null, '/api/search', 200],
+        ['admin', 'admin', null, '/api/chat', 200],
+        ['user', 'user', null, '/api/chat', 200],
+    ])(
+        '%s with a %s key limited to %j on %s gets %i',
+        async (owner, scope, sources, path, status) => {
+            expect((await request(owner, scope, sources, path)).status).toBe(status)
+        },
+    )
 })

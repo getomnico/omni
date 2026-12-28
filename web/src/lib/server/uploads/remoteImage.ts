@@ -1,11 +1,14 @@
 // Server-side fetch for images pasted as remote URLs (Safari web-image
 // pastes expose only text/html, never files). The URL comes from user
-// content, so this is a classic SSRF foothold: validate scheme, resolve
-// every DNS address and reject private/loopback targets, follow redirects
-// manually re-validating each hop, cap size, and require an image type.
+// content, so this is a classic SSRF foothold: validate scheme, connect only
+// to public addresses, follow redirects manually re-validating each hop, cap
+// size, and require an image type.
 
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import { lookup, type LookupAddress } from 'node:dns'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { isIP, type LookupFunction } from 'node:net'
+import { isPublicIp } from '../ipAddress'
 
 const ALLOWED_REDIRECTS = 3
 const FETCH_TIMEOUT_MS = 15_000
@@ -20,38 +23,43 @@ export class UrlFetchError extends Error {
     }
 }
 
-export function isPublicIp(ip: string): boolean {
-    if (isIP(ip) === 4) {
-        const [a, b] = ip.split('.').map(Number)
-        if (a === 0 || a === 10 || a === 127) return false
-        if (a === 169 && b === 254) return false
-        if (a === 172 && b >= 16 && b <= 31) return false
-        if (a === 192 && b === 168) return false
-        if (a === 100 && b >= 64 && b <= 127) return false
-        return true
-    }
-    if (isIP(ip) === 6) {
-        const lower = ip.toLowerCase()
-        if (lower === '::' || lower === '::1') return false
-        if (lower.startsWith('fe80')) return false
-        if (lower.startsWith('fc') || lower.startsWith('fd')) return false
-        if (lower.startsWith('::ffff:')) return isPublicIp(lower.slice(7))
-        return true
-    }
-    return false
+// Node connects to the addresses this returns, so the ones checked are the ones used.
+const lookupPublic: LookupFunction = (hostname, options, callback) => {
+    lookup(hostname, { ...options, all: true }, (err, addresses: LookupAddress[]) => {
+        if (err || addresses.length === 0) {
+            callback(new UrlFetchError('Pasted image host could not be resolved'), '')
+        } else if (addresses.some((a) => !isPublicIp(a.address))) {
+            callback(new UrlFetchError('Pasted image host is not a public address'), '')
+        } else if (options.all) {
+            callback(null, addresses)
+        } else {
+            callback(null, addresses[0].address, addresses[0].family)
+        }
+    })
 }
 
-async function assertResolvesPublic(hostname: string): Promise<void> {
-    if (isPublicIp(hostname)) return
-    let addresses
-    try {
-        addresses = await lookup(hostname, { all: true, verbatim: true })
-    } catch {
-        throw new UrlFetchError('Pasted image host could not be resolved')
-    }
-    if (addresses.length === 0 || addresses.some((a) => !isPublicIp(a.address))) {
+function get(url: URL): Promise<IncomingMessage> {
+    // Node skips the lookup when the host is already an IP address.
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    if (isIP(host) && !isPublicIp(host)) {
         throw new UrlFetchError('Pasted image host is not a public address')
     }
+    const request = url.protocol === 'https:' ? httpsRequest : httpRequest
+    return new Promise((resolve, reject) => {
+        request(url, {
+            lookup: lookupPublic,
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+            headers: {
+                accept: 'image/*',
+                'accept-encoding': 'identity',
+                // Some image hosts refuse requests without one.
+                'user-agent': 'node',
+            },
+        })
+            .on('response', resolve)
+            .on('error', reject)
+            .end()
+    })
 }
 
 function assertHttpUrl(value: string): URL {
@@ -67,23 +75,19 @@ function assertHttpUrl(value: string): URL {
     return url
 }
 
-async function openImageResponse(rawUrl: string): Promise<Response> {
+async function openImageResponse(rawUrl: string): Promise<IncomingMessage> {
     let url = assertHttpUrl(rawUrl)
     for (let hop = 0; hop <= ALLOWED_REDIRECTS; hop++) {
-        await assertResolvesPublic(url.hostname)
-        const resp = await fetch(url, {
-            redirect: 'manual',
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-            headers: { accept: 'image/*' },
-        })
-        if (resp.status >= 300 && resp.status < 400) {
-            const location = resp.headers.get('location')
-            resp.body?.cancel()
+        const resp = await get(url)
+        const status = resp.statusCode ?? 0
+        if (status >= 300 && status < 400) {
+            const location = resp.headers.location
+            resp.destroy()
             if (!location) throw new UrlFetchError('Pasted image redirect had no target')
             if (hop === ALLOWED_REDIRECTS) {
                 throw new UrlFetchError('Too many redirects fetching pasted image')
             }
-            url = assertHttpUrl(new URL(location, url).href)
+            url = assertHttpUrl(URL.parse(location, url)?.href ?? '')
             continue
         }
         return resp
@@ -95,19 +99,25 @@ export async function fetchRemoteImageBytes(
     rawUrl: string,
 ): Promise<{ bytes: Buffer; contentType: string }> {
     const resp = await openImageResponse(rawUrl)
-    if (!resp.ok) {
-        resp.body?.cancel()
-        throw new UrlFetchError('Pasted image URL returned an error', 502)
+    try {
+        const status = resp.statusCode ?? 0
+        if (status < 200 || status >= 300) {
+            throw new UrlFetchError('Pasted image URL returned an error', 502)
+        }
+        const contentType = (resp.headers['content-type'] || '').split(';')[0].trim()
+        if (!contentType.startsWith('image/')) {
+            throw new UrlFetchError('Pasted URL is not an image', 415)
+        }
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const chunk of resp) {
+            size += chunk.length
+            if (size > MAX_IMAGE_BYTES) throw new UrlFetchError('Pasted image is too large', 413)
+            chunks.push(chunk)
+        }
+        if (size === 0) throw new UrlFetchError('Pasted image is empty', 502)
+        return { bytes: Buffer.concat(chunks), contentType }
+    } finally {
+        resp.destroy()
     }
-    const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim()
-    if (!contentType.startsWith('image/')) {
-        resp.body?.cancel()
-        throw new UrlFetchError('Pasted URL is not an image', 415)
-    }
-    const buffer = Buffer.from(await resp.arrayBuffer())
-    if (buffer.length === 0) throw new UrlFetchError('Pasted image is empty', 502)
-    if (buffer.length > MAX_IMAGE_BYTES) {
-        throw new UrlFetchError('Pasted image is too large', 413)
-    }
-    return { bytes: buffer, contentType }
 }

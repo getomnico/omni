@@ -5,6 +5,8 @@
         count?: number
         /** Overrides URL matching, for tabs whose URL does not identify them. */
         active?: boolean
+        /** Set to 'off' when loading the tab's page has an effect. */
+        preloadData?: 'off'
     }
 </script>
 
@@ -37,6 +39,7 @@
         <!-- eslint-disable svelte/no-navigation-without-resolve -- callers pass resolved hrefs -->
         <a
             href={tab.href}
+            data-sveltekit-preload-data={tab.preloadData}
             aria-current={active ? 'page' : undefined}
             class={cn(
                 'focus-visible:ring-ring focus-visible:ring-offset-background -mb-px inline-flex h-10 items-center border-b-2 text-sm font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-offset-2',

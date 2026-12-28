@@ -18,6 +18,7 @@ import { getEnvEmailConfig } from '$lib/server/email/env'
 import { ResendEmailProvider } from '$lib/server/email/providers/resend'
 import { SMTPEmailProvider } from '$lib/server/email/providers/smtp'
 import { ACSEmailProvider } from '$lib/server/email/providers/acs'
+import { emitProviderEvent, emitProviderUpdated } from '$lib/server/extensions/admin-events'
 
 function stripSecrets(config: Record<string, unknown>): Record<string, unknown> {
     const { connectionString, apiKey, password, ...rest } = config
@@ -49,7 +50,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    add: async ({ request, locals }) => {
+    add: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -64,8 +66,9 @@ export const actions: Actions = {
         const name = EMAIL_PROVIDER_LABELS[providerType] || providerType
 
         try {
-            await createProvider({ name, providerType, config: result.config })
+            const created = await createProvider({ name, providerType, config: result.config })
             resetEmailProvider()
+            await emitProviderEvent(event, 'email', 'added', created)
             return { success: true, message: 'Email provider connected' }
         } catch (err) {
             console.error('Failed to add email provider:', err)
@@ -73,7 +76,8 @@ export const actions: Actions = {
         }
     },
 
-    edit: async ({ request, locals }) => {
+    edit: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -95,6 +99,10 @@ export const actions: Actions = {
         try {
             await updateProvider(id, { config: result.config })
             resetEmailProvider()
+            await emitProviderUpdated(event, 'email', existing, {
+                ...existing,
+                config: result.config,
+            })
             return { success: true, message: 'Provider updated' }
         } catch (err) {
             console.error('Failed to update email provider:', err)
@@ -102,7 +110,8 @@ export const actions: Actions = {
         }
     },
 
-    delete: async ({ request, locals }) => {
+    delete: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -110,8 +119,12 @@ export const actions: Actions = {
         if (!id) return fail(400, { error: 'Provider ID is required' })
 
         try {
-            await deleteProvider(id)
+            const existing = await getProvider(id)
+            const deleted = await deleteProvider(id)
             resetEmailProvider()
+            if (deleted && existing && !existing.isDeleted) {
+                await emitProviderEvent(event, 'email', 'removed', existing)
+            }
             return { success: true, message: 'Provider removed' }
         } catch (err) {
             console.error('Failed to delete email provider:', err)
@@ -119,7 +132,8 @@ export const actions: Actions = {
         }
     },
 
-    setCurrent: async ({ request, locals }) => {
+    setCurrent: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -127,8 +141,12 @@ export const actions: Actions = {
         if (!id) return fail(400, { error: 'Provider ID is required' })
 
         try {
+            const target = await getProvider(id)
             await setCurrentProvider(id)
             resetEmailProvider()
+            if (target && !target.isCurrent && !target.isDeleted) {
+                await emitProviderEvent(event, 'email', 'madeCurrent', target)
+            }
             return { success: true, message: 'Email provider switched' }
         } catch (err) {
             console.error('Failed to set current email provider:', err)

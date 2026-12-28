@@ -13,6 +13,7 @@ import { getEmailProvider } from '$lib/server/email/factory'
 import { app } from '$lib/server/config'
 import { sendInvite } from '$lib/server/invites'
 import type { PageServerLoad, Actions } from './$types'
+import { emitAdminEvent } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
     requireAdmin(locals)
@@ -51,7 +52,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 }
 
 export const actions: Actions = {
-    resetTwoFactor: async ({ request, locals }) => {
+    resetTwoFactor: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
         const userId = (await request.formData()).get('userId')
         if (typeof userId !== 'string' || !userId) {
@@ -62,10 +64,12 @@ export const actions: Actions = {
                 error: 'Manage your own two-step verification in Security settings',
             })
         }
-        if (!(await userRepository.findById(userId))) {
+        const target = await userRepository.findById(userId)
+        if (!target) {
             return fail(404, { error: 'User not found' })
         }
         await resetTwoFactor(userId)
+        await emitAdminEvent(event, 'user.twoFactorReset', { userId, email: target.email })
         return { success: true, action: 'resetTwoFactor' }
     },
 
@@ -151,7 +155,8 @@ export const actions: Actions = {
         return { success: true, action: 'resendInvite' }
     },
 
-    resetPassword: async ({ request, locals }) => {
+    resetPassword: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -181,6 +186,11 @@ export const actions: Actions = {
                 passwordHash,
                 mustChangePassword: true,
                 updatedAt: new Date(),
+            })
+            await emitAdminEvent(event, 'user.passwordChanged', {
+                userId,
+                email: targetUser.email,
+                method: 'admin_reset',
             })
 
             return {
@@ -260,7 +270,7 @@ export const actions: Actions = {
             })
             await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
-                emitEvent('user.roleChanged', {
+                await emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
                     userId,
                     email: updatedEmail,
@@ -280,7 +290,8 @@ export const actions: Actions = {
         }
     },
 
-    deleteUser: async ({ request, locals }) => {
+    deleteUser: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -318,6 +329,11 @@ export const actions: Actions = {
             }
 
             await db.delete(table.user).where(eq(table.user.id, userId))
+            await emitAdminEvent(event, 'user.deleted', {
+                userId,
+                email: targetUser.email,
+                role: targetUser.role,
+            })
 
             return {
                 success: true,

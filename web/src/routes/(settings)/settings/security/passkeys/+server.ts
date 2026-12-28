@@ -5,6 +5,7 @@ import { markSessionSecondFactor } from '$lib/server/auth'
 import { afterFactorAdded, hasSecondFactor, sessionCanAddFactor } from '$lib/server/two-factor'
 import { finishPasskeyRegistration } from '$lib/server/two-factor/passkeys'
 import { readJsonBody } from '$lib/server/request-body'
+import { emitTwoFactorChanged } from '$lib/server/extensions/admin-events'
 import type { RequestHandler } from './$types'
 
 function parseRegistration(body: unknown): RegistrationResponseJSON {
@@ -23,7 +24,8 @@ function parseRegistration(body: unknown): RegistrationResponseJSON {
     return response as RegistrationResponseJSON
 }
 
-export const POST: RequestHandler = async ({ locals, request }) => {
+export const POST: RequestHandler = async (event) => {
+    const { locals, request } = event
     const { user, session } = requireActiveUser(locals)
     if (!(await sessionCanAddFactor(user, session)))
         throw error(403, 'Sign in again to change this.')
@@ -35,6 +37,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         request.headers.get('user-agent'),
     )
     if (!result) throw error(400, "Couldn't add the passkey. Try again.")
+    await emitTwoFactorChanged(event, user, 'passkey_added', () => hasSecondFactor(user.id))
     await markSessionSecondFactor(session.id)
     await afterFactorAdded(user.id, session, wasFirstFactor)
     return json(result)

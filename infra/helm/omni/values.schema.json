@@ -499,6 +499,15 @@
           "minimum": 1,
           "maximum": 65535
         },
+        "clientIp": {
+          "type": "object",
+          "properties": {
+            "trustedProxies": { "type": "string" },
+            "proxyCount": { "type": "integer", "minimum": 1 },
+            "header": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
         "bodySizeLimit": {
           "type": "string"
         },

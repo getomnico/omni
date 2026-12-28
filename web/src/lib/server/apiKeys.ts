@@ -37,6 +37,7 @@ export async function validateApiKey(key: string): Promise<{
     > & { configuration: UserConfiguration; memoryMode: UserMemoryMode | null }
     allowedSources: string[] | null
     scope: 'public' | 'user' | 'admin'
+    keyId: string
 } | null> {
     const hash = hashApiKey(key)
 
@@ -104,7 +105,7 @@ export async function validateApiKey(key: string): Promise<{
         configuration,
         memoryMode: configuration.memoryMode ?? extractMemoryMode(result.user.memoryMode),
     }
-    return { user, allowedSources, scope }
+    return { user, allowedSources, scope, keyId: result.apiKey.id }
 }
 
 function extractMemoryMode(raw: unknown): UserMemoryMode | null {

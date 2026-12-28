@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAdminNav, toAdminMenu } from './admin-nav'
+import { buildAdminNav, navPreloadData, toAdminMenu } from './admin-nav'
 import type { AdminNavItem, OmniExtension } from './types'
 
 const icon = (() => {}) as any
@@ -39,6 +39,26 @@ describe('buildAdminNav', () => {
         const nav = buildAdminNav(core, extensions)
         expect(nav.map((i) => i.id)).toEqual(['a', 'b'])
         expect(nav[0].href).toBe('/a-new')
+    })
+})
+
+describe('navPreloadData', () => {
+    it('turns preloading off for extension items only, including ones that replace core items', () => {
+        const extensions: OmniExtension[] = [
+            {
+                id: 'x',
+                adminNav: [
+                    { id: 'a', href: '/a-new', label: 'A new', icon },
+                    { id: 'c', href: '/c', label: 'C', icon },
+                ],
+            },
+        ]
+        const nav = buildAdminNav(core, extensions)
+        expect(nav.map((item) => navPreloadData(item, extensions))).toEqual([
+            'off',
+            undefined,
+            'off',
+        ])
     })
 })
 

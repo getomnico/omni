@@ -4,6 +4,7 @@ import { db } from './index'
 import { modelProviders, models } from './schema'
 import type { ModelProvider, Model } from './schema'
 import { ulid } from 'ulid'
+import { logger } from '$lib/server/logger'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
 import type { ModelTier } from '$lib/model-selection'
 
@@ -87,6 +88,32 @@ export async function createProvider(input: CreateProviderInput): Promise<ModelP
         .returning()
 
     return { ...provider, config: decryptConfig(provider.config) }
+}
+
+/**
+ * Saves a config as a deleted row while `use` runs. The AI service only tests saved
+ * providers, so a config is saved like this to test it before it's added or changed.
+ */
+export async function withDraftProvider<T>(
+    input: CreateProviderInput,
+    use: (id: string) => Promise<T>,
+): Promise<T> {
+    const id = ulid()
+    await db.insert(modelProviders).values({
+        id,
+        name: input.name,
+        providerType: input.providerType,
+        config: encryptConfig(input.config as Record<string, unknown>),
+        isDeleted: true,
+    })
+    try {
+        return await use(id)
+    } finally {
+        await db
+            .delete(modelProviders)
+            .where(eq(modelProviders.id, id))
+            .catch((err) => logger.error('Could not delete a tested provider config', { id, err }))
+    }
 }
 
 export async function updateProvider(

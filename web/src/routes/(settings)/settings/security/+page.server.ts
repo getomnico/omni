@@ -28,6 +28,7 @@ import {
 } from '$lib/server/two-factor'
 import { generateTotpSecret, matchTotpCode, totpUri } from '$lib/server/two-factor/totp'
 import { describeUserAgent } from '$lib/user-agent'
+import { emitTwoFactorChanged } from '$lib/server/extensions/admin-events'
 import type { Actions, PageServerLoad } from './$types'
 
 const TOTP_SETUP_TTL_SECONDS = 15 * 60
@@ -115,7 +116,8 @@ export const actions: Actions = {
         }
     },
 
-    confirmTotp: async ({ locals, request }) => {
+    confirmTotp: async (event) => {
+        const { locals, request } = event
         const { user, session } = requireActiveUser(locals)
         const code = (await request.formData()).get('code')
         if (typeof code !== 'string') return fail(400, { error: 'Enter the 6-digit code.' })
@@ -138,12 +140,16 @@ export const actions: Actions = {
         await redis.del(totpSetupKey(user.id))
         const wasFirstFactor = !(await hasSecondFactor(user.id))
         const recoveryCodes = await enableTotp(user.id, secret)
+        await emitTwoFactorChanged(event, user, 'authenticator_added', () =>
+            hasSecondFactor(user.id),
+        )
         await markSessionSecondFactor(session.id)
         await afterFactorAdded(user.id, session, wasFirstFactor)
         return { totpEnabled: true, recoveryCodes }
     },
 
-    disableTotp: async ({ locals }) => {
+    disableTotp: async (event) => {
+        const { locals } = event
         const { user } = requireActiveUser(locals)
         if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         const status = await getTwoFactorStatus(user.id)
@@ -151,19 +157,30 @@ export const actions: Actions = {
             return fail(400, { error: REQUIRED_MESSAGE })
         }
         await disableTotp(user.id)
+        if (status.totp) {
+            await emitTwoFactorChanged(event, user, 'authenticator_removed', () =>
+                hasSecondFactor(user.id),
+            )
+        }
         return { message: 'Authenticator app removed' }
     },
 
-    regenerateRecoveryCodes: async ({ locals }) => {
+    regenerateRecoveryCodes: async (event) => {
+        const { locals } = event
         const { user } = requireActiveUser(locals)
         if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         if (!isTwoFactorOn(await getTwoFactorStatus(user.id))) {
             return fail(400, { error: 'Turn on two-step verification first.' })
         }
-        return { recoveryCodes: await issueRecoveryCodes(user.id) }
+        const recoveryCodes = await issueRecoveryCodes(user.id)
+        await emitTwoFactorChanged(event, user, 'recovery_codes_regenerated', () =>
+            hasSecondFactor(user.id),
+        )
+        return { recoveryCodes }
     },
 
-    deletePasskey: async ({ locals, request }) => {
+    deletePasskey: async (event) => {
+        const { locals, request } = event
         const { user } = requireActiveUser(locals)
         if (!canManageFactors(locals)) return fail(403, { error: REAUTH_MESSAGE })
         const id = (await request.formData()).get('id')
@@ -175,6 +192,7 @@ export const actions: Actions = {
             return fail(400, { error: REQUIRED_MESSAGE })
         }
         if (!(await removePasskey(user.id, id))) return fail(404, { error: 'Passkey not found' })
+        await emitTwoFactorChanged(event, user, 'passkey_removed', () => hasSecondFactor(user.id))
         return { message: 'Passkey removed' }
     },
 
