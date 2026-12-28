@@ -149,5 +149,5 @@
 </AuthShell>
 
 {#snippet footer()}
-    Don't have an account? <a href="/signup" class="text-link hover:underline">Sign up</a>
+    Don't have an account? Ask an Omni admin to add you.
 {/snippet}

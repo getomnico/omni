@@ -31,6 +31,7 @@ from config import (
     AGENT_RUN_MAX_ATTEMPTS,
     AGENT_RUN_STALE_RECOVERY_INTERVAL_SECONDS,
 )
+from db import UsersRepository
 from extensions import UsageDeniedError
 from state import AppState
 
@@ -148,6 +149,17 @@ async def _execute_claimed_run(
                     "Lost claim while failing unavailable agent run %s", claim.run.id
                 )
             return
+
+        if agent.agent_type == "user":
+            owner = await UsersRepository().find_by_id(agent.user_id)
+            if owner is None or not owner.is_active:
+                await run_repo.fail_run(
+                    claim.run.id,
+                    claim.claim_token,
+                    "The agent's owner is deactivated",
+                    AgentRunRetryPolicy(max_attempts=0, backoff_delays=()),
+                )
+                return
 
         result = await execute_claimed_agent(
             agent,

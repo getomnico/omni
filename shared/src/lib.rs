@@ -7,6 +7,7 @@ pub mod db;
 pub mod embedding_queue;
 pub mod encryption;
 pub mod models;
+pub mod net;
 pub mod queue;
 pub mod rate_limiter;
 pub mod service_auth;

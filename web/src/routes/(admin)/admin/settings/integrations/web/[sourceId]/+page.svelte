@@ -29,6 +29,7 @@
     let maxPages = $state(config.max_pages ?? 10000)
     let respectRobotsTxt = $state(config.respect_robots_txt ?? true)
     let includeSubdomains = $state(config.include_subdomains ?? false)
+    let privateNetwork = $state(config.private_network ?? false)
     let blacklistPatterns = $state<string[]>(
         config.blacklist_patterns && Array.isArray(config.blacklist_patterns)
             ? config.blacklist_patterns
@@ -46,6 +47,7 @@
     let originalMaxPages = maxPages
     let originalRespectRobotsTxt = respectRobotsTxt
     let originalIncludeSubdomains = includeSubdomains
+    let originalPrivateNetwork = privateNetwork
     let originalBlacklistPatterns: string[] = [...blacklistPatterns]
     let originalUserAgent = userAgent
 
@@ -91,6 +93,7 @@
             maxPages !== originalMaxPages ||
             respectRobotsTxt !== originalRespectRobotsTxt ||
             includeSubdomains !== originalIncludeSubdomains ||
+            privateNetwork !== originalPrivateNetwork ||
             userAgent !== originalUserAgent ||
             blacklistChanged
     })
@@ -143,6 +146,7 @@
             bind:maxPages
             bind:respectRobotsTxt
             bind:includeSubdomains
+            bind:privateNetwork
             bind:blacklistPatterns
             bind:userAgent
             disabled={!enabled} />
@@ -158,6 +162,7 @@
             maxPages = originalMaxPages
             respectRobotsTxt = originalRespectRobotsTxt
             includeSubdomains = originalIncludeSubdomains
+            privateNetwork = originalPrivateNetwork
             blacklistPatterns = [...originalBlacklistPatterns]
             userAgent = originalUserAgent
             formErrors = []

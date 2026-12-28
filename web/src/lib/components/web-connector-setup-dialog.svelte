@@ -18,6 +18,7 @@
     let maxPages = $state(100000)
     let respectRobotsTxt = $state(true)
     let includeSubdomains = $state(false)
+    let privateNetwork = $state(false)
     let blacklistPatterns = $state<string[]>([])
     let userAgent = $state('')
     let isSubmitting = $state(false)
@@ -60,6 +61,7 @@
                 max_pages: maxPages,
                 respect_robots_txt: respectRobotsTxt,
                 include_subdomains: includeSubdomains,
+                private_network: privateNetwork,
                 blacklist_patterns: blacklistPatterns,
                 user_agent: userAgent.trim() || null,
             }
@@ -112,6 +114,7 @@
         maxPages = 100000
         respectRobotsTxt = true
         includeSubdomains = false
+        privateNetwork = false
         blacklistPatterns = []
         userAgent = ''
     }
@@ -138,6 +141,7 @@
             bind:maxPages
             bind:respectRobotsTxt
             bind:includeSubdomains
+            bind:privateNetwork
             bind:blacklistPatterns
             bind:userAgent
             disabled={isSubmitting} />

@@ -3,6 +3,7 @@ import { error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
 import { artifactResponseHeaders } from '$lib/server/artifacts.js'
+import { encodeUpstreamPath } from '$lib/server/ai-service-path.js'
 
 export const GET: RequestHandler = async ({ params, url, locals }) => {
     const { chatId, path } = params
@@ -10,6 +11,11 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
     if (!chatId || !path) {
         throw error(400, 'Missing chatId or path')
+    }
+
+    const upstreamPath = encodeUpstreamPath(path)
+    if (!upstreamPath) {
+        throw error(400, 'Invalid artifact path')
     }
 
     // Auth check: verify chat exists and belongs to user
@@ -34,7 +40,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
     try {
         const response = await fetch(
-            `${env.AI_SERVICE_URL}/chat/${chatId}/artifacts/${path}${versionSuffix}`,
+            `${env.AI_SERVICE_URL}/chat/${chatId}/artifacts/${upstreamPath}${versionSuffix}`,
         )
 
         if (!response.ok) {

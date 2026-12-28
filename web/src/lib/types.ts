@@ -81,6 +81,8 @@ export interface WebSourceConfig {
     max_pages: number
     respect_robots_txt: boolean
     include_subdomains: boolean
+    /** Whether the site may have a private address. */
+    private_network?: boolean
     blacklist_patterns: string[]
     user_agent: string | null
 }

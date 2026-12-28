@@ -5,9 +5,10 @@ import asyncio
 
 from transformers import AutoTokenizer
 
-from . import EmbeddingProvider, Chunk
-from .options import resolve_chunk_size
+from . import EmbeddingProvider, EmbeddingRequestError, Chunk
+from .options import MAX_RETRY_DELAY, resolve_chunk_size
 from .usage import EmbeddingUsage, input_tokens_from_response, record_embedding_usage
+from outbound import outbound_client
 from processing import Chunker
 from provider_registry import ProviderSpec
 from .registry import (
@@ -173,7 +174,7 @@ class JINAEmbeddingClient:
             raise ValueError("JINA API key is required")
 
         # Create async HTTP client with timeout settings
-        self.client = httpx.AsyncClient(
+        self.client = outbound_client(
             timeout=httpx.Timeout(30.0, connect=5.0),
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
         )
@@ -221,7 +222,7 @@ class JINAEmbeddingClient:
                     logger.warning(
                         f"Rate limited, retrying after {retry_after} seconds"
                     )
-                    await asyncio.sleep(retry_after)
+                    await asyncio.sleep(min(retry_after, MAX_RETRY_DELAY))
                 else:
                     error_msg = (
                         f"JINA API error: {response.status_code} - {response.text}"
@@ -230,7 +231,7 @@ class JINAEmbeddingClient:
                         logger.warning(f"{error_msg}, retrying...")
                         await asyncio.sleep(JINA_RETRY_DELAY * (2**attempt))
                     else:
-                        raise Exception(error_msg)
+                        raise EmbeddingRequestError(error_msg, response.status_code)
 
             except httpx.RequestError as e:
                 if attempt < JINA_MAX_RETRIES - 1:
