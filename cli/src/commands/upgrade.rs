@@ -1,13 +1,20 @@
-use crate::compose::{check_docker_available, Deployment};
+use crate::UpgradeArgs;
+use crate::compose::{Deployment, check_docker_available};
 use crate::diagnostics;
-use crate::env_file::{image_tag_from_release_tag, EnvFile};
+use crate::env_file::{EnvFile, image_tag_from_release_tag};
 use crate::managed_files;
 use crate::output;
 use crate::releases::{self, DOCKER_COMPOSE_ASSET};
-use crate::UpgradeArgs;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use inquire::{Confirm, Text};
 use std::path::{Path, PathBuf};
+
+/// Memory limits that older releases wrote into `.env.example`. An upgrade keeps
+/// them in `.env`, which leaves extraction in omni-ai with too little memory.
+const OLD_MEMORY_LIMITS: [(&str, &str); 2] = [
+    ("OMNI_AI_MEMORY", "1g"),
+    ("OMNI_CONNECTOR_MANAGER_MEMORY", "3g"),
+];
 
 pub async fn run(args: UpgradeArgs) -> Result<()> {
     let deployment = Deployment::discover(args.install.install_dir.clone())?;
@@ -79,6 +86,7 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     let backup_dir = managed_files::create_backup(&deployment.root, &[".env"])?;
     println!("Created backup at {}", backup_dir.display());
 
+    let memory_warnings = env_plan.memory_warnings.clone();
     apply_env_plan(&deployment.env_file, env_plan, args.yes)?;
     managed_files::replace_managed_files(&deployment.root, &extract_dir, false)?;
 
@@ -98,6 +106,7 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     output::print_doctor_report(&report);
 
     println!("\nUpgrade complete.");
+    print_memory_warnings(&memory_warnings);
     println!("Rollback files are in {}", backup_dir.display());
     println!(
         "To roll back manually, restore files from that directory, ensure OMNI_VERSION={} in .env, then run:\n  {}\n  {}",
@@ -201,6 +210,7 @@ struct EnvPlan {
     image_tag: String,
     missing: Vec<(String, String)>,
     removed: Vec<String>,
+    memory_warnings: Vec<String>,
 }
 
 fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -> Result<EnvPlan> {
@@ -220,7 +230,18 @@ fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -
             (key, default)
         })
         .collect();
+    let memory_warnings = OLD_MEMORY_LIMITS
+        .iter()
+        .filter_map(|(key, old)| {
+            let new = target.value(key)?;
+            let unchanged = local.value(key)?.eq_ignore_ascii_case(old);
+            (unchanged && !new.eq_ignore_ascii_case(old)).then(|| {
+                format!("{key} in .env is still the old example value {old}; set it to {new}")
+            })
+        })
+        .collect();
     Ok(EnvPlan {
+        memory_warnings,
         image_tag: image_tag.to_string(),
         missing,
         removed: diff.removed,
@@ -247,6 +268,13 @@ fn print_env_plan(plan: &EnvPlan) {
         for key in &plan.removed {
             println!("    {key}");
         }
+    }
+    print_memory_warnings(&plan.memory_warnings);
+}
+
+fn print_memory_warnings(warnings: &[String]) {
+    for warning in warnings {
+        println!("\nWarning: {warning}");
     }
 }
 
@@ -283,3 +311,45 @@ fn confirm(message: &str, default: bool) -> Result<bool> {
 
 #[allow(dead_code)]
 fn _assert_paths(_: PathBuf) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const TEMPLATE: &str =
+        "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n";
+
+    fn plan_for(env: &str) -> (tempfile::TempDir, PathBuf, EnvPlan) {
+        let tmp = tempfile::tempdir().unwrap();
+        let env_path = tmp.path().join(".env");
+        let template_path = tmp.path().join(".env.example");
+        fs::write(&env_path, env).unwrap();
+        fs::write(&template_path, TEMPLATE).unwrap();
+        let plan = build_env_plan(&env_path, &template_path, "9.9.9").unwrap();
+        (tmp, env_path, plan)
+    }
+
+    #[test]
+    fn keeps_user_values_and_appends_missing_variables() {
+        let (_tmp, env_path, plan) = plan_for(
+            "# mine\nSECRET=hunter2 # note\nOMNI_AI_MEMORY=8g\nOMNI_CONNECTOR_MANAGER_MEMORY=2g\n",
+        );
+        assert!(plan.memory_warnings.is_empty());
+        assert!(!format!("{plan:?}").contains("hunter2"));
+
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(written.starts_with("# mine\nSECRET=hunter2 # note\nOMNI_AI_MEMORY=8g\n"));
+        assert!(written.contains("ADDED=yes"));
+        assert!(written.contains("OMNI_VERSION=9.9.9"));
+    }
+
+    #[test]
+    fn warns_about_old_example_memory_limits() {
+        let (_tmp, _, plan) = plan_for("OMNI_AI_MEMORY=\"1G\"\nOMNI_CONNECTOR_MANAGER_MEMORY=3g\n");
+        assert_eq!(plan.memory_warnings.len(), 2);
+        assert!(plan.memory_warnings[0].contains("OMNI_AI_MEMORY"));
+        assert!(plan.memory_warnings[0].ends_with("set it to 3g"));
+    }
+}
