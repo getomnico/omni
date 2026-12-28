@@ -291,6 +291,7 @@ services:
       CONNECTOR_DEMAND_URL: ${CONNECTOR_DEMAND_URL:-}
     networks:
       - omni-network
+      - connector-net
     depends_on:
       postgres:
         condition: service_healthy
@@ -382,7 +383,7 @@ services:
     expose:
       - "${GOOGLE_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: *otel-config
       RUST_LOG: ${RUST_LOG}
       PORT: ${GOOGLE_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -395,13 +396,9 @@ services:
       GOOGLE_WEBHOOK_DEBOUNCE_SECONDS: ${GOOGLE_WEBHOOK_DEBOUNCE_SECONDS:-14400}
       OMNI_DOMAIN: ${OMNI_DOMAIN}
       WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS: ${WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS:-3600}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      ENCRYPTION_SALT: ${ENCRYPTION_SALT}
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      redis:
-        condition: service_healthy
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -425,7 +422,7 @@ services:
       CONNECTOR_HOST_NAME: slack-connector
       SLACK_MAX_AGE_DAYS: ${SLACK_MAX_AGE_DAYS:-730}
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -443,16 +440,14 @@ services:
     expose:
       - "${ATLASSIAN_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: *otel-config
       RUST_LOG: ${RUST_LOG}
       PORT: ${ATLASSIAN_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: atlassian-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      redis:
-        condition: service_healthy
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -469,7 +464,7 @@ services:
     expose:
       - "${WEB_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: *otel-config
       RUST_LOG: ${RUST_LOG}
       PORT: ${WEB_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -479,12 +474,10 @@ services:
       WEB_CONNECTOR_MAX_PAGES_CAP: ${WEB_CONNECTOR_MAX_PAGES_CAP:-}
       WEB_CONNECTOR_MAX_DEPTH_CAP: ${WEB_CONNECTOR_MAX_DEPTH_CAP:-}
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
-      redis:
-        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging
 
@@ -504,7 +497,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: github-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -527,7 +520,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: notion-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -550,7 +543,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: hubspot-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -573,7 +566,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: google-ads-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -596,7 +589,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: darwinbox-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -619,7 +612,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: fireflies-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -642,7 +635,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: imap-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -665,7 +658,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: nextcloud-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -691,7 +684,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: paperless-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -714,7 +707,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: linear-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -743,7 +736,7 @@ services:
       WINDSHIFT_BASE_URL: ${WINDSHIFT_BASE_URL:-}
       WINDSHIFT_INTERNAL_BASE_URL: ${WINDSHIFT_INTERNAL_BASE_URL:-}
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -766,7 +759,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: salesforce-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -789,7 +782,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: snowflake-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -812,7 +805,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: zendesk-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -835,7 +828,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: microsoft-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -858,7 +851,7 @@ services:
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: clickup-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -876,17 +869,13 @@ services:
     expose:
       - "${FILESYSTEM_CONNECTOR_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *otel-config]
+      <<: *otel-config
       PORT: ${FILESYSTEM_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: filesystem-connector
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      postgres:
-        condition: service_healthy
-      migrator:
-        condition: service_completed_successfully
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -984,6 +973,7 @@ services:
       ATLASSIAN_CONNECTOR_PORT: ${ATLASSIAN_CONNECTOR_PORT}
     networks:
       - omni-network
+      - connector-net
     depends_on:
       - web
     restart: unless-stopped
@@ -991,6 +981,9 @@ services:
 
 networks:
   omni-network:
+    driver: bridge
+  # Connectors only. The connector manager is the only Omni service they can call directly.
+  connector-net:
     driver: bridge
   sandbox-net:
     driver: bridge
