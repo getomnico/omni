@@ -6,12 +6,49 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::Response;
+use nix::fcntl::OFlag;
 use tokio::fs;
+use tokio::io::AsyncReadExt;
 
-use crate::executor::{run_command, sandboxed_command, truncate_output, write_new_file};
+use crate::executor::{
+    MAX_OUTPUT_SIZE, bounded_output, run_command, sandboxed_command, truncate_output,
+    write_new_file,
+};
 use crate::models::*;
 use crate::versioning;
 use crate::{AppState, SandboxConfig, SandboxError};
+
+/// The largest file this service or the AI service holds in memory.
+pub const MAX_FILE_BYTES: usize = 100_000_000;
+
+/// Reads a file that user code may have made too big, or may have replaced with a pipe that never
+/// ends.
+async fn read_user_file(path: &Path, name: &str) -> Result<Vec<u8>, SandboxError> {
+    let failed = |e: std::io::Error| SandboxError::Internal(format!("Cannot read file: {e}"));
+    let file = fs::OpenOptions::new()
+        .read(true)
+        // Without this, opening a named pipe waits for a writer.
+        .custom_flags(OFlag::O_NONBLOCK.bits())
+        .open(path)
+        .await
+        .map_err(failed)?;
+    if !file.metadata().await.map_err(failed)?.is_file() {
+        return Err(SandboxError::BadRequest(format!("Not a file: {name}")));
+    }
+
+    let mut content = Vec::new();
+    file.take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut content)
+        .await
+        .map_err(failed)?;
+    if content.len() > MAX_FILE_BYTES {
+        return Err(SandboxError::BadRequest(format!(
+            "File {name} is over the {} MB limit. Use run_bash to work with it.",
+            MAX_FILE_BYTES / 1_000_000
+        )));
+    }
+    Ok(content)
+}
 
 fn get_chat_dir(scratch_dir: &Path, chat_id: &str) -> Result<PathBuf, SandboxError> {
     if chat_id.is_empty()
@@ -258,9 +295,7 @@ pub async fn edit_file(
         )));
     }
 
-    let raw = fs::read(&file_path)
-        .await
-        .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?;
+    let raw = read_user_file(&file_path, &req.path).await?;
 
     let content = String::from_utf8(raw).map_err(|_| {
         SandboxError::BadRequest(format!(
@@ -290,6 +325,14 @@ pub async fn edit_file(
     }
 
     let replacements = if replace_all { match_count } else { 1 };
+    let updated_len =
+        content.len() - replacements * req.old_string.len() + replacements * req.new_string.len();
+    if updated_len > MAX_FILE_BYTES {
+        return Err(SandboxError::BadRequest(format!(
+            "The edited file would be over the {} MB limit",
+            MAX_FILE_BYTES / 1_000_000
+        )));
+    }
     let updated = if replace_all {
         content.replace(&req.old_string, &req.new_string)
     } else {
@@ -336,12 +379,10 @@ pub async fn read_file(
         )));
     }
 
-    let raw = fs::read_to_string(&file_path)
-        .await
+    let raw = String::from_utf8(read_user_file(&file_path, &req.path).await?)
         .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?;
 
-    let lines: Vec<&str> = raw.lines().collect();
-    let total = lines.len();
+    let total = raw.lines().count();
 
     const MAX_FULL_READ_BYTES: usize = 20_000; // ~20KB
 
@@ -359,18 +400,18 @@ pub async fn read_file(
     let start = req.start_line.unwrap_or(1).max(1).min(total.max(1));
     let end = req.end_line.unwrap_or(total).max(1).min(total.max(1));
 
-    let content = if total == 0 {
-        String::new()
-    } else if start > end {
-        String::new()
-    } else {
-        lines[start - 1..=end - 1]
-            .iter()
-            .enumerate()
-            .map(|(i, line)| format!("{} | {}", start + i, line))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let mut content = String::new();
+    if total > 0 && start <= end {
+        for (number, line) in (1..=end).zip(raw.lines()).skip(start - 1) {
+            if content.len() > MAX_OUTPUT_SIZE {
+                break;
+            }
+            if number > start {
+                content.push('\n');
+            }
+            content.push_str(&format!("{number} | {line}"));
+        }
+    }
 
     Ok(Json(FileResult {
         content: truncate_output(&content),
@@ -574,9 +615,7 @@ async fn read_artifact_bytes(
                 req.path
             )));
         }
-        fs::read(&file_path)
-            .await
-            .map_err(|e| SandboxError::Internal(format!("Cannot read file: {e}")))?
+        read_user_file(&file_path, &req.path).await?
     };
     Ok((file_path, body))
 }
@@ -670,7 +709,8 @@ async fn convert_to_pdf(
         &work_dir.to_string_lossy(),
         &input.to_string_lossy(),
     ];
-    let child = sandboxed_command(config, work_dir, &args).output();
+    let command = sandboxed_command(config, work_dir, &args);
+    let child = bounded_output(command, MAX_OUTPUT_SIZE);
 
     let output = tokio::time::timeout(PDF_CONVERSION_TIMEOUT, child)
         .await
@@ -683,9 +723,7 @@ async fn convert_to_pdf(
         )));
     }
 
-    fs::read(work_dir.join("input.pdf"))
-        .await
-        .map_err(|e| SandboxError::Internal(format!("Conversion produced no PDF: {e}")))
+    read_user_file(&work_dir.join("input.pdf"), "input.pdf").await
 }
 
 #[cfg(test)]

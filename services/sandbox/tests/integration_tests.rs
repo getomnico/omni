@@ -168,6 +168,49 @@ async fn test_long_output_keeps_the_exit_code() {
     }
 }
 
+#[tokio::test]
+async fn test_huge_files_and_git_output_do_not_stop_the_service() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "huge-file-test";
+    let bash = async |command: &str| -> Value {
+        let resp = f
+            .client
+            .post(f.url("/execute/bash"))
+            .json(&json!({ "command": command, "chat_id": chat_id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        resp.json().await.unwrap()
+    };
+
+    // git runs the hook after this command and after every later one.
+    bash(
+        "echo hello > small.txt; mkfifo pipe; \
+         printf '#!/bin/sh\nhead -c 1000000000 /dev/zero >&2\n' > .git/hooks/pre-commit; \
+         chmod +x .git/hooks/pre-commit",
+    )
+    .await;
+    bash("echo big.bin > .gitignore; truncate -s 2G big.bin").await;
+
+    for path in ["big.bin", "pipe"] {
+        let read = json!({ "path": path, "start_line": 1, "end_line": 5, "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/read")).json(&read);
+        assert_eq!(resp.send().await.unwrap().status(), 400, "read {path}");
+
+        let edit =
+            json!({ "path": path, "old_string": "a", "new_string": "b", "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/edit")).json(&edit);
+        assert_eq!(resp.send().await.unwrap().status(), 400, "edit {path}");
+
+        let query = [("path", path), ("chat_id", chat_id)];
+        let resp = f.client.get(f.url("/files/download")).query(&query);
+        assert_eq!(resp.send().await.unwrap().status(), 400, "download {path}");
+    }
+
+    assert_eq!(bash("cat small.txt").await["stdout"], "hello\n");
+}
+
 // ---------------------------------------------------------------------------
 // File operation tests
 // ---------------------------------------------------------------------------

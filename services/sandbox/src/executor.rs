@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use tokio::fs::OpenOptions;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -9,7 +9,7 @@ use tokio::time::{Duration, timeout};
 use crate::SandboxConfig;
 use crate::models::ExecutionResult;
 
-const MAX_OUTPUT_SIZE: usize = 100_000; // 100KB
+pub const MAX_OUTPUT_SIZE: usize = 100_000; // 100KB
 
 pub fn truncate_output(output: &str) -> String {
     if output.len() > MAX_OUTPUT_SIZE {
@@ -25,19 +25,35 @@ pub fn truncate_output(output: &str) -> String {
     }
 }
 
-/// Reads to the end but keeps only the start, because user code decides how much it prints and
-/// this process is shared by every chat. Reading on lets the command finish normally.
-async fn read_start(stream: Option<impl AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+/// Reads to the end but keeps only the start. Reading on lets the command finish normally.
+async fn read_start(
+    stream: Option<impl AsyncRead + Unpin>,
+    max_bytes: usize,
+) -> std::io::Result<Vec<u8>> {
     let mut start = Vec::new();
     if let Some(mut stream) = stream {
-        // One byte over the limit tells truncate_output that there was more.
+        // One byte over the limit tells the caller that there was more.
         (&mut stream)
-            .take(MAX_OUTPUT_SIZE as u64 + 1)
+            .take(max_bytes as u64 + 1)
             .read_to_end(&mut start)
             .await?;
         tokio::io::copy(&mut stream, &mut tokio::io::sink()).await?;
     }
     Ok(start)
+}
+
+/// Like `Command::output`, but keeps at most `max_bytes + 1` of each stream. User code decides how
+/// much a command prints, and this process is shared by every chat.
+pub async fn bounded_output(mut cmd: Command, max_bytes: usize) -> std::io::Result<Output> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = read_start(child.stdout.take(), max_bytes);
+    let stderr = read_start(child.stderr.take(), max_bytes);
+    let (status, stdout, stderr) = tokio::try_join!(child.wait(), stdout, stderr)?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Writes a file that must not exist yet, so a symlink left there by user code isn't followed.
@@ -87,30 +103,13 @@ pub async fn run_command(
     chat_dir: &Path,
     args: &[&str],
 ) -> Result<ExecutionResult, String> {
-    let mut cmd = sandboxed_command(config, chat_dir, args);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            return Ok(ExecutionResult {
-                stdout: String::new(),
-                stderr: format!("Execution error: {e}"),
-                exit_code: 1,
-            });
-        }
-    };
-
-    let stdout = read_start(child.stdout.take());
-    let stderr = read_start(child.stderr.take());
-    let finished = async { tokio::try_join!(child.wait(), stdout, stderr) };
-
+    let cmd = sandboxed_command(config, chat_dir, args);
     let deadline = Duration::from_secs(config.execution_timeout);
-    match timeout(deadline, finished).await {
-        Ok(Ok((status, stdout, stderr))) => Ok(ExecutionResult {
-            stdout: truncate_output(&String::from_utf8_lossy(&stdout)),
-            stderr: truncate_output(&String::from_utf8_lossy(&stderr)),
-            exit_code: status.code().unwrap_or(1),
+    match timeout(deadline, bounded_output(cmd, MAX_OUTPUT_SIZE)).await {
+        Ok(Ok(output)) => Ok(ExecutionResult {
+            stdout: truncate_output(&String::from_utf8_lossy(&output.stdout)),
+            stderr: truncate_output(&String::from_utf8_lossy(&output.stderr)),
+            exit_code: output.status.code().unwrap_or(1),
         }),
         Ok(Err(e)) => Ok(ExecutionResult {
             stdout: String::new(),
@@ -138,7 +137,7 @@ mod tests {
     #[tokio::test]
     async fn read_start_keeps_a_bounded_part_of_a_long_stream() {
         let stream = tokio::io::repeat(b'x').take(500_000_000);
-        let start = read_start(Some(stream)).await.unwrap();
+        let start = read_start(Some(stream), MAX_OUTPUT_SIZE).await.unwrap();
         assert_eq!(start.len(), MAX_OUTPUT_SIZE + 1);
         assert!(start.capacity() < 4 * MAX_OUTPUT_SIZE);
     }
