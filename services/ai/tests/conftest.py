@@ -21,14 +21,10 @@ os.environ.setdefault("DATABASE_PASSWORD", "test")
 os.environ.setdefault("DATABASE_NAME", "test")
 os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:9090")
 os.environ.setdefault("AWS_REGION", "us-east-1")
-os.environ.setdefault("AI_SERVICE_SECRET", "test-ai-service-secret-0123456789abcdef")
-os.environ.setdefault("WEB_SERVICE_SECRET", "test-ai-service-secret-0123456789abcdef")
-os.environ.setdefault(
-    "SEARCHER_SERVICE_SECRET", "test-ai-service-secret-0123456789abcdef"
-)
-os.environ.setdefault(
-    "CONNECTOR_MANAGER_SERVICE_SECRET", "test-ai-service-secret-0123456789abcdef"
-)
+for _service in ("WEB", "AI", "SEARCHER", "CONNECTOR_MANAGER"):
+    os.environ.setdefault(
+        f"{_service}_SERVICE_SECRET", f"test-{_service}-service-secret-0123456789abcdef"
+    )
 
 import asyncio
 import subprocess

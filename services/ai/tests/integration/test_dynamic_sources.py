@@ -8,6 +8,7 @@ Validates the full flow:
 Uses existing db_pool/redis fixtures from conftest.py.
 """
 
+import os
 import json
 import subprocess
 import time
@@ -99,6 +100,14 @@ def connector_manager_container(
         .with_env("DATABASE_NAME", "test")
         .with_env("REDIS_URL", f"redis://host.docker.internal:{redis_port}")
         .with_env("PORT", "8090")
+        .with_env("AI_SERVICE_URL", "http://localhost:9999")
+        .with_env("WEB_SERVICE_SECRET", os.environ["WEB_SERVICE_SECRET"])
+        .with_env("AI_SERVICE_SECRET", os.environ["AI_SERVICE_SECRET"])
+        .with_env("SEARCHER_SERVICE_SECRET", os.environ["SEARCHER_SERVICE_SECRET"])
+        .with_env(
+            "CONNECTOR_MANAGER_SERVICE_SECRET",
+            os.environ["CONNECTOR_MANAGER_SERVICE_SECRET"],
+        )
     )
     # Allow container to reach host-mapped ports via host.docker.internal
     container._kwargs = {"extra_hosts": {"host.docker.internal": "host-gateway"}}
