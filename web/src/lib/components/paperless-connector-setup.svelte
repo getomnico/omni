@@ -44,6 +44,7 @@
                     scope: 'org',
                     name: sourceName.trim() || 'Paperless-ngx',
                     sourceType: SourceType.PAPERLESS_NGX,
+                    isActive: true,
                     config,
                 }),
             })
@@ -71,7 +72,7 @@
                 throw new Error(`Failed to save API key: ${text}`)
             }
 
-            toast.success('Paperless-ngx connected successfully!')
+            toast.success('Paperless-ngx added')
             resetForm()
 
             if (onSuccess) {

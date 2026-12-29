@@ -5,6 +5,7 @@ import { sourcesRepository } from '$lib/server/repositories/sources'
 import { getAllConnectorConfigsPublic } from '$lib/server/db/connector-configs'
 import { listDeliveryModes } from '$lib/server/db/connectors'
 import {
+    fetchConnectorDeployment,
     fetchConnectorRunState,
     listOfferedConnectors,
     type ConnectorCatalogEntry,
@@ -19,6 +20,7 @@ import {
     tokenEndpointAuthMethodForConfig,
     type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
+import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { SyncRun } from '$lib/server/db/schema'
 import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
 import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
@@ -120,16 +122,20 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     let connectors: ConnectorCatalogEntry[] = []
     let liveConnectors: LiveConnectorInfo[] = []
     let connectorRunState: ConnectorRunState | null = null
+    let connectorDeployment: ConnectorDeployment | null = null
 
     try {
-        const [catalog, runState, liveConnectorsResponse, sourcesResponse] = await Promise.all([
-            listOfferedConnectors(),
-            fetchConnectorRunState(),
-            fetch(`${config.services.connectorManagerUrl}/connectors`),
-            fetch(`${config.services.connectorManagerUrl}/sources`),
-        ])
+        const [catalog, runState, deployment, liveConnectorsResponse, sourcesResponse] =
+            await Promise.all([
+                listOfferedConnectors(),
+                fetchConnectorRunState(),
+                fetchConnectorDeployment(),
+                fetch(`${config.services.connectorManagerUrl}/connectors`),
+                fetch(`${config.services.connectorManagerUrl}/sources`),
+            ])
         connectors = catalog
         connectorRunState = runState
+        connectorDeployment = deployment
         if (liveConnectorsResponse.ok) {
             liveConnectors = await liveConnectorsResponse.json()
         }
@@ -321,6 +327,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         latestSyncRuns,
         sourceHealth,
         connectorRunState,
+        connectorDeployment,
         availableIntegrations,
         connectorCards,
         oauthProviders,

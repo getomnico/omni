@@ -1,6 +1,28 @@
 import { SourceType } from '$lib/types'
 import { formatDateTime, type TimeZoneInput } from '$lib/utils/datetime'
 
+/** Source types with settings that decide what the first sync reads. */
+const SOURCE_TYPES_WITH_SYNC_CHOICES: string[] = [
+    SourceType.GOOGLE_DRIVE,
+    SourceType.GMAIL,
+    SourceType.GOOGLE_CHAT,
+    SourceType.ONE_DRIVE,
+    SourceType.OUTLOOK,
+    SourceType.OUTLOOK_CALENDAR,
+    SourceType.SHARE_POINT,
+    SourceType.MS_TEAMS,
+    SourceType.CONFLUENCE,
+    SourceType.JIRA,
+    SourceType.CLICKUP,
+    SourceType.IMAP,
+    SourceType.NEXTCLOUD,
+    SourceType.ZENDESK,
+]
+
+export function hasSyncChoices(sourceType: string): boolean {
+    return SOURCE_TYPES_WITH_SYNC_CHOICES.includes(sourceType)
+}
+
 export function isSyncDisabledConfig(config: unknown): boolean {
     return (
         typeof config === 'object' &&

@@ -61,6 +61,7 @@
                     scope: 'org',
                     name: name.trim(),
                     sourceType: 'local_files',
+                    isActive: true,
                     config: config,
                 }),
             })
@@ -83,7 +84,7 @@
                 console.warn('Failed to start initial sync, but source was created')
             }
 
-            toast.success('Filesystem source connected successfully!')
+            toast.success('Filesystem added')
             onSuccess?.()
         } catch (error: any) {
             console.error('Error setting up filesystem connector:', error)

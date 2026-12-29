@@ -39,6 +39,7 @@
                     scope: 'org',
                     name: 'Slack',
                     sourceType: 'slack',
+                    isActive: true,
                     config: {},
                 }),
             })
@@ -67,7 +68,7 @@
                 throw new Error('Failed to create Slack service credentials')
             }
 
-            toast.success('Slack connected successfully!')
+            toast.success('Slack added')
 
             botToken = ''
             appToken = ''

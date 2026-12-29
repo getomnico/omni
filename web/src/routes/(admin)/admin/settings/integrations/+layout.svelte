@@ -20,8 +20,11 @@
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import { MoreHorizontal } from '@lucide/svelte'
     import { getSourceIconPath } from '$lib/utils/icons'
-    import { getSourceNoun, isSyncDisabledSource } from '$lib/utils/sources'
+    import { getSourceNoun, hasSyncChoices, isSyncDisabledSource } from '$lib/utils/sources'
     import { ENABLE_CONNECTORS_DOCS_URL, sourceRowState } from '$lib/utils/source-status'
+    import ConnectorEnableHelp from '$lib/components/connectors/connector-enable-help.svelte'
+    import StartSourceButton from '$lib/components/sources/start-source-button.svelte'
+    import { needsEnabling } from '$lib/connector-enablement'
     import type { SourceType } from '$lib/types'
     import type { LayoutData } from './$types.js'
 
@@ -65,6 +68,7 @@
                       false,
                   startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
                   createdAt: data.source.createdAt,
+                  hasSyncChoices: hasSyncChoices(data.source.sourceType),
               })
             : undefined,
     )
@@ -156,16 +160,39 @@
 
         <div class="space-y-10">
             {#if headerState?.connectorWait === 'not_running'}
+                {#if data.connector && data.connectorDeployment && needsEnabling(data.connector, data.connectorDeployment)}
+                    <Section title={`${data.connector.name} isn't enabled on this server`}>
+                        <ConnectorEnableHelp
+                            connectorId={data.connector.id}
+                            deployment={data.connectorDeployment}
+                            isAdmin />
+                    </Section>
+                {:else}
+                    <InlineAlert
+                        tone="warning"
+                        title="The connector for this source isn't running"
+                        description="This source syncs once the connector starts. An admin can enable it in the deployment.">
+                        {#snippet link()}
+                            <a
+                                href={ENABLE_CONNECTORS_DOCS_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="underline underline-offset-4">How to enable connectors</a>
+                        {/snippet}
+                    </InlineAlert>
+                {/if}
+            {/if}
+            {#if headerState?.canStart}
                 <InlineAlert
                     tone="warning"
-                    title="The connector for this source isn't running"
-                    description="This source syncs once the connector starts. An admin can enable it in the deployment.">
-                    {#snippet link()}
-                        <a
-                            href={ENABLE_CONNECTORS_DOCS_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="underline underline-offset-4">How to enable connectors</a>
+                    title="Syncing is paused"
+                    description={hasSyncChoices(data.source.sourceType)
+                        ? 'Choose what to sync, save it, then start.'
+                        : 'This source has not synced yet.'}>
+                    {#snippet action()}
+                        {#if data.source}
+                            <StartSourceButton sourceId={data.source.id} />
+                        {/if}
                     {/snippet}
                 </InlineAlert>
             {/if}

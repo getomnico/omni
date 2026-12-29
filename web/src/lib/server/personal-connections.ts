@@ -60,6 +60,7 @@ export async function loadPersonalConnectorOffers({
                 id: connector.id,
                 name: connector.name,
                 description: connector.description,
+                running: connector.running,
                 connectableSourceTypes: connectable,
                 coveredSourceTypes: covered,
                 connectedSourceTypes: connector.personalSourceTypes.filter((sourceType) =>

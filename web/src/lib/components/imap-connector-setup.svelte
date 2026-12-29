@@ -110,7 +110,7 @@
                 throw new Error(`Failed to save IMAP credentials: ${text}`)
             }
 
-            toast.success('IMAP account connected successfully!')
+            toast.success('IMAP added')
             resetForm()
 
             if (onSuccess) {

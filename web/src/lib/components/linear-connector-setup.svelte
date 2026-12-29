@@ -30,6 +30,7 @@
                     scope: 'org',
                     name: 'Linear',
                     sourceType: 'linear',
+                    isActive: true,
                     config: {},
                 }),
             })
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Linear service credentials')
             }
 
-            toast.success('Linear connected successfully!')
+            toast.success('Linear added')
 
             apiKey = ''
 

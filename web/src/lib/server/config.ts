@@ -27,6 +27,8 @@ export interface AppConfig {
     connectors: {
         /// Connector ids this deployment doesn't offer, from HIDDEN_CONNECTORS.
         hidden: string[]
+        /// ENABLED_CONNECTORS, which only Docker Compose passes to the web app.
+        compose: string[] | null
     }
 }
 
@@ -113,7 +115,7 @@ function loadConfig(): AppConfig {
                 durationDays: 7,
             },
             app: { publicUrl: 'http://placeholder' },
-            connectors: { hidden: [] },
+            connectors: { hidden: [], compose: null },
         }
     }
 
@@ -172,6 +174,10 @@ function loadConfig(): AppConfig {
         },
         connectors: {
             hidden: parseListEnv('HIDDEN_CONNECTORS'),
+            compose:
+                process.env.ENABLED_CONNECTORS === undefined
+                    ? null
+                    : parseListEnv('ENABLED_CONNECTORS'),
         },
     }
 }

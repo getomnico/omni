@@ -14,6 +14,8 @@ export interface SourceRowState {
     muted: boolean
     /** Why the source can't sync yet: its connector is starting, or isn't running. */
     connectorWait: 'starting' | 'not_running' | null
+    /** The source has never synced because syncing was never started. */
+    canStart?: boolean
 }
 
 export interface SourceRowInput {
@@ -31,6 +33,8 @@ export interface SourceRowInput {
     connectorStopped: boolean
     /** The deployment starts a stopped connector by itself. */
     startsOnDemand: boolean
+    /** The source has settings an admin may want before its first sync. */
+    hasSyncChoices?: boolean
     createdAt: Date | string
     now?: Date
 }
@@ -78,6 +82,43 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
             connectorWait: null,
         }
     }
+    // A source that was never started still needs its connector first, unless
+    // the deployment starts connectors by itself.
+    if (
+        input.connectorStopped &&
+        !sync &&
+        !input.syncDisabled &&
+        (input.isActive || !input.startsOnDemand)
+    ) {
+        const waitedSeconds = (now.getTime() - new Date(input.createdAt).getTime()) / 1000
+        if (input.startsOnDemand && waitedSeconds < CONNECTOR_START_GRACE_SECONDS) {
+            return {
+                badge: { tone: 'info', label: 'Starting', spinning: true },
+                meta: 'Waiting for the connector to start',
+                muted: false,
+                connectorWait: 'starting',
+            }
+        }
+        return {
+            badge: {
+                tone: 'warning',
+                label: 'Not running',
+                tooltip: "This app's connector isn't running, so the source can't sync yet.",
+            },
+            meta: "The connector isn't running",
+            muted: false,
+            connectorWait: 'not_running',
+        }
+    }
+    if (!input.isActive && !sync && !input.syncDisabled) {
+        return {
+            badge: { tone: 'warning', label: 'Not started' },
+            meta: input.hasSyncChoices ? 'Choose what to sync, then start it' : 'Syncing is paused',
+            muted: false,
+            connectorWait: null,
+            canStart: true,
+        }
+    }
     if (!input.isActive) {
         return {
             badge: { tone: 'neutral', label: 'Paused' },
@@ -99,27 +140,6 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
             meta: 'Actions only · Data is not synced',
             muted: false,
             connectorWait: null,
-        }
-    }
-    if (input.connectorStopped && !sync) {
-        const waitedSeconds = (now.getTime() - new Date(input.createdAt).getTime()) / 1000
-        if (input.startsOnDemand && waitedSeconds < CONNECTOR_START_GRACE_SECONDS) {
-            return {
-                badge: { tone: 'info', label: 'Starting', spinning: true },
-                meta: 'Waiting for the connector to start',
-                muted: false,
-                connectorWait: 'starting',
-            }
-        }
-        return {
-            badge: {
-                tone: 'warning',
-                label: 'Not running',
-                tooltip: "This app's connector isn't running, so the source can't sync yet.",
-            },
-            meta: "The connector isn't running",
-            muted: false,
-            connectorWait: 'not_running',
         }
     }
     if (status === 'running') {

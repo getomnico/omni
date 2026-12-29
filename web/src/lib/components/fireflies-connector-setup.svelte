@@ -30,6 +30,7 @@
                     scope: 'org',
                     name: 'Fireflies',
                     sourceType: 'fireflies',
+                    isActive: true,
                     config: {},
                 }),
             })
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Fireflies service credentials')
             }
 
-            toast.success('Fireflies connected successfully!')
+            toast.success('Fireflies added')
 
             apiKey = ''
 

@@ -58,6 +58,7 @@
                     scope: 'org',
                     name: 'GitHub',
                     sourceType: 'github',
+                    isActive: true,
                     config,
                 }),
             })
@@ -83,7 +84,7 @@
                 throw new Error('Failed to create GitHub service credentials')
             }
 
-            toast.success('GitHub connected successfully!')
+            toast.success('GitHub added')
 
             token = ''
             apiUrl = ''

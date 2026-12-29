@@ -54,9 +54,38 @@ describe('sourceRowState', () => {
         expect(state.badge?.tone).toBe('danger')
     })
 
-    it('mutes a paused source', () => {
-        const state = sourceRowState({ ...base, isActive: false })
+    it('mutes a source paused after it synced', () => {
+        const state = sourceRowState({
+            ...base,
+            isActive: false,
+            sync: {
+                status: 'completed',
+                completedAt: new Date('2026-12-15T11:57:00Z'),
+                documentsScanned: 7,
+                documentsUpdated: 0,
+                errorMessage: null,
+            },
+        })
         expect(state).toMatchObject({ muted: true, badge: { tone: 'neutral', label: 'Paused' } })
+    })
+
+    it('offers to start a source that was never started', () => {
+        const state = sourceRowState({ ...base, isActive: false, hasSyncChoices: true })
+        expect(state).toMatchObject({
+            badge: { label: 'Not started' },
+            meta: 'Choose what to sync, then start it',
+            canStart: true,
+        })
+    })
+
+    it('puts a stopped connector before a source that was never started', () => {
+        const state = sourceRowState({
+            ...base,
+            isActive: false,
+            connectorStopped: true,
+            startsOnDemand: false,
+        })
+        expect(state).toMatchObject({ connectorWait: 'not_running' })
     })
 
     it('shows a starting source while its connector starts', () => {

@@ -930,6 +930,8 @@ services:
       DOCLING_ENABLED: ${DOCLING_ENABLED:-false}
       BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-50M}
       HIDDEN_CONNECTORS: ${HIDDEN_CONNECTORS:-}
+      # Lets the app say how to enable a connector that isn't running.
+      ENABLED_CONNECTORS: ${ENABLED_CONNECTORS-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
     networks:

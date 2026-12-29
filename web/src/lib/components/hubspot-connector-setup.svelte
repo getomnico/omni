@@ -34,6 +34,7 @@
                     scope: 'org',
                     name: 'HubSpot',
                     sourceType: 'hubspot',
+                    isActive: true,
                     config: {},
                 }),
             })
@@ -59,7 +60,7 @@
                 throw new Error('Failed to create HubSpot service credentials')
             }
 
-            toast.success('HubSpot connected successfully!')
+            toast.success('HubSpot added')
 
             accessToken = ''
 

@@ -14,7 +14,12 @@ import type { FolderPathFilter } from '$lib/components/google-drive-folder-selec
 import { getConfig } from '$lib/server/config'
 import { orgSourceCoversUser } from '$lib/connector-setup'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
-import { fetchConnectorRunState, type ConnectorRunState } from '$lib/server/connector-catalog'
+import {
+    fetchConnectorDeployment,
+    fetchConnectorRunState,
+    type ConnectorRunState,
+} from '$lib/server/connector-catalog'
+import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { PageServerLoad, Actions } from './$types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
@@ -95,7 +100,15 @@ export const load: PageServerLoad = async ({ locals }) => {
         )
         .map((source) => source.id)
 
+    const connectorDeployment = await fetchConnectorDeployment().catch(
+        (error): ConnectorDeployment | null => {
+            locals.logger.warn('Failed to read how connectors are deployed', error)
+            return null
+        },
+    )
+
     return {
+        connectorDeployment,
         windshiftBaseUrl,
         userSources,
         latestSyncRuns,

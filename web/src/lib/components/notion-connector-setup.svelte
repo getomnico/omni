@@ -30,6 +30,7 @@
                     scope: 'org',
                     name: 'Notion',
                     sourceType: 'notion',
+                    isActive: true,
                     config: {},
                 }),
             })
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Notion service credentials')
             }
 
-            toast.success('Notion connected successfully!')
+            toast.success('Notion added')
 
             token = ''
 

@@ -3,6 +3,8 @@
     import { List, ListRow, Section, StatusBadge } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import GoogleOAuthSetup from '$lib/components/google-oauth-setup.svelte'
+    import ConnectorNotEnabledDialog from '$lib/components/connectors/connector-not-enabled-dialog.svelte'
+    import { needsEnabling } from '$lib/connector-enablement'
     import ConnectorLogo from './connector-logo.svelte'
     import SyncBadge from './sync-badge.svelte'
     import { syncStatus } from './sync-summary'
@@ -20,7 +22,13 @@
 
     let googleSetupOpen = $state(false)
 
+    let notEnabled = $state<PersonalConnectorOffer | null>(null)
+
     function connect(offer: PersonalConnectorOffer) {
+        if (needsEnabling(offer, step.deployment)) {
+            notEnabled = offer
+            return
+        }
         if (offer.id === 'google') {
             googleSetupOpen = true
             return
@@ -99,6 +107,12 @@
         </Section>
     {/if}
 </div>
+
+<ConnectorNotEnabledDialog
+    connector={notEnabled}
+    deployment={step.deployment}
+    isAdmin={false}
+    onClose={() => (notEnabled = null)} />
 
 <GoogleOAuthSetup
     open={googleSetupOpen}
