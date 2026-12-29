@@ -15,10 +15,9 @@ export const POST: RequestHandler = async (event) => {
     if (!source || source.isDeleted) {
         throw error(404, 'Source not found')
     }
-    if (
-        locals.user.role !== 'admin' &&
-        (source.scope !== 'user' || source.createdBy !== locals.user.id)
-    ) {
+    // Only admin pages offer this. People's own sources are started from Connections,
+    // which first makes sure a Drive source has its folders chosen.
+    if (locals.user.role !== 'admin') {
         throw error(403, 'Admin access required')
     }
 
