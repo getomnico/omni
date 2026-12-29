@@ -64,3 +64,27 @@ resource "google_secret_manager_secret_version" "encryption_salt" {
   secret_data = random_password.encryption_salt.result
 }
 
+# Secrets that Omni's services use to prove who they are to each other.
+resource "random_password" "service" {
+  for_each = toset(["WEB", "AI", "SEARCHER", "CONNECTOR_MANAGER"])
+
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "service" {
+  for_each = random_password.service
+
+  secret_id = "omni-${var.customer_name}-service-secret-${lower(replace(each.key, "_", "-"))}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "service" {
+  for_each = random_password.service
+
+  secret      = google_secret_manager_secret.service[each.key].id
+  secret_data = each.value.result
+}

@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { ulid } from 'ulid'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '$lib/server/db'
@@ -387,7 +388,7 @@ async function openOrJoinRun(sourceId: string): Promise<string> {
 }
 
 async function postToConnectorManager<T = unknown>(path: string, body: unknown): Promise<T> {
-    const response = await fetch(`${getConfig().services.connectorManagerUrl}${path}`, {
+    const response = await serviceFetch(`${getConfig().services.connectorManagerUrl}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

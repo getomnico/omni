@@ -2,6 +2,7 @@
 {{- include "omni.env.db" . }}
 {{ include "omni.env.dbPool" . }}
 {{ include "omni.env.redis" . }}
+{{ include "omni.env.serviceSecrets" (dict "root" . "services" (list "WEB")) }}
 {{ include "omni.env.otel" . }}
 {{ include "omni.env.encryption" . }}
 - name: DOCLING_URL

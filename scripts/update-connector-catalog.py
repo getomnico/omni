@@ -3,6 +3,7 @@
 
 Start the dev stack with every built-in connector enabled, then run:
 
+    export WEB_SERVICE_SECRET=$(docker exec omni-web cat /run/omni-secrets/WEB_SERVICE_SECRET)
     python3 scripts/update-connector-catalog.py [--url URL] [--add CONNECTOR_ID ...]
 
 The URL defaults to http://localhost:3004. Only connectors already in the
@@ -16,6 +17,7 @@ keep their current entry, so a partial stack never drops one.
 
 import argparse
 import json
+import os
 import urllib.request
 from pathlib import Path
 
@@ -31,7 +33,11 @@ def main() -> None:
     parser.add_argument("--url", default="http://localhost:3004")
     parser.add_argument("--add", action="append", default=[], metavar="CONNECTOR_ID")
     args = parser.parse_args()
-    with urllib.request.urlopen(f"{args.url}/connectors") as response:
+    request = urllib.request.Request(
+        f"{args.url}/connectors",
+        headers={"Omni-Caller-Secret": os.environ["WEB_SERVICE_SECRET"]},
+    )
+    with urllib.request.urlopen(request) as response:
         live_entries = json.load(response)
 
     current = {

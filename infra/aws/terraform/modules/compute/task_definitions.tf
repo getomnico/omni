@@ -28,6 +28,10 @@ locals {
 
   common_environment = concat(local.db_environment, local.redis_environment, local.otel_environment)
 
+  service_secrets = {
+    for name, arn in var.service_secret_arns : name => { name = "${name}_SERVICE_SECRET", valueFrom = arn }
+  }
+
   common_secrets = [
     { name = "DATABASE_PASSWORD", valueFrom = "${var.database_password_arn}:password::" }
   ]
@@ -115,6 +119,7 @@ resource "aws_ecs_task_definition" "web" {
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["WEB"],
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])
@@ -165,7 +170,9 @@ resource "aws_ecs_task_definition" "searcher" {
       { name = "S3_REGION", value = var.region }
     ])
 
-    secrets = local.common_secrets
+    secrets = concat(local.common_secrets, [
+      local.service_secrets["SEARCHER"]
+    ])
   }])
 
   tags = merge(local.common_tags, {
@@ -281,6 +288,10 @@ resource "aws_ecs_task_definition" "ai" {
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["AI"],
+      local.service_secrets["WEB"],
+      local.service_secrets["SEARCHER"],
+      local.service_secrets["CONNECTOR_MANAGER"],
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])
@@ -334,6 +345,9 @@ resource "aws_ecs_task_definition" "connector_manager" {
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["CONNECTOR_MANAGER"],
+      local.service_secrets["WEB"],
+      local.service_secrets["AI"],
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])

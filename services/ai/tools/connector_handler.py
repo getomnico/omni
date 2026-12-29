@@ -11,6 +11,7 @@ from typing import Literal, TypedDict
 from urllib.parse import urlencode
 
 import httpx
+from callers import caller_headers
 from anthropic.types import ToolParam
 
 from db.connection import get_db_pool
@@ -84,7 +85,10 @@ async def fetch_active_sources_from_connector_manager(
     (integration_type, source_type) without re-enabling sync.
     """
     async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.get(f"{connector_manager_url.rstrip('/')}/sources/active")
+        resp = await client.get(
+            f"{connector_manager_url.rstrip('/')}/sources/active",
+            headers=caller_headers(),
+        )
         resp.raise_for_status()
         return sources_from_sync_overview_response(resp.json())
 
@@ -187,7 +191,8 @@ class ConnectorToolHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 # Fetch connector info (includes manifests)
                 connectors_resp = await client.get(
-                    f"{self._connector_manager_url}/connectors"
+                    f"{self._connector_manager_url}/connectors",
+                    headers=caller_headers(),
                 )
                 connectors_resp.raise_for_status()
                 # connector-manager lists manifests in Redis SCAN order, which can
@@ -624,6 +629,7 @@ class ConnectorToolHandler:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/action",
+                    headers=caller_headers(),
                     json={
                         "source_id": action.source_id,
                         "user_id": self._user_id,

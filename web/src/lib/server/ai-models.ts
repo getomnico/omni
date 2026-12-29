@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { z } from 'zod'
 import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger'
@@ -16,7 +17,7 @@ export type ModelRouting = Pick<AIModel, 'routingTier' | 'tierListVersion'>
 /** What the AI service knows about each active model, keyed by model row id. */
 export async function fetchAIModels(): Promise<Map<string, AIModel>> {
     try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/models`, {
+        const resp = await serviceFetch(`${env.AI_SERVICE_URL}/models`, {
             signal: AbortSignal.timeout(5000),
         })
         if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
@@ -40,7 +41,7 @@ const modelRatingSchema = z.object({ routingTier: z.enum(MODEL_TIERS).nullable()
 
 /** Whether the shipped tier list rates a model that hasn't been added yet. */
 export async function isModelRated(modelId: string, displayName: string): Promise<boolean> {
-    const resp = await fetch(`${env.AI_SERVICE_URL}/admin/models/rating`, {
+    const resp = await serviceFetch(`${env.AI_SERVICE_URL}/admin/models/rating`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ modelId, displayName }),

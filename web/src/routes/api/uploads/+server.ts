@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { env } from '$env/dynamic/private'
@@ -28,7 +29,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     let resp: Response
     try {
-        resp = await fetch(`${env.AI_SERVICE_URL}/uploads`, {
+        resp = await serviceFetch(`${env.AI_SERVICE_URL}/uploads`, {
             method: 'POST',
             body: forwarded,
         })

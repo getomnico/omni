@@ -10,6 +10,7 @@ their user's documents, org agents see all documents.
 Uses real Postgres (testcontainers), real searcher container, mocked LLM.
 """
 
+import os
 import asyncio
 import json
 import subprocess
@@ -92,6 +93,7 @@ def searcher_container(searcher_image, initialized_db, redis_container):
         .with_env("REDIS_URL", f"redis://host.docker.internal:{redis_port}")
         .with_env("PORT", "8002")
         .with_env("AI_SERVICE_URL", "http://localhost:9999")
+        .with_env("SEARCHER_SERVICE_SECRET", os.environ["SEARCHER_SERVICE_SECRET"])
     )
     container._kwargs = {"extra_hosts": {"host.docker.internal": "host-gateway"}}
 

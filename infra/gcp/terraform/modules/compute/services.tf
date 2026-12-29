@@ -131,6 +131,19 @@ resource "google_cloud_run_v2_service" "web" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["WEB"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
@@ -222,6 +235,19 @@ resource "google_cloud_run_v2_service" "searcher" {
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = toset(["SEARCHER"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
         }
       }
 
@@ -404,6 +430,19 @@ resource "google_cloud_run_v2_service" "ai" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["AI", "WEB", "SEARCHER", "CONNECTOR_MANAGER"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
@@ -498,6 +537,19 @@ resource "google_cloud_run_v2_service" "connector_manager" {
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = toset(["CONNECTOR_MANAGER", "WEB", "AI"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
         }
       }
 

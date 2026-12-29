@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
@@ -31,7 +32,7 @@ function getSyncModeLabel(mode: SyncMode) {
     return mode === 'full' ? 'Full sync' : 'Incremental sync'
 }
 
-export const POST: RequestHandler = async ({ params, request, fetch, locals }) => {
+export const POST: RequestHandler = async ({ params, request, locals }) => {
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -74,7 +75,7 @@ export const POST: RequestHandler = async ({ params, request, fetch, locals }) =
         const connectorManagerUrl = config.services.connectorManagerUrl
 
         // Call connector-manager's mode-aware sync endpoint. Defaults to incremental.
-        const syncResponse = await fetch(`${connectorManagerUrl}/sync`, {
+        const syncResponse = await serviceFetch(`${connectorManagerUrl}/sync`, {
             method: 'POST',
             headers: {
                 'content-type': 'application/json',

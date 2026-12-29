@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from omni_connector.testing.harness import WEB_CALLER_HEADERS
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -490,7 +491,9 @@ def _wait_for_registration(cm_url: str, source_type: str, timeout: float = 15) -
     last_payload: object = None
     while time.monotonic() < deadline:
         try:
-            resp = httpx.get(f"{cm_url}/connectors", timeout=2)
+            resp = httpx.get(
+                f"{cm_url}/connectors", headers=WEB_CALLER_HEADERS, timeout=2
+            )
             if resp.status_code == 200:
                 manifests = resp.json()
                 last_payload = manifests
@@ -677,6 +680,6 @@ async def ms_teams_source_id(
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
     async with httpx.AsyncClient(
-        base_url=harness.connector_manager_url, timeout=30
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
     ) as client:
         yield client

@@ -245,7 +245,7 @@ export const POST: RequestHandler = async (event) => {
 
     // OAuth servers stay inactive until authorized, which refreshes the catalog itself.
     if (created.isActive) {
-        await refreshRemoteMcpCatalog(created.id, event.fetch)
+        await refreshRemoteMcpCatalog(created.id)
     }
 
     return json(

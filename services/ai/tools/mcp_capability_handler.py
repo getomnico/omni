@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from callers import caller_headers
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -174,7 +175,8 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 if connectors is None:
                     connectors_resp = await client.get(
-                        f"{self._connector_manager_url}/connectors"
+                        f"{self._connector_manager_url}/connectors",
+                        headers=caller_headers(),
                     )
                     connectors_resp.raise_for_status()
                     connectors = _CONNECTORS_RESPONSE_ADAPTER.validate_python(
@@ -185,7 +187,8 @@ class McpCapabilityHandler:
                     sources = self._prefetched_sources
                 else:
                     sources_resp = await client.get(
-                        f"{self._connector_manager_url}/sources/active"
+                        f"{self._connector_manager_url}/sources/active",
+                        headers=caller_headers(),
                     )
                     sources_resp.raise_for_status()
                     sources = sources_from_sync_overview_response(sources_resp.json())
@@ -236,7 +239,9 @@ class McpCapabilityHandler:
                     ),
                     None,
                 )
-                source_resources = source_group.resources if source_group is not None else []
+                source_resources = (
+                    source_group.resources if source_group is not None else []
+                )
                 source_resource_uris = {
                     resource.uri_template for resource in source_resources
                 }
@@ -248,7 +253,9 @@ class McpCapabilityHandler:
                         if resource.uri_template not in source_resource_uris
                     ),
                 ]
-                source_prompts = source_group.prompts if source_group is not None else []
+                source_prompts = (
+                    source_group.prompts if source_group is not None else []
+                )
                 source_prompt_names = {prompt.name for prompt in source_prompts}
                 prompt_defs = [
                     *source_prompts,
@@ -442,7 +449,9 @@ class McpCapabilityHandler:
                             CapabilitiesSyncRequest(
                                 publisher_id=publisher_id,
                                 capability_type=capability_type,
-                                capabilities=grouped.get((publisher_id, capability_type), []),
+                                capabilities=grouped.get(
+                                    (publisher_id, capability_type), []
+                                ),
                             )
                         )
             except Exception as e:
@@ -612,6 +621,7 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/resource",
+                    headers=caller_headers(),
                     json={
                         "source_id": record.source_id,
                         "user_id": context.user_id,
@@ -692,6 +702,7 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/prompt",
+                    headers=caller_headers(),
                     json={
                         "source_id": record.source_id,
                         "user_id": context.user_id,

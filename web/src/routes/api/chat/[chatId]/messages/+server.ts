@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
@@ -52,7 +53,7 @@ async function postSteeringMessage(
     clientMessageId: string,
     message: { role: 'user'; content: string | UserMessageBlock[] },
 ): Promise<Response> {
-    return fetch(`${env.AI_SERVICE_URL}/chat/${chatId}/steering`, {
+    return serviceFetch(`${env.AI_SERVICE_URL}/chat/${chatId}/steering`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -158,7 +159,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     return json(messages, { status: 200 })
 }
 
-export const POST: RequestHandler = async ({ params, request, locals, fetch }) => {
+export const POST: RequestHandler = async ({ params, request, locals }) => {
     const logger = locals.logger.child('chat')
     const chatId = params.chatId
     if (!chatId) {
