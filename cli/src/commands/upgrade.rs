@@ -54,7 +54,18 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     )
     .await?;
     let target_env_example = extract_dir.join(".env.example");
-    let env_plan = build_env_plan(&deployment.env_file, &target_env_example, &image_tag)?;
+    let mut compose_files = vec![
+        extract_dir.join("docker/docker-compose.yml"),
+        extract_dir.join("docker/docker-compose.local-inference.yml"),
+    ];
+    compose_files.extend(deployment.overrides.iter().cloned());
+    let env_plan = build_env_plan(
+        &deployment.env_file,
+        &deployment.env_example,
+        &target_env_example,
+        &compose_files,
+        &image_tag,
+    )?;
 
     println!("\nManaged file changes:");
     output::print_file_changes(&file_changes);
@@ -83,7 +94,7 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
         return Ok(());
     }
 
-    let backup_dir = managed_files::create_backup(&deployment.root, &[".env"])?;
+    let backup_dir = managed_files::create_backup(&deployment.root, &[".env", ".env.example"])?;
     println!("Created backup at {}", backup_dir.display());
 
     let memory_warnings = env_plan.memory_warnings.clone();
@@ -209,11 +220,79 @@ async fn apply_first_upgrade_local_edit_detection(
 struct EnvPlan {
     image_tag: String,
     missing: Vec<(String, String)>,
-    removed: Vec<String>,
+    /// `None` when there is no installed `.env.example` to tell which
+    /// variables a release dropped from those the user added.
+    dropped: Option<DroppedVariables>,
     memory_warnings: Vec<String>,
 }
 
-fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -> Result<EnvPlan> {
+/// Variables the installed release listed in `.env.example` that the target
+/// release no longer uses, grouped by what the upgrade does with them in `.env`.
+#[derive(Debug, Default)]
+struct DroppedVariables {
+    remove: Vec<String>,
+    /// The user changed the value, so the line is kept as a comment.
+    comment_out: Vec<String>,
+    /// Removing the first line of a multi-line value would break the file.
+    multiline: Vec<String>,
+}
+
+impl DroppedVariables {
+    fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.comment_out.is_empty()
+    }
+}
+
+fn dropped_variables(
+    local: &EnvFile,
+    installed: &EnvFile,
+    target: &EnvFile,
+    compose: &str,
+) -> DroppedVariables {
+    let local_keys = local.keys();
+    let target_keys = target.keys();
+    let mut dropped = DroppedVariables::default();
+    for key in installed.keys() {
+        if !local_keys.contains(&key)
+            || target_keys.contains(&key)
+            || target.has_commented_key(&key)
+            || key.starts_with("COMPOSE_")
+            || key == "OMNI_VERSION"
+            || compose_reads(compose, &key)
+        {
+            continue;
+        }
+        if local.is_multiline(&key) {
+            dropped.multiline.push(key);
+        } else if local.value(&key) == installed.value(&key) {
+            dropped.remove.push(key);
+        } else {
+            dropped.comment_out.push(key);
+        }
+    }
+    dropped
+}
+
+/// Whether a Compose file interpolates the variable or passes it through by name.
+fn compose_reads(compose: &str, key: &str) -> bool {
+    let ends_name =
+        |rest: &str| !rest.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
+    [format!("${key}"), format!("${{{key}"), format!("- {key}")]
+        .iter()
+        .any(|reference| {
+            compose
+                .match_indices(reference.as_str())
+                .any(|(at, _)| ends_name(&compose[at + reference.len()..]))
+        })
+}
+
+fn build_env_plan(
+    env_path: &Path,
+    installed_env_example: &Path,
+    target_env_example: &Path,
+    compose_files: &[PathBuf],
+    image_tag: &str,
+) -> Result<EnvPlan> {
     let local = EnvFile::load(env_path)?;
     let target = EnvFile::load(target_env_example).with_context(|| {
         format!(
@@ -230,6 +309,19 @@ fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -
             (key, default)
         })
         .collect();
+    let dropped = if installed_env_example.exists() {
+        let installed = EnvFile::load(installed_env_example)?;
+        let mut compose = String::new();
+        for file in compose_files.iter().filter(|file| file.exists()) {
+            compose.push_str(
+                &std::fs::read_to_string(file)
+                    .with_context(|| format!("failed to read {}", file.display()))?,
+            );
+        }
+        Some(dropped_variables(&local, &installed, &target, &compose))
+    } else {
+        None
+    };
     let memory_warnings = OLD_MEMORY_LIMITS
         .iter()
         .filter_map(|(key, old)| {
@@ -244,7 +336,7 @@ fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -
         memory_warnings,
         image_tag: image_tag.to_string(),
         missing,
-        removed: diff.removed,
+        dropped,
     })
 }
 
@@ -263,10 +355,30 @@ fn print_env_plan(plan: &EnvPlan) {
             }
         }
     }
-    if !plan.removed.is_empty() {
-        println!("  - variables no longer present in target template (left untouched):");
-        for key in &plan.removed {
-            println!("    {key}");
+    match &plan.dropped {
+        None => println!("  - no installed .env.example, so no variables are removed"),
+        Some(dropped) => {
+            for (heading, keys) in [
+                (
+                    "variables this release dropped (to be removed)",
+                    &dropped.remove,
+                ),
+                (
+                    "dropped variables you had changed (to be commented out)",
+                    &dropped.comment_out,
+                ),
+                (
+                    "dropped variables with multi-line values (remove by hand)",
+                    &dropped.multiline,
+                ),
+            ] {
+                if !keys.is_empty() {
+                    println!("  - {heading}:");
+                    for key in keys {
+                        println!("    {key}");
+                    }
+                }
+            }
         }
     }
     print_memory_warnings(&plan.memory_warnings);
@@ -280,6 +392,20 @@ fn print_memory_warnings(warnings: &[String]) {
 
 fn apply_env_plan(env_path: &Path, plan: EnvPlan, yes: bool) -> Result<()> {
     let mut env = EnvFile::load(env_path)?;
+    if let Some(dropped) = plan.dropped.filter(|dropped| !dropped.is_empty()) {
+        if yes || confirm("Take the dropped variables out of .env?", true)? {
+            for key in &dropped.remove {
+                env.remove(key);
+            }
+            let note = format!(
+                "No longer used since {}; commented out by omni upgrade",
+                plan.image_tag
+            );
+            for key in &dropped.comment_out {
+                env.comment_out(key, &note);
+            }
+        }
+    }
     env.set("OMNI_VERSION", plan.image_tag);
 
     let mut additions = Vec::new();
@@ -318,7 +444,9 @@ mod tests {
     use std::fs;
 
     const TEMPLATE: &str =
-        "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n";
+        "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n# OPTIONAL=1\n";
+    const INSTALLED: &str = "SECRET=\nDROPPED=off\nCHANGED=off\nOPTIONAL=1\nSTILL_INTERPOLATED=\n\
+        COMPOSE_PROFILES=\nPEM=\n";
 
     fn plan_for(env: &str) -> (tempfile::TempDir, PathBuf, EnvPlan) {
         let tmp = tempfile::tempdir().unwrap();
@@ -326,7 +454,18 @@ mod tests {
         let template_path = tmp.path().join(".env.example");
         fs::write(&env_path, env).unwrap();
         fs::write(&template_path, TEMPLATE).unwrap();
-        let plan = build_env_plan(&env_path, &template_path, "9.9.9").unwrap();
+        let installed_path = tmp.path().join("installed.env.example");
+        fs::write(&installed_path, INSTALLED).unwrap();
+        let compose_path = tmp.path().join("docker-compose.yml");
+        fs::write(&compose_path, "X: ${STILL_INTERPOLATED:-}\n").unwrap();
+        let plan = build_env_plan(
+            &env_path,
+            &installed_path,
+            &template_path,
+            &[compose_path],
+            "9.9.9",
+        )
+        .unwrap();
         (tmp, env_path, plan)
     }
 
@@ -351,5 +490,46 @@ mod tests {
         assert_eq!(plan.memory_warnings.len(), 2);
         assert!(plan.memory_warnings[0].contains("OMNI_AI_MEMORY"));
         assert!(plan.memory_warnings[0].ends_with("set it to 3g"));
+    }
+
+    #[test]
+    fn takes_out_only_variables_the_release_dropped() {
+        let (_tmp, env_path, plan) = plan_for(
+            "DROPPED=off\nCHANGED=hunter2\nOPTIONAL=1\nSTILL_INTERPOLATED=a\n\
+             COMPOSE_PROFILES=web\nMINE=keep\nPEM=\"first\nsecond\"\n",
+        );
+        assert!(!format!("{plan:?}").contains("hunter2"));
+
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(!written.contains("DROPPED="));
+        assert!(written.contains("\n# CHANGED=hunter2\n"));
+        for kept in [
+            "OPTIONAL=1",
+            "STILL_INTERPOLATED=a",
+            "COMPOSE_PROFILES=web",
+            "MINE=keep",
+            "PEM=\"first\nsecond\"",
+        ] {
+            assert!(written.contains(kept), "{kept} was taken out");
+        }
+    }
+
+    #[test]
+    fn removes_nothing_without_an_installed_template() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env_path = tmp.path().join(".env");
+        let template_path = tmp.path().join("target.env.example");
+        fs::write(&env_path, "DROPPED=off\n").unwrap();
+        fs::write(&template_path, TEMPLATE).unwrap();
+        let plan = build_env_plan(
+            &env_path,
+            &tmp.path().join(".env.example"),
+            &template_path,
+            &[],
+            "9.9.9",
+        )
+        .unwrap();
+        assert!(plan.dropped.is_none());
     }
 }
