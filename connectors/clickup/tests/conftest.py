@@ -21,7 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from omni_connector.testing.harness import WEB_CALLER_HEADERS
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -334,6 +334,7 @@ def connector_server(connector_port: int) -> str:
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
     os.environ.setdefault("CONNECTOR_HOST_NAME", "localhost")
     os.environ.setdefault("PORT", str(connector_port))
+    os.environ["CONNECTOR_SECRET"] = connector_secret("clickup")
 
     from clickup_connector import ClickUpConnector
     from omni_connector.server import create_app

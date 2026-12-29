@@ -8,6 +8,7 @@ Validates the full flow:
 Uses existing db_pool/redis fixtures from conftest.py.
 """
 
+import hashlib
 import os
 import json
 import subprocess
@@ -43,6 +44,16 @@ REPO_ROOT = (
     Path(__file__).resolve().parents[4]
 )  # services/ai/tests/integration -> repo root
 CM_IMAGE_TAG = "omni-connector-manager:test"
+CONNECTOR_SECRETS_KEY = "test-connector-secrets-key-0123456789"
+
+
+def connector_headers(connector_id: str) -> dict[str, str]:
+    """What a connector sends to prove which one it is."""
+
+    def digest(value: str) -> str:
+        return hashlib.sha256(f"{CONNECTOR_SECRETS_KEY}:{value}".encode()).hexdigest()
+
+    return {"omni-caller-secret": f"{connector_id}.{digest(digest(connector_id))}"}
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +112,7 @@ def connector_manager_container(
         .with_env("REDIS_URL", f"redis://host.docker.internal:{redis_port}")
         .with_env("PORT", "8090")
         .with_env("AI_SERVICE_URL", "http://localhost:9999")
+        .with_env("CONNECTOR_SECRETS_KEY", CONNECTOR_SECRETS_KEY)
         .with_env("WEB_SERVICE_SECRET", os.environ["WEB_SERVICE_SECRET"])
         .with_env("AI_SERVICE_SECRET", os.environ["AI_SERVICE_SECRET"])
         .with_env("SEARCHER_SERVICE_SECRET", os.environ["SEARCHER_SERVICE_SECRET"])
@@ -605,7 +617,9 @@ async def test_connector_actions_from_connector_manager_are_loadable(
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
         register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
+            f"{connector_manager_url}/sdk/register",
+            json=manifest,
+            headers=connector_headers(manifest["connector_id"]),
         )
         if register_resp.is_error:
             pytest.fail(register_resp.text)
@@ -753,7 +767,9 @@ async def test_agent_registry_applies_user_agent_source_filter(
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
         register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
+            f"{connector_manager_url}/sdk/register",
+            json=manifest,
+            headers=connector_headers(manifest["connector_id"]),
         )
         if register_resp.is_error:
             pytest.fail(register_resp.text)
@@ -860,7 +876,9 @@ async def test_agent_registry_applies_org_agent_action_whitelist(
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
         register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
+            f"{connector_manager_url}/sdk/register",
+            json=manifest,
+            headers=connector_headers(manifest["connector_id"]),
         )
         if register_resp.is_error:
             pytest.fail(register_resp.text)

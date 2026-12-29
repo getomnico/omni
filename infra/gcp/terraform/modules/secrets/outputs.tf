@@ -26,11 +26,27 @@ output "all_secret_ids" {
     google_secret_manager_secret.database_password.secret_id,
     google_secret_manager_secret.encryption_key.secret_id,
     google_secret_manager_secret.encryption_salt.secret_id,
-  ], [for secret in google_secret_manager_secret.service : secret.secret_id])
+    google_secret_manager_secret.connector_secrets_key.secret_id,
+    ],
+    [for secret in google_secret_manager_secret.service : secret.secret_id],
+    [for secret in google_secret_manager_secret.connector : secret.secret_id],
+  )
 }
 
 output "service_secret_ids" {
   description = "Secret Manager IDs of the secrets that identify each service, by service name"
   value       = { for name, secret in google_secret_manager_secret.service : name => secret.secret_id }
   depends_on  = [google_secret_manager_secret_version.service]
+}
+
+output "connector_secrets_key_id" {
+  description = "Secret Manager ID of the key that connector secrets are computed from"
+  value       = google_secret_manager_secret.connector_secrets_key.secret_id
+  depends_on  = [google_secret_manager_secret_version.connector_secrets_key]
+}
+
+output "connector_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each connector, by connector name"
+  value       = { for name, secret in google_secret_manager_secret.connector : name => secret.secret_id }
+  depends_on  = [google_secret_manager_secret_version.connector]
 }

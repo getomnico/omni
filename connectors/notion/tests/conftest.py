@@ -16,7 +16,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
-from omni_connector.testing.harness import WEB_CALLER_HEADERS
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -491,6 +491,7 @@ def connector_server(connector_port: int, harness: OmniTestHarness) -> str:
     import os
 
     os.environ["CONNECTOR_MANAGER_URL"] = harness.connector_manager_url
+    os.environ["CONNECTOR_SECRET"] = connector_secret("notion")
     # Connector advertises this hostname in its registration manifest. CM
     # health-checks the URL from inside its container, so localhost would
     # resolve to the container itself — use host.docker.internal instead.

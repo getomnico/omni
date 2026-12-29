@@ -27,6 +27,7 @@ from tests.integration.test_background_agents import (  # noqa: F401
     searcher_url,
 )
 from tests.integration.test_dynamic_sources import (  # noqa: F401
+    connector_headers,
     connector_manager_container,
     connector_manager_image,
     connector_manager_url,
@@ -203,7 +204,9 @@ async def connector_state(
     }
     async with AsyncClient(timeout=10.0) as client:
         register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
+            f"{connector_manager_url}/sdk/register",
+            json=manifest,
+            headers=connector_headers(manifest["connector_id"]),
         )
         register_resp.raise_for_status()
     try:

@@ -1,6 +1,6 @@
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum_test::{TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
 use omni_connector_manager::create_app;
@@ -23,6 +23,7 @@ use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
 use time::OffsetDateTime;
 
 struct DummyConnectorEmitter<'a> {
+    connector_id: &'static str,
     server: &'a TestServer,
     source_id: String,
     sync_run_id: String,
@@ -32,6 +33,10 @@ impl<'a> DummyConnectorEmitter<'a> {
     async fn emit(&self, event: ConnectorEvent) {
         self.server
             .post("/sdk/events")
+            .add_header(
+                HeaderName::from_static(CALLER_SECRET_HEADER),
+                common::connector_header(self.connector_id),
+            )
             .json(&json!({
                 "sync_run_id": self.sync_run_id,
                 "source_id": self.source_id,
@@ -1365,7 +1370,7 @@ async fn sdk_event_rejects_mismatched_event_context_and_run_ownership() {
     let server = test_server_no_expect(&fixture);
     let pool = fixture.state.db_pool.pool();
     let run = create_running_sync(pool, TEST_SOURCE_ID).await;
-    let other_source = seed_source(pool, "slack", true).await;
+    let other_source = seed_source(pool, "local_files", true).await;
     let response = server
         .post("/sdk/events")
         .json(&json!({
@@ -1606,6 +1611,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
 
     // ── Emit PersonSync events for source_a (authoritative) ──
     let emitter_a = DummyConnectorEmitter {
+        connector_id: "darwinbox",
         server: &server,
         source_id: source_a.clone(),
         sync_run_id: run_a.clone(),
@@ -1685,6 +1691,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
 
     // ── Emit DocumentCreated for source_b with people references ──
     let emitter_b = DummyConnectorEmitter {
+        connector_id: "filesystem",
         server: &server,
         source_id: source_b.clone(),
         sync_run_id: run_b.clone(),
@@ -2711,6 +2718,10 @@ async fn wait_for_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str
 async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorEvent>) -> String {
     let resp = server
         .post("/sdk/sync/create")
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .json(&json!({"source_id": source_id, "sync_type": "incremental"}))
         .await;
     resp.assert_status(StatusCode::OK);
@@ -2736,11 +2747,19 @@ async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorE
         .collect();
     server
         .post("/sdk/events/batch")
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .json(&json!({"sync_run_id": run_id, "source_id": source_id, "events": events}))
         .await
         .assert_status(StatusCode::OK);
     server
         .post(&format!("/sdk/sync/{run_id}/complete"))
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .await
         .assert_status(StatusCode::OK);
     run_id

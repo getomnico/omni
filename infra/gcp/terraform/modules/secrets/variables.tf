@@ -15,4 +15,7 @@ variable "database_username" {
   default     = "omni"
 }
 
-
+variable "enabled_connectors" {
+  description = "Connectors to create secrets for"
+  type        = list(string)
+}

@@ -228,12 +228,6 @@ variable "slack_max_age_days" {
   default     = "730"
 }
 
-variable "webhook_renewal_check_interval_seconds" {
-  description = "Interval in seconds for webhook renewal checks"
-  type        = string
-  default     = "3600"
-}
-
 # Common Service Configuration
 variable "rust_log" {
   description = "Rust log level"

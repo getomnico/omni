@@ -182,11 +182,14 @@ mod tests {
     use omni_connector_sdk::SdkClient;
     use serde_json::json;
     use shared::models::{AuthType, IntegrationType, SourceScope, UserFilterMode};
+    use shared::test_utils::TEST_CALLER_SECRET;
     use time::OffsetDateTime;
 
     fn connector() -> SlackConnector {
         SlackConnector::new(
-            Arc::new(SyncManager::new(SdkClient::new("http://127.0.0.1:0"))),
+            Arc::new(SyncManager::new(
+                SdkClient::new("http://127.0.0.1:0", TEST_CALLER_SECRET).unwrap(),
+            )),
             Arc::new(SocketModeManager::new()),
         )
     }

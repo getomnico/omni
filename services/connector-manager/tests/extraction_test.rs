@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use axum::{
     Json, Router,
     extract::Multipart,
-    http::{StatusCode, header},
+    http::{HeaderName, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -18,6 +18,7 @@ use axum_test::multipart::{MultipartForm, Part};
 use omni_connector_manager::create_app;
 use serde_json::{Value, json};
 use shared::AIClient;
+use shared::callers::CALLER_SECRET_HEADER;
 use tokio::net::TcpListener;
 
 /// The AI service's /extract: answers with the fields it was sent, 429 for
@@ -75,7 +76,16 @@ async fn server(ai_service_url: String) -> (common::TestFixture, TestServer) {
     let fixture = common::setup_test_fixture().await.unwrap();
     let mut state = fixture.state.clone();
     state.ai_client = AIClient::new(ai_service_url, TEST_CALLER_SECRET.to_string());
-    let server = TestServer::new(create_app(state)).unwrap();
+    sqlx::query("INSERT INTO sync_runs (id, source_id, sync_type, status, trigger_type) VALUES ('sync-run-1', $1, 'full', 'running', 'manual')")
+        .bind(common::TEST_SOURCE_ID)
+        .execute(state.db_pool.pool())
+        .await
+        .unwrap();
+    let mut server = TestServer::new(create_app(state)).unwrap();
+    server.add_header(
+        HeaderName::from_static(CALLER_SECRET_HEADER),
+        common::connector_header("filesystem"),
+    );
     (fixture, server)
 }
 

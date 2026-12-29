@@ -2,6 +2,7 @@ pub mod mock_atlassian;
 
 use anyhow::Result;
 use mock_atlassian::MockAtlassianApi;
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
 };
@@ -53,6 +54,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
     // Seed Atlassian source and credentials
     seed_atlassian_source(test_env.db_pool.pool(), source_type).await?;
 
+    let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
     let config = ConnectorManagerConfig {
         database: test_env.database_config(),
         redis: test_env.redis_config(),
@@ -128,6 +130,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
             TEST_CALLER_SECRET.to_string(),
         ),
         callers: test_callers(),
+        connector_secrets: connector_secrets.clone(),
         extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(config.extraction_concurrency)),
         config,
         sync_manager,
@@ -145,7 +148,10 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
     });
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
-    let sdk_client = SdkClient::new(&format!("http://127.0.0.1:{}", port));
+    let sdk_client = SdkClient::new(
+        &format!("http://127.0.0.1:{}", port),
+        &connector_secrets.secret_for("atlassian")?,
+    )?;
 
     let mock_api = Arc::new(MockAtlassianApi::new());
 

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{AppState, config::ConnectorManagerConfig, create_app};
 use omni_connector_sdk::{Connector, SdkClient};
 use omni_google_connector::connector::GoogleConnector;
@@ -52,6 +53,7 @@ impl GoogleConnectorTestFixture {
         let connector_port = connector_listener.local_addr()?.port();
         let connector_url = format!("http://127.0.0.1:{}", connector_port);
 
+        let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
         let config = ConnectorManagerConfig {
             database: test_env.database_config(),
             redis: test_env.redis_config(),
@@ -96,6 +98,7 @@ impl GoogleConnectorTestFixture {
                 TEST_CALLER_SECRET.to_string(),
             ),
             callers: test_callers(),
+            connector_secrets: connector_secrets.clone(),
             config,
             sync_manager: cm_sync_manager,
             remote_mcp_gateway,
@@ -118,7 +121,7 @@ impl GoogleConnectorTestFixture {
         // exercises the full registration path: GoogleConnector::build_manifest
         // → POST /sdk/register → CM writes to `connector:manifest:google` in
         // Redis → later sync dispatch reads the same key to find our URL.
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, &connector_secrets.secret_for("google")?)?;
         let admin_client = Arc::new(omni_google_connector::admin::AdminClient::new());
         let sync_manager = Arc::new(SyncManager::new(
             Arc::clone(&admin_client),

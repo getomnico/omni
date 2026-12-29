@@ -1,4 +1,5 @@
 use anyhow::Result;
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState as CMAppState, config::ConnectorManagerConfig, create_app as create_cm_app,
     remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager as CMSyncManager,
@@ -35,6 +36,7 @@ impl SlackConnectorTestFixture {
 
         let test_env = TestEnvironment::new().await?;
 
+        let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
         let cm_config = ConnectorManagerConfig {
             database: test_env.database_config(),
             redis: test_env.redis_config(),
@@ -76,6 +78,7 @@ impl SlackConnectorTestFixture {
                 TEST_CALLER_SECRET.to_string(),
             ),
             callers: test_callers(),
+            connector_secrets: connector_secrets.clone(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 cm_config.extraction_concurrency,
             )),
@@ -93,7 +96,10 @@ impl SlackConnectorTestFixture {
             axum::serve(listener, cm_app).await.ok();
         });
 
-        let sdk_client = SdkClient::new(&format!("http://{}", addr));
+        let sdk_client = SdkClient::new(
+            &format!("http://{}", addr),
+            &connector_secrets.secret_for("slack")?,
+        )?;
 
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 

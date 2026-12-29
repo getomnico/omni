@@ -108,3 +108,34 @@ resource "aws_secretsmanager_secret_version" "service" {
   secret_id     = aws_secretsmanager_secret.service[each.key].id
   secret_string = each.value.result
 }
+
+# Each connector's secret is computed from this key, the same way as in
+# services/connector-manager/src/connector_auth.rs.
+resource "random_password" "connector_secrets_key" {
+  length  = 48
+  special = false
+}
+
+locals {
+  connector_secrets_key = random_password.connector_secrets_key.result
+  connector_ids         = { for name in var.enabled_connectors : name => name == "paperless" ? "paperless_ngx" : name }
+  connector_secrets = {
+    for name, id in local.connector_ids :
+    name => "${id}.${sha256("${local.connector_secrets_key}:${sha256("${local.connector_secrets_key}:${id}")}")}"
+  }
+}
+
+resource "aws_secretsmanager_secret" "connectors" {
+  name        = "omni/${var.customer_name}/connector-secrets"
+  description = "Secrets that identify each connector to the connector manager"
+
+  tags = merge(local.common_tags, {
+    Name = "omni-${var.customer_name}-connector-secrets"
+  })
+}
+
+resource "aws_secretsmanager_secret_version" "connectors" {
+  secret_id = aws_secretsmanager_secret.connectors.id
+  # ECS gives each connector only its own entry.
+  secret_string = jsonencode(merge(local.connector_secrets, { key = local.connector_secrets_key }))
+}

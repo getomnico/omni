@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState as CMAppState, config::ConnectorManagerConfig, create_app as create_cm_app,
     remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager as CMSyncManager,
@@ -50,6 +51,7 @@ impl WebConnectorTestFixture {
 
         // Create connector-manager config for testing
         // The database config here won't be used since we pass db_pool directly
+        let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
         let cm_config = ConnectorManagerConfig {
             database: DatabaseConfig {
                 database_url: "postgresql://test:test@localhost/test".to_string(),
@@ -101,6 +103,7 @@ impl WebConnectorTestFixture {
                 TEST_CALLER_SECRET.to_string(),
             ),
             callers: test_callers(),
+            connector_secrets: connector_secrets.clone(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 cm_config.extraction_concurrency,
             )),
@@ -123,7 +126,10 @@ impl WebConnectorTestFixture {
         });
 
         // Create SDK client pointing to the test server
-        let sdk_client = SdkClient::new(&format!("http://{}", addr));
+        let sdk_client = SdkClient::new(
+            &format!("http://{}", addr),
+            &connector_secrets.secret_for("web")?,
+        )?;
 
         // Wait a moment for the server to be ready
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;

@@ -88,3 +88,49 @@ resource "google_secret_manager_secret_version" "service" {
   secret      = google_secret_manager_secret.service[each.key].id
   secret_data = each.value.result
 }
+
+# Each connector's secret is computed from this key, the same way as in
+# services/connector-manager/src/connector_auth.rs.
+resource "random_password" "connector_secrets_key" {
+  length  = 48
+  special = false
+}
+
+locals {
+  connector_secrets_key = random_password.connector_secrets_key.result
+  connector_ids         = { for name in var.enabled_connectors : name => name == "paperless" ? "paperless_ngx" : name }
+  connector_secrets = {
+    for name, id in local.connector_ids :
+    name => "${id}.${sha256("${local.connector_secrets_key}:${sha256("${local.connector_secrets_key}:${id}")}")}"
+  }
+}
+
+resource "google_secret_manager_secret" "connector_secrets_key" {
+  secret_id = "omni-${var.customer_name}-connector-secrets-key"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "connector_secrets_key" {
+  secret      = google_secret_manager_secret.connector_secrets_key.id
+  secret_data = local.connector_secrets_key
+}
+
+resource "google_secret_manager_secret" "connector" {
+  for_each = local.connector_ids
+
+  secret_id = "omni-${var.customer_name}-connector-secret-${replace(each.key, "_", "-")}"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "connector" {
+  for_each = local.connector_ids
+
+  secret      = google_secret_manager_secret.connector[each.key].id
+  secret_data = local.connector_secrets[each.key]
+}

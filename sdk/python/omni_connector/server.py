@@ -125,7 +125,7 @@ def create_app(connector: "Connector", config: SdkConfig | None = None) -> FastA
                             server.config = runtime_config
                             server._sdk_client = None
                             connector_url = runtime_config.connector_url
-                    except ValueError:
+                    except (ValueError, OSError):
                         pass
                 try:
                     manifest = await connector.get_manifest(connector_url=connector_url)

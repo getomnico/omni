@@ -9,8 +9,8 @@ use axum::{
 };
 use mock_connector::MockConnector;
 use omni_connector_manager::{
-    AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
-    sync_manager::SyncManager,
+    AppState, config::ConnectorManagerConfig, connector_auth::ConnectorSecrets, create_app,
+    remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager,
 };
 use redis::{AsyncCommands, Client as RedisClient};
 use shared::callers::CALLER_SECRET_HEADER;
@@ -43,6 +43,10 @@ impl TestFixture {
             ),
         }
     }
+}
+
+pub fn connector_secrets() -> ConnectorSecrets {
+    ConnectorSecrets::new("test-connector-secrets-key")
 }
 
 pub async fn setup_test_fixture() -> Result<TestFixture> {
@@ -142,6 +146,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
             TEST_CALLER_SECRET.to_string(),
         ),
         callers: test_callers(),
+        connector_secrets: connector_secrets(),
         config,
         sync_manager,
         remote_mcp_gateway,
@@ -158,9 +163,23 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
     })
 }
 
+pub fn connector_header(connector_id: &str) -> HeaderValue {
+    let secret = connector_secrets().secret_for(connector_id).unwrap();
+    HeaderValue::from_str(&secret).unwrap()
+}
+
 /// Adds the secret of the service that uses the route, unless the test sent one itself.
 fn with_caller_secrets(app: Router) -> Router {
     app.layer(from_fn(|mut request: Request, next: Next| async move {
+        // The sources in these tests belong to the filesystem connector.
+        if request.uri().path().starts_with("/sdk/") {
+            let secret = connector_header("filesystem");
+            request
+                .headers_mut()
+                .entry(CALLER_SECRET_HEADER)
+                .or_insert(secret);
+            return next.run(request).await;
+        }
         let secret = match request.uri().path() {
             "/action" | "/sources/active" | "/resource" | "/prompt" | "/skill" | "/skills" => {
                 TEST_AI_SECRET

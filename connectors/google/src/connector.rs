@@ -1815,6 +1815,7 @@ mod tests {
 
     use omni_connector_sdk::{AuthType, Connector, SdkClient, ServiceCredential};
     use serde_json::json;
+    use shared::test_utils::TEST_CALLER_SECRET;
 
     use crate::admin::AdminClient;
     use crate::models::{GoogleAuthMode, GoogleDriveFile};
@@ -1830,7 +1831,7 @@ mod tests {
     };
 
     fn test_connector() -> GoogleConnector {
-        let sdk_client = SdkClient::new("http://127.0.0.1:1");
+        let sdk_client = SdkClient::new("http://127.0.0.1:1", TEST_CALLER_SECRET).unwrap();
         let admin_client = Arc::new(AdminClient::new());
         let sync_manager = Arc::new(SyncManager::new(
             Arc::clone(&admin_client),
