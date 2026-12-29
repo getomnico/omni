@@ -159,10 +159,11 @@ module "compute" {
   log_group_name = module.monitoring.log_group_name
   region         = var.region
 
-  database_password_arn = module.secrets.database_password_arn
-  encryption_key_arn    = module.secrets.encryption_key_arn
-  encryption_salt_arn   = module.secrets.encryption_salt_arn
-  service_secret_arns   = module.secrets.service_secret_arns
+  database_password_arn         = module.secrets.database_password_arn
+  encryption_key_arn            = module.secrets.encryption_key_arn
+  database_service_password_arn = module.secrets.database_service_password_arn
+  encryption_salt_arn           = module.secrets.encryption_salt_arn
+  service_secret_arns           = module.secrets.service_secret_arns
 
   # AI service configuration
   embedding_model         = var.embedding_model

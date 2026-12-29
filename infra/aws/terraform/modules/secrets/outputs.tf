@@ -10,6 +10,12 @@ output "database_password" {
 }
 
 
+output "database_service_password_arn" {
+  description = "ARN of the secret with the password of the services' database login"
+  value       = aws_secretsmanager_secret.database_service_password.arn
+  depends_on  = [aws_secretsmanager_secret_version.database_service_password]
+}
+
 output "encryption_key_arn" {
   description = "ARN of encryption key secret"
   value       = aws_secretsmanager_secret.encryption_key.arn

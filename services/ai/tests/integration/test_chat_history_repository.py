@@ -65,7 +65,7 @@ async def test_get_active_path_can_read_an_older_branch_by_anchor(
 
 
 async def _chat_with_message_at(
-    db_pool,
+    admin_conn,
     chats,
     messages,
     user_id,
@@ -77,21 +77,27 @@ async def _chat_with_message_at(
 ):
     chat = await chats.create(user_id, title=title, project_id=project_id)
     message = await messages.create(chat.id, {"role": "user", "content": text})
-    async with db_pool.acquire() as conn, conn.transaction():
-        await conn.execute(
+    async with admin_conn.transaction():
+        await admin_conn.execute(
             "UPDATE chat_messages SET created_at = $2 WHERE id = $1", message.id, when
         )
         # The trigger would reset updated_at to now.
-        await conn.execute("ALTER TABLE chats DISABLE TRIGGER update_chats_updated_at")
-        await conn.execute(
+        await admin_conn.execute(
+            "ALTER TABLE chats DISABLE TRIGGER update_chats_updated_at"
+        )
+        await admin_conn.execute(
             "UPDATE chats SET updated_at = $2 WHERE id = $1", chat.id, when
         )
-        await conn.execute("ALTER TABLE chats ENABLE TRIGGER update_chats_updated_at")
+        await admin_conn.execute(
+            "ALTER TABLE chats ENABLE TRIGGER update_chats_updated_at"
+        )
     return chat
 
 
 @pytest.mark.asyncio
-async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_user):
+async def test_list_recent_filters_by_date_project_and_owner(
+    db_pool, admin_conn, history_user
+):
     chats = ChatsRepository(pool=db_pool)
     messages = MessagesRepository(pool=db_pool)
     other_user = await UsersRepository(pool=db_pool).create(
@@ -111,10 +117,10 @@ async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_us
         return datetime(2026, 12, day, 12, tzinfo=UTC)
 
     old = await _chat_with_message_at(
-        db_pool, chats, messages, history_user.id, "Old chat", at(1)
+        admin_conn, chats, messages, history_user.id, "Old chat", at(1)
     )
     mid = await _chat_with_message_at(
-        db_pool,
+        admin_conn,
         chats,
         messages,
         history_user.id,
@@ -123,10 +129,10 @@ async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_us
         project_id=project_id,
     )
     new = await _chat_with_message_at(
-        db_pool, chats, messages, history_user.id, "New chat", at(18)
+        admin_conn, chats, messages, history_user.id, "New chat", at(18)
     )
     foreign = await _chat_with_message_at(
-        db_pool, chats, messages, other_user.id, "Foreign chat", at(10)
+        admin_conn, chats, messages, other_user.id, "Foreign chat", at(10)
     )
     empty = await chats.create(history_user.id, title="Empty chat")
 
@@ -168,11 +174,13 @@ async def test_list_recent_filters_by_date_project_and_owner(db_pool, history_us
 
 
 @pytest.mark.asyncio
-async def test_recent_messages_count_as_last_activity(db_pool, history_user):
+async def test_recent_messages_count_as_last_activity(
+    db_pool, admin_conn, history_user
+):
     chats = ChatsRepository(pool=db_pool)
     messages = MessagesRepository(pool=db_pool)
     chat = await _chat_with_message_at(
-        db_pool,
+        admin_conn,
         chats,
         messages,
         history_user.id,

@@ -115,6 +115,22 @@ externalDatabase:
   passwordKey: password
   password: ""
 
+# The database login that Omni's services use. It can read and write Omni's data, but it can't
+# change the schema or run commands on the database server. The migrator creates it with the login
+# above, which only the migrator then uses.
+databaseServiceLogin:
+  # Leave empty to turn it on for the bundled Postgres and off for an external one. For an
+  # external one, the login above needs CREATEROLE, or create this login yourself first.
+  # With serviceSecrets.existingSecret it is off too. Add DATABASE_SERVICE_PASSWORD to that Secret,
+  # then set this to true.
+  enabled: null
+  # Defaults to the username above followed by _service.
+  username: ""
+  # The password is created with the service secrets unless you name a Secret here. Use letters
+  # and digits only.
+  existingSecret: ""
+  passwordKey: password
+
 redis:
   enabled: true
   image:

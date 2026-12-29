@@ -296,6 +296,27 @@
       },
       "additionalProperties": false
     },
+    "databaseServiceLogin": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "username": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "passwordKey": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "encryption": {
       "type": "object",
       "properties": {

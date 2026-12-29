@@ -364,8 +364,10 @@ async def test_usage_rows_sql_reads_totals_and_unrolled_rows_once(db_pool, rollu
 
 
 @pytest.mark.asyncio
-async def test_failed_rollup_keeps_rows_unrolled_and_totals_unchanged(db_session):
-    conn = db_session
+async def test_failed_rollup_keeps_rows_unrolled_and_totals_unchanged(
+    admin_transaction,
+):
+    conn = admin_transaction
     user_id = str(ULID())
     event = _event(user_id, datetime(2026, 3, 10, 10, 15, tzinfo=UTC), 100)
     await conn.execute(

@@ -15,4 +15,7 @@ variable "database_username" {
   default     = "omni"
 }
 
-
+variable "cloud_run_sa_email" {
+  description = "Cloud Run service account that reads the secrets"
+  type        = string
+}

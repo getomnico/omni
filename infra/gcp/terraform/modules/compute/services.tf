@@ -1,8 +1,5 @@
-data "google_project" "current" {}
-
 locals {
-  app_url        = "https://${var.custom_domain}"
-  project_number = data.google_project.current.number
+  app_url = "https://${var.custom_domain}"
 
   # Deterministic Cloud Run URL: https://{service-name}-{project-number}.{region}.run.app
   service_url = { for name in [
@@ -11,13 +8,13 @@ locals {
     "github-conn", "hubspot-conn", "google-ads-conn", "microsoft-conn", "notion-conn", "fireflies-conn",
     "imap-conn", "clickup-conn", "linear-conn", "filesystem-conn", "nextcloud-conn", "paperless-conn",
     "windshift-conn", "snowflake-conn",
-  ] : name => "https://omni-${var.customer_name}-${name}-${local.project_number}.${var.region}.run.app" }
+  ] : name => "https://omni-${var.customer_name}-${name}-${var.project_number}.${var.region}.run.app" }
 
   db_env = {
     DATABASE_HOST              = var.database_host
     DATABASE_PORT              = tostring(var.database_port)
     DATABASE_NAME              = var.database_name
-    DATABASE_USERNAME          = var.database_username
+    DATABASE_USERNAME          = "${var.database_username}_service"
     DATABASE_SSL               = "false"
     DB_MAX_CONNECTIONS         = var.db_max_connections
     DB_ACQUIRE_TIMEOUT_SECONDS = var.db_acquire_timeout_seconds
@@ -120,10 +117,10 @@ resource "google_cloud_run_v2_service" "web" {
           APP_URL               = local.app_url
           # Cloud Run's front end connects from a link-local address. Behind the load
           # balancer the header ends "client, load balancer", hence two hops.
-          TRUSTED_PROXIES       = "169.254.0.0/16,${var.load_balancer_ip}"
-          TRUSTED_PROXY_COUNT   = "2"
-          AI_ANSWER_ENABLED     = var.ai_answer_enabled
-          AGENTS_ENABLED        = var.agents_enabled
+          TRUSTED_PROXIES     = "169.254.0.0/16,${var.load_balancer_ip}"
+          TRUSTED_PROXY_COUNT = "2"
+          AI_ANSWER_ENABLED   = var.ai_answer_enabled
+          AGENTS_ENABLED      = var.agents_enabled
         })
         content {
           name  = env.key
@@ -148,7 +145,7 @@ resource "google_cloud_run_v2_service" "web" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -176,10 +173,6 @@ resource "google_cloud_run_v2_service" "web" {
 
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "web_public" {
@@ -255,17 +248,13 @@ resource "google_cloud_run_v2_service" "searcher" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "searcher_invoker" {
@@ -326,7 +315,7 @@ resource "google_cloud_run_v2_service" "indexer" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -353,10 +342,6 @@ resource "google_cloud_run_v2_service" "indexer" {
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "indexer_invoker" {
@@ -447,7 +432,7 @@ resource "google_cloud_run_v2_service" "ai" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -476,10 +461,6 @@ resource "google_cloud_run_v2_service" "ai" {
 
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "ai_invoker" {
@@ -557,7 +538,7 @@ resource "google_cloud_run_v2_service" "connector_manager" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -584,10 +565,6 @@ resource "google_cloud_run_v2_service" "connector_manager" {
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "connector_manager_invoker" {
@@ -651,10 +628,6 @@ resource "google_cloud_run_v2_service" "google_connector" {
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "google_connector_invoker" {

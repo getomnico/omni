@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { env } from '$env/dynamic/private'
 import { createLogger } from './logger.js'
 
@@ -72,11 +74,22 @@ function validatePositiveNumber(value: string, name: string): number {
     return num
 }
 
+/**
+ * A part of the database login, from its environment variable or else from the file with the
+ * same name in DATABASE_LOGIN_DIR, where the migrator saves the login for the services.
+ */
+function getDatabaseLogin(key: 'DATABASE_USERNAME' | 'DATABASE_PASSWORD'): string {
+    if (env[key] || !env.DATABASE_LOGIN_DIR) return getRequiredEnv(key)
+    const value = readFileSync(join(env.DATABASE_LOGIN_DIR, key), 'utf8').trim()
+    if (!value) throw new Error(`${key} in ${env.DATABASE_LOGIN_DIR} is empty`)
+    return value
+}
+
 export function constructDatabaseUrl(): string {
     const databaseHost = getRequiredEnv('DATABASE_HOST')
-    const databaseUsername = getRequiredEnv('DATABASE_USERNAME')
+    const databaseUsername = getDatabaseLogin('DATABASE_USERNAME')
     const databaseName = getRequiredEnv('DATABASE_NAME')
-    const databasePassword = getRequiredEnv('DATABASE_PASSWORD')
+    const databasePassword = getDatabaseLogin('DATABASE_PASSWORD')
     const databasePort = getOptionalEnv('DATABASE_PORT', '5432')
     const requireSsl = getOptionalEnv('DATABASE_SSL', 'false') === 'true'
 

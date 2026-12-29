@@ -80,7 +80,7 @@ variable "database_name" {
 }
 
 variable "database_username" {
-  description = "Database username"
+  description = "Admin username. The services use this name followed by _service."
   type        = string
 }
 
@@ -91,8 +91,8 @@ variable "redis_url" {
 }
 
 # Secrets (Secret Manager secret IDs)
-variable "database_password_secret_id" {
-  description = "Secret Manager secret ID for database password"
+variable "database_service_password_secret_id" {
+  description = "Secret Manager ID of the password of the services' database login"
   type        = string
 }
 
@@ -110,11 +110,6 @@ variable "service_secret_ids" {
 variable "encryption_salt_secret_id" {
   description = "Secret Manager secret ID for encryption salt"
   type        = string
-}
-
-variable "all_secret_ids" {
-  description = "List of all secret IDs for IAM binding"
-  type        = list(string)
 }
 
 # Storage
@@ -347,4 +342,9 @@ variable "service_version" {
   description = "Service version for OpenTelemetry"
   type        = string
   default     = "0.1.0"
+}
+
+variable "project_number" {
+  description = "GCP project number, part of the service URLs"
+  type        = string
 }

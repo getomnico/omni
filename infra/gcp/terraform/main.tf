@@ -39,13 +39,23 @@ module "networking" {
   depends_on = [google_project_service.apis]
 }
 
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
+moved {
+  from = module.compute.google_secret_manager_secret_iam_member.cloud_run_secret_access
+  to   = module.secrets.google_secret_manager_secret_iam_member.cloud_run_secret_access
+}
+
 module "secrets" {
   source = "./modules/secrets"
 
-  customer_name     = var.customer_name
-  environment       = var.environment
-  database_username = var.database_username
-  depends_on        = [google_project_service.apis]
+  customer_name      = var.customer_name
+  environment        = var.environment
+  database_username  = var.database_username
+  cloud_run_sa_email = google_service_account.cloud_run.email
+  depends_on         = [google_project_service.apis]
 }
 
 module "monitoring" {
@@ -99,12 +109,13 @@ module "cache" {
 module "compute" {
   source = "./modules/compute"
 
-  customer_name = var.customer_name
-  environment   = var.environment
-  project_id    = var.project_id
-  region        = var.region
-  github_org    = var.github_org
-  custom_domain = var.custom_domain
+  customer_name  = var.customer_name
+  environment    = var.environment
+  project_id     = var.project_id
+  project_number = data.google_project.current.number
+  region         = var.region
+  github_org     = var.github_org
+  custom_domain  = var.custom_domain
 
   load_balancer_ip = module.loadbalancer.external_ip
 
@@ -123,11 +134,10 @@ module "compute" {
 
   redis_url = module.cache.redis_url
 
-  database_password_secret_id = module.secrets.database_password_secret_id
-  encryption_key_secret_id    = module.secrets.encryption_key_secret_id
-  encryption_salt_secret_id   = module.secrets.encryption_salt_secret_id
-  service_secret_ids          = module.secrets.service_secret_ids
-  all_secret_ids              = module.secrets.all_secret_ids
+  database_service_password_secret_id = module.secrets.database_service_password_secret_id
+  encryption_key_secret_id            = module.secrets.encryption_key_secret_id
+  encryption_salt_secret_id           = module.secrets.encryption_salt_secret_id
+  service_secret_ids                  = module.secrets.service_secret_ids
 
   # AI service configuration
   embedding_model         = var.embedding_model
@@ -180,6 +190,10 @@ module "compute" {
   batch_bucket_name   = module.storage.batch_bucket_name
   hmac_access_key     = module.storage.hmac_access_key
   hmac_secret         = module.storage.hmac_secret
+
+  # A new Cloud Run revision only goes live once it starts, and that needs the database login
+  # that the migrator creates.
+  depends_on = [module.migrations]
 }
 
 module "loadbalancer" {
@@ -202,15 +216,16 @@ module "migrations" {
   vpc_connector_id   = module.networking.vpc_connector_id
   cloud_run_sa_email = google_service_account.cloud_run.email
 
-  database_host               = module.database.internal_ip
-  database_port               = module.database.port
-  database_name               = var.database_name
-  database_username           = var.database_username
-  database_password_secret_id = module.secrets.database_password_secret_id
-  redis_url                   = module.cache.redis_url
+  database_host                       = module.database.internal_ip
+  database_port                       = module.database.port
+  database_name                       = var.database_name
+  database_username                   = var.database_username
+  database_password_secret_id         = module.secrets.database_password_secret_id
+  database_service_password_secret_id = module.secrets.database_service_password_secret_id
+  redis_url                           = module.cache.redis_url
 
   depends_on = [
     module.database,
-    module.compute,
+    module.secrets,
   ]
 }

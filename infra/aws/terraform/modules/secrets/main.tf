@@ -33,6 +33,26 @@ resource "aws_secretsmanager_secret_version" "database_password" {
 }
 
 
+# The database login that Omni's services use. The migrator creates it.
+resource "random_password" "database_service" {
+  length  = 48
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "database_service_password" {
+  name        = "omni/${var.customer_name}/database-service"
+  description = "Password of the database login that Omni's services use"
+
+  tags = merge(local.common_tags, {
+    Name = "omni-${var.customer_name}-db-service-password"
+  })
+}
+
+resource "aws_secretsmanager_secret_version" "database_service_password" {
+  secret_id     = aws_secretsmanager_secret.database_service_password.id
+  secret_string = random_password.database_service.result
+}
+
 resource "random_password" "encryption_key" {
   length           = 64
   special          = true

@@ -21,6 +21,9 @@ use crate::{
     db::pool::DatabasePool,
 };
 
+/// Password of the database login that the migrator creates for the services.
+const SERVICE_PASSWORD: &str = "omni_service_password";
+
 /// Test environment that manages all external dependencies via testcontainers
 pub struct TestEnvironment {
     pub db_pool: DatabasePool,
@@ -127,6 +130,8 @@ fn run_migrator_container(postgres_host: &str, postgres_port: u16) -> Result<()>
             "-e",
             "DATABASE_PASSWORD=omni_password",
             "-e",
+            &format!("DATABASE_SERVICE_PASSWORD={SERVICE_PASSWORD}"),
+            "-e",
             "DATABASE_NAME=omni_test",
             "-e",
             "DATABASE_SSL=false",
@@ -187,10 +192,12 @@ impl TestEnvironment {
         let (migrator_host, migrator_port) = migrator_postgres_address(pg_ip, pg_port);
         run_migrator_container(&migrator_host, migrator_port)?;
 
-        // Create database connection. ParadeDB restarts once after loading
+        // Connect as the services do, so that the tests catch missing rights.
+        // ParadeDB restarts once after loading
         // extensions, so use a generous acquire timeout instead of the
         // 3-second default.
-        let database_url = format!("postgresql://omni:omni_password@{pg_host}:{pg_port}/omni_test");
+        let database_url =
+            format!("postgresql://omni_service:{SERVICE_PASSWORD}@{pg_host}:{pg_port}/omni_test");
         let db_pool = DatabasePool::new(&database_url).await?;
 
         // Seed test data

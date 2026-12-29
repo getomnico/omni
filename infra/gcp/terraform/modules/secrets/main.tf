@@ -20,6 +20,25 @@ resource "google_secret_manager_secret_version" "database_password" {
 }
 
 
+# The database login that Omni's services use. The migrator creates it.
+resource "random_password" "database_service" {
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "database_service_password" {
+  secret_id = "omni-${var.customer_name}-database-service-password"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "database_service_password" {
+  secret      = google_secret_manager_secret.database_service_password.id
+  secret_data = random_password.database_service.result
+}
+
 resource "random_password" "encryption_key" {
   length           = 64
   special          = true
