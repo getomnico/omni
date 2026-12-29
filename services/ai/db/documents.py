@@ -128,6 +128,21 @@ class DocumentsRepository:
 
         return {row["id"]: _document_from_row(row) for row in rows}
 
+    async def get_readable_by_ids(
+        self, document_ids: list[str], user_email: str, user_groups: list[str]
+    ) -> dict[str, Document]:
+        """Get the documents the user can read, keyed by document ID."""
+        if not document_ids:
+            return {}
+
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            f"SELECT {_COLUMNS} FROM documents d {_SOURCE_JOIN} WHERE d.id = ANY($1) AND ( permissions @@@ $2 ) {_DELETED_FILTER}",
+            document_ids,
+            _permission_filter(user_email.lower(), user_groups),
+        )
+        return {row["id"]: _document_from_row(row) for row in rows}
+
     async def get_by_id(
         self,
         document_id: str,

@@ -393,6 +393,9 @@ pub async fn suggested_questions(
 pub struct AttributeValuesQuery {
     pub keys: String,
     pub limit: Option<i64>,
+    pub user_id: Option<String>,
+    #[serde(default)]
+    pub admin_access: bool,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -489,9 +492,43 @@ pub async fn attribute_values(
     }
 
     let limit = query.limit.unwrap_or(25).min(100);
-    let repo = SearchDocumentRepository::new(state.db_pool.pool());
-    let attributes = repo
-        .get_distinct_attribute_values(&keys, limit)
+    let pool = state.db_pool.pool();
+    let user_email = match query.user_id {
+        _ if query.admin_access => None,
+        Some(user_id) => {
+            let user = UserRepository::new(pool)
+                .find_by_id(user_id)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or_else(|| SearcherError::NotFound("User not found".to_string()))?;
+            Some(user.email)
+        }
+        None => {
+            return Err(SearcherError::BadRequest(
+                "user_id or admin_access is required".to_string(),
+            ));
+        }
+    };
+    let user_groups = match &user_email {
+        Some(email) => GroupRepository::new(pool)
+            .find_groups_for_user(email)
+            .await
+            .map_err(anyhow::Error::from)?,
+        None => vec![],
+    };
+    let source_ids = DocumentRepository::new(pool)
+        .fetch_active_source_ids(None)
+        .await
+        .map_err(anyhow::Error::from)?;
+
+    let attributes = SearchDocumentRepository::new(pool)
+        .get_distinct_attribute_values(
+            &keys,
+            limit,
+            &source_ids,
+            user_email.as_deref(),
+            &user_groups,
+        )
         .await
         .map_err(|e| SearcherError::Internal(anyhow!("Failed to fetch attribute values: {}", e)))?;
 

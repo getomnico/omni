@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { sql } from 'drizzle-orm'
 import { db } from '$lib/server/db/index.js'
+import { getReadableDocumentTitles } from '$lib/server/db/documents.js'
 import { ProjectAttachmentRepository, ProjectRepository } from '$lib/server/db/projects.js'
 
 type AttachmentType = 'upload' | 'document'
@@ -60,11 +61,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
         if (typeof body.documentId !== 'string' || body.documentId.length === 0) {
             return json({ error: 'documentId is required' }, { status: 400 })
         }
-        const exists = await db.execute(
-            sql`SELECT 1 FROM documents d JOIN sources s ON d.source_id = s.id
-                WHERE d.id = ${body.documentId} AND s.is_deleted = FALSE`,
-        )
-        if (exists.length === 0) {
+        const titles = await getReadableDocumentTitles(locals.user.email, [body.documentId])
+        if (!titles.has(body.documentId)) {
             return json({ error: 'Document not found' }, { status: 404 })
         }
     }

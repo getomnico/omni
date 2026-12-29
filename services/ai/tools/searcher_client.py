@@ -211,6 +211,10 @@ class CapabilitySearchResponse(BaseModel):
     results: list[CapabilitySearchResult]
 
 
+class AttributeValuesResponse(BaseModel):
+    attributes: dict[str, list[str]]
+
+
 class SearcherClient:
     """Client for calling omni-searcher service"""
 
@@ -371,25 +375,30 @@ class SearcherClient:
         )
 
     async def get_attribute_values(
-        self, keys: list[str], limit: int = 25
+        self,
+        keys: list[str],
+        *,
+        user_id: str | None,
+        admin_access: bool,
+        limit: int = 25,
     ) -> dict[str, list[str]]:
-        """Fetch distinct values for the given attribute keys from the index."""
-        try:
-            response = await self.client.get(
-                f"{self.searcher_url}/attributes/values",
-                params={"keys": ",".join(keys), "limit": limit},
+        """Fetch distinct attribute values from the documents the user can read,
+        or from all documents with admin_access."""
+        params: dict[str, str | int] = {"keys": ",".join(keys), "limit": limit}
+        if admin_access:
+            params["admin_access"] = "true"
+        elif user_id is not None:
+            params["user_id"] = user_id
+        response = await self.client.get(
+            f"{self.searcher_url}/attributes/values", params=params
+        )
+        if response.status_code != 200:
+            raise SearcherError(
+                message=f"Attribute values fetch failed: {response.status_code} {response.text}",
+                request=response.request,
+                response=response,
             )
-            if response.status_code == 200:
-                data = response.json()
-                return data.get("attributes", {})
-            else:
-                logger.error(
-                    f"Attribute values fetch error: {response.status_code} - {response.text}"
-                )
-                return {}
-        except Exception as e:
-            logger.error(f"Failed to fetch attribute values: {e}")
-            return {}
+        return AttributeValuesResponse.model_validate(response.json()).attributes
 
     async def close(self):
         """Close the HTTP client"""
