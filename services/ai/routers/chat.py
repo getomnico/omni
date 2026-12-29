@@ -396,6 +396,8 @@ async def _build_registry(
         operator_values = await fetch_operator_values(
             request.app.state.searcher_tool.client,
             search_operators,
+            user_id=chat.user_id,
+            admin_access=False,
             redis_client=request.app.state.redis_client,
         )
 
@@ -598,7 +600,7 @@ async def _build_delegate_handler(
 
 
 async def _load_project_context(
-    chat: Chat,
+    chat: Chat, user_email: str | None
 ) -> tuple[str | None, list[str] | None]:
     """Resolve project instructions and context pointers for a project chat.
 
@@ -620,8 +622,12 @@ async def _load_project_context(
         if a.attachment_type == ProjectAttachmentType.DOCUMENT and a.document_id
     ]
     context_lines: list[str] = []
-    if document_ids:
-        documents = await DocumentsRepository().get_by_ids(document_ids)
+    if document_ids and user_email:
+        documents = await DocumentsRepository().get_readable_by_ids(
+            document_ids,
+            user_email,
+            await GroupRepository().find_groups_for_user(user_email),
+        )
         for document_id in document_ids:
             document = documents.get(document_id)
             if document:
@@ -677,6 +683,8 @@ async def _build_agent_chat_registry(
         operator_values = await fetch_operator_values(
             request.app.state.searcher_tool.client,
             search_operators,
+            user_id=user_id,
+            admin_access=agent.agent_type == "org",
             redis_client=request.app.state.redis_client,
         )
 
@@ -1216,7 +1224,7 @@ class StreamChatHandler:
                 loaded_toolsets, build_result.connector_handler
             )
             project_instructions, project_context_lines = await _load_project_context(
-                chat
+                chat, user_email
             )
             system_prompt = build_chat_system_prompt(
                 active_sources,

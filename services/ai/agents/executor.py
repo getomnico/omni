@@ -246,6 +246,8 @@ async def _build_agent_registry(
         operator_values = await fetch_operator_values(
             app_state.searcher_tool.client,
             search_operators,
+            user_id=agent.user_id,
+            admin_access=agent.agent_type == "org",
             redis_client=app_state.redis_client,
         )
 
