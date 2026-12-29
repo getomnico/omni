@@ -12,6 +12,13 @@ class TaskStatus(str, Enum):
     PAUSED = "paused"
 
 
+class EmailWhen(str, Enum):
+    # A run failed or waits for the owner.
+    ATTENTION = "attention"
+    EVERY_RUN = "every_run"
+    NEVER = "never"
+
+
 class RunTrigger(str, Enum):
     SCHEDULE = "schedule"
     MANUAL = "manual"
@@ -55,6 +62,7 @@ class ScheduledTask:
     # None means Auto.
     model_id: str | None
     status: TaskStatus
+    email_when: EmailWhen
     next_run_at: datetime | None
     consecutive_failures: int
     is_deleted: bool
@@ -75,6 +83,7 @@ class ScheduledTask:
             schedule=schedule,
             model_id=row["model_id"],
             status=TaskStatus(row["status"]),
+            email_when=EmailWhen(row["email_when"]),
             next_run_at=row["next_run_at"],
             consecutive_failures=row["consecutive_failures"],
             is_deleted=row["is_deleted"],

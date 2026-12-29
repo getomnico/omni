@@ -10,6 +10,8 @@ CREATE TABLE scheduled_tasks (
     timezone TEXT NOT NULL,
     model_id CHAR(26) REFERENCES models(id) ON DELETE SET NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused')),
+    email_when TEXT NOT NULL DEFAULT 'attention'
+        CHECK (email_when IN ('attention', 'every_run', 'never')),
     next_run_at TIMESTAMPTZ,
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
@@ -21,6 +23,8 @@ CREATE TABLE scheduled_tasks (
 COMMENT ON COLUMN scheduled_tasks.cron IS 'Read in the time zone of the task. NULL for a task that runs once';
 COMMENT ON COLUMN scheduled_tasks.run_at IS 'When a task that runs once is due';
 COMMENT ON COLUMN scheduled_tasks.model_id IS 'NULL means Auto';
+COMMENT ON COLUMN scheduled_tasks.email_when IS
+    'Which scheduled runs the owner gets an email about. attention: those that failed or wait for them';
 COMMENT ON COLUMN scheduled_tasks.next_run_at IS 'NULL once a task that runs once has had its turn';
 COMMENT ON COLUMN scheduled_tasks.is_deleted IS 'Deleted tasks keep their row, so that their chats stay out of the chat list';
 

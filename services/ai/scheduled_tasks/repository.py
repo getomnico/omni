@@ -32,7 +32,7 @@ CATCH_UP_WINDOW = timedelta(hours=12)
 
 _TASK_COLUMNS = """
     t.id, t.user_id, t.project_id, t.name, t.instructions, t.cron, t.run_at, t.timezone,
-    t.model_id, t.status, t.next_run_at, t.consecutive_failures, t.is_deleted
+    t.model_id, t.status, t.email_when, t.next_run_at, t.consecutive_failures, t.is_deleted
 """
 _RUN_COLUMNS = """
     id, task_id, chat_id, trigger, status, scheduled_for, error, started_at, finished_at
