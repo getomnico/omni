@@ -61,6 +61,7 @@ const mockServer = setupServer(
 
 beforeAll(() => {
   vi.stubEnv("CONNECTOR_MANAGER_URL", MANAGER_URL);
+  vi.stubEnv("CONNECTOR_SECRET", "test.connector-secret-0123456789abcdef");
   vi.stubEnv("CONNECTOR_HOST_NAME", "localhost");
   vi.stubEnv("PORT", "8000");
   mockServer.listen({ onUnhandledRequest: "bypass" });

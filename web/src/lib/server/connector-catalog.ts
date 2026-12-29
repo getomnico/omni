@@ -1,3 +1,4 @@
+import type { ConnectorDeployment } from '$lib/connector-enablement'
 import { serviceFetch } from '$lib/server/service-secret'
 import { getConfig } from '$lib/server/config'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
@@ -109,6 +110,14 @@ export interface ConnectorRunState {
     /// Whether the deployment starts a stopped connector by itself. Otherwise
     /// an admin has to enable it.
     startsOnDemand: boolean
+}
+
+export async function fetchConnectorDeployment(): Promise<ConnectorDeployment> {
+    const catalog = await fetchCatalogResponse()
+    return {
+        startsOnDemand: catalog.starts_on_demand,
+        composeConnectors: getConfig().connectors.compose,
+    }
 }
 
 export async function fetchConnectorRunState(): Promise<ConnectorRunState> {

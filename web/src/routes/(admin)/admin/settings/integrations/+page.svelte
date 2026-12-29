@@ -33,6 +33,10 @@
     import { toast } from 'svelte-sonner'
     import McpTabContent from '$lib/components/mcp-tab-content.svelte'
     import OrgConnectorSetup from '$lib/components/connectors/org-connector-setup.svelte'
+    import ConnectorNotEnabledDialog from '$lib/components/connectors/connector-not-enabled-dialog.svelte'
+    import StartSourceButton from '$lib/components/sources/start-source-button.svelte'
+    import { needsEnabling } from '$lib/connector-enablement'
+    import { hasSyncChoices } from '$lib/utils/sources'
     import WindshiftServerSetup from '$lib/components/windshift-server-setup.svelte'
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
@@ -159,8 +163,22 @@
 
     let activeSetup = $state<string | null>(null)
 
+    let notEnabled = $state<{ id: string; name: string } | null>(null)
+
     function setUpOrg(card: ConnectorCard) {
+        if (data.connectorDeployment && needsEnabling(card, data.connectorDeployment)) {
+            notEnabled = card
+            return
+        }
         activeSetup = card.id
+    }
+
+    function cardFor(sourceType: string): ConnectorCard | undefined {
+        return data.connectorCards.find((card) => card.sourceTypes.includes(sourceType))
+    }
+
+    function showEnableHelp(sourceType: string) {
+        notEnabled = cardFor(sourceType) ?? null
     }
 
     function scopesForProvider(provider: string): string[] {
@@ -186,9 +204,10 @@
         )
     }
 
-    function handleSetupSuccess() {
+    // Not a page reload, which would drop the toast that says what happened.
+    async function handleSetupSuccess() {
         activeSetup = null
-        window.location.reload()
+        await invalidateAll()
     }
 
     function closeSetup() {
@@ -281,6 +300,7 @@
                                         source.sourceType,
                                     ) ?? false,
                                 startsOnDemand: data.connectorRunState?.startsOnDemand ?? false,
+                                hasSyncChoices: hasSyncChoices(source.sourceType),
                                 createdAt: source.createdAt,
                             })}
                             {@const dwdUnavailable =
@@ -317,13 +337,26 @@
                                 {/snippet}
                                 {#snippet trailing()}
                                     {#if state.connectorWait === 'not_running'}
-                                        <a
-                                            href={ENABLE_CONNECTORS_DOCS_URL}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            class="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline">
-                                            How to enable it
-                                        </a>
+                                        {#if data.connectorRunState?.startsOnDemand || !cardFor(source.sourceType)}
+                                            <a
+                                                href={ENABLE_CONNECTORS_DOCS_URL}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                class="text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline">
+                                                How to enable it
+                                            </a>
+                                        {:else}
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                onclick={() => showEnableHelp(source.sourceType)}>
+                                                How to enable it
+                                            </Button>
+                                        {/if}
+                                    {/if}
+                                    <!-- Sources with choices are started from their settings page. -->
+                                    {#if state.canStart && !isPushed && !dwdUnavailable && !hasSyncChoices(source.sourceType)}
+                                        <StartSourceButton sourceId={source.id} />
                                     {/if}
                                     {#if canSync}
                                         <Tooltip.Provider>
@@ -432,6 +465,14 @@
     oauthRedirectUri={data.oauthRedirectUri}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />
+
+{#if data.connectorDeployment}
+    <ConnectorNotEnabledDialog
+        connector={notEnabled}
+        deployment={data.connectorDeployment}
+        isAdmin
+        onClose={() => (notEnabled = null)} />
+{/if}
 
 <WindshiftServerSetup
     open={activeSetup === 'windshift'}

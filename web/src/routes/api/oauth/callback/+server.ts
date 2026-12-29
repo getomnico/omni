@@ -25,8 +25,7 @@ import { serviceCredentialsRepository } from '$lib/server/repositories/service-c
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { logger } from '$lib/server/logger'
 import { getConfig } from '$lib/server/config'
-import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
-import { getSourceTypeOwner } from '$lib/server/db/connectors'
+import { getSourceById, getSourcesByType, updateSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
 import {
@@ -34,8 +33,9 @@ import {
     emitSourceEvent,
     emitSourceUpdated,
 } from '$lib/server/extensions/admin-events'
-import { IntegrationType, SourceType, supportsDataSync } from '$lib/types'
-import { isSyncDisabledConfig } from '$lib/utils/sources'
+import { IntegrationType, SourceType } from '$lib/types'
+import { canTurnOnSync } from '$lib/server/sources/can-sync'
+import { hasSyncChoices } from '$lib/utils/sources'
 
 function isSafeLocalPath(value: string): boolean {
     return value.startsWith('/') && !value.startsWith('//')
@@ -424,17 +424,19 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             await emitSourceUpdated(event, source)
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
+        // A source signed in for the first time with nothing to choose starts now.
+        // Signing in again leaves a paused source paused.
+        const canSync = await canTurnOnSync(source)
+        const firstSignIn = !existingCredentials.access_token && !existingCredentials.refresh_token
+        if (canSync && firstSignIn && !source.isActive && !hasSyncChoices(source.sourceType)) {
+            await updateSourceById(source.id, { isActive: true })
+        }
         await emitSourceUpdated(event, source)
 
         // Called directly rather than through /api/sources/:id/sync, which needs a
         // session the browser may not have when the flow came from a desktop link.
         // Only pull connectors sync: a push source's data is sent in by an extension.
-        const owner = await getSourceTypeOwner(source.sourceType)
-        if (
-            supportsDataSync(source.integrationType) &&
-            owner?.deliveryMode === 'pull' &&
-            !isSyncDisabledConfig(source.config)
-        ) {
+        if (canSync) {
             try {
                 const syncResponse = await serviceFetch(
                     `${getConfig().services.connectorManagerUrl}/sync`,

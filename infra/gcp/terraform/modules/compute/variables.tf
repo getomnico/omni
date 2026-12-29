@@ -107,6 +107,16 @@ variable "service_secret_ids" {
   type        = map(string)
 }
 
+variable "connector_secrets_key_id" {
+  description = "Secret Manager ID of the key that connector secrets are computed from"
+  type        = string
+}
+
+variable "connector_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each connector, by connector name"
+  type        = map(string)
+}
+
 variable "encryption_salt_secret_id" {
   description = "Secret Manager secret ID for encryption salt"
   type        = string
@@ -239,12 +249,6 @@ variable "slack_max_age_days" {
   description = "Maximum age in days for Slack messages on first sync"
   type        = string
   default     = "730"
-}
-
-variable "webhook_renewal_check_interval_seconds" {
-  description = "Interval in seconds for webhook renewal checks"
-  type        = string
-  default     = "3600"
 }
 
 # Common Service Configuration

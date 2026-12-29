@@ -1,7 +1,25 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_MIN_SECRET_LENGTH = 32
+
+
+def read_connector_secret() -> str:
+    """Read the secret that proves to the connector manager which connector is calling.
+
+    It comes from CONNECTOR_SECRET, or else from the file with that name in
+    SERVICE_SECRETS_DIR.
+    """
+    secret = os.environ.get("CONNECTOR_SECRET", "").strip()
+    if not secret:
+        secrets_dir = os.environ.get("SERVICE_SECRETS_DIR")
+        if not secrets_dir:
+            raise ValueError("CONNECTOR_SECRET or SERVICE_SECRETS_DIR must be set")
+        secret = (Path(secrets_dir) / "CONNECTOR_SECRET").read_text().strip()
+    return secret
 
 
 @dataclass(frozen=True, slots=True)
@@ -9,6 +27,7 @@ class SdkConfig:
     """Runtime configuration shared by the connector server and SDK client."""
 
     connector_manager_url: str
+    connector_secret: str = field(repr=False)
     connector_host_name: str | None = None
     port: int = 8000
     request_timeout: float = 30.0
@@ -17,6 +36,10 @@ class SdkConfig:
         manager_url = self.connector_manager_url.strip().rstrip("/")
         if not manager_url:
             raise ValueError("CONNECTOR_MANAGER_URL must not be empty")
+        if len(self.connector_secret) < _MIN_SECRET_LENGTH:
+            raise ValueError(
+                f"CONNECTOR_SECRET must have at least {_MIN_SECRET_LENGTH} characters"
+            )
         if self.port < 1 or self.port > 65535:
             raise ValueError("Connector port must be between 1 and 65535")
         if self.request_timeout <= 0:
@@ -56,6 +79,7 @@ class SdkConfig:
 
         return cls(
             connector_manager_url=manager_url,
+            connector_secret=read_connector_secret(),
             connector_host_name=os.environ.get("CONNECTOR_HOST_NAME"),
             port=configured_port,
             request_timeout=request_timeout,

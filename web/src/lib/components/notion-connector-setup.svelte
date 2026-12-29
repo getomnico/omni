@@ -45,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'notion',
                     authType: AuthType.API_KEY,
                     credentials: { token },
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Notion service credentials')
             }
 
-            toast.success('Notion connected successfully!')
+            toast.success('Notion added')
 
             token = ''
 

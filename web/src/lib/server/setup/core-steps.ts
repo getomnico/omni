@@ -1,3 +1,6 @@
+import { fetchConnectorDeployment } from '$lib/server/connector-catalog'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
+import { hasSyncChoices, isSyncDisabledConfig } from '$lib/utils/sources'
 import { getEmailProvider } from '$lib/server/email/factory'
 import { compareConnectorsForDisplay } from '$lib/connector-setup'
 import { isLlmProviderType } from '$lib/llm-providers'
@@ -97,7 +100,11 @@ const appsStep: SetupStepDefinition = {
     optional: false,
     status: async () => ({ applies: true, done: (await orgSyncSources()).length > 0 }),
     load: async (): Promise<AppsStepData> => {
-        const [catalog, sources] = await Promise.all([loadConnectorCatalog(), orgSyncSources()])
+        const [catalog, sources, deployment] = await Promise.all([
+            loadConnectorCatalog(),
+            orgSyncSources(),
+            fetchConnectorDeployment(),
+        ])
         const latestRuns = await sourcesRepository.getLatestSyncRunsForSourceIds(
             sources.map((source) => source.id),
         )
@@ -105,9 +112,22 @@ const appsStep: SetupStepDefinition = {
         const connectors = catalog.connectors
             .filter((connector) => connector.id !== 'windshift')
             .sort(compareConnectorsForDisplay)
+        // A push source is inactive only once it's revoked, so it's never started here.
+        const pushed = new Set(
+            (
+                await Promise.all(
+                    sources.map(async (source) =>
+                        (await getSourceTypeOwner(source.sourceType))?.deliveryMode === 'push'
+                            ? source.id
+                            : null,
+                    ),
+                )
+            ).filter((id) => id !== null),
+        )
         const google = connectors.find((connector) => connector.id === 'google')
         return {
             connectors,
+            deployment,
             connected: sources.map((source) => ({
                 sourceId: source.id,
                 name: source.name,
@@ -116,6 +136,13 @@ const appsStep: SetupStepDefinition = {
                         connector.sourceTypes.includes(source.sourceType),
                     )?.id ?? null,
                 sync: syncOf(latestRuns.get(source.id)),
+                canStart:
+                    !source.isActive &&
+                    !deployment.startsOnDemand &&
+                    !hasSyncChoices(source.sourceType) &&
+                    !latestRuns.has(source.id) &&
+                    !pushed.has(source.id) &&
+                    !isSyncDisabledConfig(source.config),
             })),
             googleDwdEnabled: google?.org.available ?? false,
             googleAdsOAuthConfigured: catalog.configuredProviders.has('google_ads'),
@@ -180,10 +207,11 @@ const accountsStep: SetupStepDefinition = {
     },
     load: async (ctx): Promise<AccountsStepData> => {
         const userSources = await personalSyncSources(ctx.user.id)
-        const [{ availableToConnect }, catalog, latestRuns] = await Promise.all([
+        const [{ availableToConnect }, catalog, latestRuns, deployment] = await Promise.all([
             personalOffers(ctx, userSources),
             loadConnectorCatalog(),
             sourcesRepository.getLatestSyncRunsForSourceIds(userSources.map((source) => source.id)),
+            fetchConnectorDeployment(),
         ])
         return {
             connected: userSources.map((source) => ({
@@ -197,6 +225,8 @@ const accountsStep: SetupStepDefinition = {
                 needsDriveFolders: waitsForDriveFolders(source),
             })),
             available: availableToConnect,
+            deployment,
+            isAdmin: ctx.user.role === 'admin',
         }
     },
 }

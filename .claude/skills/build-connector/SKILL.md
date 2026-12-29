@@ -382,6 +382,8 @@ A setup dialog alone is not enough: existing sources need a working Settings pag
 
 Add connector service to `docker/docker-compose.yml` and dev overrides to `docker/docker-compose.dev.yml`. Follow existing connectors.
 
+The connector proves who it is with its own secret. Add a `<name>_connector_secret` volume, mount it at `/secrets/connectors/<connector id>` in the `service-secrets` service and read-only at `/run/omni-secrets` in the connector. The Helm chart and Terraform create the secret themselves. If the name there differs from the connector id, add it to `omni.connector.id` in the chart's `_helpers.tpl` and to `connector_ids` in Terraform.
+
 Add a port variable to `.env.example` and update the `ENABLED_CONNECTORS` comment.
 
 `ENABLED_CONNECTORS` maps directly to Docker Compose profiles:

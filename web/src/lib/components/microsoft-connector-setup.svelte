@@ -115,7 +115,7 @@
                 throw new Error('Failed to save Microsoft OAuth configuration')
             }
 
-            toast.success('Microsoft 365 connected successfully!')
+            toast.success('Microsoft 365 added')
 
             tenantId = ''
             clientId = ''

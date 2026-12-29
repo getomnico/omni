@@ -3,6 +3,14 @@ import respx
 from httpx import Response
 
 
+CONNECTOR_SECRET = "test.connector-secret-0123456789abcdef"
+
+
+@pytest.fixture(autouse=True)
+def connector_secret(monkeypatch):
+    monkeypatch.setenv("CONNECTOR_SECRET", CONNECTOR_SECRET)
+
+
 @pytest.fixture
 def mock_connector_manager():
     """Mock connector-manager SDK endpoints."""

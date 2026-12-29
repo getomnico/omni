@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { SdkClientError, ConfigurationError } from './errors.js';
 import {
   SdkSourceSyncDataSchema,
@@ -13,9 +16,33 @@ import {
 // anyway.
 const EXTRACT_TIMEOUT_MS = 5 * 60 * 1000;
 
+const MIN_SECRET_LENGTH = 32;
+
+/**
+ * The secret that proves to the connector manager which connector is calling. It comes from
+ * CONNECTOR_SECRET, or else from the file with that name in SERVICE_SECRETS_DIR.
+ */
+function readConnectorSecret(): string {
+  let secret = process.env.CONNECTOR_SECRET?.trim();
+  if (!secret) {
+    const dir = process.env.SERVICE_SECRETS_DIR;
+    if (!dir) {
+      throw new ConfigurationError('CONNECTOR_SECRET or SERVICE_SECRETS_DIR must be set');
+    }
+    secret = readFileSync(join(dir, 'CONNECTOR_SECRET'), 'utf8').trim();
+  }
+  if (secret.length < MIN_SECRET_LENGTH) {
+    throw new ConfigurationError(
+      `CONNECTOR_SECRET must have at least ${MIN_SECRET_LENGTH} characters`
+    );
+  }
+  return secret;
+}
+
 export class SdkClient {
   private readonly baseUrl: string;
   private readonly timeout: number;
+  private readonly callerHeaders: Record<string, string>;
 
   constructor(baseUrl?: string, timeout = 30000) {
     const url = baseUrl ?? process.env.CONNECTOR_MANAGER_URL;
@@ -24,6 +51,7 @@ export class SdkClient {
     }
     this.baseUrl = url.replace(/\/$/, '');
     this.timeout = timeout;
+    this.callerHeaders = { 'Omni-Caller-Secret': readConnectorSecret() };
   }
 
   static fromEnv(): SdkClient {
@@ -93,6 +121,7 @@ export class SdkClient {
     const url = `${this.baseUrl}/sdk/extract-content`;
     const response = await fetch(url, {
       method: 'POST',
+      headers: this.callerHeaders,
       body: formData,
       signal: AbortSignal.timeout(Math.max(this.timeout, EXTRACT_TIMEOUT_MS)),
     });
@@ -126,6 +155,7 @@ export class SdkClient {
     const url = `${this.baseUrl}/sdk/extract-text`;
     const response = await fetch(url, {
       method: 'POST',
+      headers: this.callerHeaders,
       body: formData,
       signal: AbortSignal.timeout(Math.max(this.timeout, EXTRACT_TIMEOUT_MS)),
     });
@@ -322,6 +352,7 @@ export class SdkClient {
     const url = `${this.baseUrl}${path}`;
     return fetch(url, {
       method: 'GET',
+      headers: this.callerHeaders,
       signal: AbortSignal.timeout(this.timeout),
     });
   }
@@ -331,6 +362,7 @@ export class SdkClient {
     const options: RequestInit = {
       method: 'PUT',
       headers: {
+        ...this.callerHeaders,
         'Content-Type': 'application/json',
       },
       signal: AbortSignal.timeout(this.timeout),
@@ -346,6 +378,7 @@ export class SdkClient {
     const options: RequestInit = {
       method: 'POST',
       headers: {
+        ...this.callerHeaders,
         'Content-Type': 'application/json',
       },
       signal: AbortSignal.timeout(this.timeout),

@@ -11,7 +11,7 @@ use omni_nextcloud_connector::connector::NextcloudConnector;
 use serde_json::{Value as JsonValue, json};
 use shared::callers::CALLER_SECRET_HEADER;
 use shared::db::repositories::ServiceCredentialsRepo;
-use shared::test_utils::TEST_AI_SECRET;
+use shared::test_utils::{TEST_AI_SECRET, TEST_CALLER_SECRET};
 use tokio::net::TcpListener;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -67,7 +67,7 @@ async fn the_manager_cannot_be_used_to_redirect_the_login() {
     let connector_url = format!("http://{}", listener.local_addr().unwrap());
     let router = create_router(
         Arc::new(NextcloudConnector::new()),
-        SdkClient::new(&fixture.manager_url),
+        SdkClient::new(&fixture.manager_url, TEST_CALLER_SECRET).unwrap(),
         connector_url.clone(),
     );
     tokio::spawn(async move { axum::serve(listener, router).await });
@@ -83,6 +83,7 @@ async fn the_manager_cannot_be_used_to_redirect_the_login() {
         .unwrap();
     let registered = http
         .post(format!("{}/sdk/register", fixture.manager_url))
+        .header(CALLER_SECRET_HEADER, &fixture.connector_secret)
         .json(&manifest)
         .send()
         .await

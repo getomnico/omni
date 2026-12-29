@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 import uvicorn
 from omni_connector import SyncContext, SyncMode
-from omni_connector.testing.harness import WEB_CALLER_HEADERS
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -1672,6 +1672,7 @@ def connector_server(connector_port: int) -> str:
     import os
 
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
+    os.environ["CONNECTOR_SECRET"] = connector_secret("salesforce")
     os.environ.setdefault("CONNECTOR_HOST_NAME", "host.docker.internal")
     os.environ.setdefault("PORT", str(connector_port))
 

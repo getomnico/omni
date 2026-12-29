@@ -72,7 +72,18 @@ if __name__ == "__main__":
 ## Environment Variables
 
 - `CONNECTOR_MANAGER_URL` - Required. URL of the connector-manager service
+- `CONNECTOR_SECRET` - Required. Proves to the connector manager which connector is calling. See below.
 - `PORT` - HTTP server port (default: 8000)
+
+### Getting a connector secret
+
+Omni creates the secrets for its own connectors. For a connector you build, get one with this command. Replace `acme` with your connector's `name`, which can have letters, digits, `_` and `-`:
+
+```bash
+docker exec omni-connector-manager omni-connector-manager connector-secret acme
+```
+
+Set the value it prints as `CONNECTOR_SECRET` on your connector's container. The secret works only for that name. It gives your connector access to its own sources, and to their logins while a sync is running.
 
 ## SyncContext API
 

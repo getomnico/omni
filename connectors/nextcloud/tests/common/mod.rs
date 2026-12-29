@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
     sync_manager::SyncManager,
@@ -28,6 +29,7 @@ pub struct Fixture {
     pub test_env: TestEnvironment,
     pub sdk_client: SdkClient,
     pub manager_url: String,
+    pub connector_secret: String,
     _server: tokio::task::JoinHandle<()>,
 }
 
@@ -48,6 +50,8 @@ impl Fixture {
             );
         }
         let test_env = TestEnvironment::new().await?;
+        let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
+        let connector_secret = connector_secrets.secret_for("nextcloud")?;
         let config = ConnectorManagerConfig {
             database: DatabaseConfig {
                 database_url: "postgresql://test:test@localhost/test".to_string(),
@@ -91,6 +95,7 @@ impl Fixture {
                 TEST_CALLER_SECRET.to_string(),
             ),
             callers: test_callers(),
+            connector_secrets: connector_secrets.clone(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 config.extraction_concurrency,
             )),
@@ -106,8 +111,9 @@ impl Fixture {
         });
         Ok(Self {
             test_env,
-            sdk_client: SdkClient::new(&format!("http://{addr}")),
+            sdk_client: SdkClient::new(&format!("http://{addr}"), &connector_secret)?,
             manager_url: format!("http://{addr}"),
+            connector_secret,
             _server: server,
         })
     }

@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from .config import SdkConfig
+from .config import SdkConfig, read_connector_secret
 from .exceptions import SdkClientError, ServiceOverloadedError
 from .models import ConnectorEvent, SdkSourceSyncData
 
@@ -43,6 +43,7 @@ class SdkClient:
             manager_url = base_url or os.environ.get("CONNECTOR_MANAGER_URL", "")
             config = SdkConfig(
                 connector_manager_url=manager_url,
+                connector_secret=read_connector_secret(),
                 request_timeout=timeout,
             )
         self.config = config
@@ -56,7 +57,10 @@ class SdkClient:
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout)
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                headers={"Omni-Caller-Secret": self.config.connector_secret},
+            )
         return self._client
 
     async def fetch_source_sync_data(self, source_id: str) -> SdkSourceSyncData:

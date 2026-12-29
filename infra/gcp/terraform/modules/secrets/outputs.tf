@@ -31,3 +31,15 @@ output "service_secret_ids" {
   value       = { for name, secret in google_secret_manager_secret.service : name => secret.secret_id }
   depends_on  = [google_secret_manager_secret_version.service]
 }
+
+output "connector_secrets_key_id" {
+  description = "Secret Manager ID of the key that connector secrets are computed from"
+  value       = google_secret_manager_secret.connector_secrets_key.secret_id
+  depends_on  = [google_secret_manager_secret_version.connector_secrets_key]
+}
+
+output "connector_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each connector, by connector name"
+  value       = { for name, secret in google_secret_manager_secret.connector : name => secret.secret_id }
+  depends_on  = [google_secret_manager_secret_version.connector]
+}

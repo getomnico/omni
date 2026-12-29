@@ -8,6 +8,7 @@ use omni_google_connector::routes;
 use omni_google_connector::sync::SyncManager;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::SyncStatus;
+use shared::test_utils::TEST_CALLER_SECRET;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -196,7 +197,7 @@ async fn test_webhook_asks_google_to_retry_when_the_manager_is_down() -> Result<
     let admin_client = Arc::new(AdminClient::new());
     let sync_manager = Arc::new(SyncManager::new(
         Arc::clone(&admin_client),
-        SdkClient::new("http://127.0.0.1:1"),
+        SdkClient::new("http://127.0.0.1:1", TEST_CALLER_SECRET).unwrap(),
         None,
     ));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -284,6 +285,7 @@ mod drive_buffer_budget_tests {
     use omni_google_connector::{admin::AdminClient, sync::SyncManager};
     use serde_json::{Value as JsonValue, json};
     use shared::models::{SourceScope, UserFilterMode};
+    use shared::test_utils::TEST_CALLER_SECRET;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -556,7 +558,7 @@ mod drive_buffer_budget_tests {
         };
 
         let cm_url = spawn_mock_connector_manager().await?;
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SYNC_RUN_ID, SyncType::Full).await;
 
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
@@ -626,6 +628,7 @@ mod sa_direct_tests {
     };
     use serde_json::{Value as JsonValue, json};
     use shared::models::{SourceScope, UserFilterMode};
+    use shared::test_utils::TEST_CALLER_SECRET;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1094,7 +1097,7 @@ mod sa_direct_tests {
         sync_type: SyncType,
     ) -> Result<()> {
         let cm_url = mock_base.to_string();
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SA_SYNC_RUN_ID, sync_type).await;
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
         let ctx = SyncContext::new(
@@ -1118,7 +1121,7 @@ mod sa_direct_tests {
         checkpoint: GoogleSyncCheckpoint,
     ) -> Result<()> {
         let cm_url = mock_base.to_string();
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SA_SYNC_RUN_ID, sync_type).await;
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
         let ctx = SyncContext::new(
@@ -1145,7 +1148,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -1248,7 +1251,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -1364,7 +1367,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -2025,7 +2028,7 @@ mod sa_direct_tests {
         checkpoint: Option<GoogleSyncCheckpoint>,
     ) -> Result<Vec<JsonValue>> {
         state.event_bodies.lock().unwrap().clear();
-        let sdk_client = SdkClient::new(mock_base);
+        let sdk_client = SdkClient::new(mock_base, TEST_CALLER_SECRET).unwrap();
         sdk_client
             .register_sync(SA_SYNC_RUN_ID, SyncType::Full)
             .await;

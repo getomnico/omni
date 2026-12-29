@@ -140,7 +140,7 @@
                 console.warn('Credential validation skipped:', validateErr)
             }
 
-            toast.success('Zendesk connected successfully!')
+            toast.success('Zendesk added')
             resetForm()
             onSuccess?.()
         } catch (err) {

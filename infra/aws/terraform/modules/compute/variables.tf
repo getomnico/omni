@@ -143,6 +143,11 @@ variable "service_secret_arns" {
   type        = map(string)
 }
 
+variable "connector_secrets_arn" {
+  description = "ARN of the secret with each connector's secret and the key they come from"
+  type        = string
+}
+
 variable "encryption_salt_arn" {
   description = "ARN of encryption salt secret"
   type        = string
@@ -285,12 +290,6 @@ variable "slack_max_age_days" {
   description = "Maximum age in days for Slack messages on first sync"
   type        = string
   default     = "730"
-}
-
-variable "webhook_renewal_check_interval_seconds" {
-  description = "Interval in seconds for webhook renewal checks"
-  type        = string
-  default     = "3600"
 }
 
 # Common Service Configuration

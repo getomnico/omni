@@ -208,6 +208,7 @@ async def test_action_route_ignores_api_url_from_the_caller(
 ):
     monkeypatch.setenv("CONNECTOR_HOST_NAME", "localhost")
     monkeypatch.setenv("CONNECTOR_MANAGER_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("CONNECTOR_SECRET", "test.connector-secret-0123456789abcdef")
     monkeypatch.setenv("PORT", "8000")
     mock_notion_api.reset()
     mock_notion_api.add_data_source(

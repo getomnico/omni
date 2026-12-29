@@ -22,6 +22,8 @@
     import WindshiftConnectorSetup from '$lib/components/windshift-connector-setup.svelte'
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
     import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
+    import ConnectorNotEnabledDialog from '$lib/components/connectors/connector-not-enabled-dialog.svelte'
+    import { needsEnabling } from '$lib/connector-enablement'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { getSourceNoun } from '$lib/utils/sources'
     import { sourceRowState } from '$lib/utils/source-status'
@@ -232,7 +234,13 @@
 
     type AvailableConnector = (typeof data.availableToConnect)[number]
 
+    let notEnabled = $state<{ id: string; name: string } | null>(null)
+
     function startConnect(connector: AvailableConnector) {
+        if (data.connectorDeployment && needsEnabling(connector, data.connectorDeployment)) {
+            notEnabled = connector
+            return
+        }
         if (connector.id === 'google') {
             showGoogleOAuthSetup = true
         } else if (connector.id === 'windshift') {
@@ -501,6 +509,14 @@
         </Dialog.Footer>
     </Dialog.Content>
 </Dialog.Root>
+
+{#if data.connectorDeployment}
+    <ConnectorNotEnabledDialog
+        connector={notEnabled}
+        deployment={data.connectorDeployment}
+        isAdmin={data.user.role === 'admin'}
+        onClose={() => (notEnabled = null)} />
+{/if}
 
 <GoogleOAuthSetup
     open={showGoogleOAuthSetup}

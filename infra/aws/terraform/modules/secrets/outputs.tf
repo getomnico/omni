@@ -31,3 +31,9 @@ output "service_secret_arns" {
   value       = { for name, secret in aws_secretsmanager_secret.service : name => secret.arn }
   depends_on  = [aws_secretsmanager_secret_version.service]
 }
+
+output "connector_secrets_arn" {
+  description = "ARN of the secret with each connector's secret and the key they come from"
+  value       = aws_secretsmanager_secret.connectors.arn
+  depends_on  = [aws_secretsmanager_secret_version.connectors]
+}

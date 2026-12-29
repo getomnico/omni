@@ -13,6 +13,7 @@
 // tests use every helper.
 #![allow(dead_code)]
 
+use shared::test_utils::TEST_CALLER_SECRET;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -95,7 +96,7 @@ impl MockConnectorManager {
     }
 
     pub fn sdk_client(&self) -> SdkClient {
-        SdkClient::new(&self.url)
+        SdkClient::new(&self.url, TEST_CALLER_SECRET).unwrap()
     }
 
     pub fn set_source(&self, config: JsonValue) {

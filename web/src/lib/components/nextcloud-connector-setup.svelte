@@ -130,7 +130,7 @@
                 console.warn('Credential validation skipped:', validateErr.message)
             }
 
-            toast.success('Nextcloud connected successfully!')
+            toast.success('Nextcloud added')
             resetForm()
 
             if (onSuccess) {

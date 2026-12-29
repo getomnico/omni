@@ -33,26 +33,30 @@ impl Service {
         }
     }
 
-    /// Reads this service's secret from its environment variable, or else from the file with
-    /// the same name in `SERVICE_SECRETS_DIR`.
+    /// Reads this service's secret.
     pub fn secret_from_env(self) -> Result<String> {
-        let name = self.env_name();
-        let value = match env::var(name).ok().filter(|v| !v.trim().is_empty()) {
-            Some(value) => value,
-            None => {
-                let dir = env::var(SECRETS_DIR_ENV)
-                    .with_context(|| format!("{name} or {SECRETS_DIR_ENV} must be set"))?;
-                let path = Path::new(&dir).join(name);
-                fs::read_to_string(&path)
-                    .with_context(|| format!("Failed to read {}", path.display()))?
-            }
-        };
-        let value = value.trim();
-        if value.len() < MIN_SECRET_LENGTH {
-            bail!("{name} must have at least {MIN_SECRET_LENGTH} characters");
-        }
-        Ok(value.to_string())
+        read_secret(self.env_name())
     }
+}
+
+/// Reads a secret from its environment variable, or else from the file with the same name in
+/// `SERVICE_SECRETS_DIR`.
+pub fn read_secret(name: &str) -> Result<String> {
+    let value = match env::var(name).ok().filter(|v| !v.trim().is_empty()) {
+        Some(value) => value,
+        None => {
+            let dir = env::var(SECRETS_DIR_ENV)
+                .with_context(|| format!("{name} or {SECRETS_DIR_ENV} must be set"))?;
+            let path = Path::new(&dir).join(name);
+            fs::read_to_string(&path)
+                .with_context(|| format!("Failed to read {}", path.display()))?
+        }
+    };
+    let value = value.trim();
+    if value.len() < MIN_SECRET_LENGTH {
+        bail!("{name} must have at least {MIN_SECRET_LENGTH} characters");
+    }
+    Ok(value.to_string())
 }
 
 /// The services that may call this one.
@@ -89,7 +93,7 @@ impl Callers {
     }
 }
 
-fn digest(value: &[u8]) -> [u8; 32] {
+pub fn digest(value: &[u8]) -> [u8; 32] {
     Sha256::digest(value).into()
 }
 

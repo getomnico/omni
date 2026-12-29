@@ -1,5 +1,5 @@
 use crate::people::DirectoryPeopleState;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use omni_connector_sdk::{
     AuthType, ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions,
 };
@@ -973,13 +973,17 @@ pub struct WebhookChannel {
 }
 
 impl WebhookChannel {
+    /// The longest that Google keeps a channel for Drive changes. Without a value it's an hour,
+    /// which is too short because channels are renewed only during a sync.
+    const LIFETIME: Duration = Duration::days(7);
+
     pub fn new(webhook_url: String, source_id: &str) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
             channel_type: "web_hook".to_string(),
             address: webhook_url,
             params: None,
-            expiration: None,
+            expiration: Some((Utc::now() + Self::LIFETIME).timestamp_millis().to_string()),
             token: Some(source_id.to_string()),
         }
     }
@@ -1771,7 +1775,9 @@ mod tests {
         assert_eq!(channel.address, "https://example.com/webhook");
         assert_eq!(channel.token, Some("source123".to_string()));
         assert!(channel.params.is_none());
-        assert!(channel.expiration.is_none());
+        let expires_at: i64 = channel.expiration.unwrap().parse().unwrap();
+        let days = (expires_at - Utc::now().timestamp_millis()) as f64 / 86_400_000.0;
+        assert!((6.9..=7.0).contains(&days), "{days}");
     }
 
     #[test]
