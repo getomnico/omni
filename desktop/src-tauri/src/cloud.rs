@@ -418,7 +418,7 @@ pub struct DesktopSession {
 /// Raise it, and MIN_OMNI_VERSION with it, when the app starts using something older servers lack.
 const DESKTOP_API: u32 = 1;
 /// The first Omni release with DESKTOP_API, named in the message that asks for an upgrade.
-pub const MIN_OMNI_VERSION: &str = "0.2.5";
+pub const MIN_OMNI_VERSION: &str = "0.2.6";
 
 /// Whether a server can be used by this app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -577,9 +577,6 @@ impl CloudApi {
         Ok(())
     }
 
-    /// Whether a server offers the desktop sign-in. Without the sign-in parameters, a server that
-    /// has it answers 400; one on an older version of Omni has no such page. A redirect counts as
-    /// offered, since a sign-in proxy in front of the server may send the browser elsewhere first.
     /// Asks the server which desktop API it has. A server without /api/desktop/info is an Omni
     /// from before the desktop app if it answers Omni's health check.
     pub async fn server_support(&self, origin: &Url) -> Result<ServerSupport, CloudError> {

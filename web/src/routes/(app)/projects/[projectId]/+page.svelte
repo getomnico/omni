@@ -319,7 +319,7 @@
                         {/if}
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
-                        class="text-destructive cursor-pointer"
+                        variant="destructive"
                         onclick={() => (showDeleteConfirm = true)}>
                         <Trash2 class="mr-2 h-4 w-4" /> Delete
                     </DropdownMenu.Item>

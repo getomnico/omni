@@ -43,3 +43,19 @@ export function groupChatsByDate<T extends { updatedAt: Date }>(
     }
     return buckets.filter((bucket) => bucket.chats.length > 0)
 }
+
+/**
+ * The sidebar's chat list: the first page from the server, then the pages loaded by scrolling.
+ * Pages are fetched by offset, so after a delete, a star or a reply moves chats between them, a
+ * chat can be in both. The first page wins, and each chat is listed once.
+ */
+export function mergeChatPages<T extends { id: string }>(first: T[], more: T[]): T[] {
+    const seen = new Set<string>()
+    const merged: T[] = []
+    for (const chat of [...first, ...more]) {
+        if (seen.has(chat.id)) continue
+        seen.add(chat.id)
+        merged.push(chat)
+    }
+    return merged
+}
