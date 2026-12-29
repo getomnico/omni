@@ -201,6 +201,11 @@
     [role='button'] {
         cursor: pointer;
     }
+    /* The browser draws their picker icon, black by default. */
+    .dark input[type='date'],
+    .dark input[type='time'] {
+        color-scheme: dark;
+    }
     .prose code::before,
     .prose code::after {
         content: none;

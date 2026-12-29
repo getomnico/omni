@@ -24,6 +24,8 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     skill_search: 'query',
     load_skill: 'skill',
     send_email: 'subject',
+    create_scheduled_task: 'name',
+    update_scheduled_task: 'name',
     send_message: 'text',
     local_read_file: 'path',
     local_list_dir: 'path',

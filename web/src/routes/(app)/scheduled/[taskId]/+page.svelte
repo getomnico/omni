@@ -30,7 +30,11 @@
     import * as Select from '$lib/components/ui/select'
     import { Textarea } from '$lib/components/ui/textarea'
     import { chatActivity } from '$lib/stores/chat-activity.svelte'
-    import type { EmailWhen, ScheduledTaskRunRow } from '$lib/types/scheduled-task'
+    import {
+        EMAIL_LABELS,
+        type EmailWhen,
+        type ScheduledTaskRunRow,
+    } from '$lib/types/scheduled-task'
     import { formatProviderName } from '$lib/utils/providers'
     import {
         describeNextRun,
@@ -43,11 +47,6 @@
     let { data }: { data: PageData } = $props()
 
     const AUTO = 'auto'
-    const EMAIL_LABELS: Record<EmailWhen, string> = {
-        attention: 'If it fails or needs me',
-        every_run: 'After every run',
-        never: 'Never',
-    }
 
     const task = $derived(data.task)
     const timezone = $derived(task.schedule.timezone)

@@ -51,12 +51,7 @@
 
     {#if fields.frequency === 'once'}
         <Field label="Date" id="{idPrefix}-date">
-            <Input
-                id="{idPrefix}-date"
-                type="date"
-                class="dark:scheme-dark"
-                required
-                bind:value={fields.date} />
+            <Input id="{idPrefix}-date" type="date" required bind:value={fields.date} />
         </Field>
     {:else if fields.frequency === 'weekly'}
         <Field label="Day" id="{idPrefix}-weekday">
@@ -88,12 +83,7 @@
 
     {#if hasTime}
         <Field label="Time" id="{idPrefix}-time">
-            <Input
-                id="{idPrefix}-time"
-                type="time"
-                class="dark:scheme-dark"
-                required
-                bind:value={fields.time} />
+            <Input id="{idPrefix}-time" type="time" required bind:value={fields.time} />
         </Field>
     {/if}
 

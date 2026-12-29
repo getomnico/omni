@@ -5,6 +5,12 @@ export type TaskSchedule = {
 export const EMAIL_CHOICES = ['attention', 'every_run', 'never'] as const
 export type EmailWhen = (typeof EMAIL_CHOICES)[number]
 
+export const EMAIL_LABELS: Record<EmailWhen, string> = {
+    attention: 'If it fails or needs me',
+    every_run: 'After every run',
+    never: 'Never',
+}
+
 export type TaskStatus = 'active' | 'paused'
 
 export type RunStatus =
