@@ -126,6 +126,7 @@ module "compute" {
   database_password_secret_id = module.secrets.database_password_secret_id
   encryption_key_secret_id    = module.secrets.encryption_key_secret_id
   encryption_salt_secret_id   = module.secrets.encryption_salt_secret_id
+  service_secret_ids          = module.secrets.service_secret_ids
   all_secret_ids              = module.secrets.all_secret_ids
 
   # AI service configuration
@@ -158,22 +159,22 @@ module "compute" {
   slack_max_age_days = var.slack_max_age_days
 
   # Common service configuration
-  rust_log                   = var.rust_log
-  db_max_connections         = var.db_max_connections
-  db_acquire_timeout_seconds = var.db_acquire_timeout_seconds
-  session_cookie_name        = var.session_cookie_name
-  session_duration_days      = var.session_duration_days
-  ai_answer_enabled          = var.ai_answer_enabled
-  agents_enabled             = var.agents_enabled
-  enabled_connectors           = var.enabled_connectors
+  rust_log                    = var.rust_log
+  db_max_connections          = var.db_max_connections
+  db_acquire_timeout_seconds  = var.db_acquire_timeout_seconds
+  session_cookie_name         = var.session_cookie_name
+  session_duration_days       = var.session_duration_days
+  ai_answer_enabled           = var.ai_answer_enabled
+  agents_enabled              = var.agents_enabled
+  enabled_connectors          = var.enabled_connectors
   windshift_base_url          = var.windshift_base_url
   windshift_internal_base_url = var.windshift_internal_base_url
-  sandbox_url                  = var.sandbox_url
-  agent_max_iterations       = var.agent_max_iterations
-  default_max_tokens         = var.default_max_tokens
-  approval_timeout_seconds   = var.approval_timeout_seconds
-  otel_endpoint              = var.otel_endpoint
-  service_version            = var.service_version
+  sandbox_url                 = var.sandbox_url
+  agent_max_iterations        = var.agent_max_iterations
+  default_max_tokens          = var.default_max_tokens
+  approval_timeout_seconds    = var.approval_timeout_seconds
+  otel_endpoint               = var.otel_endpoint
+  service_version             = var.service_version
 
   content_bucket_name = module.storage.content_bucket_name
   batch_bucket_name   = module.storage.batch_bucket_name

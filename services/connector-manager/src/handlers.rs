@@ -5,25 +5,22 @@ use crate::models::{
     ActionRequest, ConnectorInfo, ConnectorManifest, ExecuteActionRequest, ExecutePromptRequest,
     ExecuteResourceRequest, ExecuteSkillRequest, ManifestSourceContext, McpCredentials,
     OAuthCredentialReadyRequest, OAuthCredentialValidationRequest, PromptRequest, ResourceRequest,
-    ScheduleInfo, SourceHealth, SourceSyncOverview, SyncProgress, TriggerSyncRequest,
-    TriggerSyncResponse, TriggerType,
+    SourceHealth, SourceSyncOverview, TriggerSyncRequest, TriggerSyncResponse, TriggerType,
 };
 use crate::sync_circuit_breaker::has_failure_streak;
 use crate::sync_manager::SyncError;
 use axum::{
-    Json,
-    extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{
-        IntoResponse,
-        sse::{Event, KeepAlive, Sse},
-    },
+    Extension, Json,
+    extract::{Path, State},
+    http::{HeaderValue, StatusCode, header},
+    response::IntoResponse,
 };
 use futures::stream::{self, Stream, StreamExt};
 use redis::AsyncCommands;
 use serde_json::{Value, json};
 
 use crate::credential_service::{CredentialService, CredentialServiceError};
+use shared::callers::Service;
 use shared::clients::ai::ExtractTextError;
 use shared::db::repositories::{
     ConnectorRegistryRepository, SyncRunRepository, person::SOURCE_MUTATION_LOCK_NAMESPACE,
@@ -39,7 +36,6 @@ use shared::{
     DocumentRepository, Repository, ServiceCredentialsRepo, SourceRepository, UserRepository,
 };
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
 use tracing::{debug, error, info, warn};
@@ -157,142 +153,6 @@ pub async fn cancel_sync(
     state.sync_manager.cancel_sync(&sync_run_id).await?;
 
     Ok(Json(json!({ "status": "cancelled" })))
-}
-
-pub async fn get_sync_progress(
-    State(state): State<AppState>,
-    Path(sync_run_id): Path<String>,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    debug!("SSE connection for sync progress: {}", sync_run_id);
-
-    let pool = state.db_pool.pool().clone();
-    let sync_run_id_clone = sync_run_id.clone();
-
-    let stream = async_stream::stream! {
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
-
-        loop {
-            interval.tick().await;
-
-            let progress = match get_progress_from_db(&pool, &sync_run_id_clone).await {
-                Ok(p) => p,
-                Err(e) => {
-                    error!("Failed to get progress: {}", e);
-                    break;
-                }
-            };
-
-            let event = Event::default()
-                .json_data(&progress)
-                .unwrap_or_else(|_| Event::default().data("error"));
-
-            yield Ok(event);
-
-            // Stop streaming if sync is complete
-            if progress.status != "running" {
-                break;
-            }
-        }
-    };
-
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
-}
-
-async fn get_progress_from_db(
-    pool: &sqlx::PgPool,
-    sync_run_id: &str,
-) -> Result<SyncProgress, sqlx::Error> {
-    let row: (
-        String,
-        String,
-        String,
-        i32,
-        i32,
-        i32,
-        Option<String>,
-        Option<time::OffsetDateTime>,
-        Option<time::OffsetDateTime>,
-    ) = sqlx::query_as(
-        r#"
-        SELECT id, source_id, status, documents_scanned, documents_processed, documents_updated,
-               error_message, started_at, completed_at
-        FROM sync_runs
-        WHERE id = $1
-        "#,
-    )
-    .bind(sync_run_id)
-    .fetch_one(pool)
-    .await?;
-
-    Ok(SyncProgress {
-        sync_run_id: row.0,
-        source_id: row.1,
-        status: row.2,
-        documents_scanned: row.3,
-        documents_processed: row.4,
-        documents_updated: row.5,
-        error_message: row.6,
-        started_at: row.7.map(|t| t.to_string()),
-        completed_at: row.8.map(|t| t.to_string()),
-    })
-}
-
-pub async fn list_schedules(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<ScheduleInfo>>, ApiError> {
-    let source_repo = SourceRepository::new(state.db_pool.pool());
-    let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
-
-    let sources = source_repo
-        .find_active_sources()
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-    let sources: Vec<Source> = sources
-        .into_iter()
-        .filter(source_supports_data_sync)
-        .collect();
-
-    let source_ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
-    let latest_runs = sync_run_repo
-        .find_latest_for_sources(&source_ids)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    let runs_by_source: HashMap<String, &shared::models::SyncRun> = latest_runs
-        .iter()
-        .map(|r| (r.source_id.clone(), r))
-        .collect();
-
-    let schedules: Vec<ScheduleInfo> = sources
-        .into_iter()
-        .map(|source| {
-            let latest_run = runs_by_source.get(&source.id);
-            let last_sync_at = latest_run.and_then(|r| r.completed_at);
-            let next_sync_at = match (last_sync_at, source.sync_interval_seconds) {
-                (Some(completed), Some(interval)) => {
-                    Some(completed + time::Duration::seconds(interval as i64))
-                }
-                _ => None,
-            };
-
-            ScheduleInfo {
-                source_id: source.id,
-                source_name: source.name,
-                source_type: source.source_type,
-                sync_interval_seconds: source.sync_interval_seconds,
-                next_sync_at: next_sync_at.map(|t| t.to_string()),
-                last_sync_at: last_sync_at.map(|t| t.to_string()),
-                sync_status: latest_run.map(|r| {
-                    serde_json::to_value(&r.status)
-                        .ok()
-                        .and_then(|v| v.as_str().map(String::from))
-                        .unwrap_or_default()
-                }),
-            }
-        })
-        .collect();
-
-    Ok(Json(schedules))
 }
 
 pub async fn list_sources(
@@ -512,7 +372,7 @@ fn source_allows_actor(source: &Source, user_id: Option<&str>) -> bool {
 
 pub async fn execute_action(
     State(state): State<AppState>,
-    _headers: HeaderMap,
+    Extension(caller): Extension<Service>,
     Json(request): Json<ExecuteActionRequest>,
 ) -> Result<axum::response::Response, ApiError> {
     let is_transient = request.transient_credentials.is_some();
@@ -676,6 +536,7 @@ pub async fn execute_action(
                     &request.action,
                     request.params.clone(),
                     request.user_id.as_deref(),
+                    caller == Service::Web,
                 )
                 .await
                 .map_err(remote_mcp_gateway_error_to_api_error)?;
@@ -716,6 +577,13 @@ pub async fn execute_action(
         }
         let action_admin_only = action_def.admin_only;
         let action_mode = action_def.mode;
+        // The web app only looks things up for the settings pages. Writes come from chat.
+        if caller == Service::Web && action_mode != ActionMode::Read {
+            return Err(ApiError::Forbidden(format!(
+                "The web app can only run read actions, and '{}' isn't one",
+                request.action
+            )));
+        }
         if action_admin_only && request.user_id.is_none() {
             return Err(ApiError::BadRequest(
                 "user_id is required for admin-only actions".to_string(),
@@ -1437,165 +1305,6 @@ fn needs_user_auth_response(
         )
         .body(axum::body::Body::from(body_json))
         .map_err(|e| ApiError::Internal(e.to_string()))
-}
-
-pub async fn list_actions(
-    State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    // If source_id is provided, check source-level read_only
-    let source_read_only = if let Some(source_id) = params.get("source_id") {
-        let row: Option<(serde_json::Value,)> =
-            sqlx::query_as("SELECT config FROM sources WHERE id = $1")
-                .bind(source_id)
-                .fetch_optional(state.db_pool.pool())
-                .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
-        row.and_then(|(config,)| config.get("read_only").and_then(|v| v.as_bool()))
-    } else {
-        None
-    };
-
-    let manifests = get_registered_manifests(&state.redis_client).await;
-    let source_repo = SourceRepository::new(state.db_pool.pool());
-    let sources = source_repo
-        .find_active_sources()
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?;
-    let mut all_actions = Vec::new();
-
-    for manifest in manifests {
-        let matching_sources: Vec<&Source> = sources
-            .iter()
-            .filter(|source| {
-                manifest
-                    .source_types
-                    .iter()
-                    .any(|source_type| source_type == &source.source_type)
-                    && params.get("source_id").is_none_or(|id| id == &source.id)
-            })
-            .collect();
-        for source in matching_sources {
-            let mut actions: Vec<&shared::models::ActionDefinition> = Vec::new();
-            if let Some(group) = manifest
-                .source_capabilities
-                .iter()
-                .find(|group| group.source_id == source.id)
-            {
-                actions.extend(group.actions.iter());
-            }
-            let source_action_names: std::collections::HashSet<&str> =
-                actions.iter().map(|action| action.name.as_str()).collect();
-            actions.extend(
-                manifest
-                    .actions
-                    .iter()
-                    .filter(|action| !source_action_names.contains(action.name.as_str())),
-            );
-            for action in actions {
-                let action_source_read_only =
-                    source_read_only.unwrap_or(action.origin == ActionOrigin::Mcp);
-                if (manifest.read_only || action_source_read_only)
-                    && action.mode == ActionMode::Write
-                {
-                    continue;
-                }
-                if !action.source_types.is_empty()
-                    && !action
-                        .source_types
-                        .iter()
-                        .any(|item| item.as_str() == source.source_type)
-                {
-                    continue;
-                }
-                if action.hidden {
-                    continue;
-                }
-                all_actions.push(json!({
-                    "source_id": source.id,
-                    "source_type": source.source_type,
-                    "name": action.name,
-                    "description": action.description,
-                    "input_schema": action.input_schema,
-                    "mode": action.mode,
-                    "admin_only": action.admin_only,
-                }));
-            }
-        }
-    }
-
-    Ok(Json(json!({ "actions": all_actions })))
-}
-
-pub async fn list_resources(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let manifests = get_registered_manifests(&state.redis_client).await;
-    let sources = SourceRepository::new(state.db_pool.pool())
-        .find_active_sources()
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?;
-    let mut all_resources = Vec::new();
-
-    for manifest in manifests {
-        if !manifest.mcp_enabled {
-            continue;
-        }
-        for source in sources.iter().filter(|source| {
-            manifest
-                .source_types
-                .iter()
-                .any(|source_type| source_type == &source.source_type)
-        }) {
-            for resource in resources_for_source(&manifest, source) {
-                all_resources.push(json!({
-                    "source_id": source.id,
-                    "source_type": source.source_type,
-                    "uri_template": resource.uri_template,
-                    "name": resource.name,
-                    "description": resource.description,
-                    "mime_type": resource.mime_type,
-                }));
-            }
-        }
-    }
-
-    Ok(Json(json!({ "resources": all_resources })))
-}
-
-pub async fn list_prompts(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let manifests = get_registered_manifests(&state.redis_client).await;
-    let sources = SourceRepository::new(state.db_pool.pool())
-        .find_active_sources()
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?;
-    let mut all_prompts = Vec::new();
-
-    for manifest in manifests {
-        if !manifest.mcp_enabled {
-            continue;
-        }
-        for source in sources.iter().filter(|source| {
-            manifest
-                .source_types
-                .iter()
-                .any(|source_type| source_type == &source.source_type)
-        }) {
-            for prompt in prompts_for_source(&manifest, source) {
-                all_prompts.push(json!({
-                    "source_id": source.id,
-                    "source_type": source.source_type,
-                    "name": prompt.name,
-                    "description": prompt.description,
-                    "arguments": prompt.arguments,
-                }));
-            }
-        }
-    }
-
-    Ok(Json(json!({ "prompts": all_prompts })))
 }
 
 pub async fn read_resource(
@@ -2512,6 +2221,9 @@ pub enum ApiError {
     #[error("Unauthorized: {0}")]
     Unauthorized(String),
 
+    #[error("Forbidden: {0}")]
+    Forbidden(String),
+
     #[error("Conflict: {0}")]
     Conflict(String),
 
@@ -2598,6 +2310,7 @@ impl IntoResponse for ApiError {
             ApiError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.clone()),
             ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
             ApiError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg.clone()),
+            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
             ApiError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
             ApiError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
             ApiError::PayloadTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),

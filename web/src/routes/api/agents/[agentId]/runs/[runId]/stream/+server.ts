@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { getAgentRun, requireAgentAccess } from '$lib/server/db/agents.js'
@@ -16,7 +17,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     }
 
     const config = getConfig()
-    const response = await fetch(
+    const response = await serviceFetch(
         `${config.services.aiServiceUrl}/agents/${params.agentId}/runs/${run.id}/stream`,
         {
             headers: { 'x-user-id': locals.user.id },

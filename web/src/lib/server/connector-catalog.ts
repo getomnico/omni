@@ -1,4 +1,5 @@
 import type { ConnectorDeployment } from '$lib/connector-enablement'
+import { serviceFetch } from '$lib/server/service-secret'
 import { getConfig } from '$lib/server/config'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
 import type { OAuthManifestConfig } from '$lib/server/oauth/connectorOAuth'
@@ -47,7 +48,7 @@ interface ConnectorCatalogResponse {
 
 async function fetchCatalogResponse(): Promise<ConnectorCatalogResponse> {
     const { services } = getConfig()
-    const response = await fetch(`${services.connectorManagerUrl}/connectors/catalog`)
+    const response = await serviceFetch(`${services.connectorManagerUrl}/connectors/catalog`)
     if (!response.ok) {
         throw new Error(`Connector manager returned ${response.status} for the connector catalog`)
     }

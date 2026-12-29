@@ -261,8 +261,8 @@ Actions are how connectors expose provider capabilities to Omni agents and setup
 
 Connector-manager behavior:
 
-- `/actions` excludes hidden actions and write actions blocked by connector/source `read_only`.
 - `execute_action` blocks write actions for read-only connectors or sources.
+- Only the AI service may run write actions. The web app can only run actions with `mode` set to read, so setup actions that a settings page calls must be marked read.
 - User-scoped agent calls require an acting user. If the manifest supports user OAuth, the caller's credential is mandatory; when missing, connector-manager returns `412 needs_user_auth` with an OAuth start URL. It must not fall back to the org credential.
 - `admin_only` and explicit org-scoped actions use the source org credential. A non-`actor_scoped` write on an org-credential-only provider is admin-only at dispatch.
 - Source config is merged into action params, with caller params taking precedence; connectors must still use the trusted `Source` object for security-sensitive routing and bindings.

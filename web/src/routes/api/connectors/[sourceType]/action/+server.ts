@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { getConfig } from '$lib/server/config'
@@ -275,7 +276,7 @@ export const POST: RequestHandler = async ({ params: routeParams, request, local
         // Forward the setup credential through connector-manager's generic transient action mode.
         // auth_mode travels inside params so the connector's typed action params see it.
         const forwardedParams = { ...(params || {}), auth_mode: authMode }
-        const response = await fetch(`${connectorManagerUrl}/action`, {
+        const response = await serviceFetch(`${connectorManagerUrl}/action`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

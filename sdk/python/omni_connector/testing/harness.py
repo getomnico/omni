@@ -24,6 +24,9 @@ POSTGRES_DB = "omni_test"
 
 ENCRYPTION_KEY = "test_master_key_that_is_long_enough_32_chars"
 ENCRYPTION_SALT = "test_salt_16_chars"
+WEB_SERVICE_SECRET = "test-web-secret-0123456789abcdef0123"
+# For tests that call the connector manager the way the web app does.
+WEB_CALLER_HEADERS = {"Omni-Caller-Secret": WEB_SERVICE_SECRET}
 
 
 def _find_project_root() -> pathlib.Path:
@@ -119,6 +122,9 @@ class OmniTestHarness:
             "DATABASE_NAME": POSTGRES_DB,
             "REDIS_URL": f"redis://{pg_host}:{self._redis_port}",
             "PORT": "8090",
+            "WEB_SERVICE_SECRET": WEB_SERVICE_SECRET,
+            "AI_SERVICE_SECRET": "test-ai-secret-0123456789abcdef01234",
+            "CONNECTOR_MANAGER_SERVICE_SECRET": "test-manager-secret-0123456789abcdef",
             "ENCRYPTION_KEY": ENCRYPTION_KEY,
             "ENCRYPTION_SALT": ENCRYPTION_SALT,
             "SCHEDULER_INTERVAL_SECONDS": "3600",
@@ -168,7 +174,7 @@ class OmniTestHarness:
         while time.monotonic() < deadline:
             try:
                 async with httpx.AsyncClient(timeout=2) as client:
-                    response = await client.get(url)
+                    response = await client.get(url, headers=WEB_CALLER_HEADERS)
                 if response.status_code == 200 and isinstance(response.json(), list):
                     if response.json():
                         logger.info("Connector registered with connector-manager")

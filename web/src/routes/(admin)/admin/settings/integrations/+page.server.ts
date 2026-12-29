@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
 import { isGoogleDwdEnabled } from '$lib/server/google-dwd'
@@ -130,8 +131,8 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
                 listOfferedConnectors(),
                 fetchConnectorRunState(),
                 fetchConnectorDeployment(),
-                fetch(`${config.services.connectorManagerUrl}/connectors`),
-                fetch(`${config.services.connectorManagerUrl}/sources`),
+                serviceFetch(`${config.services.connectorManagerUrl}/connectors`),
+                serviceFetch(`${config.services.connectorManagerUrl}/sources`),
             ])
         connectors = catalog
         connectorRunState = runState

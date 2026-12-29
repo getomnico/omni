@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -57,7 +58,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (probe.ok && sourceId) {
         try {
             const cmUrl = getConfig().services.connectorManagerUrl
-            const refreshResp = await fetch(`${cmUrl}/remote-mcp/${sourceId}/refresh`, {
+            const refreshResp = await serviceFetch(`${cmUrl}/remote-mcp/${sourceId}/refresh`, {
                 method: 'POST',
             })
             if (refreshResp.ok) refreshResult = await refreshResp.json()

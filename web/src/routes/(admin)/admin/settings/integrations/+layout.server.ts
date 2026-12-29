@@ -1,3 +1,5 @@
+import { serviceFetch } from '$lib/server/service-secret'
+import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
 import type { ConnectorDeployment } from '$lib/connector-enablement'
 import {
@@ -54,6 +56,8 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
 }
 
 export const load: LayoutServerLoad = async ({ params, locals }) => {
+    requireAdmin(locals)
+
     if (!params.sourceId) {
         return {
             source: null,
@@ -71,7 +75,7 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
     // drift from connector-manager's rules for manual runs, cancelled runs, and
     // realtime sync noise.
     const config = getConfig()
-    const overviewResponse = await fetch(
+    const overviewResponse = await serviceFetch(
         `${config.services.connectorManagerUrl}/sources/${params.sourceId}`,
     )
 

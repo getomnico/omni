@@ -162,6 +162,7 @@ module "compute" {
   database_password_arn = module.secrets.database_password_arn
   encryption_key_arn    = module.secrets.encryption_key_arn
   encryption_salt_arn   = module.secrets.encryption_salt_arn
+  service_secret_arns   = module.secrets.service_secret_arns
 
   # AI service configuration
   embedding_model         = var.embedding_model
@@ -201,13 +202,13 @@ module "compute" {
   ai_answer_enabled          = var.ai_answer_enabled
   agents_enabled             = var.agents_enabled
 
-  enabled_connectors           = var.enabled_connectors
+  enabled_connectors          = var.enabled_connectors
   windshift_base_url          = var.windshift_base_url
   windshift_internal_base_url = var.windshift_internal_base_url
-  sandbox_url                  = var.sandbox_url
-  agent_max_iterations     = var.agent_max_iterations
-  default_max_tokens       = var.default_max_tokens
-  approval_timeout_seconds = var.approval_timeout_seconds
+  sandbox_url                 = var.sandbox_url
+  agent_max_iterations        = var.agent_max_iterations
+  default_max_tokens          = var.default_max_tokens
+  approval_timeout_seconds    = var.approval_timeout_seconds
 
   # Storage resources for S3 and batch inference
   content_bucket_arn     = module.storage.content_bucket_arn

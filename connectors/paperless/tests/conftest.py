@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
+from omni_connector.testing.harness import WEB_CALLER_HEADERS
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -293,6 +294,6 @@ async def source_id(
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
     async with httpx.AsyncClient(
-        base_url=harness.connector_manager_url, timeout=30
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
     ) as client:
         yield client

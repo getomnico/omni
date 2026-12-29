@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -54,7 +55,7 @@ export const actions: Actions = {
             if (isActive) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

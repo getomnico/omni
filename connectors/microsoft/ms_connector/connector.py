@@ -152,6 +152,7 @@ class MicrosoftConnector(Connector):
             ActionDefinition(
                 name="search_users",
                 description="Search Microsoft 365 users by name or email",
+                mode="read",
                 input_schema={
                     "type": "object",
                     "properties": {

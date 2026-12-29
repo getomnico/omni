@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { z } from 'zod'
 import { json } from '@sveltejs/kit'
 import { getConfig } from '$lib/server/config'
@@ -91,7 +92,7 @@ export class MemoryRequestError extends Error {
 
 async function request(userId: string, path: string, init: RequestInit = {}): Promise<unknown> {
     const { services } = getConfig()
-    const response = await fetch(`${services.aiServiceUrl}/memories${path}`, {
+    const response = await serviceFetch(`${services.aiServiceUrl}/memories${path}`, {
         ...init,
         headers: { 'x-user-id': userId, 'Content-Type': 'application/json' },
     })

@@ -10,7 +10,6 @@ pub use axum::Router;
 pub use redis::Client as RedisClient;
 pub use serde::{Deserialize, Serialize};
 pub use serde_json::Value;
-pub use shared::AIClient;
 pub use shared::db::pool::DatabasePool;
 use std::sync::Arc;
 
@@ -40,7 +39,6 @@ use ulid::Ulid;
 pub struct AppState {
     pub db_pool: DatabasePool,
     pub redis_client: RedisClient,
-    pub ai_client: AIClient,
     pub content_storage: Arc<dyn shared::ObjectStorage>,
     pub embedding_queue: shared::embedding_queue::EmbeddingQueue,
 }
@@ -456,7 +454,6 @@ pub async fn run_server() -> anyhow::Result<()> {
     let redis_client = RedisClient::open(config.redis.redis_url)?;
     info!("Redis client initialized");
 
-    let ai_client = AIClient::new(config.ai_service_url.clone());
     info!("AI client initialized");
 
     let embedding_queue = shared::embedding_queue::EmbeddingQueue::new(db_pool.pool().clone());
@@ -468,7 +465,6 @@ pub async fn run_server() -> anyhow::Result<()> {
     let app_state = AppState {
         db_pool,
         redis_client,
-        ai_client,
         content_storage,
         embedding_queue,
     };

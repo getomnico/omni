@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { env } from '$env/dynamic/private'
 import { error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
@@ -39,7 +40,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
     const versionSuffix = query.size > 0 ? `?${query}` : ''
 
     try {
-        const response = await fetch(
+        const response = await serviceFetch(
             `${env.AI_SERVICE_URL}/chat/${chatId}/artifacts/${upstreamPath}${versionSuffix}`,
         )
 

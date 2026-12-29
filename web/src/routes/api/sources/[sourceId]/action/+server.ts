@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { getConfig } from '$lib/server/config'
@@ -96,7 +97,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
         const config = getConfig()
         const connectorManagerUrl = config.services.connectorManagerUrl
 
-        const response = await fetch(`${connectorManagerUrl}/action`, {
+        const response = await serviceFetch(`${connectorManagerUrl}/action`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
