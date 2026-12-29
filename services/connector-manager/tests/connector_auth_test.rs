@@ -8,7 +8,8 @@ use common::{TEST_SOURCE_ID, TestFixture, connector_header};
 use omni_connector_manager::create_app;
 use serde_json::{Value, json};
 use shared::callers::CALLER_SECRET_HEADER;
-use shared::db::repositories::SyncRunRepository;
+use shared::db::repositories::{ConnectorConfigRepository, SyncRunRepository};
+use shared::encryption::EncryptionService;
 use shared::models::SyncType;
 use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
 
@@ -262,4 +263,35 @@ async fn the_web_app_only_sends_data_for_sources_without_a_connector() {
     web.sign(server.post(&format!("/sdk/sync/{run}/complete")))
         .await
         .assert_status(StatusCode::OK);
+}
+
+/// The web app saves the client secret encrypted; connectors need it in the clear.
+#[tokio::test]
+async fn a_connector_gets_its_client_secret_decrypted() {
+    let (fixture, server) = server().await;
+    let encrypted = EncryptionService::new()
+        .unwrap()
+        .encrypt_json(&json!({"value": "client-secret"}))
+        .unwrap();
+    ConnectorConfigRepository::new(fixture.state.db_pool.pool().clone())
+        .upsert(
+            "google",
+            json!({
+                "oauth_client_id": "client-id",
+                "oauth_client_secret": {"encrypted_data": encrypted, "version": 1},
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let response = Caller::connector("google")
+        .sign(server.get("/sdk/connector-configs/google"))
+        .await;
+
+    response.assert_status(StatusCode::OK);
+    response.assert_json(&json!({
+        "oauth_client_id": "client-id",
+        "oauth_client_secret": "client-secret",
+    }));
 }

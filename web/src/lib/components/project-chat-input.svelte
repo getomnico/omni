@@ -7,6 +7,7 @@
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import {
         fetchAppFolders,
@@ -218,6 +219,7 @@
         onSubmit={submit}
         onInput={(input) => (value = input)}
         onAttachClick={() => uploadInput?.click()}
+        addMenuItems={canUseFolders ? folderMenuItems : undefined}
         onFilesDropped={attachFiles}
         {attachments}
         {models}
@@ -232,7 +234,10 @@
             selectedModelId = id
             setPreferredModelId(id)
         }} />
-    {#if canUseFolders}
+    {#snippet folderMenuItems({ close }: { close: () => void })}
+        <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
+    {/snippet}
+    {#if canUseFolders && pendingFolder}
         <div class="mt-2 flex">
             <ChatFolderMenu
                 class="max-w-full"

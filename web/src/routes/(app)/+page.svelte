@@ -18,6 +18,7 @@
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
     import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import { folderBridge, type ChatFolder } from '$lib/desktop/folders'
     import { themeStore } from '$lib/themes/store.svelte'
@@ -311,6 +312,7 @@
                 onSubmit={submitQuery}
                 onInput={(v) => (searchQuery = v)}
                 onAttachClick={() => uploadInputEl?.click()}
+                addMenuItems={canUseFolders ? folderMenuItems : undefined}
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
                 placeholders={{
@@ -336,7 +338,13 @@
                     selectedModelId = id
                     setPreferredModelId(id)
                 }} />
-            {#if canUseFolders && inputMode === 'chat'}
+            {#snippet folderMenuItems({ close }: { close: () => void })}
+                <ChatFolderMenuItems
+                    folder={pendingFolder}
+                    onChoose={(folder) => (pendingFolder = folder)}
+                    {close} />
+            {/snippet}
+            {#if canUseFolders && inputMode === 'chat' && pendingFolder}
                 <div class="mt-2 flex">
                     <ChatFolderMenu
                         class="max-w-full"
