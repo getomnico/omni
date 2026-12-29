@@ -328,7 +328,7 @@ def _has_quote_source(block: ContentBlockParam) -> bool:
     return isinstance(source, dict) and source.get("type") == "omni_quote"
 
 
-def _quote_text_block(text: str) -> TextBlockParam:
+def quote_text_block(text: str) -> TextBlockParam:
     quoted = "\n".join(f"> {line}" for line in text.splitlines())
     return _text_block(f"[Replying to this quote from the conversation]\n{quoted}")
 
@@ -413,7 +413,7 @@ async def expand_mentions(
                 new_blocks.append(_text_block("[Invalid document mention omitted]"))
                 changed = True
             elif (quote_block := as_omni_quote(block)) is not None:
-                new_blocks.append(_quote_text_block(quote_block["source"]["text"]))
+                new_blocks.append(quote_text_block(quote_block["source"]["text"]))
                 changed = True
             elif _has_quote_source(block):
                 new_blocks.append(_text_block("[Invalid quote omitted]"))

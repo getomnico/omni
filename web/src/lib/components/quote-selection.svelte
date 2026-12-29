@@ -9,16 +9,20 @@
         content: HTMLElement | undefined
         /** The element that scrolls `content`; the button hides with the selection. */
         scroller: HTMLElement | undefined
+        /** Covers the bottom of `scroller`, so text behind it counts as out of view. */
+        composer: HTMLElement | undefined
         onReply: (text: string) => void
     }
 
-    let { content, scroller, onReply }: Props = $props()
+    let { content, scroller, composer, onReply }: Props = $props()
 
     type Target = { text: string; left: number; top: number; below: boolean }
 
     // Selection handles on touch screens report no pointer events, only a
     // stream of selection changes, so wait for it to settle.
     const SETTLE_MS = 200
+    // Room the button needs above or below the selection.
+    const CLEARANCE = 48
 
     // Touch browsers put their own copy menu above a selection.
     const coarsePointer = new MediaQuery('pointer: coarse')
@@ -50,19 +54,24 @@
         target = null
         const selection = window.getSelection()
         if (!selection || selection.isCollapsed || !scroller) return
+        // A selection in the message editor is the user's own unsent text.
+        if (document.activeElement instanceof HTMLTextAreaElement) return
         const range = selection.getRangeAt(0)
         const text = selectedText(selection, range)
         if (!text) return
 
         const rect = range.getBoundingClientRect()
-        const visible = scroller.getBoundingClientRect()
-        if (rect.bottom < visible.top || rect.top > visible.bottom) return
+        const view = scroller.getBoundingClientRect()
+        const visibleBottom = composer?.getBoundingClientRect().top ?? view.bottom
+        if (rect.bottom < view.top || rect.top > visibleBottom) return
 
-        const below = coarsePointer.current || rect.top - visible.top < 48
+        const below =
+            (coarsePointer.current || rect.top - view.top < CLEARANCE) &&
+            rect.bottom + CLEARANCE <= visibleBottom
         target = {
             text,
             left: rect.left + rect.width / 2,
-            top: below ? Math.min(rect.bottom, visible.bottom) : rect.top,
+            top: below ? rect.bottom : Math.max(rect.top, view.top + CLEARANCE),
             below,
         }
     }
@@ -110,6 +119,8 @@
     }} />
 <svelte:window bind:innerWidth={viewportWidth} onresize={() => target && update()} />
 
+<span class="sr-only" aria-live="polite">{target ? 'Reply button available' : ''}</span>
+
 {#if target}
     {@const current = target}
     <div
@@ -125,7 +136,10 @@
             variant="outline"
             size="sm"
             class="bg-popover cursor-pointer shadow-md pointer-coarse:h-10"
-            onpointerdown={(e: PointerEvent) => e.stopPropagation()}
+            onpointerdown={(e: PointerEvent) => {
+                e.preventDefault()
+                e.stopPropagation()
+            }}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
             onclick={() => reply(current.text)}>
             <Reply class="size-4" />

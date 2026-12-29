@@ -3369,19 +3369,6 @@
             scroller={chatContainerRef}
             content={chatContentRef}
             cleanReply={(text) => stripThinkingContent(text, 'thinking')} />
-        <QuoteSelection
-            content={chatContentRef}
-            scroller={chatContainerRef}
-            onReply={(text) => {
-                if (text.length > MAX_QUOTE_LENGTH) {
-                    toast.error('That selection is too long to quote', {
-                        description: 'Select a shorter part of the text.',
-                    })
-                    return
-                }
-                quote = text
-                userInputRef?.focusAtEnd()
-            }} />
         <div
             bind:this={chatContainerRef}
             class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain pt-6">
@@ -3641,12 +3628,28 @@
                     }} />
             </div>
 
+            <QuoteSelection
+                content={chatContentRef}
+                scroller={chatContainerRef}
+                composer={composerRef}
+                onReply={(text) => {
+                    if (text.length > MAX_QUOTE_LENGTH) {
+                        toast.error('That selection is too long to quote', {
+                            description: 'Select a shorter part of the text.',
+                        })
+                        return
+                    }
+                    quote = text
+                    userInputRef?.focusAtEnd()
+                }} />
+
             {#snippet uploadChips()}
                 {#if quote}
                     <div
                         data-testid="composer-quote"
                         class="bg-accent text-muted-foreground mb-1 flex items-start gap-2 rounded-lg py-1.5 pr-1.5 pl-3 text-sm leading-5">
-                        <Reply class="mt-0.5 size-4 shrink-0" />
+                        <Reply class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span class="sr-only">Replying to</span>
                         <div class="line-clamp-2 min-w-0 flex-1 py-px break-words" title={quote}>
                             {quote}
                         </div>
