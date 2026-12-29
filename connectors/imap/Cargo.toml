@@ -35,6 +35,7 @@ native-tls = "0.2"
 
 # Email parsing
 mailparse = "0.15"
+htmd = "0.5"
 urlencoding = "2.1"
 
 [dev-dependencies]

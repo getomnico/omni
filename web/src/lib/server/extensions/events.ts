@@ -244,6 +244,38 @@ export interface SettingsChangedEvent extends EventContext {
     changes: FieldChange[]
 }
 
+export interface ChatCreatedEvent extends EventContext {
+    chatId: string
+    projectId: string | null
+    agentId: string | null
+}
+
+export interface ChatDeletedEvent extends EventContext {
+    chatId: string
+}
+
+/** A stored document's content was returned to the actor. Never its title or content. */
+export interface DocumentOpenedEvent extends EventContext {
+    documentId: string
+    sourceId: string | null
+    sourceType: string | null
+    /** `preview` is the in-app preview, `api` is `GET /api/v1/documents/{id}`. */
+    via: 'preview' | 'api'
+}
+
+/**
+ * The user's decision on a tool call that needed approval. Never the call's input. A connector
+ * tool's name starts with its app, as in `gmail__send`.
+ */
+export interface ToolApprovalDecidedEvent extends EventContext {
+    chatId: string
+    approvalId: string
+    toolName: string
+    decision: 'approved' | 'denied'
+    /** The sub-agent that asked, or null when the chat's own agent did. */
+    subagentRunId: string | null
+}
+
 export interface OmniEvents {
     'auth.login': AuthLoginEvent
     'auth.logout': AuthLogoutEvent
@@ -266,6 +298,10 @@ export interface OmniEvents {
     'provider.changed': ProviderChangedEvent
     'model.changed': ModelChangedEvent
     'settings.changed': SettingsChangedEvent
+    'chat.created': ChatCreatedEvent
+    'chat.deleted': ChatDeletedEvent
+    'document.opened': DocumentOpenedEvent
+    'toolApproval.decided': ToolApprovalDecidedEvent
 }
 
 export type OmniEventName = keyof OmniEvents
@@ -320,4 +356,24 @@ export async function emitEvent<K extends OmniEventName>(
             ).catch(failed(extensionId)),
         ),
     )
+}
+
+export type EventDetails<K extends OmniEventName> = Omit<OmniEvents[K], keyof EventContext>
+
+/**
+ * `emitEvent` with the request's user as the actor. It never throws: work that has been done must
+ * not be reported as failed because its event couldn't be put together.
+ */
+export async function emitRequestEvent<K extends OmniEventName>(
+    event: RequestSource,
+    name: K,
+    details: EventDetails<K>,
+): Promise<void> {
+    try {
+        const user = event.locals.user
+        const context = requestContext(event, user ? userActor(user) : anonymousActor)
+        await emitEvent(name, { ...context, ...details } as OmniEvents[K])
+    } catch (error) {
+        logger.error('Failed to emit event', error as Error, { event: name })
+    }
 }

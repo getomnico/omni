@@ -27,13 +27,25 @@ _WORKER_NICENESS = 10
 # Parsers leave memory fragmented; a fresh process now and then returns it.
 _JOBS_PER_WORKER = 100
 _JOIN_TIMEOUT_SECONDS = 5.0
+# A job that can't get a worker this soon is turned away, so that waiting
+# plus running stays well inside the callers' timeouts.
+_MAX_WAIT_SECONDS = 60.0
 
 
 ExtractJob = Callable[[ExtractionJob], Extraction]
 
 
 class ExtractionFailed(Exception):
-    """The file could not be read, or its worker crashed or ran out of time."""
+    """The file could not be read."""
+
+
+class ExtractionInterrupted(Exception):
+    """The worker crashed or ran out of time. The file may well read on
+    another try, when the machine is less busy."""
+
+
+class ExtractionBusy(Exception):
+    """Every worker is busy and enough jobs wait already."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +57,9 @@ def _serve(connection: Connection, extract_job: ExtractJob) -> None:
     """A worker's main loop: one job in, one result out, until the pool
     closes the connection."""
     os.nice(_WORKER_NICENESS)
+    # Its own process group, so that killing the worker also kills the
+    # programs it runs (tesseract, catdoc).
+    os.setpgrp()
     # Ctrl+C in a dev terminal reaches the whole process group; the service
     # stops its workers itself.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -80,6 +95,21 @@ class _Worker:
         self.connection = connection
         self.jobs = 0
 
+    def kill(self) -> None:
+        """Kills the worker and any program it runs."""
+        pid = self.process.pid
+        # Until the worker is reaped (exitcode set), its pid cannot belong to
+        # another process, nor its group to another group.
+        if pid is not None and self.process.exitcode is None:
+            try:
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, signal.SIGKILL)
+                    return
+            except (ProcessLookupError, PermissionError):
+                pass
+        # It died already, or has not made its own group yet.
+        self.process.kill()
+
     def call(self, job: ExtractionJob) -> Extraction | _Failure:
         self.connection.send(job)
         result: Extraction | _Failure = self.connection.recv()
@@ -90,28 +120,51 @@ class _Worker:
         self.connection.close()
         self.process.join(_JOIN_TIMEOUT_SECONDS)
         if self.process.is_alive():
-            self.process.kill()
+            self.kill()
             self.process.join(_JOIN_TIMEOUT_SECONDS)
         if not self.process.is_alive():
             self.process.close()
 
 
 class ExtractionPool:
-    """Runs at most `size` jobs at once; workers start on demand."""
+    """Runs at most `size` jobs at once, and lets at most `max_waiting` more
+    wait for a worker; workers start on demand."""
 
     def __init__(
-        self, size: int, timeout_seconds: float, extract_job: ExtractJob = extract
+        self,
+        size: int,
+        timeout_seconds: float,
+        max_waiting: int | None = None,
+        extract_job: ExtractJob = extract,
     ):
-        """`extract_job` runs in the workers and must be a module-level function."""
+        """`extract_job` runs in the workers and must be a module-level
+        function. `max_waiting` defaults to `size`."""
         self._timeout_seconds = timeout_seconds
         self._extract_job = extract_job
+        self._max_jobs = size + (size if max_waiting is None else max_waiting)
+        self._jobs = 0
         self._slots = asyncio.Semaphore(size)
         self._idle: list[_Worker] = []
         self._context = multiprocessing.get_context("spawn")
 
     async def run(self, job: ExtractionJob) -> Extraction:
-        async with self._slots:
-            outcome = await self._run_in_worker(job)
+        """Raises `ExtractionBusy` when the queue is full, `ExtractionFailed`
+        when the file is unreadable and `ExtractionInterrupted` when its
+        worker crashed or ran out of time."""
+        if self._jobs >= self._max_jobs:
+            raise ExtractionBusy("Every extraction worker is busy")
+        self._jobs += 1
+        try:
+            try:
+                await asyncio.wait_for(self._slots.acquire(), _MAX_WAIT_SECONDS)
+            except TimeoutError as error:
+                raise ExtractionBusy("No extraction worker became free") from error
+            try:
+                outcome = await self._run_in_worker(job)
+            finally:
+                self._slots.release()
+        finally:
+            self._jobs -= 1
         if isinstance(outcome, _Failure):
             raise ExtractionFailed(outcome.message)
         return outcome
@@ -127,14 +180,14 @@ class ExtractionPool:
             raise
         if not done:
             self._discard(worker, call)
-            raise ExtractionFailed(
+            raise ExtractionInterrupted(
                 f"Extraction did not finish within {self._timeout_seconds:.0f}s"
             )
         try:
             outcome = call.result()
         except (EOFError, OSError) as error:
             self._discard(worker, call)
-            raise ExtractionFailed(
+            raise ExtractionInterrupted(
                 "The extraction worker stopped unexpectedly"
             ) from error
         worker.jobs += 1
@@ -162,7 +215,7 @@ class ExtractionPool:
         Its connection is closed only after the thread reading from it has
         returned, as that thread could otherwise read from a reused file
         descriptor."""
-        worker.process.kill()
+        worker.kill()
 
         def reap(_: asyncio.Future[Extraction | _Failure]) -> None:
             if not call.cancelled():
@@ -175,5 +228,5 @@ class ExtractionPool:
         """Stops the idle workers; call when the service shuts down."""
         while self._idle:
             worker = self._idle.pop()
-            worker.process.kill()
+            worker.kill()
             worker.stop()

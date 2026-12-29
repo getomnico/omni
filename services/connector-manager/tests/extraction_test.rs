@@ -20,7 +20,8 @@ use shared::AIClient;
 use tokio::net::TcpListener;
 
 /// The AI service's /extract: answers with the fields it was sent, 429 for
-/// application/x-busy and 422 for application/x-broken.
+/// application/x-busy, 503 for application/x-interrupted and 422 for
+/// application/x-broken.
 async fn extract(mut multipart: Multipart) -> Response {
     let mut fields = HashMap::new();
     while let Some(field) = multipart.next_field().await.unwrap() {
@@ -35,6 +36,12 @@ async fn extract(mut multipart: Multipart) -> Response {
             Json(json!({"detail": "Document conversion service is overloaded."})),
         )
             .into_response(),
+        "application/x-interrupted" => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "30")],
+            Json(json!({"detail": "The extraction worker stopped unexpectedly."})),
+        )
+            .into_response(),
         "application/x-broken" => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({"detail": "Broken file"})),
@@ -42,11 +49,12 @@ async fn extract(mut multipart: Multipart) -> Response {
             .into_response(),
         mime_type => Json(json!({
             "text": format!(
-                "{}  |  {}  |  {:?}  |  {}",
+                "{}  |  {}  |  {:?}  |  {}  |  {}",
                 fields["file"],
                 mime_type,
                 fields.get("filename"),
-                fields["max_spreadsheet_rows"]
+                fields["max_spreadsheet_rows"],
+                fields["max_text_bytes"]
             )
         }))
         .into_response(),
@@ -87,7 +95,7 @@ async fn extract_text_passes_the_file_to_the_ai_service() {
     response.assert_status_ok();
     assert_eq!(
         response.json::<Value>()["text"],
-        r#"Quarterly report | application/pdf | Some("q4.pdf") | 1000"#
+        r#"Quarterly report | application/pdf | Some("q4.pdf") | 1000 | 5242880"#
     );
 }
 
@@ -109,7 +117,7 @@ async fn extract_content_stores_the_extracted_text() {
         .get_text(&content_id)
         .await
         .unwrap();
-    assert_eq!(stored, "Minutes | text/plain | None | 1000");
+    assert_eq!(stored, "Minutes | text/plain | None | 1000 | 5242880");
 }
 
 #[tokio::test]
@@ -121,6 +129,17 @@ async fn busy_ai_service_asks_connectors_to_retry_later() {
         .await;
     response.assert_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(response.header(header::RETRY_AFTER), "17");
+}
+
+#[tokio::test]
+async fn interrupted_extraction_asks_connectors_to_retry_later() {
+    let (_fixture, server) = server(start_ai_service().await).await;
+    let response = server
+        .post("/sdk/extract-text")
+        .multipart(file("data", "application/x-interrupted"))
+        .await;
+    response.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.header(header::RETRY_AFTER), "30");
 }
 
 #[tokio::test]
@@ -151,11 +170,11 @@ async fn unreadable_file_fails_the_request() {
         .post("/sdk/extract-text")
         .multipart(file("data", "application/x-broken"))
         .await;
-    response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         response.json::<Value>()["error"]
             .as_str()
             .unwrap()
-            .contains("Content extraction failed: Broken file")
+            .contains("Unreadable file: Broken file")
     );
 }

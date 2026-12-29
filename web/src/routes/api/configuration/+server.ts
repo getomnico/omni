@@ -45,6 +45,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
 export const PATCH: RequestHandler = async (event) => {
     const { request, locals } = event
+    // Don't read a body from someone who isn't signed in.
+    if (!locals.user) throw error(401, 'Unauthorized')
     const body = parseBody(await request.json().catch(() => null))
     if (!body) {
         throw error(400, 'Body must be { scope: "global"|"user", key: string, value: object|null }')

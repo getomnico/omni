@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats'
 import { ProjectRepository } from '$lib/server/db/projects.js'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 
 export const GET: RequestHandler = async ({ params, locals }) => {
     const logger = locals.logger.child('chat')
@@ -107,7 +108,8 @@ export const PATCH: RequestHandler = async ({ params, locals, request }) => {
     }
 }
 
-export const DELETE: RequestHandler = async ({ params, locals }) => {
+export const DELETE: RequestHandler = async (event) => {
+    const { params, locals } = event
     const logger = locals.logger.child('chat')
     const chatId = params.chatId
 
@@ -124,8 +126,10 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
     }
 
     try {
-        await chatRepository.delete(chatId)
+        const deleted = await chatRepository.delete(chatId)
         logger.info('Chat deleted', { chatId })
+        // False when it was already deleted, which `get` above doesn't filter out.
+        if (deleted) await emitRequestEvent(event, 'chat.deleted', { chatId })
         return new Response(null, { status: 204 })
     } catch (error) {
         logger.error('Error deleting chat', error, { chatId })

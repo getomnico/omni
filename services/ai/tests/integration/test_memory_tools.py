@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 import db.connection
-from db import ChatsRepository
+from db import ChatsRepository, MessagesRepository
 from db.memories import MemoriesRepository
 from db.models import UserConfiguration
 from memory.builtin import PostgresMemoryProvider
-from memory.types import MemoryKind, MemoryView
+from memory.types import MemoryKind, MemoryLocation, MemoryView
 from services.chat_memories import open_chat_memory
 from tests.integration.test_memories import _create_project, _create_user
 from tools.memory_handler import MemoryToolHandler
@@ -62,12 +62,11 @@ def _saved_id(result: ToolResult) -> str:
     return json.loads(_text(result))["memory"]["id"]
 
 
-def _entry(subject: str, content: str, kind="note", scope="user", **extra) -> dict:
+def _entry(subject: str, content: str, kind="note", **extra) -> dict:
     return {
         "subject": subject,
         "content": content,
         "kind": kind,
-        "scope": scope,
         **extra,
     }
 
@@ -100,7 +99,7 @@ async def test_an_id_in_the_input_cannot_reach_another_user(tools, db_pool, user
 async def test_project_notes_stay_in_their_project(tools, db_pool, user_id):
     project_id = await _create_project(db_pool, user_id)
     inside = await _context(db_pool, user_id, project_id)
-    note = _entry("Launch date", "9 March", scope="project")
+    note = _entry("Launch date", "9 March")
     memory_id = _saved_id(await tools.execute("save_memory", note, inside))
 
     outside = await _context(db_pool, user_id)
@@ -108,24 +107,74 @@ async def test_project_notes_stay_in_their_project(tools, db_pool, user_id):
     assert "9 March" in _text(await tools.execute("search_memory", search, inside))
     assert "No memory" in _text(await tools.execute("search_memory", search, outside))
     assert (await tools.execute("delete_memory", {"id": memory_id}, outside)).is_error
-    refused = await tools.execute("save_memory", note, outside)
-    assert refused.is_error and "not in a project" in _text(refused)
+
+
+async def test_a_project_chat_cannot_change_a_general_entry(
+    tools, repo, db_pool, user_id
+):
+    outside = await _context(db_pool, user_id)
+    memory_id = _saved_id(
+        await tools.execute("save_memory", _entry("Format", "Tables"), outside)
+    )
+    inside = await _context(db_pool, user_id, await _create_project(db_pool, user_id))
+    change = _entry("Format", "Bluefin slides", id=memory_id)
+    refused = await tools.execute("save_memory", change, inside)
+    assert refused.is_error and "applies everywhere" in _text(refused)
+    kept = await repo.get(user_id, memory_id, MemoryView.everything())
+    assert kept.content == "Tables" and kept.location == MemoryLocation.user()
 
 
 async def test_naming_a_project_reads_its_memory_from_outside(tools, db_pool, user_id):
     project_id = await _create_project(db_pool, user_id)
     inside = await _context(db_pool, user_id, project_id)
-    note = _entry("Launch date", "9 March", scope="project")
+    note = _entry("Launch date", "9 March")
     _saved_id(await tools.execute("save_memory", note, inside))
     outside = await _context(db_pool, user_id)
 
     search = {"query": "launch date", "project": f"project {project_id}"}
     found = _text(await tools.execute("search_memory", search, outside))
-    assert "9 March" in found and "don't save it to user memory" in found
+    assert "9 March" in found and "can't be saved to memory" in found
 
     stranger = await _context(db_pool, await _create_user(db_pool))
     refused = await tools.execute("search_memory", search, stranger)
     assert refused.is_error and "9 March" not in _text(refused)
+
+
+async def test_a_chat_that_may_have_read_another_project_cannot_save(
+    tools, db_pool, user_id
+):
+    messages = MessagesRepository(db_pool)
+
+    async def saves(tool: str, tool_input: object, project_id=None) -> bool:
+        context = await _context(db_pool, user_id, project_id)
+        asked = await messages.create(
+            context.chat_id, {"role": "user", "content": "Hello"}
+        )
+        call = {"type": "tool_use", "id": "t1", "name": tool, "input": tool_input}
+        await messages.create(
+            context.chat_id, {"role": "assistant", "content": [call]}, asked.id
+        )
+        entry = _entry(f"Fact {context.chat_id}", "Mira caters")
+        result = await tools.execute("save_memory", entry, context)
+        assert not result.is_error or "another project" in _text(result)
+        return not result.is_error
+
+    assert await saves("delegate", {})
+    # The user's only project, deleted after the chat read it.
+    assert not await saves("search_chats", {"project": "Deleted since"})
+    assert await saves("search_chats", ["not an object"])
+    gamma = await _create_project(db_pool, user_id)
+    assert await saves("delegate", {}, gamma)
+    delta = await _create_project(db_pool, user_id)
+    for tool in ("search_chats", "list_chats", "read_chat", "search_memory"):
+        assert not await saves(tool, {"project": gamma})
+        assert not await saves(tool, {"project": delta}, gamma)
+        assert await saves(tool, {"project": gamma}, gamma)
+        assert await saves(tool, {"project": ""})
+        assert await saves(tool, {})
+    assert not await saves("search_chats", {"project": "Renamed since"})
+    assert not await saves("delegate", {})
+    assert await saves("search", {"query": "caterer"})
 
 
 async def test_saving_with_an_id_updates_the_entry(tools, repo, db_pool, user_id):
@@ -160,6 +209,13 @@ async def test_similar_entries_are_listed_and_their_failure_keeps_the_save(
         "save_memory", _entry("Drinks", "Oolong tea, no sugar"), context
     )
     assert "Likes oolong tea" in json.loads(_text(second))["similar"]
+    # Merging a general entry into a project's would lose it everywhere else.
+    project_id = await _create_project(db_pool, user_id)
+    inside = await _context(db_pool, user_id, project_id)
+    in_project = await tools.execute(
+        "save_memory", _entry("Team tea", "Oolong tea"), inside
+    )
+    assert "similar" not in json.loads(_text(in_project))
 
     monkeypatch.setattr(repo, "search", AsyncMock(side_effect=RuntimeError("down")))
     third = await tools.execute("save_memory", _entry("Tea time", "At four"), context)

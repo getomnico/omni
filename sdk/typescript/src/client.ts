@@ -7,6 +7,12 @@ import {
   type SdkSourceSyncData,
 } from './models.js';
 
+// Extraction can OCR a scanned file for minutes, and the AI service stops
+// working on a file once its client gave up, so extraction waits longer than
+// other requests. Node's fetch gives up on response headers after 5 minutes
+// anyway.
+const EXTRACT_TIMEOUT_MS = 5 * 60 * 1000;
+
 export class SdkClient {
   private readonly baseUrl: string;
   private readonly timeout: number;
@@ -88,7 +94,7 @@ export class SdkClient {
     const response = await fetch(url, {
       method: 'POST',
       body: formData,
-      signal: AbortSignal.timeout(this.timeout),
+      signal: AbortSignal.timeout(Math.max(this.timeout, EXTRACT_TIMEOUT_MS)),
     });
 
     if (!response.ok) {
@@ -121,7 +127,7 @@ export class SdkClient {
     const response = await fetch(url, {
       method: 'POST',
       body: formData,
-      signal: AbortSignal.timeout(this.timeout),
+      signal: AbortSignal.timeout(Math.max(this.timeout, EXTRACT_TIMEOUT_MS)),
     });
 
     if (!response.ok) {

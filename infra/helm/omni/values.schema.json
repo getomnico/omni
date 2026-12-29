@@ -641,6 +641,10 @@
             "http"
           ]
         },
+        "extractionWorkers": {
+          "type": "integer",
+          "minimum": 1
+        },
         "ocr": {
           "type": "object",
           "properties": {

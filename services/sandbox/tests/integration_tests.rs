@@ -2,6 +2,8 @@ mod common;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use common::SandboxTestFixture;
@@ -141,6 +143,189 @@ async fn test_output_truncation() {
         stdout.ends_with("... (output truncated)"),
         "expected truncation marker"
     );
+}
+
+#[tokio::test]
+async fn test_long_output_keeps_the_exit_code() {
+    let f = SandboxTestFixture::shared().await;
+
+    let resp = f
+        .client
+        .post(f.url("/execute/bash"))
+        .json(&json!({
+            "command": "head -c 1000000000 /dev/zero; head -c 1000000000 /dev/zero >&2; exit 3",
+            "chat_id": "long-output-test"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["exit_code"], 3);
+    for stream in ["stdout", "stderr"] {
+        let text = body[stream].as_str().unwrap();
+        assert!(text.len() < 110_000, "{stream} has {} bytes", text.len());
+        assert!(text.ends_with("... (output truncated)"));
+    }
+}
+
+async fn bash(f: &SandboxTestFixture, chat_id: &str, command: &str) -> String {
+    let resp = f
+        .client
+        .post(f.url("/execute/bash"))
+        .json(&json!({ "command": command, "chat_id": chat_id }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["exit_code"], 0, "{}", body["stderr"]);
+    body["stdout"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn test_git_output_does_not_fill_the_memory() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "git-output-test";
+
+    // The first command creates the repository. git runs the hook after every later one.
+    bash(&f, chat_id, "echo hello > small.txt").await;
+    for hook in [
+        "head -c 1000000000 /dev/zero >&2",
+        r"head -c 100000000 /dev/zero | tr '\0' '\377' >&2; exit 1",
+    ] {
+        let install = format!(
+            "cat > .git/hooks/pre-commit <<'EOF'\n#!/bin/sh\n{hook}\nEOF\nchmod +x .git/hooks/pre-commit"
+        );
+        bash(&f, chat_id, &install).await;
+        assert_eq!(bash(&f, chat_id, "cat small.txt").await, "hello\n");
+    }
+}
+
+#[tokio::test]
+async fn test_files_that_cannot_be_loaded_as_text() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "huge-file-test";
+    bash(
+        &f,
+        chat_id,
+        "mkfifo pipe; truncate -s 2G big.bin; echo big.bin > .gitignore",
+    )
+    .await;
+
+    for path in ["big.bin", "pipe"] {
+        let read = json!({ "path": path, "start_line": 1, "end_line": 5, "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/read")).json(&read);
+        assert_eq!(resp.send().await.unwrap().status(), 400, "read {path}");
+
+        let edit =
+            json!({ "path": path, "old_string": "a", "new_string": "b", "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/edit")).json(&edit);
+        assert_eq!(resp.send().await.unwrap().status(), 400, "edit {path}");
+    }
+
+    let write = json!({ "path": "pipe", "content": "x", "chat_id": chat_id });
+    let resp = f.client.post(f.url("/files/write")).json(&write);
+    let resp = resp.timeout(Duration::from_secs(10)).send().await.unwrap();
+    assert_eq!(resp.status(), 500);
+
+    let write =
+        json!({ "path": "long.txt", "content": "a long first version", "chat_id": chat_id });
+    let shorter = json!({ "path": "long.txt", "content": "short", "chat_id": chat_id });
+    for body in [write, shorter] {
+        let resp = f.client.post(f.url("/files/write")).json(&body);
+        assert_eq!(resp.send().await.unwrap().status(), 200);
+    }
+    assert_eq!(bash(&f, chat_id, "cat long.txt").await, "short");
+}
+
+#[tokio::test]
+async fn test_large_files_are_read_and_downloaded_in_parallel() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "parallel-test";
+    const SIZE: usize = 150_000_000;
+    bash(
+        &f,
+        chat_id,
+        &format!("head -c {SIZE} /dev/zero > video.bin; head -c 50000000 /dev/zero | tr '\\0' x > line.txt"),
+    )
+    .await;
+    let stat = json!({ "path": "video.bin", "chat_id": chat_id });
+    let resp = f.client.post(f.url("/files/stat")).json(&stat);
+    let stat: Value = resp.send().await.unwrap().json().await.unwrap();
+    let version = stat["version"].as_str().unwrap();
+
+    let download = async |query: &[(&str, &str)]| {
+        let resp = f.client.get(f.url("/files/download")).query(query);
+        let mut resp = resp.send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.content_length(), Some(SIZE as u64));
+        let mut received = 0;
+        while let Some(chunk) = resp.chunk().await.unwrap() {
+            received += chunk.len();
+        }
+        assert_eq!(received, SIZE);
+    };
+    let read = async || {
+        let body =
+            json!({ "path": "line.txt", "start_line": 1, "end_line": 1, "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/read")).json(&body);
+        assert_eq!(resp.send().await.unwrap().status(), 200);
+    };
+    let current = [("path", "video.bin"), ("chat_id", chat_id)];
+    let pinned = [
+        ("path", "video.bin"),
+        ("chat_id", chat_id),
+        ("version", version),
+    ];
+    download(&pinned).await;
+    tokio::join!(
+        download(&current),
+        download(&current),
+        download(&current),
+        download(&current),
+        read(),
+        read(),
+        read(),
+        read(),
+        read(),
+        read(),
+    );
+}
+
+#[tokio::test]
+async fn test_a_disconnect_does_not_cut_off_an_edited_file() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "disconnect-edit-test";
+    const SIZE: usize = 50_000_000;
+    let create = format!("head -c {SIZE} /dev/zero | tr '\\0' x > big.txt; echo a >> big.txt");
+    bash(&f, chat_id, &create).await;
+
+    for wait in (20..200).step_by(15) {
+        let edit =
+            json!({ "path": "big.txt", "old_string": "a", "new_string": "a", "chat_id": chat_id });
+        let resp = f.client.post(f.url("/files/edit")).json(&edit);
+        let _ = resp.timeout(Duration::from_millis(wait)).send().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let size = bash(&f, chat_id, "stat -c %s big.txt").await;
+        assert_eq!(size.trim(), (SIZE + 2).to_string(), "after {wait} ms");
+    }
+}
+
+#[tokio::test]
+async fn test_preview_refuses_a_huge_document() {
+    let f = SandboxTestFixture::shared().await;
+    let chat_id = "huge-preview-test";
+    bash(
+        &f,
+        chat_id,
+        "truncate -s 3G x.docx; echo x.docx > .gitignore",
+    )
+    .await;
+    let query = [("path", "x.docx"), ("chat_id", chat_id)];
+    let resp = f.client.get(f.url("/files/preview-pdf")).query(&query);
+    assert_eq!(resp.send().await.unwrap().status(), 400);
 }
 
 // ---------------------------------------------------------------------------

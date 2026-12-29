@@ -239,6 +239,9 @@ ai:
   # Later releases report healthy without one, so switch the default to http
   # once appVersion moves past 0.1.30. tcp only checks that the port is open.
   probeType: tcp
+  # Processes that extract the text of synced documents, per worker (so
+  # workers times this in all).
+  extractionWorkers: 1
   # OCR during the text extraction of synced documents, for PDF pages without a
   # text layer. Docling, when enabled, converts those files instead.
   ocr:
@@ -248,7 +251,7 @@ ai:
     languages: eng
     # Also OCR image files (scans). Photos and small images yield no text.
     images: false
-    maxPages: 50
+    maxPages: 20
     timeoutSeconds: 600
   # Volume for downloaded models, mounted at modelPath.
   persistence:
@@ -271,7 +274,7 @@ connectorManager:
   port: 3004
   maxConcurrentSyncs: 10
   maxConcurrentSyncsPerType: 3
-  # Also the number of extraction worker processes in the AI service.
+  # Extraction requests passed on to the AI service at once.
   extractionConcurrency: 2
   extractionRetryAfterSeconds: 30
   maxExtractInputBytes: 52428800
@@ -380,6 +383,7 @@ embeddings:
 #   redis     pass REDIS_URL
 #   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
 #   database  pass the DATABASE_* and DB_* settings
+#             No built-in connector needs these three. Leave them off.
 #   domain    pass OMNI_DOMAIN, taken from config.appUrl (used for webhooks)
 #   volumes, volumeMounts  raw Kubernetes entries added to the pod
 #   env       extra environment variables, as a map
@@ -388,7 +392,7 @@ connectors:
   web:
     enabled: true
     port: 4004
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
@@ -402,8 +406,8 @@ connectors:
   google:
     enabled: false
     port: 4001
-    redis: true
-    encryption: true
+    redis: false
+    encryption: false
     domain: true
     resources:
       requests:
@@ -438,7 +442,7 @@ connectors:
   atlassian:
     enabled: false
     port: 4003
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
@@ -681,7 +685,7 @@ connectors:
     port: 4013
     redis: false
     encryption: false
-    database: true
+    database: false
     resources:
       requests:
         cpu: 50m

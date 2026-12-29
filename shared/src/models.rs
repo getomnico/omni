@@ -273,56 +273,15 @@ impl TryFrom<&str> for ConfigurationMemoryMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-pub enum DoclingQualityPreset {
-    Fast,
-    Balanced,
-    Quality,
-}
-
-impl DoclingQualityPreset {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Fast => "fast",
-            Self::Balanced => "balanced",
-            Self::Quality => "quality",
-        }
-    }
-}
-
-impl Default for DoclingQualityPreset {
-    fn default() -> Self {
-        Self::Balanced
-    }
-}
-
-impl TryFrom<&str> for DoclingQualityPreset {
-    type Error = String;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "fast" => Ok(Self::Fast),
-            "balanced" => Ok(Self::Balanced),
-            "quality" => Ok(Self::Quality),
-            _ => Err(format!("Invalid Docling quality preset: {value}")),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalConfiguration {
-    pub docling_enabled: bool,
-    pub docling_quality_preset: DoclingQualityPreset,
     pub memory_mode_default: ConfigurationMemoryMode,
 }
 
 impl Default for GlobalConfiguration {
     fn default() -> Self {
         Self {
-            docling_enabled: false,
-            docling_quality_preset: DoclingQualityPreset::Balanced,
             memory_mode_default: ConfigurationMemoryMode::Off,
         }
     }
@@ -337,18 +296,6 @@ impl GlobalConfiguration {
 
         for (key, value) in rows {
             match key.as_str() {
-                "docling_enabled" => {
-                    configuration.docling_enabled = extract_bool_config_value(&value, "enabled")?
-                        .ok_or_else(|| {
-                        "docling_enabled.enabled must be a boolean".to_string()
-                    })?;
-                }
-                "docling_quality_preset" => {
-                    let preset = extract_string_config_value(&value, &["preset"])?
-                        .ok_or_else(|| "docling_quality_preset.preset is required".to_string())?;
-                    configuration.docling_quality_preset =
-                        DoclingQualityPreset::try_from(preset.as_str())?;
-                }
                 "memory_mode_default" => {
                     let mode = extract_string_config_value(&value, &["mode"])?
                         .ok_or_else(|| "memory_mode_default.value is required".to_string())?;
@@ -595,19 +542,6 @@ fn extract_string_config_value(
             Ok(None)
         }
         _ => Err("value must be a string or object".to_string()),
-    }
-}
-
-fn extract_bool_config_value(value: &JsonValue, key: &str) -> Result<Option<bool>, String> {
-    match value {
-        JsonValue::Null => Ok(None),
-        JsonValue::Bool(value) => Ok(Some(*value)),
-        JsonValue::Object(map) => match map.get(key) {
-            Some(JsonValue::Bool(value)) => Ok(Some(*value)),
-            Some(JsonValue::Null) | None => Ok(None),
-            Some(_) => Err(format!("{key} must be a boolean")),
-        },
-        _ => Err("value must be a boolean or object".to_string()),
     }
 }
 

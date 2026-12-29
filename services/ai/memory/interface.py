@@ -99,11 +99,16 @@ class MemoryProvider(Protocol):
         ...
 
     async def on_turn_started(
-        self, user_id: str, chat_id: str, project_id: str | None, message_seq: int
+        self,
+        user_id: str,
+        chat_id: str,
+        project_id: str | None,
+        message_seq: int | None,
     ) -> None:
         """Called as a turn of a chat with memory on starts.
 
-        `message_seq` is the `message_seq_num` of the user message it answers.
+        `message_seq` is the `message_seq_num` of the user message it answers, or None
+        if it resumes an earlier turn.
         """
         ...
 

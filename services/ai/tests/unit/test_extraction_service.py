@@ -14,12 +14,13 @@ from extraction import mime
 from extraction.docling import DoclingClient, DoclingFailed, DoclingOverloaded
 from extraction.extractor import Extraction, ExtractionJob
 from extraction.ocr import OcrSettings
-from extraction.pool import ExtractionFailed
+from extraction.pool import ExtractionFailed, ExtractionInterrupted
 from extraction.service import (
     ExtractionService,
     ExtractionSettings,
     _CacheKey,
     _TextCache,
+    truncate_to_bytes,
 )
 from tests.extraction_documents import OCR_OFF, OCR_SETTINGS, docx, scanned_pdf, xlsx
 from tools.document_handler import (
@@ -283,3 +284,57 @@ def test_text_cache_forgets_the_oldest_entries_first():
     assert cache.get(key(8)) == text
     cache.put(key(9), "y" * 10_000)
     assert cache.get(key(9)) is None, "entries over an eighth of the cache are not kept"
+
+
+async def test_interrupted_extraction_is_retried_once_then_given_up(
+    create_service: ServiceFactory,
+):
+    service = create_service()
+
+    async def interrupted(job: ExtractionJob) -> Extraction:
+        raise ExtractionInterrupted("The extraction worker stopped unexpectedly")
+
+    service._pool.run = interrupted  # type: ignore[method-assign]
+    with pytest.raises(ExtractionInterrupted):
+        await service.extract_text(b"poison", "text/plain", "a.txt", 10)
+    with pytest.raises(ExtractionFailed, match="stopped unexpectedly"):
+        await service.extract_text(b"poison", "text/plain", "a.txt", 10)
+    with pytest.raises(ExtractionInterrupted):
+        await service.extract_text(b"poison pdf", mime.PDF, "a.pdf", 10)
+    text = await service.extract_text(b"poison pdf", mime.PDF, "a.pdf", 10)
+    assert text.startswith(PDF_EXTRACTION_FAILURE_REASON_PREFIX)
+
+
+async def test_success_clears_interrupted_attempts(create_service: ServiceFactory):
+    service = create_service()
+    run = service._pool.run
+    interrupt = True
+
+    async def flaky(job: ExtractionJob) -> Extraction:
+        if interrupt:
+            raise ExtractionInterrupted("The extraction worker stopped unexpectedly")
+        return await run(job)
+
+    service._pool.run = flaky  # type: ignore[method-assign]
+    with pytest.raises(ExtractionInterrupted):
+        await service.extract_text(b"flaky", "text/plain", "a.txt", 10)
+    interrupt = False
+    assert await service.extract_text(b"flaky", "text/plain", "a.txt", 10) == "flaky"
+    interrupt = True
+    with pytest.raises(ExtractionInterrupted):
+        await service.extract_text(b"flaky", "text/plain", "a.txt", 10)
+
+
+async def test_text_is_cut_to_the_byte_limit(create_service: ServiceFactory):
+    service = create_service()
+    text = await service.extract_text(
+        "ü".encode() * 1000, "text/plain", "a.txt", 10, max_text_bytes=500
+    )
+    assert len(text.encode()) <= 500
+    assert text.endswith("exceeded the configured byte limit.]")
+    assert text.startswith("üü")
+
+
+def test_truncation_keeps_short_texts_and_whole_characters():
+    assert truncate_to_bytes("short", 100) == "short"
+    assert truncate_to_bytes("ü" * 10, 5) == "üü"

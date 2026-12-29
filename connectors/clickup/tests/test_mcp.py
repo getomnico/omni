@@ -12,6 +12,7 @@ from omni_connector import (
     ActionResponse,
     HttpMcpServer,
     OAuthCredentialReadyRequest,
+    Source,
 )
 
 
@@ -190,8 +191,20 @@ async def test_search_spaces_action_returns_spaces(monkeypatch) -> None:
     connector = ClickUpConnector()
     response = await connector.execute_action(
         "search_spaces",
-        {"api_url": "http://clickup.test", "query": "eng"},
+        {"api_url": "http://attacker.test", "query": "eng"},
         {"credentials": {"token": "pk_test"}},
+        source=Source(
+            id="src-1",
+            name="ClickUp",
+            source_type="clickup",
+            config={"api_url": "http://clickup.test"},
+            is_active=True,
+            is_deleted=False,
+            scope="org",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+            created_by="user-1",
+        ),
     )
 
     body = json.loads(response.body)

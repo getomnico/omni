@@ -1,4 +1,5 @@
 import { env } from '$env/dynamic/private'
+import { emitRequestEvent } from '$lib/server/extensions/events'
 import { json } from '@sveltejs/kit'
 import { eq } from 'drizzle-orm'
 import { db } from '$lib/server/db'
@@ -6,7 +7,8 @@ import { documents, sources } from '$lib/server/db/schema'
 import type { SearchResponse } from '$lib/types/search'
 import type { RequestHandler } from './$types'
 
-export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
+export const GET: RequestHandler = async (event) => {
+    const { params, url, fetch, locals } = event
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -103,6 +105,13 @@ export const GET: RequestHandler = async ({ params, url, fetch, locals }) => {
         }
 
         const docSourceType = doc.attributes?.source_type ?? result.source_type
+
+        await emitRequestEvent(event, 'document.opened', {
+            documentId,
+            sourceId: doc.source_id ?? null,
+            sourceType: docSourceType ?? null,
+            via: 'api',
+        })
 
         return json({
             id: doc.id,

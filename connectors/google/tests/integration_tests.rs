@@ -1,11 +1,17 @@
 mod common;
 
 use anyhow::Result;
+use omni_connector_sdk::SdkClient;
+use omni_google_connector::admin::AdminClient;
 use omni_google_connector::models::WebhookNotification;
+use omni_google_connector::routes;
+use omni_google_connector::sync::SyncManager;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::SyncStatus;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::net::TcpListener;
 
 use common::GoogleConnectorTestFixture;
 
@@ -137,6 +143,76 @@ async fn test_webhook_debounce_buffers_and_flushes() -> Result<()> {
         "failed sync run should record an error message"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webhook_ignores_unknown_sources() -> Result<()> {
+    let fixture = GoogleConnectorTestFixture::new().await?;
+    let real = fixture.source_id().to_string();
+
+    let user_id = fixture.create_test_user("webhook@example.com").await?;
+    let mut unusable = Vec::new();
+    for (source_type, change) in [
+        ("google_drive", "is_active = false"),
+        ("google_drive", "is_deleted = true"),
+        ("slack", "is_active = true"),
+    ] {
+        let id = fixture
+            .create_test_source("Unusable", source_type.to_string(), &user_id)
+            .await?;
+        sqlx::query(&format!("UPDATE sources SET {change} WHERE id = $1"))
+            .bind(&id)
+            .execute(fixture.pool())
+            .await?;
+        unusable.push(id);
+    }
+
+    for token in unusable.into_iter().chain([
+        shared::utils::generate_ulid(),
+        "x".repeat(6000),
+        format!("../source/{real}"),
+        format!("{real}?a=b"),
+    ]) {
+        fixture
+            .sync_manager
+            .handle_webhook_notification(WebhookNotification {
+                channel_id: "forged".to_string(),
+                resource_state: "change".to_string(),
+                resource_id: None,
+                resource_uri: None,
+                changed: None,
+                source_id: Some(token),
+            })
+            .await?;
+    }
+
+    assert!(fixture.sync_manager.webhook_debounce.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webhook_asks_google_to_retry_when_the_manager_is_down() -> Result<()> {
+    let admin_client = Arc::new(AdminClient::new());
+    let sync_manager = Arc::new(SyncManager::new(
+        Arc::clone(&admin_client),
+        SdkClient::new("http://127.0.0.1:1"),
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/webhook", listener.local_addr()?);
+    let router = routes::build_router(sync_manager, admin_client);
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("x-goog-channel-id", "channel")
+        .header("x-goog-resource-state", "change")
+        .header("x-goog-channel-token", shared::utils::generate_ulid())
+        .send()
+        .await?;
+
+    assert_eq!(response.status().as_u16(), 503);
     Ok(())
 }
 
@@ -581,6 +657,9 @@ mod sa_direct_tests {
         changes: Arc<Mutex<Option<JsonValue>>>,
         /// Captured /sdk/events/batch bodies.
         event_bodies: Arc<Mutex<Vec<JsonValue>>>,
+        /// Workspace groups served by the Admin API. Listing the members of
+        /// `UNLISTABLE_GROUP` fails.
+        groups: Arc<Mutex<Vec<JsonValue>>>,
         /// Count of /drive/v3/files list calls (to detect uncut full traversal).
         file_list_calls: Arc<AtomicUsize>,
         /// Query parameters captured for folder-discovery assertions.
@@ -689,6 +768,8 @@ mod sa_direct_tests {
             .route("/sdk/sync/:sync_run_id/complete", post(ok_json))
             .route("/sdk/sync/:sync_run_id/checkpoint", put(capture_checkpoint))
             .route("/admin/users", get(list_directory_users_mock))
+            .route("/admin/groups", get(list_groups_mock))
+            .route("/admin/groups/:key/members", get(list_group_members_mock))
             .route("/sdk/source/:source_id/connector-state", put(put_ok))
             .route("/sdk/connector-configs/:provider", get(connector_config_ok))
             .with_state(state.clone());
@@ -907,6 +988,23 @@ mod sa_direct_tests {
     ) -> Json<JsonValue> {
         state.checkpoints.lock().unwrap().push(body);
         Json(json!({}))
+    }
+
+    const UNLISTABLE_GROUP: &str = "unlistable@example.com";
+
+    async fn list_groups_mock(State(state): State<SaMockState>) -> Json<JsonValue> {
+        Json(json!({ "groups": *state.groups.lock().unwrap() }))
+    }
+
+    async fn list_group_members_mock(
+        Path(key): Path<String>,
+    ) -> Result<Json<JsonValue>, axum::http::StatusCode> {
+        if key == UNLISTABLE_GROUP {
+            return Err(axum::http::StatusCode::NOT_FOUND);
+        }
+        Ok(Json(
+            json!({ "members": [{"id": "1", "email": "boss@example.com", "type": "USER"}] }),
+        ))
     }
 
     async fn list_directory_users_mock(State(state): State<SaMockState>) -> Json<JsonValue> {
@@ -2012,6 +2110,43 @@ mod sa_direct_tests {
         // The report's manager is gone, so their record changed too.
         assert_eq!(second[1]["person"]["email"], "report@example.com");
         assert!(second[1]["person"]["manager_external_id"].is_null());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn group_with_unlistable_members_is_not_emptied() -> Result<()> {
+        let _guard = SA_ENV_LOCK.lock().await;
+        let (mock_base, state) = spawn_sa_mock().await?;
+        let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", format!("{}/drive/v3", mock_base)) };
+        state.set_permissions(json!([
+            { "id": "p1", "type": "user", "emailAddress": SA_CLIENT_EMAIL, "domain": null, "role": "organizer", "allowFileDiscovery": null, "permissionDetails": null }
+        ]));
+        *state.groups.lock().unwrap() = vec![
+            json!({"id": "g1", "email": UNLISTABLE_GROUP, "name": "Unlistable"}),
+            json!({"id": "g2", "email": "team@example.com", "name": "Team"}),
+        ];
+
+        run_people_sync(&mock_base, &state, None).await?;
+
+        if let Some(value) = previous_drive_base {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", value) };
+        } else {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::remove_var("GOOGLE_DRIVE_API_BASE") };
+        }
+
+        let synced_groups: Vec<JsonValue> = state
+            .event_bodies()
+            .iter()
+            .flat_map(|body| body["events"].as_array().cloned().unwrap_or_default())
+            .filter(|event| event["type"] == "group_membership_sync")
+            .map(|event| event["group_email"].clone())
+            .collect();
+        assert_eq!(synced_groups, vec![json!("team@example.com")]);
 
         Ok(())
     }

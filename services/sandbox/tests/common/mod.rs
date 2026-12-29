@@ -61,6 +61,14 @@ async fn start_container(execution_timeout: u32) -> SharedContainer {
         .await
         .expect("failed to start sandbox container");
 
+    // The same limit as docker-compose.yml, so holding too much in memory fails a test.
+    let status = Command::new("docker")
+        .args(["update", "--memory=512m", "--memory-swap=512m"])
+        .arg(container.id())
+        .status()
+        .expect("failed to run docker update");
+    assert!(status.success(), "docker update failed");
+
     let host_port = container
         .get_host_port_ipv4(8090)
         .await

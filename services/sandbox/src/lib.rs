@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tower_http::trace::TraceLayer;
 
 #[derive(Debug, Clone)]
@@ -50,6 +51,24 @@ impl SandboxConfig {
 pub struct AppState {
     pub config: SandboxConfig,
     pub git_locks: versioning::GitLocks,
+    text_files: Semaphore,
+}
+
+impl AppState {
+    pub fn new(config: SandboxConfig) -> Self {
+        Self {
+            config,
+            git_locks: versioning::GitLocks::new(),
+            text_files: Semaphore::new(2),
+        }
+    }
+
+    /// Hold this while a text file is in memory. Each one may be large, and all chats share the
+    /// memory.
+    pub async fn text_file_permit(&self) -> SemaphorePermit<'_> {
+        // Unwrap is safe: the semaphore is never closed.
+        self.text_files.acquire().await.unwrap()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -181,10 +200,7 @@ pub async fn run_server() -> anyhow::Result<()> {
         tracing::warn!("Sandbox isolation is disabled: user code can reach the network");
     }
 
-    let state = Arc::new(AppState {
-        config: config.clone(),
-        git_locks: versioning::GitLocks::new(),
-    });
+    let state = Arc::new(AppState::new(config.clone()));
     let app = create_app(state);
 
     let addr = format!("0.0.0.0:{}", config.port);
