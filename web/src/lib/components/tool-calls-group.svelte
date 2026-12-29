@@ -108,7 +108,7 @@
         content.filter((block): block is ToolMessageContent => block.type === 'tool'),
     )
     let finalResponseBlocks = $derived(contentParts.response)
-    let hasCollapsibleWork = $derived(workItems.some((item) => !isQuestion(item)))
+    let hasCollapsibleWork = $derived(workItems.length > 0)
     let hasFinalResponse = $derived(finalResponseBlocks.some(hasVisibleResponse))
     let allToolsComplete = $derived(
         toolBlocks.length > 0 && toolBlocks.every((block) => isToolCallComplete(block)),
@@ -135,12 +135,6 @@
     function blockRenderKey(block: MessageContent[number]): string {
         if (block.type === 'text') return `text:${block.id}`
         return `${block.type}:${block.id}`
-    }
-
-    function isQuestion(
-        item: ToolCallDisplayItem,
-    ): item is Extract<ToolCallDisplayItem, { type: 'tools' }> {
-        return item.type === 'tools' && item.group.toolName === ASK_USER_TOOL_NAME
     }
 
     function workItemKey(item: ToolCallDisplayItem): string {
@@ -188,7 +182,11 @@
                         {onPreviewCitation} />
                 </div>
             {:else if item.group.toolName === ASK_USER_TOOL_NAME}
-                {@render questionRows(item.group.messages)}
+                {#each item.group.messages as message (message.toolUse.id)}
+                    <div in:fly={{ y: 4, duration: 300 }}>
+                        <QuestionAnswerRow {message} />
+                    </div>
+                {/each}
             {:else if item.group.toolName === DELEGATE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
                     <div in:fly={{ y: 4, duration: 300 }}>
@@ -233,21 +231,6 @@
             </div>
         {/each}
     </div>
-{/snippet}
-
-{#snippet questionRows(messages: ToolMessageContent[])}
-    {#each messages as message (message.toolUse.id)}
-        <div in:fly={{ y: 4, duration: 300 }}>
-            <QuestionAnswerRow {message} />
-        </div>
-    {/each}
-{/snippet}
-
-<!-- The user's own answers stay visible when the steps around them are folded away. -->
-{#snippet foldedQuestions(items: ToolCallDisplayItem[])}
-    {#each items.filter(isQuestion) as item (workItemKey(item))}
-        {@render questionRows(item.group.messages)}
-    {/each}
 {/snippet}
 
 {#snippet inlineBlock(block: ToolMessageContent)}
@@ -299,9 +282,6 @@
                 </Accordion.Content>
             </Accordion.Item>
         </Accordion.Root>
-        {#if workExpanded !== 'work'}
-            {@render foldedQuestions(workItems)}
-        {/if}
         {@render artifactList()}
     </div>
 {:else}
@@ -325,9 +305,6 @@
                         </Accordion.Content>
                     </Accordion.Item>
                 </Accordion.Root>
-                {#if workExpanded !== 'steps'}
-                    {@render foldedQuestions(streamingPartition.collapsed)}
-                {/if}
             {/if}
             <div>{@render workTimeline(streamingPartition.visible)}</div>
             {@render artifactList()}
