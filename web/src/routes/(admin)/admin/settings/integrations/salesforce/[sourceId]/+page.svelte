@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import {
         InlineAlert,
@@ -109,6 +110,10 @@
         oauthDialogOpen = false
         oauthDialogProvider = null
     }
+
+    const userReadOAuthUrl = $derived(
+        `/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`,
+    )
 </script>
 
 <UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
@@ -188,7 +193,8 @@
                     type="button"
                     variant="outline"
                     disabled={oauthDialogLoading || userOAuthConfigured !== true}
-                    href={`/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`}>
+                    href={userReadOAuthUrl}
+                    onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
                     {#if userOAuthConfigured === false}
                         Configure OAuth client first
                     {:else if data.actionAuth.authorized}

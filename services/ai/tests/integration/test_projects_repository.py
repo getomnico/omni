@@ -10,12 +10,17 @@ import asyncpg
 import pytest
 from ulid import ULID
 
+import db.connection
+import routers.chat as chat_module
+
 from db import (
     ChatsRepository,
     ProjectAttachmentsRepository,
     ProjectsRepository,
     UsersRepository,
 )
+
+from tests.helpers import create_test_document, create_test_source
 
 pytestmark = pytest.mark.integration
 
@@ -46,7 +51,9 @@ async def _insert_project(db_pool, user_id: str, name: str) -> str:
     return project_id
 
 
-async def _insert_document_attachment(db_pool, project_id: str) -> str:
+async def _insert_document_attachment(
+    db_pool, project_id: str, document_id: str | None = None
+) -> str:
     attachment_id = str(ULID())
     async with db_pool.acquire() as conn:
         await conn.execute(
@@ -57,7 +64,7 @@ async def _insert_document_attachment(db_pool, project_id: str) -> str:
             """,
             attachment_id,
             project_id,
-            str(ULID()),
+            document_id or str(ULID()),
         )
     return attachment_id
 
@@ -112,3 +119,55 @@ async def test_list_attachments_joins_live_projects_only(db_pool, project_user):
                 project_id,
                 first,
             )
+
+
+@pytest.mark.asyncio
+async def test_project_context_lists_only_readable_documents(
+    db_pool, project_user, monkeypatch
+):
+    monkeypatch.setattr(db.connection, "_db_pool", db_pool)
+    source_id = await create_test_source(db_pool, project_user.id, "google_drive")
+    group_id = str(ULID())
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO groups (id, source_id, email) VALUES ($1, $2, $3)",
+            group_id,
+            source_id,
+            "team@groups.test",
+        )
+        await conn.execute(
+            "INSERT INTO group_memberships (id, group_id, member_email) VALUES ($1, $2, $3)",
+            str(ULID()),
+            group_id,
+            project_user.email,
+        )
+
+    project_id = await _insert_project(db_pool, project_user.id, "Context")
+    documents: dict[str, str] = {}
+    for title, permissions in {
+        "Public": {"public": True, "users": [], "groups": []},
+        "Shared": {
+            "public": False,
+            "users": [project_user.email.lower()],
+            "groups": [],
+        },
+        "Group": {"public": False, "users": [], "groups": ["team@groups.test"]},
+        "Other": {"public": False, "users": ["other@test.example"], "groups": []},
+    }.items():
+        documents[title] = await create_test_document(
+            db_pool, source_id, title, "content", permissions=permissions
+        )
+        await _insert_document_attachment(db_pool, project_id, documents[title])
+
+    chat = await ChatsRepository(pool=db_pool).create(
+        project_user.id, project_id=project_id
+    )
+    instructions, lines = await chat_module._load_project_context(
+        chat, project_user.email
+    )
+
+    assert instructions == "Always answer in German."
+    assert sorted(lines or []) == [
+        f"{title} [_ref:{documents[title]}]" for title in ("Group", "Public", "Shared")
+    ]
+    assert await chat_module._load_project_context(chat, None) == (instructions, None)

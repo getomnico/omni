@@ -1,4 +1,5 @@
 import { serviceFetch } from '$lib/server/service-secret'
+import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
 import { fetchConnectorRunState, type ConnectorRunState } from '$lib/server/connector-catalog'
 import { sourcesRepository } from '$lib/server/repositories/sources'
@@ -49,6 +50,8 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
 }
 
 export const load: LayoutServerLoad = async ({ params, locals }) => {
+    requireAdmin(locals)
+
     if (!params.sourceId) {
         return {
             source: null,

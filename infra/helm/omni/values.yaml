@@ -26,7 +26,7 @@ config:
   docling:
     # Leave empty to use the chart's docling Service name.
     url: ""
-  semanticSearchTimeoutMs: 1000
+  semanticSearchTimeoutMs: 5000
   database:
     maxConnections: 10
     acquireTimeoutSeconds: 3

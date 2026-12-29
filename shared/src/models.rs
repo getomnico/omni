@@ -634,7 +634,7 @@ pub struct DateFilter {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, try_from = "JsonValue")]
 pub enum AttributeFilter {
     /// Single value exact match
     Exact(JsonValue),
@@ -647,6 +647,43 @@ pub enum AttributeFilter {
         #[serde(skip_serializing_if = "Option::is_none")]
         lte: Option<JsonValue>,
     },
+}
+
+// A catch-all untagged JsonValue would also consume arrays and range objects.
+impl TryFrom<JsonValue> for AttributeFilter {
+    type Error = &'static str;
+
+    fn try_from(value: JsonValue) -> Result<Self, Self::Error> {
+        match value {
+            JsonValue::Array(values) => {
+                if values.is_empty() || values.iter().any(|v| v.is_array() || v.is_object()) {
+                    return Err("An attribute list must contain one or more scalar values");
+                }
+                Ok(Self::AnyOf(values))
+            }
+            JsonValue::Object(mut bounds) => {
+                let gte = bounds.remove("gte");
+                let lte = bounds.remove("lte");
+                if !bounds.is_empty() || (gte.is_none() && lte.is_none()) {
+                    return Err("An attribute range requires gte or lte");
+                }
+                if gte
+                    .iter()
+                    .chain(&lte)
+                    .any(|v| !v.is_number() && !v.is_string())
+                {
+                    return Err("Range bounds must be strings or numbers");
+                }
+                if let (Some(a), Some(b)) = (&gte, &lte)
+                    && a.is_number() != b.is_number()
+                {
+                    return Err("Range bounds must have the same type");
+                }
+                Ok(Self::Range { gte, lte })
+            }
+            scalar => Ok(Self::Exact(scalar)),
+        }
+    }
 }
 
 /// Alternative names users can type for a source type, e.g. `drive` for
@@ -1651,6 +1688,10 @@ mod tests {
         let serialized = serde_json::to_value(&filter).unwrap();
         assert!(serialized.is_array());
         assert_eq!(serialized.as_array().unwrap().len(), 2);
+        assert_eq!(
+            serde_json::from_value::<AttributeFilter>(serialized).unwrap(),
+            filter
+        );
     }
 
     #[test]
@@ -1662,6 +1703,23 @@ mod tests {
         let serialized = serde_json::to_value(&filter).unwrap();
         assert_eq!(serialized["gte"], json!(10));
         assert_eq!(serialized["lte"], json!(100));
+        assert_eq!(
+            serde_json::from_value::<AttributeFilter>(serialized).unwrap(),
+            filter
+        );
+    }
+
+    #[test]
+    fn test_attribute_filter_rejects_malformed_lists_and_ranges() {
+        for value in [
+            json!([]),
+            json!([{}]),
+            json!({}),
+            json!({"unknown":1}),
+            json!({"gte":1, "lte":"9"}),
+        ] {
+            assert!(serde_json::from_value::<AttributeFilter>(value).is_err());
+        }
     }
 
     #[test]

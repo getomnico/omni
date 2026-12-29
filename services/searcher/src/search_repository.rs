@@ -1,9 +1,10 @@
+use crate::models::SearchRequest;
 use pgvector::Vector;
 use serde_json::Value as JsonValue;
 use shared::{
     db::error::DatabaseError,
     db::repositories::document,
-    models::{AttributeFilter, ChunkResult, DateFilter, Document, Facet, FacetValue},
+    models::{AttributeFilter, DateFilter, Facet, FacetValue},
 };
 use sqlx::{FromRow, PgPool, Row, postgres::PgRow};
 use std::collections::{HashMap, HashSet};
@@ -13,24 +14,36 @@ use tracing::debug;
 /// doesn't miss relevant results.
 const CANDIDATE_PADDING: i64 = 200;
 
-/// Maximum candidates considered for facet counts. TopN pushes this limit into
+/// Shared candidate window for hybrid search and facets. TopN pushes this limit into
 /// the Tantivy index scan, avoiding full result-set materialisation.
-const FACET_CANDIDATE_LIMIT: i64 = 10_000;
+pub const LEXICAL_WINDOW: i64 = 10_000;
+
+/// Attribute values are examples for the search tool, so they come from the most
+/// recently updated documents. This keeps the query fast for people who can read
+/// a very large number of documents.
+const ATTRIBUTE_VALUES_WINDOW: i64 = 50_000;
 
 /// Drop weak fulltext matches relative to the strongest recency-adjusted score.
 /// Keep this in SQL so `total_count` and pagination use the same row universe
 /// as displayed fulltext hits.
 const MIN_SCORE_RATIO: f32 = 0.15;
 
+/// Fetch only ranking and deduplication fields until the final page is known.
 #[derive(FromRow)]
 pub struct SearchHit {
-    #[sqlx(flatten)]
-    pub document: Document,
+    pub id: String,
+    pub external_id: String,
+    pub source_type: String,
+    pub author: Option<String>,
     pub score: f32,
-    #[sqlx(default)]
     pub content_snippets: Option<Vec<String>>,
-    #[sqlx(default)]
-    pub source_type: Option<String>,
+}
+
+pub struct ChunkResult {
+    pub hit: SearchHit,
+    pub chunk_start_offset: i32,
+    pub chunk_end_offset: i32,
+    pub chunk_index: i32,
 }
 
 struct SearchHitWithTotalRow {
@@ -152,25 +165,12 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
 
         if document_id.is_some() {
             filters.push(format!("d.id = ${}", param_idx));
             param_idx += 1;
-        }
-
-        // Person filters: strict author filtering via BM25 index on metadata
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("d.metadata ||| 'author:{escaped}'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
         }
 
         let filter_where = if filters.is_empty() {
@@ -227,9 +227,10 @@ impl SearchDocumentRepository {
             -- example two IMAP accounts seeing the same thread), but external_id is
             -- only considered canonical within a connector/source-type namespace.
             deduped_candidates AS MATERIALIZED (
-                SELECT id, score
+                SELECT id, score, external_id, source_type, author
                 FROM (
-                    SELECT rc.id, rc.score,
+                    SELECT rc.id, rc.score, d.external_id, s.source_type::text AS source_type,
+                           d.metadata->>'author' AS author,
                            ROW_NUMBER() OVER (
                                PARTITION BY s.source_type, d.external_id
                                ORDER BY rc.score DESC,
@@ -250,31 +251,15 @@ impl SearchDocumentRepository {
                 SELECT COUNT(*)::bigint AS total_count FROM deduped_candidates
             ),
             ranked AS (
-                SELECT dc.id, dc.score
-                FROM deduped_candidates dc
-                ORDER BY score DESC
+                SELECT id, score, external_id, source_type, author
+                FROM deduped_candidates
+                ORDER BY score DESC, id
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
-            ),
-            hits AS (
-                SELECT r.id, r.score,
-                       d.source_id, d.external_id, d.title, d.content_id, d.content_type,
-                       d.file_size, d.file_extension, d.url,
-                       d.metadata, d.permissions, d.attributes, d.created_at, d.updated_at, d.last_indexed_at,
-                       NULL::text[] as content_snippets,
-                       s.source_type::text as source_type
-                FROM ranked r
-                JOIN documents d ON d.id = r.id
-                JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
             )
-            SELECT h.id, h.score,
-                   h.source_id, h.external_id, h.title, h.content_id, h.content_type,
-                   h.file_size, h.file_extension, h.url,
-                   h.metadata, h.permissions, h.attributes, h.created_at, h.updated_at, h.last_indexed_at,
-                   h.content_snippets, h.source_type,
-                   t.total_count
+            SELECT r.*, NULL::text[] AS content_snippets, t.total_count
             FROM total t
-            LEFT JOIN hits h ON TRUE
-            ORDER BY h.score DESC NULLS LAST"#,
+            LEFT JOIN ranked r ON TRUE
+            ORDER BY r.score DESC NULLS LAST, r.id"#,
             filter_where = filter_where,
             recency_expr = recency_expr,
             candidate_limit_idx = candidate_limit_idx,
@@ -299,7 +284,11 @@ impl SearchDocumentRepository {
             query_builder = query_builder.bind(doc_id);
         }
 
-        let candidate_limit = FACET_CANDIDATE_LIMIT.max(offset + limit + CANDIDATE_PADDING);
+        let candidate_limit = LEXICAL_WINDOW.max(
+            offset
+                .saturating_add(limit)
+                .saturating_add(CANDIDATE_PADDING),
+        );
         query_builder = query_builder
             .bind(candidate_limit)
             .bind(limit)
@@ -341,28 +330,8 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
-
-        // Apply person filters (from `by:Name` operators) here too — without
-        // this, an empty-query browse with `by:Alice` silently ignores the
-        // person filter and returns everything.
-        //
-        // Uses plain JSONB ILIKE instead of the `metadata ||| 'author:X'` BM25
-        // operator because BM25 operators require a BM25 scoring context
-        // (the `@@@` operator elsewhere in the query). In the filter-only path
-        // there's no `@@@`, so BM25 operators are no-ops and every row matches.
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("d.metadata->>'author' ILIKE '%{escaped}%'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
-        }
 
         let filter_where = if filters.is_empty() {
             String::new()
@@ -405,34 +374,28 @@ impl SearchDocumentRepository {
                 SELECT COUNT(*)::bigint AS total_count FROM deduped_scope
             ),
             ranked AS (
-                SELECT ds.id
-                FROM deduped_scope ds
-                JOIN documents d ON d.id = ds.id
-                ORDER BY COALESCE(
+                SELECT ds.id, COALESCE(
                     CASE WHEN d.metadata->>'updated_at' IS NOT NULL
                          AND pg_input_is_valid(d.metadata->>'updated_at', 'timestamptz')
                     THEN (d.metadata->>'updated_at')::timestamptz END,
-                    d.updated_at) DESC
+                    d.updated_at) AS sort_date
+                FROM deduped_scope ds
+                JOIN documents d ON d.id = ds.id
+                ORDER BY sort_date DESC, ds.id
                 LIMIT ${limit_idx} OFFSET ${offset_idx}
             ),
             hits AS (
-                SELECT d.id, 0.0::real as score, d.source_id, d.external_id, d.title, d.content_id, d.content_type,
-                       d.file_size, d.file_extension, d.url,
-                       d.metadata, d.permissions, d.attributes, d.created_at, d.updated_at, d.last_indexed_at,
-                       ARRAY[LEFT(d.content, 240)] as content_snippets,
+                SELECT d.id, 0.0::real as score, d.external_id, r.sort_date, d.metadata->>'author' AS author,
+                       CASE WHEN d.content IS NOT NULL THEN ARRAY[LEFT(d.content, 240)] END as content_snippets,
                        s.source_type::text as source_type
                 FROM ranked r
                 JOIN documents d ON d.id = r.id
                 JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
             )
-            SELECT h.id, h.score, h.source_id, h.external_id, h.title, h.content_id, h.content_type,
-                   h.file_size, h.file_extension, h.url,
-                   h.metadata, h.permissions, h.attributes, h.created_at, h.updated_at, h.last_indexed_at,
-                   h.content_snippets, h.source_type,
-                   t.total_count
+            SELECT h.*, t.total_count
             FROM total t
             LEFT JOIN hits h ON TRUE
-            ORDER BY h.updated_at DESC NULLS LAST
+            ORDER BY h.sort_date DESC NULLS LAST, h.id
             "#,
             filter_where = filter_where,
             limit_idx = param_idx,
@@ -472,10 +435,10 @@ impl SearchDocumentRepository {
         let rows: Vec<(String, Option<Vec<String>>)> = sqlx::query_as(
             r#"
             SELECT id,
-                   ARRAY[ts_headline('english', content,
+                   CASE WHEN content IS NOT NULL THEN ARRAY[ts_headline('english', content,
                        plainto_tsquery('english', $2),
                        'StartSel=**, StopSel=**, MaxFragments=3, MaxWords=30, MinWords=10'
-                   )] as content_snippets
+                   )] END as content_snippets
             FROM documents
             WHERE id = ANY($1)
             "#,
@@ -505,31 +468,41 @@ impl SearchDocumentRepository {
         &self,
         embedding: Vec<f32>,
         model_name: &str,
-        source_types: Option<&[String]>,
-        content_types: Option<&[String]>,
+        SearchRequest {
+            source_types,
+            content_types,
+            document_id,
+            attribute_filters,
+            date_filter,
+            person_filters,
+            user_email,
+            ..
+        }: &SearchRequest,
         limit: i64,
         offset: i64,
-        user_email: Option<&str>,
         user_groups: &[String],
-        document_id: Option<&str>,
         recency_boost_weight: f32,
         recency_half_life_days: f32,
     ) -> Result<Vec<ChunkResult>, DatabaseError> {
-        let dims = embedding.len() as i16;
+        let dims = embedding.len();
         let vector = Vector::from(embedding);
 
-        let mut where_conditions = Vec::new();
-
-        // Filter to matching dimensions so the partial HNSW index is used
-        where_conditions.push(format!("e.dimensions = ${}", 4));
-
-        // Fixed bind slots: $1=vector, $2=limit, $3=offset, $4=dims,
-        // $5=recency_boost_weight, $6=recency_half_life_days, $7=model_name.
-        // Dynamic filters (document_id, source_types, content_types) start at $8.
-        let mut bind_index = 8;
-
+        // The partial HNSW indexes require both the cast and a dimension predicate
+        // the planner can prove even with a generic prepared plan. A single
+        // document is better served by an exact scan of its own chunks.
+        let indexed = document_id.is_none() && matches!(dims, 512 | 768 | 1024);
+        let distance = if indexed {
+            format!("e.embedding::vector({dims}) <=> $1")
+        } else {
+            "e.embedding <=> $1".to_string()
+        };
         // Only vectors from the model that embedded the query are comparable.
-        where_conditions.push("e.model_name = $7".to_string());
+        let mut where_conditions = vec![
+            format!("e.dimensions = {dims}"),
+            "e.model_name = $4".to_string(),
+        ];
+        // $1=vector, $2=limit, $3=offset, $4=model, $5 and $6 control recency.
+        let mut bind_index = 7;
 
         if document_id.is_some() {
             where_conditions.push(format!("e.document_id = ${}", bind_index));
@@ -552,6 +525,12 @@ impl SearchDocumentRepository {
             }
         }
 
+        add_metadata_filters(
+            &mut where_conditions,
+            attribute_filters.as_ref(),
+            date_filter.as_ref(),
+            person_filters.as_deref(),
+        );
         if let Some(email) = user_email {
             where_conditions.push(generate_permission_filter(email, user_groups));
         }
@@ -571,12 +550,15 @@ impl SearchDocumentRepository {
                 / (86400.0 * $6::double precision)))::real"
         );
 
+        // A generic plan cannot estimate a parameterized LIMIT and may sort
+        // the entire embedding table. Expose the integer bound to the planner.
+        let candidate_limit = limit.saturating_add(offset).saturating_mul(3);
         let query_str = format!(
             r#"
             WITH candidates AS MATERIALIZED (
                 SELECT
                     e.document_id,
-                    e.embedding <=> $1 as distance,
+                    {distance} as distance,
                     e.chunk_start_offset,
                     e.chunk_end_offset,
                     e.chunk_index,
@@ -588,8 +570,8 @@ impl SearchDocumentRepository {
                 JOIN documents d ON e.document_id = d.id
                 JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
                 {where_clause}
-                ORDER BY e.embedding <=> $1
-                LIMIT ($2 + $3) * 3
+                ORDER BY {distance}
+                LIMIT {candidate_limit}
             ),
             scored_candidates AS (
                 SELECT
@@ -600,11 +582,12 @@ impl SearchDocumentRepository {
                     c.chunk_index,
                     c.external_id,
                     c.doc_updated_at,
+                    c.doc_metadata->>'author' AS author,
                     c.source_type
                 FROM candidates c
             ),
             deduped_candidates AS (
-                SELECT document_id, distance, chunk_start_offset, chunk_end_offset, chunk_index
+                SELECT document_id, distance
                 FROM (
                     SELECT sc.*,
                            ROW_NUMBER() OVER (
@@ -614,16 +597,23 @@ impl SearchDocumentRepository {
                     FROM scored_candidates sc
                 ) ranked_candidates
                 WHERE dedupe_rank = 1
+                ORDER BY distance, document_id
+                LIMIT $2 OFFSET $3
+            ),
+            -- A document consumes one rank even when several passages match.
+            passages AS (
+                SELECT sc.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY sc.document_id ORDER BY sc.distance, sc.chunk_index
+                       ) AS passage_rank
+                FROM scored_candidates sc
+                JOIN deduped_candidates dc USING (document_id)
             )
-            SELECT
-                dc.document_id,
-                dc.distance,
-                dc.chunk_start_offset,
-                dc.chunk_end_offset,
-                dc.chunk_index
-            FROM deduped_candidates dc
-            ORDER BY distance
-            LIMIT $2 OFFSET $3
+            SELECT document_id, external_id, source_type::text, author, distance,
+                   chunk_start_offset, chunk_end_offset, chunk_index
+            FROM passages
+            WHERE passage_rank <= 5
+            ORDER BY distance, document_id, chunk_index
             "#,
             where_clause = where_clause,
             recency_expr = recency_expr,
@@ -633,10 +623,9 @@ impl SearchDocumentRepository {
             .bind(&vector)
             .bind(limit)
             .bind(offset)
-            .bind(dims)
+            .bind(model_name)
             .bind(recency_boost_weight as f64)
-            .bind(recency_half_life_days as f64)
-            .bind(model_name);
+            .bind(recency_half_life_days as f64);
 
         if let Some(doc_id) = document_id {
             query = query.bind(doc_id);
@@ -654,15 +643,33 @@ impl SearchDocumentRepository {
             }
         }
 
-        let results = query.fetch_all(&self.pool).await?;
+        let results = if indexed {
+            // pgvector filters after scanning the graph. Keep scanning past
+            // rejected candidates without changing settings on pooled connections.
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET LOCAL hnsw.iterative_scan = strict_order")
+                .execute(&mut *tx)
+                .await?;
+            let rows = query.fetch_all(&mut *tx).await?;
+            tx.commit().await?;
+            rows
+        } else {
+            query.fetch_all(&self.pool).await?
+        };
         let chunk_results = results
             .into_iter()
             .map(|row| {
                 let distance: Option<f64> = row.get("distance");
                 let similarity = (1.0 - distance.unwrap_or(1.0)) as f32;
                 ChunkResult {
-                    document_id: row.get("document_id"),
-                    similarity_score: similarity,
+                    hit: SearchHit {
+                        id: row.get("document_id"),
+                        external_id: row.get("external_id"),
+                        source_type: row.get("source_type"),
+                        score: similarity,
+                        author: row.get("author"),
+                        content_snippets: None,
+                    },
                     chunk_start_offset: row.get("chunk_start_offset"),
                     chunk_end_offset: row.get("chunk_end_offset"),
                     chunk_index: row.get("chunk_index"),
@@ -702,6 +709,7 @@ impl SearchDocumentRepository {
                 user_email,
                 user_groups,
                 date_filter,
+                person_filters,
             );
             let where_clause = if filters.is_empty() {
                 String::new()
@@ -745,20 +753,8 @@ impl SearchDocumentRepository {
             user_email,
             user_groups,
             date_filter,
+            person_filters,
         );
-
-        if let Some(persons) = person_filters {
-            let conditions: Vec<String> = persons
-                .iter()
-                .map(|p| {
-                    let escaped = p.replace('\'', "''");
-                    format!("metadata ||| 'author:{escaped}'")
-                })
-                .collect();
-            if !conditions.is_empty() {
-                filters.push(format!("({})", conditions.join(" OR ")));
-            }
-        }
 
         let filter_where = if filters.is_empty() {
             String::new()
@@ -799,7 +795,7 @@ impl SearchDocumentRepository {
             }
         }
 
-        query_builder = query_builder.bind(FACET_CANDIDATE_LIMIT);
+        query_builder = query_builder.bind(LEXICAL_WINDOW);
 
         let facet_rows = query_builder.fetch_all(&self.pool).await?;
         Ok(rows_to_facets(facet_rows))
@@ -809,13 +805,28 @@ impl SearchDocumentRepository {
         &self,
         keys: &[String],
         limit: i64,
+        source_ids: &[String],
+        user_email: Option<&str>,
+        user_groups: &[String],
     ) -> Result<HashMap<String, Vec<String>>, DatabaseError> {
-        if keys.is_empty() {
+        if keys.is_empty() || source_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(
+        let mut filters = vec!["source_id = ANY($3)".to_string()];
+        if let Some(email) = user_email {
+            filters.push(generate_permission_filter(email, user_groups));
+        }
+
+        let query = format!(
             r#"
+            WITH recent AS (
+                SELECT attributes
+                FROM documents
+                WHERE {}
+                ORDER BY updated_at DESC
+                LIMIT {ATTRIBUTE_VALUES_WINDOW}
+            )
             SELECT key, val FROM (
                 SELECT
                     key,
@@ -823,18 +834,21 @@ impl SearchDocumentRepository {
                     ROW_NUMBER() OVER (PARTITION BY key ORDER BY val) AS rn
                 FROM (
                     SELECT DISTINCT k AS key, attributes->>k AS val
-                    FROM documents, UNNEST($1::text[]) AS k
+                    FROM recent, UNNEST($1::text[]) AS k
                     WHERE attributes ? k AND attributes->>k IS NOT NULL
                 ) distinct_vals
             ) ranked
             WHERE rn <= $2
             ORDER BY key, val
             "#,
-        )
-        .bind(keys)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?;
+            filters.join(" AND ")
+        );
+        let rows: Vec<(String, String)> = sqlx::query_as(&query)
+            .bind(keys)
+            .bind(limit)
+            .bind(source_ids)
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut result: HashMap<String, Vec<String>> = HashMap::new();
         for (key, val) in rows {
@@ -932,6 +946,7 @@ fn build_common_filters(
     user_email: Option<&str>,
     user_groups: &[String],
     date_filter: Option<&DateFilter>,
+    person_filters: Option<&[String]>,
 ) {
     if !source_ids.is_empty() {
         filters.push(format!("source_id = ANY(${})", param_idx));
@@ -944,49 +959,73 @@ fn build_common_filters(
         *param_idx += 1;
     }
 
+    if let Some(email) = user_email {
+        filters.push(generate_permission_filter(email, user_groups));
+    }
+    add_metadata_filters(filters, attribute_filters, date_filter, person_filters);
+}
+
+fn attribute_match(key: &str, value: &JsonValue) -> String {
+    let escaped_key = key.replace('\'', "''");
+    let term = json_value_to_term_string(value).replace('\'', "''");
+    // A type is a single classification. A term query for "Invoice" would
+    // also select "Final Invoice". Other operators can address token lists.
+    if key == "document_type" {
+        return format!("lower(attributes->>'{escaped_key}') = lower('{term}')");
+    }
+    format!("attributes @@@ '{escaped_key}:{term}'")
+}
+
+fn attribute_bound(key: &str, op: &str, bound: &JsonValue) -> String {
+    let key = key.replace('\'', "''");
+    let field = format!("attributes->>'{key}'");
+    if let Some(number) = bound.as_number() {
+        // Documents from other connectors can store text under the same key.
+        return format!(
+            "CASE WHEN pg_input_is_valid({field}, 'numeric') THEN ({field})::numeric END {op} {number}"
+        );
+    }
+    let value = json_value_to_term_string(bound).replace('\'', "''");
+    format!("{field} {op} '{value}'")
+}
+
+fn add_metadata_filters(
+    filters: &mut Vec<String>,
+    attribute_filters: Option<&HashMap<String, AttributeFilter>>,
+    date_filter: Option<&DateFilter>,
+    person_filters: Option<&[String]>,
+) {
+    // Match the author even when there is no BM25 scoring context (filter-only
+    // browsing or vector retrieval). A name can be part of a full name or
+    // email address, but it should not match inside another name.
+    if let Some(persons) = person_filters.filter(|people| !people.is_empty()) {
+        let conditions: Vec<_> = persons
+            .iter()
+            .map(|person| {
+                let name = regex::escape(person).replace('\'', "''");
+                format!("metadata->>'author' ~* '(^|[^[:alnum:]]){name}([^[:alnum:]]|$)'")
+            })
+            .collect();
+        filters.push(format!("({})", conditions.join(" OR ")));
+    }
+
     if let Some(attr_filters) = attribute_filters {
         for (key, filter) in attr_filters {
             match filter {
-                AttributeFilter::Exact(value) => {
-                    let term_value = json_value_to_term_string(value);
-                    filters.push(format!(
-                        "attributes @@@ '{}:{}'",
-                        key.replace('\'', "''"),
-                        term_value.replace('\'', "''")
-                    ));
-                }
+                AttributeFilter::Exact(value) => filters.push(attribute_match(key, value)),
                 AttributeFilter::AnyOf(values) => {
-                    let conditions: Vec<String> = values
+                    let conditions: Vec<_> = values
                         .iter()
-                        .map(|v| {
-                            let term_value = json_value_to_term_string(v);
-                            format!(
-                                "attributes @@@ '{}:{}'",
-                                key.replace('\'', "''"),
-                                term_value.replace('\'', "''")
-                            )
-                        })
+                        .map(|value| attribute_match(key, value))
                         .collect();
-                    if !conditions.is_empty() {
-                        filters.push(format!("({})", conditions.join(" OR ")));
-                    }
+                    filters.push(format!("({})", conditions.join(" OR ")));
                 }
                 AttributeFilter::Range { gte, lte } => {
-                    if let Some(gte_val) = gte {
-                        let gte_str = json_value_to_term_string(gte_val);
-                        filters.push(format!(
-                            "attributes->>'{}' >= '{}'",
-                            key.replace('\'', "''"),
-                            gte_str.replace('\'', "''")
-                        ));
+                    if let Some(bound) = gte {
+                        filters.push(attribute_bound(key, ">=", bound));
                     }
-                    if let Some(lte_val) = lte {
-                        let lte_str = json_value_to_term_string(lte_val);
-                        filters.push(format!(
-                            "attributes->>'{}' <= '{}'",
-                            key.replace('\'', "''"),
-                            lte_str.replace('\'', "''")
-                        ));
+                    if let Some(bound) = lte {
+                        filters.push(attribute_bound(key, "<=", bound));
                     }
                 }
             }
@@ -994,27 +1033,25 @@ fn build_common_filters(
     }
 
     if let Some(df) = date_filter {
-        if let Some(after) = &df.after {
-            let iso = after
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default();
+        // Connectors can send different UTC offsets. Compare instants and
+        // fall back to the creation date when no valid edit date exists.
+        let date = "CASE
+            WHEN pg_input_is_valid(metadata->>'updated_at', 'timestamptz')
+                THEN (metadata->>'updated_at')::timestamptz
+            WHEN pg_input_is_valid(metadata->>'created_at', 'timestamptz')
+                THEN (metadata->>'created_at')::timestamptz
+        END";
+        if let Some(after) = df.after {
             filters.push(format!(
-                "metadata->>'updated_at' >= '{}'",
-                iso.replace('\'', "''")
+                "{date} >= to_timestamp({})",
+                after.unix_timestamp()
             ));
         }
-        if let Some(before) = &df.before {
-            let iso = before
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_default();
+        if let Some(before) = df.before {
             filters.push(format!(
-                "metadata->>'updated_at' <= '{}'",
-                iso.replace('\'', "''")
+                "{date} < to_timestamp({})",
+                before.unix_timestamp()
             ));
         }
-    }
-
-    if let Some(email) = user_email {
-        filters.push(generate_permission_filter(email, user_groups));
     }
 }

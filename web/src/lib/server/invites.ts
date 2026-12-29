@@ -4,6 +4,7 @@ import { userRepository } from '$lib/server/db/users'
 import { getEmailProvider } from '$lib/server/email/factory'
 import { hashPassword } from '$lib/server/password-utils'
 import { invalidateUserSessions } from '$lib/server/auth'
+import { revokeAllDesktopDevices } from '$lib/server/desktop'
 import { isPasswordAuthEnabled } from '$lib/server/db/auth-providers'
 import { createLogger } from '$lib/server/logger'
 
@@ -101,5 +102,6 @@ export async function acceptInvite(token: string, password: string): Promise<Acc
         updatedAt: new Date(),
     })
     await invalidateUserSessions(userId)
+    await revokeAllDesktopDevices(userId)
     return { ok: true }
 }

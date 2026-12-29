@@ -12,6 +12,7 @@ import { SourceType } from '$lib/types.js'
 import type { OAuthRequiredAIEvent } from '$lib/types/message.js'
 import type { Logger } from '$lib/server/logger.js'
 import type { SearchResultBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources/messages'
+import { runFolderFromQuery } from '$lib/server/runFolder'
 
 /** Wire shape of the ``title`` SSE event emitted by the proxy after a title
  *  generation completes on first connect. */
@@ -268,6 +269,11 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         }
     }
 
+    const runFolder = runFolderFromQuery(url.searchParams, locals.session?.deviceId ?? null)
+    if (!runFolder.ok) {
+        return sseErrorResponse(runFolder.error)
+    }
+
     const replayPath = replayStreamFixturePath(cookies)
     if (replayPath) {
         const sampleStream = await readFile(replayPath, 'utf-8')
@@ -286,12 +292,15 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         // the AI service so it can resume the buffered run from that point.
         const lastEventId =
             request.headers.get('last-event-id') ?? url.searchParams.get('last_event_id')
-        let streamUrl = chat.agentId
-            ? `${env.AI_SERVICE_URL}/chat/${chatId}/stream?auto_start=true`
-            : `${env.AI_SERVICE_URL}/chat/${chatId}/stream`
-        if (lastEventId) {
-            streamUrl += `${streamUrl.includes('?') ? '&' : '?'}last_event_id=${encodeURIComponent(lastEventId)}`
+        const aiQuery = new URLSearchParams()
+        if (chat.agentId) aiQuery.set('auto_start', 'true')
+        if (lastEventId) aiQuery.set('last_event_id', lastEventId)
+        if (runFolder.folder) {
+            aiQuery.set('local_device_id', runFolder.folder.deviceId)
+            aiQuery.set('local_root_id', runFolder.folder.rootId)
         }
+        const aiSearch = aiQuery.toString()
+        const streamUrl = `${env.AI_SERVICE_URL}/chat/${chatId}/stream${aiSearch ? `?${aiSearch}` : ''}`
         const response = await serviceFetch(streamUrl, {
             signal: abortController.signal,
             headers: lastEventId ? { 'Last-Event-ID': lastEventId } : undefined,

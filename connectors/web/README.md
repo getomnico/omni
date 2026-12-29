@@ -8,7 +8,8 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 
 - Depth-limited crawl with subdomain and robots.txt controls
 - Blacklist patterns to skip sections of a site
-- Content-hash change detection and automatic deletion detection
+- Content-hash change detection
+- Pages that are gone from the site are removed from the index. Pages that fail to load, or that a crawl doesn't reach because of `max_pages`, stay
 - Optional [Spider Cloud](https://spider.cloud) crawling for sites behind bot protection
 
 ## Source Configuration

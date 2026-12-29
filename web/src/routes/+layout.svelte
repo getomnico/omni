@@ -3,7 +3,7 @@
     import { Toaster } from '$lib/components/ui/sonner'
     import { registerServiceWorker } from '$lib/pwa/service-worker-client'
     import { notifyRunFinished, onDesktopNotificationClick } from '$lib/notifications/notifier'
-    import { goto } from '$app/navigation'
+    import { afterNavigate, goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { onMount } from 'svelte'
     import { chatActivity } from '$lib/stores/chat-activity.svelte'
@@ -16,6 +16,14 @@
     let signedIn = $derived(data.signedIn)
     $effect(() => {
         if (signedIn) return chatActivity.connect()
+    })
+
+    // The desktop app opens a new session when the window loads the login page. A client-side
+    // navigation there, after the session expired, would show the login form instead.
+    afterNavigate(({ to, type }) => {
+        if (type !== 'enter' && window.omniDesktop && to?.url.pathname === '/login') {
+            window.location.reload()
+        }
     })
 
     onMount(() => {

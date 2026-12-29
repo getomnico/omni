@@ -81,3 +81,17 @@ export async function rateLimit(
         return { success: true, remaining: max, resetTime: Date.now() + windowMs }
     }
 }
+
+/** Whether `key` has used up its attempts, without counting this call as one. */
+export async function isRateLimited(key: string, max: number): Promise<boolean> {
+    try {
+        const used = await withTimeout(
+            (async () => (await getRedisClient()).get(`ratelimit:${key}`))(),
+            REDIS_TIMEOUT_MS,
+        )
+        return used !== null && Number(used) >= max
+    } catch (err) {
+        logger.error('Rate limit check failed, allowing request', err as Error, { key })
+        return false
+    }
+}

@@ -64,7 +64,9 @@ class Chunker:
                 window_start = sent_start
             if sent_end - sent_start > window_size:
                 windows.extend(
-                    Chunker._split_long_sentence(text, sent_start, sent_end, window_size)
+                    Chunker._split_long_sentence(
+                        text, sent_start, sent_end, window_size
+                    )
                 )
                 window_start = sent_end
 
@@ -109,7 +111,9 @@ class Chunker:
             pos = cut
 
         with_text = [
-            piece for piece in pieces if any(ch.isalnum() for ch in text[piece[0] : piece[1]])
+            piece
+            for piece in pieces
+            if any(ch.isalnum() for ch in text[piece[0] : piece[1]])
         ]
         return with_text or pieces[:1]
 

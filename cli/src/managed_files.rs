@@ -10,7 +10,6 @@ pub const MANAGED_FILES: &[&str] = &[
     "docker/docker-compose.yml",
     "docker/docker-compose.local-inference.yml",
     "Caddyfile",
-    ".env",
 ];
 
 pub const MANIFEST_PATH: &str = ".omni/managed-files.json";
@@ -67,15 +66,6 @@ pub fn mark_changed_existing_files_as_local_edits(changes: &mut [FileChange]) {
     }
 }
 
-fn source_file(release_root: &Path, relative: &str) -> PathBuf {
-    // For .env, the release ships it as .env.example
-    if relative == ".env" {
-        release_root.join(".env.example")
-    } else {
-        release_root.join(relative)
-    }
-}
-
 fn analyze_one(
     root: &Path,
     release_root: &Path,
@@ -83,12 +73,7 @@ fn analyze_one(
     manifest: &ManagedManifest,
 ) -> Result<FileChange> {
     let local = root.join(relative);
-    let incoming = source_file(release_root, relative);
-    let source_path = if relative == ".env" {
-        ".env.example".to_string()
-    } else {
-        relative.to_string()
-    };
+    let incoming = release_root.join(relative);
     let exists_locally = local.exists();
     let changed = if exists_locally && incoming.exists() {
         fs::read(&local)? != fs::read(&incoming)?
@@ -110,7 +95,7 @@ fn analyze_one(
 
     Ok(FileChange {
         path: relative.to_string(),
-        source_path,
+        source_path: relative.to_string(),
         exists_locally,
         changed,
         local_edit_detected,
@@ -183,22 +168,9 @@ pub fn replace_managed_files(
         return Ok(changes);
     }
 
-    for relative in MANAGED_FILES {
-        // .env is handled separately by build_env_plan; still update .env.example reference
-        if *relative == ".env" {
-            let source = release_root.join(".env.example");
-            if source.exists() {
-                let destination = root.join(".env.example");
-                if let Some(parent) = destination.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(&source, &destination).with_context(|| {
-                    format!("failed to replace .env.example from release asset")
-                })?;
-            }
-            continue;
-        }
-
+    // .env belongs to the user, so it is never replaced. .env.example is the
+    // release's reference copy, so it is refreshed without local-edit checks.
+    for relative in MANAGED_FILES.iter().chain([&".env.example"]) {
         let source = release_root.join(relative);
         if !source.exists() {
             continue;
@@ -378,5 +350,65 @@ mod tests {
         assert!(!changes[0].local_edit_detected);
         mark_local_edits_against_base(&mut changes, tmp.path(), base.path()).unwrap();
         assert!(changes[0].local_edit_detected);
+    }
+
+    #[test]
+    fn upgrade_leaves_env_alone_and_still_flags_hand_edited_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = tempfile::tempdir().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        for dir in [tmp.path(), release.path(), base.path()] {
+            fs::create_dir_all(dir.join("docker")).unwrap();
+            fs::write(dir.join("docker/docker-compose.yml"), "old").unwrap();
+            fs::write(dir.join("Caddyfile"), "old").unwrap();
+        }
+        fs::write(release.path().join("docker/docker-compose.yml"), "new").unwrap();
+        fs::write(release.path().join(".env.example"), "SECRET=\n").unwrap();
+        fs::write(tmp.path().join(".env"), "SECRET=hunter2\n").unwrap();
+
+        let mut changes = analyze(tmp.path(), release.path()).unwrap();
+        mark_local_edits_against_base(&mut changes, tmp.path(), base.path()).unwrap();
+        assert!(changes.iter().all(|change| change.path != ".env"));
+        assert!(changes.iter().all(|change| !change.local_edit_detected));
+        assert!(!format!("{changes:?}").contains("hunter2"));
+
+        replace_managed_files(tmp.path(), release.path(), false).unwrap();
+        assert_eq!(
+            fs::read_to_string(tmp.path().join(".env")).unwrap(),
+            "SECRET=hunter2\n"
+        );
+        assert_eq!(
+            fs::read_to_string(tmp.path().join(".env.example")).unwrap(),
+            "SECRET=\n"
+        );
+
+        // A .env edit after an upgrade is not a local edit; a Caddyfile or Compose edit is.
+        fs::write(tmp.path().join(".env"), "SECRET=changed\n").unwrap();
+        let changes = analyze(tmp.path(), release.path()).unwrap();
+        assert!(changes.iter().all(|change| !change.local_edit_detected));
+        for path in ["docker/docker-compose.yml", "Caddyfile"] {
+            fs::write(tmp.path().join(path), "hand edit").unwrap();
+            let changes = analyze(tmp.path(), release.path()).unwrap();
+            assert!(
+                changes
+                    .iter()
+                    .any(|change| change.path == path && change.local_edit_detected)
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_env_recorded_by_an_older_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let release = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join(".omni")).unwrap();
+        fs::write(tmp.path().join(".env"), "A=1\n").unwrap();
+        fs::write(
+            tmp.path().join(MANIFEST_PATH),
+            r#"{"files":{".env":"0000000000000000"}}"#,
+        )
+        .unwrap();
+        let changes = analyze(tmp.path(), release.path()).unwrap();
+        assert!(changes.iter().all(|change| !change.local_edit_detected));
     }
 }

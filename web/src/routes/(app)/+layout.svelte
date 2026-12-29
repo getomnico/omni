@@ -38,13 +38,14 @@
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { rememberAppPage } from '$lib/utils/last-app-page'
+    import { detectShortcutPlatform, shortcutLabel } from '$lib/utils/shortcuts.svelte'
     import { chatActivity } from '$lib/stores/chat-activity.svelte'
     import ChatActivityIndicator from '$lib/components/chat-activity-indicator.svelte'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import CommandPalette from '$lib/components/command-palette.svelte'
-    import { groupChatsByDate } from '$lib/utils/chat-groups'
+    import { groupChatsByDate, mergeChatPages } from '$lib/utils/chat-groups'
     import type { Chat, Project } from '$lib/server/db/schema'
     import type { ChatSummary } from '$lib/server/db/chats'
     import { chatDisplayTitle } from '$lib/utils/chat-title'
@@ -53,6 +54,9 @@
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
     import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
     import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderBridge } from '$lib/desktop/folders'
     import {
         ResizablePaneGroup,
         ResizablePane,
@@ -123,6 +127,12 @@
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
     let paletteOpen = $state(false)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+        if (canUseFolders) void chatFolders.refresh()
+    })
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
     let copiedLink = $state(false)
@@ -155,7 +165,9 @@
                 ? (page.data as { chat?: { title?: string | null } }).chat?.title
                 : null),
     )
-    let recentChats = $derived<ChatSummary[]>([...data.recentChats, ...additionalRecentChats])
+    let recentChats = $derived<ChatSummary[]>(
+        mergeChatPages(data.recentChats, additionalRecentChats),
+    )
     // Until a title is generated, label the chat the way the sidebar does.
     let headerLabel = $derived.by(() => {
         if (!currentChat) return null
@@ -170,6 +182,7 @@
 
     // A chat that finished, or one started elsewhere, needs its title and place
     // in the list refreshed.
+    onMount(detectShortcutPlatform)
     onMount(() => chatActivity.onRunFinished(() => void invalidate('app:recent_chats')))
     $effect(() => {
         const running = [...chatActivity.running]
@@ -316,6 +329,7 @@
 
         const response = await fetch(`/api/chat/${chatId}`, { method: 'DELETE' })
         if (!response.ok) return
+        chatFolders.setFolder(chatId, null)
 
         if (page.params.chatId === chatId) {
             await goto('/', { invalidateAll: true })
@@ -496,7 +510,8 @@
                                 <a href="/" {...props}>
                                     <MessageCircle />
                                     <span class="flex-1">New chat</span>
-                                    <span class="text-faint-foreground text-xs">⇧⌘O</span>
+                                    <span class="text-faint-foreground text-xs"
+                                        >{shortcutLabel('O', { shift: true })}</span>
                                 </a>
                             {/snippet}
                         </SidebarMenuButton>
@@ -505,7 +520,7 @@
                         <SidebarMenuButton onclick={() => (paletteOpen = true)}>
                             <Search />
                             <span class="flex-1">Search</span>
-                            <span class="text-faint-foreground text-xs">⌘K</span>
+                            <span class="text-faint-foreground text-xs">{shortcutLabel('K')}</span>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>
@@ -611,7 +626,7 @@
                                                 onblur={() => saveHeaderTitle()} />
                                         {:else}
                                             <button
-                                                class="text-foreground min-w-0 flex-1 cursor-pointer touch-manipulation truncate text-left transition-opacity hover:opacity-70"
+                                                class="text-foreground min-w-0 cursor-pointer touch-manipulation truncate text-left transition-opacity hover:opacity-70"
                                                 title={coarsePointer.current
                                                     ? 'Double-tap to rename'
                                                     : 'Rename chat'}
@@ -625,6 +640,18 @@
                                                 }}>
                                                 {headerLabel}
                                             </button>
+                                        {/if}
+                                        {#if currentChat && canUseFolders}
+                                            {@const chatId = currentChat.id}
+                                            <span
+                                                class="bg-border mx-1 h-4 w-px shrink-0"
+                                                aria-hidden="true"></span>
+                                            <ChatFolderMenu
+                                                class="max-w-64 shrink"
+                                                folder={chatFolders.folderOf(chatId)}
+                                                emptyLabel="Add folder"
+                                                onChoose={(folder) =>
+                                                    chatFolders.setFolder(chatId, folder)} />
                                         {/if}
                                     {/if}
                                 </div>
@@ -735,7 +762,7 @@
                     class={cn(
                         props.class as string,
                         activity && 'no-hover:group-has-data-[sidebar=menu-action]/menu-item:pr-16',
-                        activity === 'unread' && 'text-foreground font-semibold',
+                        activity === 'unread' && 'text-foreground font-medium',
                     )}
                     title={chatLabel(chat)}
                     aria-current={page.params.chatId === chat.id ? 'page' : undefined}>
@@ -781,7 +808,7 @@
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
                 <DropdownMenu.Item
-                    class="text-destructive focus:text-destructive cursor-pointer"
+                    variant="destructive"
                     onSelect={() => {
                         pendingChatAction = { type: 'delete', chat }
                     }}>

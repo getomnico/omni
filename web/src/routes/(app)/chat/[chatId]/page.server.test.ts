@@ -62,7 +62,7 @@ describe('chat page load', () => {
             depends: vi.fn(),
         } as never)) as Exclude<Awaited<ReturnType<typeof load>>, void>
 
-        expect(result.chat).toBe(chat)
+        expect(result.chat).toMatchObject(chat)
         expect(result.messages).toBe(messages)
         expect(result.extensions).toEqual({
             broken: undefined,

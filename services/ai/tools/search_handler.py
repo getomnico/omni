@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 import redis.asyncio as aioredis
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from anthropic.types import (
     TextBlockParam,
     CitationsConfigParam,
@@ -47,71 +46,102 @@ TYPE_VALID_VALUES = [
 ]
 
 _MAX_DISPLAYED_VALUES = 20
-_OPERATOR_VALUES_CACHE_KEY = "search:operator_values"
+_OPERATOR_VALUES_CACHE_PREFIX = "search:operator_values"
 _OPERATOR_VALUES_CACHE_TTL = 300  # 5 minutes
+_OPERATOR_VALUES = TypeAdapter(dict[str, list[str]])
 
-
-# In-memory cache so the hot path (every LLM call) is a timestamp check, not a Redis round-trip.
-_operator_values_mem: dict[str, list[str]] = {}
-_operator_values_mem_ts: float = 0
+# Text from the results that one search may add to the conversation. Every later
+# model call reads it again, so it is bounded however long the passages are. It
+# fits about seven passages: with less, the best vector match often lost its
+# passage, because results found by both keywords and vectors rank above it.
+_RESULT_TEXT_BUDGET = 10_000
+# Below the budget a result keeps this much, enough to judge whether to open it.
+_SHORT_EXCERPT_CHARS = 200
 
 
 async def fetch_operator_values(
     searcher_client: SearcherClient,
     search_operators: list[SearchOperator],
+    *,
+    user_id: str | None,
+    admin_access: bool,
     redis_client: aioredis.Redis | None = None,
 ) -> dict[str, list[str]]:
-    """Fetch and cache distinct values for dynamic search operators.
+    """Fetch distinct values for dynamic search operators.
 
-    Cache hierarchy: in-memory (instant) → Redis (network) → searcher API (DB query).
+    The values come from documents, so they are looked up and cached per user.
+    With admin_access, they come from all documents.
     """
-    global _operator_values_mem, _operator_values_mem_ts
-
-    now = time.monotonic()
-    if (
-        _operator_values_mem
-        and (now - _operator_values_mem_ts) < _OPERATOR_VALUES_CACHE_TTL
-    ):
-        return _operator_values_mem
-
-    if redis_client:
-        try:
-            cached = await redis_client.get(_OPERATOR_VALUES_CACHE_KEY)
-            if cached:
-                _operator_values_mem = json.loads(cached)
-                _operator_values_mem_ts = now
-                return _operator_values_mem
-        except Exception as e:
-            logger.warning(f"Failed to read operator values cache: {e}")
-
-    attribute_keys = [
-        op.attribute_key
-        for op in search_operators
-        if op.operator not in _UNIVERSAL_OPERATORS and op.attribute_key
-    ]
+    attribute_keys = sorted(
+        {
+            op.attribute_key
+            for op in search_operators
+            if op.operator not in _UNIVERSAL_OPERATORS and op.attribute_key
+        }
+    )
     if not attribute_keys:
         return {}
 
+    owner = "admin" if admin_access else f"user:{user_id}"
+    cache_key = f"{_OPERATOR_VALUES_CACHE_PREFIX}:{owner}:{','.join(attribute_keys)}"
+    if redis_client:
+        try:
+            cached = await redis_client.get(cache_key)
+            if cached:
+                return _OPERATOR_VALUES.validate_json(cached)
+        except Exception as e:
+            logger.warning(f"Failed to read operator values cache: {e}")
+
     try:
-        values = await searcher_client.get_attribute_values(attribute_keys)
+        values = await searcher_client.get_attribute_values(
+            attribute_keys, user_id=user_id, admin_access=admin_access
+        )
     except Exception as e:
         logger.warning(f"Failed to fetch operator values from searcher: {e}")
         return {}
 
-    _operator_values_mem = values
-    _operator_values_mem_ts = now
-
-    if redis_client and values:
+    if redis_client:
         try:
             await redis_client.set(
-                _OPERATOR_VALUES_CACHE_KEY,
-                json.dumps(values),
-                ex=_OPERATOR_VALUES_CACHE_TTL,
+                cache_key, json.dumps(values), ex=_OPERATOR_VALUES_CACHE_TTL
             )
         except Exception as e:
             logger.warning(f"Failed to cache operator values: {e}")
 
     return values
+
+
+def _shorten(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "…"
+
+
+def _select_result_texts(results: list[SearchResult]) -> list[list[str]]:
+    """Choose the text each result contributes, best-ranked results first.
+
+    Highlights are added in full until the budget is used up. One that an earlier
+    result already contributed is left out, because the same text is often indexed
+    more than once, for example as an email attachment and as a file. A result
+    that would end up without text keeps a short excerpt, so the model can still
+    tell what it is.
+    """
+    remaining = _RESULT_TEXT_BUDGET
+    seen: set[str] = set()
+    selected: list[list[str]] = []
+    for result in results:
+        texts: list[str] = []
+        for highlight in result.highlights:
+            key = " ".join(highlight.split())
+            if key in seen or len(highlight) > remaining:
+                continue
+            seen.add(key)
+            texts.append(highlight)
+            remaining -= len(highlight)
+        if not texts and result.highlights:
+            texts.append(_shorten(result.highlights[0], _SHORT_EXCERPT_CHARS))
+        selected.append(texts)
+    return selected
 
 
 def _build_query_description(
@@ -293,12 +323,20 @@ class SearchToolHandler:
                 is_error=True,
             )
 
+        # A search inside one document is a request for its text, so the budget
+        # only applies to searches across documents.
+        result_texts = (
+            [result.highlights for result in search_results]
+            if params.document_id
+            else _select_result_texts(search_results)
+        )
+
         content_blocks: list = []
-        for result in search_results:
+        for result, texts in zip(search_results, result_texts, strict=True):
             doc = result.document
             source_type = result.source_type or doc.source_type
             doc_content_text_blocks = [
-                TextBlockParam(type="text", text=h) for h in result.highlights
+                TextBlockParam(type="text", text=text) for text in texts
             ]
 
             # Connectors may emit a human-readable "doc_source" attribute as a
@@ -313,27 +351,19 @@ class SearchToolHandler:
                 else None
             )
 
-            # Build a human-readable source reference for the LLM.
-            # Priority:
-            #   1. doc_source attribute (e.g. IMAP: "imap:account / folder / date / subject")
-            #   2. URL (e.g. Nextcloud, Google Drive, Jira, …)
-            #   3. Opaque ULID document ID (last resort)
-            # This lets every LLM provider cite the document by a meaningful location
-            # rather than an opaque internal ID, without connector-specific logic here.
-            human_source = attr_doc_source or doc.url
-            if human_source:
+            # A human-readable location lets every LLM provider cite the document
+            # without connector-specific logic here. Documents with a URL are cited
+            # by the [URL: ...] block below, so it is not repeated here.
+            if attr_doc_source:
                 doc_id_block = TextBlockParam(
-                    type="text", text=f"[Document source: {human_source}]"
+                    type="text", text=f"[Document source: {attr_doc_source}]"
                 )
             else:
                 doc_id_block = None
 
             # Always emit a [_ref:ULID] block so the LLM can pass it to read_document.
-            # This is an internal tool reference, not for display to the user.
-            # When human_source is set, the doc_id_block shows a human-readable URL/source
-            # and _ref: is the only way the LLM has to find the ULID.
-            # When human_source is None, _ref: is the only block emitted for the ID,
-            # so the prompt rule "use [_ref:ULID] for read_document" works uniformly.
+            # This is an internal tool reference, not for display to the user, and
+            # the only place where the LLM finds the ULID.
             ref_block = TextBlockParam(type="text", text=f"[_ref:{doc.id}]")
 
             metadata_blocks = [
@@ -363,10 +393,17 @@ class SearchToolHandler:
 
             extra = (doc.metadata or {}).get("extra")
             if extra and isinstance(extra, dict):
-                extra_str = ", ".join(f"{k}: {v}" for k, v in extra.items())
-                metadata_blocks.append(
-                    TextBlockParam(type="text", text=f"[Extra: {extra_str}]")
+                # Connectors store some fields in both places.
+                attributes = doc.attributes or {}
+                extra_str = ", ".join(
+                    f"{k}: {v}"
+                    for k, v in extra.items()
+                    if k not in attributes or attributes[k] != v
                 )
+                if extra_str:
+                    metadata_blocks.append(
+                        TextBlockParam(type="text", text=f"[Extra: {extra_str}]")
+                    )
 
             # Use doc_source attribute as the citation source when no URL is available.
             # This is the value shown in Anthropic 【source】 citation markers and

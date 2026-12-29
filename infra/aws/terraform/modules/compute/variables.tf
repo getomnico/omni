@@ -239,7 +239,7 @@ variable "embedding_batch_monitor_poll_interval" {
 variable "semantic_search_timeout_ms" {
   description = "Timeout in milliseconds for semantic search"
   type        = string
-  default     = "1000"
+  default     = "5000"
 }
 
 variable "rag_context_window" {

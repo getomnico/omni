@@ -23,10 +23,15 @@ pub struct SearcherTestFixture {
     pub test_env: TestEnvironment,
     pub app: Router,
     pub title_index: Arc<TitleIndex>,
+    pub operator_registry: Arc<OperatorRegistry>,
 }
 
 impl SearcherTestFixture {
     pub async fn new() -> Result<Self> {
+        Self::with_semantic_timeout(5000).await
+    }
+
+    pub async fn with_semantic_timeout(semantic_search_timeout_ms: u64) -> Result<Self> {
         let test_env = TestEnvironment::new().await?;
 
         // Create test AI client and config
@@ -40,7 +45,7 @@ impl SearcherTestFixture {
             redis: test_env.redis_config(),
             ai_service_url: test_env.mock_ai_server.base_url.clone(),
             rrf_k: 60.0,
-            semantic_search_timeout_ms: 5000,
+            semantic_search_timeout_ms,
             rag_context_window: 2,
             recency_boost_weight: 0.2,
             recency_half_life_days: 30.0,
@@ -60,6 +65,10 @@ impl SearcherTestFixture {
 
         let title_index = Arc::new(TitleIndex::new(test_env.db_pool.clone()));
 
+        let operator_registry = Arc::new(OperatorRegistry::new(
+            test_env.redis_client.clone(),
+            test_env.db_pool.pool().clone(),
+        ));
         let app_state = AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client: test_env.redis_client.clone(),
@@ -68,10 +77,7 @@ impl SearcherTestFixture {
             content_storage,
             suggested_questions_generator,
             title_index: title_index.clone(),
-            operator_registry: Arc::new(OperatorRegistry::new(
-                test_env.redis_client.clone(),
-                test_env.db_pool.pool().clone(),
-            )),
+            operator_registry: operator_registry.clone(),
         };
 
         let app = create_app(app_state);
@@ -80,6 +86,7 @@ impl SearcherTestFixture {
             test_env,
             app,
             title_index,
+            operator_registry,
         })
     }
 

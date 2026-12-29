@@ -4,6 +4,7 @@ import { requireActiveUser } from '$lib/server/authHelpers'
 import {
     invalidateOtherUserSessions,
     isLocalSignInMethod,
+    sessionSignInMethod,
     listUserSessions,
     markSessionSecondFactor,
     revokeUserSession,
@@ -75,7 +76,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         isTwoFactorRequired(),
     ])
 
-    const signedInLocally = isLocalSignInMethod(session.method ?? user.authMethod)
+    const signedInLocally = isLocalSignInMethod(sessionSignInMethod(user, session))
     return {
         canChangePassword: !!dbUser?.passwordHash,
         // Authenticator apps and passkeys guard Omni's own sign-in; with only SSO left they'd do nothing.

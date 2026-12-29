@@ -263,7 +263,7 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `config.agentsEnabled` | `false` | `AGENTS_ENABLED` |
 | `config.doclingEnabled` | `false` | `DOCLING_ENABLED`, for a Docling you run yourself. Always on when `docling.enabled` is true |
 | `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
-| `config.semanticSearchTimeoutMs` | `1000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
+| `config.semanticSearchTimeoutMs` | `5000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
 | `config.database.maxConnections` | `10` | `DB_MAX_CONNECTIONS` |
 | `config.database.acquireTimeoutSeconds` | `3` | `DB_ACQUIRE_TIMEOUT_SECONDS` |
 | `config.storage.backend` | `postgres` | `STORAGE_BACKEND`, `postgres` or `s3` |

@@ -22,6 +22,7 @@ export function generateSessionToken() {
 }
 
 const userSessionsKey = (userId: string) => `user-sessions:${userId}`
+const deviceSessionsKey = (deviceId: string) => `device-sessions:${deviceId}`
 const sessionKey = (sessionId: string) => `session:${sessionId}`
 // Set when a user's sessions are signed out. Sessions from before the per-user index can't be
 // found through it, so any of them not yet seen again are refused once this exists.
@@ -37,6 +38,7 @@ export const SESSION_METHODS = [
     'okta',
     'entra',
     'sign_in_token',
+    'desktop',
 ] as const
 export type SessionMethod = (typeof SESSION_METHODS)[number]
 
@@ -48,6 +50,16 @@ const LOCAL_SESSION_METHODS: ReadonlySet<string> = new Set<SessionMethod>([
 
 export function isLocalSignInMethod(method: string): boolean {
     return LOCAL_SESSION_METHODS.has(method)
+}
+
+/**
+ * How the user behind a session signed in. A desktop session comes from a device the user allowed
+ * in the browser, so it counts as the user's own sign-in method: password users stay under
+ * Omni's 2FA policy, SSO users under their identity provider's.
+ */
+export function sessionSignInMethod(user: { authMethod: string }, session: Session): string {
+    if (session.method === 'desktop') return user.authMethod
+    return session.method ?? user.authMethod
 }
 
 export interface SessionDetails {
@@ -69,6 +81,8 @@ export interface Session {
     secondFactor: boolean
     userAgent: string | null
     ip: string | null
+    /** Set when the session was issued to a desktop device, so revoking the device ends it. */
+    deviceId: string | null
 }
 
 interface StoredSession {
@@ -81,6 +95,7 @@ interface StoredSession {
     secondFactor?: boolean
     userAgent?: string | null
     ip?: string | null
+    deviceId?: string | null
 }
 
 function optionalDate(value: unknown): Date | null {
@@ -121,6 +136,7 @@ function parseStoredSession(raw: string): Session | null {
         secondFactor: record.secondFactor === true,
         userAgent: optionalString(record.userAgent),
         ip: optionalString(record.ip),
+        deviceId: optionalString(record.deviceId),
     }
 }
 
@@ -135,6 +151,7 @@ function serializeSession(session: Session): string {
         secondFactor: session.secondFactor,
         userAgent: session.userAgent,
         ip: session.ip,
+        deviceId: session.deviceId,
     }
     return JSON.stringify(stored)
 }
@@ -147,6 +164,7 @@ export async function createSession(
     token: string,
     userId: string,
     details: SessionDetails,
+    deviceId: string | null = null,
 ): Promise<Session> {
     const now = new Date()
     const session: Session = {
@@ -159,6 +177,7 @@ export async function createSession(
         secondFactor: details.secondFactor,
         userAgent: details.userAgent,
         ip: details.ip,
+        deviceId,
     }
 
     const redis = await getRedisClient()
@@ -167,6 +186,12 @@ export async function createSession(
     const indexKey = userSessionsKey(userId)
     await redis.sAdd(indexKey, session.id)
     await redis.expire(indexKey, SESSION_TTL_SECONDS)
+
+    if (deviceId) {
+        const deviceIndexKey = deviceSessionsKey(deviceId)
+        await redis.sAdd(deviceIndexKey, session.id)
+        await redis.expire(deviceIndexKey, SESSION_TTL_SECONDS)
+    }
 
     await userRepository.recordLogin(userId, now)
 
@@ -269,6 +294,9 @@ export async function validateSessionToken(token: string) {
             condition: 'XX',
         })
         await redis.expire(userSessionsKey(session.userId), SESSION_TTL_SECONDS)
+        if (session.deviceId) {
+            await redis.expire(deviceSessionsKey(session.deviceId), SESSION_TTL_SECONDS)
+        }
     } else if (changed) {
         await redis.set(sessionKey(sessionId), serializeSession(session), {
             expiration: 'KEEPTTL',
@@ -363,6 +391,14 @@ export async function invalidateUserSessions(userId: string) {
     const redis = await getRedisClient()
     const indexKey = userSessionsKey(userId)
     await redis.setEx(unindexedSessionsRevokedKey(userId), SESSION_TTL_SECONDS, '1')
+    const sessionIds = await redis.sMembers(indexKey)
+    const keys = [...sessionIds.map(sessionKey), indexKey]
+    await redis.del(keys)
+}
+
+export async function invalidateDeviceSessions(deviceId: string) {
+    const redis = await getRedisClient()
+    const indexKey = deviceSessionsKey(deviceId)
     const sessionIds = await redis.sMembers(indexKey)
     const keys = [...sessionIds.map(sessionKey), indexKey]
     await redis.del(keys)

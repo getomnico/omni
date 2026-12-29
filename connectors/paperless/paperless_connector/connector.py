@@ -56,7 +56,7 @@ class PaperlessConnector(Connector):
                 value_type="text",
             ),
             SearchOperator(
-                operator="type", attribute_key="document_type", value_type="text"
+                operator="doctype", attribute_key="document_type", value_type="text"
             ),
             SearchOperator(operator="tag", attribute_key="tags", value_type="text"),
         ]
