@@ -43,6 +43,13 @@ if (document.body.dataset.retryWhenOnline === 'true') {
     window.addEventListener('online', retry);
 }
 
+// Waiting for a server that may be restarting or a network that may come back: try again by itself.
+if (params.get('autoRetry') !== null) {
+    const again = () => window.omniShell?.action('retry');
+    setTimeout(again, 15000);
+    window.addEventListener('online', again, { once: true });
+}
+
 for (const el of document.querySelectorAll('[data-show-if]')) {
     el.hidden = params.get(el.dataset.showIf) === null;
 }

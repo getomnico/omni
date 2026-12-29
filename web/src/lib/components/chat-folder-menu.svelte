@@ -5,7 +5,7 @@
     import StatusBadge from '$lib/components/app/status-badge.svelte'
     import { cn } from '$lib/utils'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
-    import { pickAndShareFolder, type ChatFolder } from '$lib/desktop/folders'
+    import { folderBridge, pickAndShareFolder, type ChatFolder } from '$lib/desktop/folders'
 
     type Props = {
         folder: ChatFolder | null
@@ -20,6 +20,8 @@
     let open = $state(false)
     const status = $derived(folder ? chatFolders.statusOf(folder) : 'ready')
     const appFolders = $derived(chatFolders.appFolders ?? [])
+    const shared = $derived(folder ? chatFolders.sharedFolder(folder) : null)
+    const openSettings = $derived(folderBridge()?.openSettings)
 
     const STATUS_LABEL = { offline: 'App not connected', removed: 'Folder removed' } as const
 
@@ -79,6 +81,24 @@
                 {/if}
             </DropdownMenu.Item>
         {/each}
+        {#if shared && (shared.readOnly || !shared.allowCommands)}
+            <div class="text-muted-foreground px-2 pb-1.5 text-xs">
+                {shared.readOnly
+                    ? 'This folder is read-only, so Omni can only read files and can’t run commands.'
+                    : 'Commands are off for this folder, so Omni can read and change files but can’t run commands.'}
+                {#if openSettings}
+                    <button
+                        type="button"
+                        class="text-foreground cursor-pointer underline underline-offset-2"
+                        onclick={() => {
+                            open = false
+                            openSettings()
+                        }}>
+                        Change in Local folders
+                    </button>
+                {/if}
+            </div>
+        {/if}
         {#if chatFolders.appFolders === null}
             <div class="text-muted-foreground px-2 py-1.5 text-sm">
                 The app isn't connected to this workspace.

@@ -46,6 +46,7 @@ function renderFolders(folders) {
         );
         field('allowCommands').checked = folder.allowCommands;
         field('allowCommands').disabled = folder.readOnly;
+        if (folder.readOnly) field('commandsLabel').title = 'Not available for read-only folders';
         field('allowCommands').addEventListener('change', (e) =>
             api.setAllowCommands(folder.rootId, e.target.checked).then(apply),
         );

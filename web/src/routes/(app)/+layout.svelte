@@ -38,6 +38,7 @@
     import { invalidate, invalidateAll, goto, afterNavigate } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { rememberAppPage } from '$lib/utils/last-app-page'
+    import { detectShortcutPlatform, shortcutLabel } from '$lib/utils/shortcuts.svelte'
     import { chatActivity } from '$lib/stores/chat-activity.svelte'
     import ChatActivityIndicator from '$lib/components/chat-activity-indicator.svelte'
     import AppSidebar from '$lib/components/app-sidebar.svelte'
@@ -181,6 +182,7 @@
 
     // A chat that finished, or one started elsewhere, needs its title and place
     // in the list refreshed.
+    onMount(detectShortcutPlatform)
     onMount(() => chatActivity.onRunFinished(() => void invalidate('app:recent_chats')))
     $effect(() => {
         const running = [...chatActivity.running]
@@ -508,7 +510,8 @@
                                 <a href="/" {...props}>
                                     <MessageCircle />
                                     <span class="flex-1">New chat</span>
-                                    <span class="text-faint-foreground text-xs">⇧⌘O</span>
+                                    <span class="text-faint-foreground text-xs"
+                                        >{shortcutLabel('O', { shift: true })}</span>
                                 </a>
                             {/snippet}
                         </SidebarMenuButton>
@@ -517,7 +520,7 @@
                         <SidebarMenuButton onclick={() => (paletteOpen = true)}>
                             <Search />
                             <span class="flex-1">Search</span>
-                            <span class="text-faint-foreground text-xs">⌘K</span>
+                            <span class="text-faint-foreground text-xs">{shortcutLabel('K')}</span>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
                 </SidebarMenu>

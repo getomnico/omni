@@ -27,6 +27,8 @@ declare global {
                 listFolders(): Promise<LocalFolderRoot[]>
                 /** Opens the folder picker. Resolves to null when the user cancels. */
                 pickFolder(): Promise<LocalFolderRoot | null>
+                /** Opens the app's Local folders window. Missing in app versions before it. */
+                openSettings?(): void
             }
         }
     }

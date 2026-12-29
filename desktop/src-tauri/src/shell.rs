@@ -42,6 +42,7 @@ const PAGE_REQUEST_SCHEME: &str = "omni-shell";
 enum PageRequest {
     SignOut,
     Theme(ThemeChoice),
+    LocalFolders,
 }
 
 impl PageRequest {
@@ -56,6 +57,7 @@ impl PageRequest {
         let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
         match (url.host_str(), query.as_slice()) {
             (Some("sign-out"), []) => Some(PageRequest::SignOut),
+            (Some("local-folders"), []) => Some(PageRequest::LocalFolders),
             (Some("theme"), [(key, value)]) if key == "preference" => {
                 ThemeChoice::parse(value).map(PageRequest::Theme)
             }
@@ -237,7 +239,15 @@ struct StatusPage<'a> {
     message: Option<&'a str>,
     spinner: bool,
     retry: bool,
+    /// Retries every so often, and as soon as the computer is back online.
+    auto_retry: bool,
     sign_out: bool,
+}
+
+fn untrusted_certificate_message(host: &str) -> String {
+    format!(
+        "{host} uses a security certificate this computer doesn't trust, so Omni won't connect to it. If the server uses its own certificate, add it to this computer's trusted certificates, or ask your admin."
+    )
 }
 
 impl Shell {
@@ -593,6 +603,7 @@ impl Shell {
         for (flag, on) in [
             ("spinner", status.spinner),
             ("retry", status.retry),
+            ("autoRetry", status.auto_retry),
             ("signOut", status.sign_out),
         ] {
             if on {
@@ -607,6 +618,11 @@ impl Shell {
             Some(PageRequest::SignOut) => self.handle_action(ShellAction::SignOut),
             Some(PageRequest::Theme(choice)) => {
                 self.app.state::<ThemeStore>().apply(&self.app, choice)
+            }
+            Some(PageRequest::LocalFolders) => {
+                if let Err(err) = self.local.open_folders_window() {
+                    tracing::warn!("The Local folders window couldn't be opened: {err}");
+                }
             }
             None => tracing::warn!("Ignored an unknown request from the workspace page"),
         }
@@ -700,9 +716,13 @@ impl Shell {
                     }
                     Err(err) => {
                         tracing::warn!("The server couldn't be reached: {err}");
-                        let message = format!(
-                            "Omni couldn't reach {host}. Check the address and your connection."
-                        );
+                        let message = if err.is_untrusted_certificate() {
+                            untrusted_certificate_message(&host)
+                        } else {
+                            format!(
+                                "Omni couldn't reach {host}. Check the address and your connection."
+                            )
+                        };
                         return self.show_sign_in(&[("error", &message)]);
                     }
                 }
@@ -870,6 +890,7 @@ impl Shell {
                             title: "Can't reach Omni Cloud",
                             message: Some("Check your connection. If it works, Omni Cloud may be down; try again in a few minutes."),
                             retry: true,
+                            auto_retry: true,
                             ..Default::default()
                         });
                     }
@@ -960,11 +981,23 @@ impl Shell {
                     .ok()
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
-                let message = format!("Omni couldn't connect to {host}.");
+                if err.is_untrusted_certificate() {
+                    return self.show_status(StatusPage {
+                        title: "Certificate not trusted",
+                        message: Some(&untrusted_certificate_message(&host)),
+                        retry: true,
+                        sign_out: true,
+                        ..Default::default()
+                    });
+                }
+                let message = format!(
+                    "Omni couldn't connect to {host}. It will keep trying, and you can keep working once it's back."
+                );
                 return self.show_status(StatusPage {
                     title: "Can't reach your workspace",
                     message: Some(&message),
                     retry: true,
+                    auto_retry: true,
                     sign_out: true,
                     ..Default::default()
                 });
@@ -1117,6 +1150,10 @@ mod tests {
     fn reads_requests_from_the_workspace_page() {
         let parse = |raw: &str| PageRequest::parse(&Url::parse(raw).unwrap());
         assert_eq!(parse("omni-shell://sign-out"), Some(PageRequest::SignOut));
+        assert_eq!(
+            parse("omni-shell://local-folders"),
+            Some(PageRequest::LocalFolders)
+        );
         assert_eq!(
             parse("omni-shell://theme?preference=dark"),
             Some(PageRequest::Theme(ThemeChoice::Dark))

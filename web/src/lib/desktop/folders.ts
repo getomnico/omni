@@ -5,7 +5,16 @@ const deviceFoldersSchema = z.object({
         z.object({
             deviceId: z.string(),
             deviceName: z.string(),
-            roots: z.array(z.object({ rootId: z.string(), label: z.string() })).nullable(),
+            roots: z
+                .array(
+                    z.object({
+                        rootId: z.string(),
+                        label: z.string(),
+                        readOnly: z.boolean(),
+                        allowCommands: z.boolean(),
+                    }),
+                )
+                .nullable(),
         }),
     ),
 })
@@ -19,8 +28,11 @@ const chatFolderSchema = z.object({
 /** A folder this computer shares, with the device the workspace knows it by. */
 export type ChatFolder = z.infer<typeof chatFolderSchema>
 
+/** A folder the app shares right now, with what it lets the assistant do there. */
+export type AppFolder = ChatFolder & { readOnly: boolean; allowCommands: boolean }
+
 /** The folders the desktop app shares right now, or null when it isn't connected. */
-export type AppFolders = ChatFolder[] | null
+export type AppFolders = AppFolder[] | null
 
 /**
  * - ready: the app shares the folder, so local tools work.
@@ -47,11 +59,11 @@ export async function fetchAppFolders(): Promise<AppFolders> {
     const { devices } = deviceFoldersSchema.parse(await response.json())
     const device = devices.find((d) => d.deviceId === deviceId)
     if (!device || device.roots === null) return null
-    return device.roots.map((root) => ({ deviceId, rootId: root.rootId, label: root.label }))
+    return device.roots.map((root) => ({ deviceId, ...root }))
 }
 
 /** Opens the app's folder picker, then waits until the workspace can see the new folder. */
-export async function pickAndShareFolder(): Promise<ChatFolder | null> {
+export async function pickAndShareFolder(): Promise<AppFolder | null> {
     const bridge = folderBridge()
     if (!bridge) return null
     const picked = await bridge.pickFolder()

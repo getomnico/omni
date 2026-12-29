@@ -109,6 +109,8 @@
             if (!device || !Array.isArray(device.roots)) return [];
             return device.roots.map((r) => ({ root_id: r.rootId, label: r.label, read_only: r.readOnly === true }));
         },
+        // Opens the app's Local folders window, where the user changes what each folder allows.
+        openSettings: () => askApp('omni-shell://local-folders'),
         // The workspace asks the app over the device channel, and the app shows its own picker.
         pickFolder: async () => {
             const response = await fetch('/api/desktop/folders/pick', {

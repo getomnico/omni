@@ -3,6 +3,7 @@ import {
     folderStatus,
     storeChatFolder,
     storedChatFolder,
+    type AppFolder,
     type AppFolders,
     type ChatFolder,
     type ChatFolderStatus,
@@ -26,6 +27,11 @@ class ChatFolders {
     /** Until the app's folders are known, a stored folder counts as ready. */
     statusOf(folder: ChatFolder): ChatFolderStatus {
         return this.appFolders === undefined ? 'ready' : folderStatus(folder, this.appFolders)
+    }
+
+    /** The app's current settings for a folder, once it is known to be shared. */
+    sharedFolder(folder: ChatFolder): AppFolder | null {
+        return this.appFolders?.find((f) => f.rootId === folder.rootId) ?? null
     }
 
     setFolder(chatId: string, folder: ChatFolder | null): void {

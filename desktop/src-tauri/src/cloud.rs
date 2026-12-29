@@ -403,6 +403,23 @@ pub enum CloudError {
     Http(#[from] reqwest::Error),
 }
 
+impl CloudError {
+    /// Whether the server's TLS certificate wasn't trusted, as with a self-signed one.
+    pub fn is_untrusted_certificate(&self) -> bool {
+        let CloudError::Http(err) = self else {
+            return false;
+        };
+        let mut source: Option<&dyn std::error::Error> = Some(err);
+        while let Some(current) = source {
+            if current.to_string().to_lowercase().contains("certificate") {
+                return true;
+            }
+            source = current.source();
+        }
+        false
+    }
+}
+
 pub struct Device {
     pub device_id: String,
     pub device_token: String,
