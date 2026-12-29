@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
 import type { ChatStreamError } from '$lib/types/message.js'
+import type { EmailWhen, RunStatus, TaskStatus } from '$lib/types/scheduled-task.js'
 
 export const user = pgTable('users', {
     id: text('id').primaryKey(),
@@ -263,6 +264,28 @@ export const projects = pgTable('projects', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+// Written by omni-ai.
+export const scheduledTasks = pgTable('scheduled_tasks', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    instructions: text('instructions').notNull(),
+    cron: text('cron'),
+    runAt: timestamp('run_at', { withTimezone: true, mode: 'date' }),
+    timezone: text('timezone').notNull(),
+    modelId: text('model_id').references(() => models.id, { onDelete: 'set null' }),
+    status: text('status').$type<TaskStatus>().notNull().default('active'),
+    emailWhen: text('email_when').$type<EmailWhen>().notNull().default('attention'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true, mode: 'date' }),
+    consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+    isDeleted: boolean('is_deleted').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
 export const chats = pgTable('chats', {
     id: text('id').primaryKey(),
     userId: text('user_id')
@@ -275,9 +298,29 @@ export const chats = pgTable('chats', {
     }),
     agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** Set on the chats Omni starts for a scheduled task. */
+    scheduledTaskId: text('scheduled_task_id').references(() => scheduledTasks.id, {
+        onDelete: 'set null',
+    }),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+// Written by omni-ai.
+export const scheduledTaskRuns = pgTable('scheduled_task_runs', {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+        .notNull()
+        .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+    chatId: text('chat_id').references(() => chats.id, { onDelete: 'set null' }),
+    trigger: text('trigger').$type<'schedule' | 'manual'>().notNull(),
+    status: text('status').$type<RunStatus>().notNull(),
+    scheduledFor: timestamp('scheduled_for', { withTimezone: true, mode: 'date' }).notNull(),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+    finishedAt: timestamp('finished_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
 // Standing context attachments for a project. `uploadId` has a DB-level FK to
@@ -556,6 +599,8 @@ export type MagicLink = typeof magicLinks.$inferSelect
 export type ModelProvider = typeof modelProviders.$inferSelect
 export type Model = typeof models.$inferSelect
 export type Chat = typeof chats.$inferSelect
+export type ScheduledTaskRecord = typeof scheduledTasks.$inferSelect
+export type ScheduledTaskRunRecord = typeof scheduledTaskRuns.$inferSelect
 export type ChatMessage = typeof chatMessages.$inferSelect
 export type Project = typeof projects.$inferSelect
 export type ProjectAttachment = typeof projectAttachments.$inferSelect

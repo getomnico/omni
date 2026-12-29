@@ -48,6 +48,22 @@ const firstUserTextColumn = sql<string | null>`(
     LIMIT 1
 )`
 
+// The chats of scheduled runs are on the Scheduled page. One joins the chat list once its
+// owner stars it or replies in it. The task's instructions are the message without a parent,
+// and tool results have no text.
+const belongsInChatList = sql`(
+    "chats"."scheduled_task_id" IS NULL
+    OR "chats"."is_starred"
+    OR EXISTS (
+        SELECT 1
+        FROM chat_messages cm
+        WHERE cm.chat_id = "chats"."id"
+          AND cm.parent_id IS NOT NULL
+          AND cm.message->>'role' = 'user'
+          AND cm.content_text <> ''
+    )
+)`
+
 export class ChatRepository {
     private db: PostgresJsDatabase<typeof schema>
 
@@ -92,7 +108,7 @@ export class ChatRepository {
         userId: string,
         options?: { limit?: number; offset?: number; isStarred?: boolean; projectId?: string },
     ): Promise<ChatSummary[]> {
-        const conditions = [eq(chats.userId, userId), eq(chats.isDeleted, false)]
+        const conditions = [eq(chats.userId, userId), eq(chats.isDeleted, false), belongsInChatList]
         if (options?.isStarred !== undefined) {
             conditions.push(eq(chats.isStarred, options.isStarred))
         }

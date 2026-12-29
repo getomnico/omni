@@ -14,6 +14,7 @@ const chatEventSchema = z.discriminatedUnion('type', [
         outcome: chatRunOutcomeSchema,
     }),
     z.object({ type: z.literal('read'), chatId: z.string() }),
+    z.object({ type: z.literal('scheduled_tasks_changed') }),
 ])
 
 export type ChatEvent = z.infer<typeof chatEventSchema>
