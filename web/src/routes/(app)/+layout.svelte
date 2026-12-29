@@ -44,7 +44,7 @@
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
     import CommandPalette from '$lib/components/command-palette.svelte'
-    import { groupChatsByDate } from '$lib/utils/chat-groups'
+    import { groupChatsByDate, mergeChatPages } from '$lib/utils/chat-groups'
     import type { Chat, Project } from '$lib/server/db/schema'
     import type { ChatSummary } from '$lib/server/db/chats'
     import { chatDisplayTitle } from '$lib/utils/chat-title'
@@ -155,7 +155,9 @@
                 ? (page.data as { chat?: { title?: string | null } }).chat?.title
                 : null),
     )
-    let recentChats = $derived<ChatSummary[]>([...data.recentChats, ...additionalRecentChats])
+    let recentChats = $derived<ChatSummary[]>(
+        mergeChatPages(data.recentChats, additionalRecentChats),
+    )
     // Until a title is generated, label the chat the way the sidebar does.
     let headerLabel = $derived.by(() => {
         if (!currentChat) return null
