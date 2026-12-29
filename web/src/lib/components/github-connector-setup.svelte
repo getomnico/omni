@@ -58,7 +58,6 @@
                     scope: 'org',
                     name: 'GitHub',
                     sourceType: 'github',
-                    isActive: true,
                     config,
                 }),
             })
@@ -74,6 +73,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'github',
                     authType: AuthType.BEARER_TOKEN,
                     credentials: { token } satisfies GitHubCredentials,

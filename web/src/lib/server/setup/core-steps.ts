@@ -1,4 +1,6 @@
 import { fetchConnectorDeployment } from '$lib/server/connector-catalog'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
+import { isSyncDisabledConfig } from '$lib/utils/sources'
 import { getEmailProvider } from '$lib/server/email/factory'
 import { compareConnectorsForDisplay } from '$lib/connector-setup'
 import { isLlmProviderType } from '$lib/llm-providers'
@@ -110,6 +112,18 @@ const appsStep: SetupStepDefinition = {
         const connectors = catalog.connectors
             .filter((connector) => connector.id !== 'windshift')
             .sort(compareConnectorsForDisplay)
+        // A push source is inactive only once it's revoked, so it's never started here.
+        const pushed = new Set(
+            (
+                await Promise.all(
+                    sources.map(async (source) =>
+                        (await getSourceTypeOwner(source.sourceType))?.deliveryMode === 'push'
+                            ? source.id
+                            : null,
+                    ),
+                )
+            ).filter((id) => id !== null),
+        )
         const google = connectors.find((connector) => connector.id === 'google')
         return {
             connectors,
@@ -122,7 +136,11 @@ const appsStep: SetupStepDefinition = {
                         connector.sourceTypes.includes(source.sourceType),
                     )?.id ?? null,
                 sync: syncOf(latestRuns.get(source.id)),
-                canStart: !source.isActive && !latestRuns.has(source.id),
+                canStart:
+                    !source.isActive &&
+                    !latestRuns.has(source.id) &&
+                    !pushed.has(source.id) &&
+                    !isSyncDisabledConfig(source.config),
             })),
             googleDwdEnabled: google?.org.available ?? false,
             googleAdsOAuthConfigured: catalog.configuredProviders.has('google_ads'),
@@ -206,6 +224,7 @@ const accountsStep: SetupStepDefinition = {
             })),
             available: availableToConnect,
             deployment,
+            isAdmin: ctx.user.role === 'admin',
         }
     },
 }

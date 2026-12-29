@@ -38,6 +38,9 @@
             {listed ? 'Start it again' : 'Then apply it'} from the Omni directory:
         </p>
         <CopyField label="command" value={COMPOSE_UP_COMMAND} />
+        <p class="text-muted-foreground text-sm">
+            If you start Omni with a compose override file, add it with another <code>-f</code>.
+        </p>
     {:else}
         <p class="text-muted-foreground">
             Enable it in your deployment.

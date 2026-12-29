@@ -184,6 +184,19 @@ describe('an admin connecting an org source', () => {
         expect(syncCalls()).toEqual([])
     })
 
+    it('turns on a source that was created switched off, as Google Ads setup does', async () => {
+        const source = await insertSource({ isActive: false })
+        exchangeFor({ type: 'org_source', sourceId: source.id })
+        await run(callback('?code=c&state=s'))
+
+        const [row] = await getTestDb()
+            .select()
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.id))
+        expect(row.isActive).toBe(true)
+        expect(syncCalls()).toHaveLength(1)
+    })
+
     it('refuses a member', async () => {
         const source = await insertSource()
         exchangeFor({ type: 'org_source', sourceId: source.id })

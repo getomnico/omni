@@ -34,7 +34,6 @@
                     scope: 'org',
                     name: 'HubSpot',
                     sourceType: 'hubspot',
-                    isActive: true,
                     config: {},
                 }),
             })
@@ -50,6 +49,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'hubspot',
                     authType: AuthType.BEARER_TOKEN,
                     credentials: { access_token: accessToken },

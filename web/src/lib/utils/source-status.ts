@@ -110,7 +110,7 @@ export function sourceRowState(input: SourceRowInput): SourceRowState {
             connectorWait: 'not_running',
         }
     }
-    if (!input.isActive && !sync && !input.syncDisabled) {
+    if (!input.isActive && !sync && !input.syncDisabled && !input.startsOnDemand) {
         return {
             badge: { tone: 'warning', label: 'Not started' },
             meta: input.hasSyncChoices ? 'Choose what to sync, then start it' : 'Syncing is paused',

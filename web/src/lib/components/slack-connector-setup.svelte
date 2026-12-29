@@ -39,7 +39,6 @@
                     scope: 'org',
                     name: 'Slack',
                     sourceType: 'slack',
-                    isActive: true,
                     config: {},
                 }),
             })
@@ -55,6 +54,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'slack',
                     authType: AuthType.BOT_TOKEN,
                     credentials: {

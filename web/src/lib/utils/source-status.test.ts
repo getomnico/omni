@@ -70,7 +70,12 @@ describe('sourceRowState', () => {
     })
 
     it('offers to start a source that was never started', () => {
-        const state = sourceRowState({ ...base, isActive: false, hasSyncChoices: true })
+        const state = sourceRowState({
+            ...base,
+            isActive: false,
+            hasSyncChoices: true,
+            startsOnDemand: false,
+        })
         expect(state).toMatchObject({
             badge: { label: 'Not started' },
             meta: 'Choose what to sync, then start it',
@@ -131,5 +136,11 @@ describe('sourceRowState', () => {
             },
         })
         expect(state.badge).toBeNull()
+    })
+
+    it('leaves a never-started source paused where connectors start on demand', () => {
+        const state = sourceRowState({ ...base, isActive: false, startsOnDemand: true })
+        expect(state).toMatchObject({ badge: { label: 'Paused' } })
+        expect(state.canStart).toBeUndefined()
     })
 })

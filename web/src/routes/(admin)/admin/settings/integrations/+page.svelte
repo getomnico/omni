@@ -173,9 +173,12 @@
         activeSetup = card.id
     }
 
+    function cardFor(sourceType: string): ConnectorCard | undefined {
+        return data.connectorCards.find((card) => card.sourceTypes.includes(sourceType))
+    }
+
     function showEnableHelp(sourceType: string) {
-        notEnabled =
-            data.connectorCards.find((card) => card.sourceTypes.includes(sourceType)) ?? null
+        notEnabled = cardFor(sourceType) ?? null
     }
 
     function scopesForProvider(provider: string): string[] {
@@ -334,7 +337,7 @@
                                 {/snippet}
                                 {#snippet trailing()}
                                     {#if state.connectorWait === 'not_running'}
-                                        {#if data.connectorRunState?.startsOnDemand}
+                                        {#if data.connectorRunState?.startsOnDemand || !cardFor(source.sourceType)}
                                             <a
                                                 href={ENABLE_CONNECTORS_DOCS_URL}
                                                 target="_blank"
@@ -351,7 +354,8 @@
                                             </Button>
                                         {/if}
                                     {/if}
-                                    {#if state.canStart && !isPushed && !dwdUnavailable}
+                                    <!-- Sources with choices are started from their settings page. -->
+                                    {#if state.canStart && !isPushed && !dwdUnavailable && !hasSyncChoices(source.sourceType)}
                                         <StartSourceButton sourceId={source.id} />
                                     {/if}
                                     {#if canSync}

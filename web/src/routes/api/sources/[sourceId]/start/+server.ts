@@ -1,7 +1,10 @@
 import { error, json } from '@sveltejs/kit'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { updateSourceById } from '$lib/server/db/sources'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 import { sourcesRepository } from '$lib/server/repositories/sources'
+import { supportsDataSync } from '$lib/types'
+import { isSyncDisabledConfig } from '$lib/utils/sources'
 import type { RequestHandler } from './$types'
 
 /// Turns syncing on for a source and starts the first sync.
@@ -19,6 +22,16 @@ export const POST: RequestHandler = async (event) => {
     // which first makes sure a Drive source has its folders chosen.
     if (locals.user.role !== 'admin') {
         throw error(403, 'Admin access required')
+    }
+
+    // A push source is inactive because it was revoked, which is final.
+    const owner = await getSourceTypeOwner(source.sourceType)
+    if (
+        !supportsDataSync(source.integrationType) ||
+        owner?.deliveryMode !== 'pull' ||
+        isSyncDisabledConfig(source.config)
+    ) {
+        throw error(400, "This source can't be started")
     }
 
     await updateSourceById(source.id, { isActive: true })

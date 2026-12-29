@@ -175,9 +175,7 @@ function loadConfig(): AppConfig {
         connectors: {
             hidden: parseListEnv('HIDDEN_CONNECTORS'),
             compose:
-                process.env.ENABLED_CONNECTORS === undefined
-                    ? null
-                    : parseListEnv('ENABLED_CONNECTORS'),
+                env.ENABLED_CONNECTORS === undefined ? null : parseListEnv('ENABLED_CONNECTORS'),
         },
     }
 }

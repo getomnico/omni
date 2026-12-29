@@ -111,7 +111,7 @@
 <ConnectorNotEnabledDialog
     connector={notEnabled}
     deployment={step.deployment}
-    isAdmin={false}
+    isAdmin={step.isAdmin}
     onClose={() => (notEnabled = null)} />
 
 <GoogleOAuthSetup

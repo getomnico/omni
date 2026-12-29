@@ -30,7 +30,6 @@
                     scope: 'org',
                     name: 'Notion',
                     sourceType: 'notion',
-                    isActive: true,
                     config: {},
                 }),
             })
@@ -46,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'notion',
                     authType: AuthType.API_KEY,
                     credentials: { token },

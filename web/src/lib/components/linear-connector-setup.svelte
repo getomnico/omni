@@ -30,7 +30,6 @@
                     scope: 'org',
                     name: 'Linear',
                     sourceType: 'linear',
-                    isActive: true,
                     config: {},
                 }),
             })
@@ -46,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'linear',
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey },

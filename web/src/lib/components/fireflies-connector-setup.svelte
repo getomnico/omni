@@ -30,7 +30,6 @@
                     scope: 'org',
                     name: 'Fireflies',
                     sourceType: 'fireflies',
-                    isActive: true,
                     config: {},
                 }),
             })
@@ -46,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'fireflies',
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey },

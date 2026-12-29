@@ -62,6 +62,7 @@ export interface PersonalApp {
 
 export interface AccountsStepData {
     deployment: ConnectorDeployment
+    isAdmin: boolean
     connected: PersonalApp[]
     available: PersonalConnectorOffer[]
 }

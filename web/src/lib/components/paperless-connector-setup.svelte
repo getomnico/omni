@@ -44,7 +44,6 @@
                     scope: 'org',
                     name: sourceName.trim() || 'Paperless-ngx',
                     sourceType: SourceType.PAPERLESS_NGX,
-                    isActive: true,
                     config,
                 }),
             })
@@ -61,6 +60,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: ServiceProvider.PAPERLESS_NGX,
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey.trim() },
