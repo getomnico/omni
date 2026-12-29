@@ -145,6 +145,7 @@ from tools.local_tool_handler import (
     LocalFolder,
     LocalFolderUnavailable,
     LocalToolHandler,
+    NoFolderToolHandler,
 )
 from tools.mcp_capability_handler import McpCapabilityHandler
 from tools.meta_handler import (
@@ -479,6 +480,8 @@ async def _build_registry(
     if local_tool_handler is not None:
         registry.register(local_tool_handler)
         always_on_handlers.append(local_tool_handler)
+    elif chat.agent_id is None:
+        registry.register(NoFolderToolHandler())
 
     return RegistryResult(
         registry=registry,

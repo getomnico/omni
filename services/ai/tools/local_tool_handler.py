@@ -19,6 +19,7 @@ import redis.asyncio as aioredis
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from streaming.run import is_run_cancelled
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,9 @@ EDIT_TOOLS = frozenset({EDIT_FILE, WRITE_FILE})
 
 RESULT_TIMEOUT_SECONDS = 60
 # Each blocking pop stays under the Redis client's socket timeout, which would end a longer one.
-RESULT_POLL_SECONDS = 10
+# Short enough that a Stop sent to another worker, which only sets the run's cancel flag, ends
+# the wait quickly: until it ends, the device keeps running the command or showing its question.
+RESULT_POLL_SECONDS = 2
 # Outlives the wait, so omni-web can still tell a late result from an unknown one.
 REQUEST_TTL_MARGIN_SECONDS = 15
 MAX_CONTENT_BYTES = 256 * 1024
@@ -66,8 +69,9 @@ def request_result_key(request_id: str) -> str:
 
 
 async def _wait_for_result(
-    redis: aioredis.Redis, key: str, timeout_seconds: float
+    redis: aioredis.Redis, key: str, timeout_seconds: float, chat_id: str
 ) -> list[str] | None:
+    """The device's result, or None when the wait timed out or the run was stopped."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_seconds
     while True:
@@ -77,6 +81,8 @@ async def _wait_for_result(
         popped = await redis.blpop([key], timeout=min(remaining, RESULT_POLL_SECONDS))
         if popped is not None:
             return popped
+        if await is_run_cancelled(redis, chat_id):
+            return None
 
 
 class DeviceRoot(BaseModel):
@@ -331,6 +337,31 @@ async def read_device_root(
     return next((root for root in roots if root.root_id == root_id), None)
 
 
+class NoFolderToolHandler:
+    """Answers local tool calls in a run that has no folder, such as one sent from a browser.
+
+    The chat's earlier turns, from the desktop app, can lead the model to call them anyway.
+    """
+
+    def get_tools(self) -> list[ToolParam]:
+        return []
+
+    def can_handle(self, tool_name: str) -> bool:
+        return tool_name in _TOOL_DEFINITIONS
+
+    def requires_approval(self, tool_name: str) -> bool:
+        return False
+
+    async def execute(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> ToolResult:
+        return _error(
+            "This message was sent without a local folder, for example from a web browser. "
+            "Files on the user's computer can only be used from the Omni desktop app, in a "
+            "chat with a folder chosen."
+        )
+
+
 class LocalToolHandler:
     """Runs file tools in the folder the desktop app chose for this run, on the user's device."""
 
@@ -391,7 +422,24 @@ class LocalToolHandler:
         ]
 
     def can_handle(self, tool_name: str) -> bool:
-        return tool_name in self._tool_names()
+        # Every local tool, so a call to one this folder doesn't offer, made from earlier turns
+        # of the chat, gets the reason instead of "Unknown tool".
+        return tool_name in _TOOL_DEFINITIONS
+
+    def _unavailable_reason(self, tool_name: str) -> str | None:
+        if tool_name in self._tool_names():
+            return None
+        label = self.folder_label
+        if self.read_only:
+            return (
+                f'The folder "{label}" is read-only in the Omni desktop app, so files there '
+                "can't be changed and commands can't run. The user can turn off Read-only "
+                "in the app's Local folders window."
+            )
+        return (
+            f'Commands aren\'t allowed in the folder "{label}". The user can allow them in '
+            "the Omni desktop app's Local folders window."
+        )
 
     def requires_approval(self, tool_name: str) -> bool:
         # Edits and commands are approved in the desktop app, where a compromised workspace
@@ -403,6 +451,9 @@ class LocalToolHandler:
     ) -> ToolResult:
         if not self.can_handle(tool_name):
             return _error(f"Unknown local tool: {tool_name}")
+        unavailable = self._unavailable_reason(tool_name)
+        if unavailable is not None:
+            return _error(unavailable)
 
         timeout_seconds = self._timeout_seconds
         asks_user = tool_name in EDIT_TOOLS or tool_name == RUN_COMMAND
@@ -446,7 +497,9 @@ class LocalToolHandler:
                     "isn't connected. Ask the user to open the Omni desktop app, "
                     "then try again."
                 )
-            popped = await _wait_for_result(self._redis, result_key, timeout_seconds)
+            popped = await _wait_for_result(
+                self._redis, result_key, timeout_seconds, context.chat_id
+            )
             answered = popped is not None
         finally:
             # A result that arrives after this is turned away as unknown.
@@ -459,6 +512,8 @@ class LocalToolHandler:
                     )
                 )
 
+        if popped is None and await is_run_cancelled(self._redis, context.chat_id):
+            return _error("The user stopped the run before the desktop app answered.")
         if popped is None:
             logger.warning(
                 "Local tool %s timed out on device %s (chat %s)",

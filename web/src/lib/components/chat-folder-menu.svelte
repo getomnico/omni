@@ -30,7 +30,10 @@
     async function addFolder() {
         try {
             const added = await pickAndShareFolder()
-            if (added) onChoose(added)
+            if (!added) return
+            // Otherwise the list from before the pick marks the new folder as removed.
+            await chatFolders.refresh()
+            onChoose(added)
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Could not add the folder')
         }

@@ -14,6 +14,7 @@ import pytest
 from ulid import ULID
 
 import routers.chat as chat_module
+from streaming.run import cancel_key
 from db import ChatsRepository, MessagesRepository
 from db.tool_approvals import (
     ToolApprovalsRepository,
@@ -383,6 +384,39 @@ class TestLocalTools:
         assert "The folder is read-only" in llm.calls[0]["system_prompt"]
 
     @pytest.mark.asyncio
+    async def test_edit_in_a_read_only_folder_says_why(
+        self, seeded_chat, device_id, db_pool, redis_client, redis_keys
+    ):
+        # Earlier turns, before the folder became read-only, can lead the model to call it.
+        chat_id, _user_id, model_id = seeded_chat
+        await share_roots(redis_client, device_id, read_only=True)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": "local_edit_file",
+                        "input": {
+                            "path": "todo.md",
+                            "old_string": "a",
+                            "new_string": "b",
+                        },
+                    },
+                ),
+                ("text", "It's read-only."),
+            ],
+            model_id,
+        )
+
+        async with online_device(redis_client, device_id, read_ok) as device:
+            await run_stream(llm, redis_client, model_id, chat_id, device_id)
+
+        assert device.requests == []
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "is read-only in the Omni desktop app" in text
+
+    @pytest.mark.asyncio
     async def test_chat_without_folder_has_no_local_tools(
         self, seeded_chat, device_id, redis_client, redis_keys
     ):
@@ -394,6 +428,32 @@ class TestLocalTools:
 
         assert not any(name.startswith("local_") for name in tool_names(llm))
         assert "## Local folder" not in llm.calls[0]["system_prompt"]
+
+    @pytest.mark.asyncio
+    async def test_local_tool_call_without_folder_says_why(
+        self, seeded_chat, device_id, redis_client, redis_keys
+    ):
+        # Earlier turns from the desktop app can lead the model to call one from a browser.
+        chat_id, _user_id, model_id = seeded_chat
+        await share_roots(redis_client, device_id)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {"name": "local_read_file", "input": {"path": "todo.md"}},
+                ),
+                ("text", "Open the app."),
+            ],
+            model_id,
+        )
+
+        async with online_device(redis_client, device_id, read_ok) as device:
+            await run_stream(llm, redis_client, model_id, chat_id)
+
+        assert device.requests == []
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "sent without a local folder" in text
 
     @pytest.mark.asyncio
     async def test_a_folder_the_device_doesnt_announce_is_refused(
@@ -602,6 +662,50 @@ class TestLocalCommands:
         text, is_error = tool_result_text(llm, 1)
         assert is_error
         assert "could not be read" in text
+
+    @pytest.mark.asyncio
+    async def test_stop_from_another_worker_cancels_the_command_on_the_device(
+        self,
+        seeded_chat,
+        device_id,
+        db_pool,
+        redis_client,
+        redis_keys,
+    ):
+        # A Stop handled by another worker only sets the run's cancel flag.
+        chat_id, _user_id, model_id = seeded_chat
+        await share_roots(redis_client, device_id, allow_commands=True)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": "local_run_command",
+                        "input": {"command": "sleep 500", "timeout_seconds": 600},
+                    },
+                ),
+                ("text", "Done."),
+            ],
+            model_id,
+        )
+        pending: list[asyncio.Task] = []
+
+        def stop_while_running(_request: dict) -> None:
+            pending.append(
+                asyncio.create_task(redis_client.set(cancel_key(chat_id), "1"))
+            )
+
+        async with online_device(redis_client, device_id, stop_while_running) as device:
+            await asyncio.wait_for(
+                run_stream(llm, redis_client, model_id, chat_id, device_id),
+                timeout=30,
+            )
+            for _ in range(50):
+                if device.cancels:
+                    break
+                await asyncio.sleep(0.05)
+
+        assert device.cancels == [device.requests[0]["id"]]
 
     @pytest.mark.asyncio
     async def test_unanswered_command_is_cancelled_on_the_device(
