@@ -177,7 +177,7 @@ const TWO_FACTOR_SETUP_ALLOWED = [TWO_FACTOR_SETUP_PATH, '/change-password', '/l
 const handleTwoFactorRequirement: Handle = async ({ event, resolve }) => {
     const { user, session } = event.locals
     if (!user || !session || session.secondFactor) return resolve(event)
-    if (!auth.isLocalSignInMethod(session.method ?? user.authMethod)) return resolve(event)
+    if (!auth.isLocalSignInMethod(auth.sessionSignInMethod(user, session))) return resolve(event)
     if (!(await isTwoFactorRequired())) return resolve(event)
 
     const path = event.url.pathname

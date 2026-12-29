@@ -38,8 +38,8 @@
             </div>
             <div data-hide-if="waiting">
                 <div class="stack" data-hide-if="checking">
-                    <button type="button" data-action="sign-in">Sign in with Omni Cloud</button>
-                    <div class="divider"><span>or use your own server</span></div>
+                    <button type="button" data-action="sign-in" data-show-if="cloud">Sign in with Omni Cloud</button>
+                    <div class="divider" data-show-if="cloud"><span>or use your own server</span></div>
                     <form id="server-form" class="server">
                         <label for="server">Server address</label>
                         <div class="field">

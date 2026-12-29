@@ -112,16 +112,26 @@ export async function createStartLink(
     return { ticket, linkId }
 }
 
-/** Spends a ticket. Returns null when it is unknown, expired or already used. */
-export async function redeemStartLinkTicket(ticket: string): Promise<StartLinkTicket | null> {
-    const redis = await getRedisClient()
-    const raw = await redis.getDel(ticketKey(ticket))
-    if (!raw) return null
+function parseTicket(raw: string): StartLinkTicket {
     const { userId, linkId, params } = parseRecord(raw, 'OAuth link ticket')
     if (typeof userId !== 'string' || typeof linkId !== 'string' || !isStringRecord(params)) {
         throw new Error('Stored OAuth link ticket is malformed')
     }
     return { userId, linkId, params }
+}
+
+/** Reads a ticket without spending it. Returns null when it is unknown, expired or already used. */
+export async function peekStartLinkTicket(ticket: string): Promise<StartLinkTicket | null> {
+    const redis = await getRedisClient()
+    const raw = await redis.get(ticketKey(ticket))
+    return raw ? parseTicket(raw) : null
+}
+
+/** Spends a ticket. Returns null when it is unknown, expired or already used. */
+export async function redeemStartLinkTicket(ticket: string): Promise<StartLinkTicket | null> {
+    const redis = await getRedisClient()
+    const raw = await redis.getDel(ticketKey(ticket))
+    return raw ? parseTicket(raw) : null
 }
 
 /**

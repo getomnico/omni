@@ -52,6 +52,16 @@ export function isLocalSignInMethod(method: string): boolean {
     return LOCAL_SESSION_METHODS.has(method)
 }
 
+/**
+ * How the user behind a session signed in. A desktop session comes from a device the user allowed
+ * in the browser, so it counts as the user's own sign-in method: password users stay under
+ * Omni's 2FA policy, SSO users under their identity provider's.
+ */
+export function sessionSignInMethod(user: { authMethod: string }, session: Session): string {
+    if (session.method === 'desktop') return user.authMethod
+    return session.method ?? user.authMethod
+}
+
 export interface SessionDetails {
     method: SessionMethod
     /** Whether a second factor (or a passkey) was checked when this session started. */

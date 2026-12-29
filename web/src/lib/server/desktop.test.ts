@@ -95,7 +95,17 @@ function makeEvent(options: {
             headers,
             body: options.body,
         }),
-        locals: { user: options.user ?? null },
+        locals: {
+            user: options.user ?? null,
+            session: options.user
+                ? {
+                      id: 'browser-session',
+                      userId: options.user.id,
+                      secondFactor: false,
+                      method: 'password',
+                  }
+                : null,
+        },
         cookies: {
             get: (name: string) => (name === 'auth-session' ? options.cookie : undefined),
             set: () => {},

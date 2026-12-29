@@ -34,11 +34,14 @@ class ThemeStore {
             window
                 .matchMedia('(prefers-color-scheme: dark)')
                 .addEventListener('change', () => this.refreshCurrentTheme())
+            window.omniDesktop?.setTheme?.(this.preference)
         }
     }
 
     set(preference: ThemePreference): void {
         this.preference = preference
+        // The desktop app draws its window frame and its own pages in the same theme.
+        window.omniDesktop?.setTheme?.(preference)
         this.refreshCurrentTheme()
         preferencesStorage.update({
             theme: preference,

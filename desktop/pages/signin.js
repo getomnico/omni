@@ -11,6 +11,11 @@
         input.select();
     }
 
+    // Without Omni Cloud, signing in to a server is the page's main action.
+    if (params.get('cloud') === null) {
+        document.querySelector('#server-form button[type="submit"]').classList.remove('secondary');
+    }
+
     const signInToServer = () => window.omniShell?.action('sign-in-server', input.value);
 
     document.getElementById('server-form').addEventListener('submit', (event) => {

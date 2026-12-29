@@ -23,6 +23,7 @@ use super::log::{ToolLog, ToolLogEntry};
 use super::paths::Grant;
 use super::protocol::{RootAnnouncement, ToolCall, ToolRequest, ToolResult};
 use super::tools;
+use crate::theme::window_theme;
 
 /// How long the app's own question about a command stays up. The workspace waits a little longer.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -332,6 +333,7 @@ impl LocalFiles {
             WebviewUrl::App("folders.html".into()),
         )
         .title("Local folders")
+        .theme(window_theme(&self.app))
         .inner_size(720.0, 640.0)
         .min_inner_size(520.0, 420.0)
         .disable_drag_drop_handler()
@@ -446,6 +448,7 @@ impl LocalFiles {
         let window =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App("approve.html".into()))
                 .title("Run a command?")
+                .theme(window_theme(&self.app))
                 .inner_size(560.0, 440.0)
                 .min_inner_size(420.0, 320.0)
                 .always_on_top(true)

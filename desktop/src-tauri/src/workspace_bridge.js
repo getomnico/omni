@@ -133,8 +133,26 @@
         },
     });
 
+    // Signing out of the workspace alone would leave the device signed in, and the app would open
+    // a new session right away. This signs the app out: it revokes the device and forgets it.
+    // The app refuses omni-shell: addresses and acts on them. Windows opens them, as with notifications.
+    function askApp(address) {
+        if (PLATFORM === 'windows') nativeOpen(address, '_blank', 'noopener');
+        else window.location.assign(address);
+    }
+
+    function signOut() {
+        askApp('omni-shell://sign-out');
+    }
+
+    // So the window frame, the menu bar and the app's own pages match the page's light or dark choice.
+    function setTheme(preference) {
+        if (preference !== 'light' && preference !== 'dark' && preference !== 'system') return;
+        askApp('omni-shell://theme?preference=' + preference);
+    }
+
     // A workspace opened by address, without signing in through Omni Cloud, has no device to share folders.
-    const bridge = { version: VERSION, platform: PLATFORM, openExternal, notifications };
+    const bridge = { version: VERSION, platform: PLATFORM, openExternal, notifications, signOut, setTheme };
     if (DEVICE_ID !== null) Object.assign(bridge, { deviceId: DEVICE_ID, files });
     Object.defineProperty(window, 'omniDesktop', {
         value: Object.freeze(bridge),

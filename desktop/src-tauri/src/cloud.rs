@@ -111,7 +111,12 @@ pub enum ExpectedIssuer {
     /// Any workspace on Omni Cloud, since Omni Cloud picks it.
     Cloud { base_domain: String },
     /// Only the server the user chose, at exactly this origin.
-    Server { origin: String, base_domain: String },
+    /// base_domain is Omni Cloud's, when the app signs in to Cloud, so a Cloud workspace typed by
+    /// address is known as one.
+    Server {
+        origin: String,
+        base_domain: Option<String>,
+    },
 }
 
 impl ExpectedIssuer {
@@ -128,7 +133,10 @@ impl ExpectedIssuer {
                 if iss.trim_end_matches('/') == origin {
                     return Ok(Workspace {
                         origin: origin.clone(),
-                        slug: parse_issuer(Some(origin), base_domain).and_then(|w| w.slug),
+                        slug: base_domain
+                            .as_deref()
+                            .and_then(|base| parse_issuer(Some(origin), base))
+                            .and_then(|w| w.slug),
                     });
                 }
                 // The state matched, so this is the chosen server, set up under another address.
@@ -406,12 +414,48 @@ pub struct DesktopSession {
     pub expires_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Preflight {
-    Offered,
-    /// No desktop sign-in there: an older Omni, or not Omni at all.
-    Missing,
+/// The desktop API version this app needs, matched against the server's /api/desktop/info.
+/// Raise it, and MIN_OMNI_VERSION with it, when the app starts using something older servers lack.
+const DESKTOP_API: u32 = 1;
+/// The first Omni release with DESKTOP_API, named in the message that asks for an upgrade.
+pub const MIN_OMNI_VERSION: &str = "0.2.5";
+
+/// Whether a server can be used by this app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerSupport {
+    Supported,
+    /// An Omni server older than MIN_OMNI_VERSION.
+    TooOld,
+    NotOmni,
     Failed(StatusCode),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopInfo {
+    desktop_api: u32,
+}
+
+/// Every Omni release answers /api/v1/health without signing in, with each service's status.
+#[derive(Deserialize)]
+struct OmniHealth {
+    status: String,
+    services: HashMap<String, serde_json::Value>,
+}
+
+fn support_from_info(body: &[u8]) -> ServerSupport {
+    match serde_json::from_slice::<DesktopInfo>(body) {
+        Ok(info) if info.desktop_api >= DESKTOP_API => ServerSupport::Supported,
+        Ok(_) => ServerSupport::TooOld,
+        Err(_) => ServerSupport::NotOmni,
+    }
+}
+
+fn is_omni_health(body: &[u8]) -> bool {
+    serde_json::from_slice::<OmniHealth>(body).is_ok_and(|health| {
+        matches!(health.status.as_str(), "healthy" | "degraded")
+            && health.services.contains_key("postgres")
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -536,15 +580,38 @@ impl CloudApi {
     /// Whether a server offers the desktop sign-in. Without the sign-in parameters, a server that
     /// has it answers 400; one on an older version of Omni has no such page. A redirect counts as
     /// offered, since a sign-in proxy in front of the server may send the browser elsewhere first.
-    pub async fn desktop_sign_in_preflight(&self, origin: &Url) -> Result<Preflight, CloudError> {
-        let url = origin.join("/desktop/authorize").expect("a valid path");
-        let status = self.no_redirects.get(url).send().await?.status();
-        Ok(match status {
-            StatusCode::BAD_REQUEST => Preflight::Offered,
-            s if s.is_redirection() => Preflight::Offered,
-            StatusCode::NOT_FOUND => Preflight::Missing,
-            s if s.is_success() => Preflight::Missing,
-            s => Preflight::Failed(s),
+    /// Asks the server which desktop API it has. A server without /api/desktop/info is an Omni
+    /// from before the desktop app if it answers Omni's health check.
+    pub async fn server_support(&self, origin: &Url) -> Result<ServerSupport, CloudError> {
+        let info = origin.join("/api/desktop/info").expect("a valid path");
+        let response = self
+            .no_redirects
+            .get(info)
+            .header(header::ACCEPT, "application/json")
+            .send()
+            .await?;
+        let status = response.status();
+        // A sign-in proxy in front of the server: only the browser can get past it.
+        if status.is_redirection() {
+            return Ok(ServerSupport::Supported);
+        }
+        if status.is_success() {
+            return Ok(support_from_info(&response.bytes().await?));
+        }
+        if status != StatusCode::NOT_FOUND {
+            return Ok(ServerSupport::Failed(status));
+        }
+        let health = origin.join("/api/v1/health").expect("a valid path");
+        let response = self.no_redirects.get(health).send().await?;
+        // Health answers 503 while one of Omni's services is down, with the same body.
+        let omni = matches!(
+            response.status(),
+            StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE
+        ) && is_omni_health(&response.bytes().await?);
+        Ok(if omni {
+            ServerSupport::TooOld
+        } else {
+            ServerSupport::NotOmni
         })
     }
 
@@ -729,7 +796,7 @@ mod tests {
     fn a_named_server_must_answer_as_itself() {
         let issuer = ExpectedIssuer::Server {
             origin: "https://omni.example.com".into(),
-            base_domain: "cloud.getomni.co".into(),
+            base_domain: Some("cloud.getomni.co".into()),
         };
         assert_eq!(
             issuer.accept(Some("https://omni.example.com")),
@@ -755,7 +822,7 @@ mod tests {
         );
         let cloud_workspace = ExpectedIssuer::Server {
             origin: "https://acme.cloud.getomni.co".into(),
-            base_domain: "cloud.getomni.co".into(),
+            base_domain: Some("cloud.getomni.co".into()),
         };
         assert_eq!(
             cloud_workspace
@@ -765,6 +832,44 @@ mod tests {
                 .as_deref(),
             Some("acme")
         );
+        // Without Omni Cloud in the build, a Cloud workspace typed by address is a plain server.
+        let without_cloud = ExpectedIssuer::Server {
+            origin: "https://acme.cloud.getomni.co".into(),
+            base_domain: None,
+        };
+        assert_eq!(
+            without_cloud
+                .accept(Some("https://acme.cloud.getomni.co"))
+                .unwrap()
+                .slug,
+            None
+        );
+    }
+
+    #[test]
+    fn compares_the_desktop_api() {
+        assert_eq!(
+            support_from_info(br#"{"desktopApi":1}"#),
+            ServerSupport::Supported
+        );
+        assert_eq!(
+            support_from_info(br#"{"desktopApi":0}"#),
+            ServerSupport::TooOld
+        );
+        assert_eq!(
+            support_from_info(b"<!doctype html>"),
+            ServerSupport::NotOmni
+        );
+        assert_eq!(support_from_info(br#"{"ok":true}"#), ServerSupport::NotOmni);
+    }
+
+    #[test]
+    fn recognises_omni_by_its_health_check() {
+        assert!(is_omni_health(
+            br#"{"status":"healthy","services":{"postgres":{"status":"ok","latency_ms":7}},"timestamp":"2026-12-29T05:40:00Z"}"#
+        ));
+        assert!(!is_omni_health(br#"{"status":"ok"}"#));
+        assert!(!is_omni_health(b"<!doctype html>"));
     }
 
     #[test]

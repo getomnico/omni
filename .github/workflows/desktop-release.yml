@@ -1,9 +1,9 @@
-name: Desktop release (Tauri)
+name: Desktop release
 
 on:
   push:
     tags:
-      - 'desktop-tauri-v*'
+      - 'desktop-v*'
 
 permissions:
   contents: write
@@ -60,7 +60,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          version="${GITHUB_REF_NAME#desktop-tauri-v}"
+          version="${GITHUB_REF_NAME#desktop-v}"
           if [ -n "$SIGNING_KEY" ]; then updater=true; else updater=false; fi
           printf '{"version":"%s","bundle":{"createUpdaterArtifacts":%s}}\n' "$version" "$updater" > desktop/src-tauri/release.conf.json
           cat desktop/src-tauri/release.conf.json
@@ -77,7 +77,7 @@ jobs:
         with:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
-          releaseName: Omni desktop (Tauri) ${{ github.ref_name }}
+          releaseName: Omni desktop ${{ github.ref_name }}
           releaseBody: Unsigned build.
           releaseDraft: true
           prerelease: false

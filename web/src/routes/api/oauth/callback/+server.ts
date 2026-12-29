@@ -25,6 +25,7 @@ import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { logger } from '$lib/server/logger'
 import { getConfig } from '$lib/server/config'
 import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
+import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
 import {
@@ -426,7 +427,13 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
 
         // Called directly rather than through /api/sources/:id/sync, which needs a
         // session the browser may not have when the flow came from a desktop link.
-        if (supportsDataSync(source.integrationType) && !isSyncDisabledConfig(source.config)) {
+        // Only pull connectors sync: a push source's data is sent in by an extension.
+        const owner = await getSourceTypeOwner(source.sourceType)
+        if (
+            supportsDataSync(source.integrationType) &&
+            owner?.deliveryMode === 'pull' &&
+            !isSyncDisabledConfig(source.config)
+        ) {
             try {
                 const syncResponse = await fetch(
                     `${getConfig().services.connectorManagerUrl}/sync`,

@@ -16,15 +16,16 @@ use url::Url;
 
 use crate::account::{Account, AccountError, AccountStore};
 use crate::cloud::{
-    AuthorizeParams, CloudApi, CloudConfig, CloudError, ExpectedIssuer, Loopback, Preflight,
-    SignInResult, WorkspaceState, authorize_url, create_pkce, create_state, desktop_platform,
-    parse_server_address,
+    AuthorizeParams, CloudApi, CloudConfig, CloudError, ExpectedIssuer, Loopback, MIN_OMNI_VERSION,
+    ServerSupport, SignInResult, WorkspaceState, authorize_url, create_pkce, create_state,
+    desktop_platform, parse_server_address,
 };
 use crate::local::service::{ChannelTarget, LocalFiles};
 use crate::navigation::{
     is_allowed_external, is_bundled_page, open_in_browser, same_origin, workspace_may_load,
 };
 use crate::notifications::RunNotification;
+use crate::theme::{self, ThemeChoice, ThemeStore};
 use crate::window_state::{DEFAULT_HEIGHT, DEFAULT_WIDTH, WindowStateStore};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -33,6 +34,35 @@ const WAKE_POLL: Duration = Duration::from_secs(3);
 const SESSION_RETRY: Duration = Duration::from_secs(60);
 pub const MAIN_WINDOW_PREFIX: &str = "main-";
 const SIGNED_OUT_NOTICE: &str = "This device was signed out. Sign in again.";
+const PAGE_REQUEST_SCHEME: &str = "omni-shell";
+
+/// What the workspace page asks of the app, through the bridge, by opening an `omni-shell:`
+/// address that the window refuses.
+#[derive(Debug, PartialEq, Eq)]
+enum PageRequest {
+    SignOut,
+    Theme(ThemeChoice),
+}
+
+impl PageRequest {
+    fn is_request(url: &Url) -> bool {
+        url.scheme() == PAGE_REQUEST_SCHEME
+    }
+
+    fn parse(url: &Url) -> Option<PageRequest> {
+        if !Self::is_request(url) {
+            return None;
+        }
+        let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        match (url.host_str(), query.as_slice()) {
+            (Some("sign-out"), []) => Some(PageRequest::SignOut),
+            (Some("theme"), [(key, value)]) if key == "preference" => {
+                ThemeChoice::parse(value).map(PageRequest::Theme)
+            }
+            _ => None,
+        }
+    }
+}
 
 const BRIDGE_SCRIPT: &str = include_str!("workspace_bridge.js");
 
@@ -41,7 +71,8 @@ pub enum Mode {
     /// Signs in through the browser, to Omni Cloud or to a server the user names, and gets a
     /// device token either way.
     Ready {
-        cloud: CloudConfig,
+        /// None in a build without the cloud feature: the app then signs in only by address.
+        cloud: Option<CloudConfig>,
         api: CloudApi,
         /// The server address from OMNI_WORKSPACE_URL or settings.json, offered on the sign-in page.
         server: Option<Url>,
@@ -377,6 +408,7 @@ impl Shell {
                 .disable_drag_drop_handler()
                 // A hidden window must keep hearing that a run finished (macOS suspends it).
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
+                .theme(theme::window_theme(&self.app))
                 .enable_clipboard_access();
 
         if let Some(origin) = origin.clone() {
@@ -397,7 +429,16 @@ impl Shell {
         let nav_origin = origin.clone();
         let nav_pages = pages_allowed.clone();
         let nav_app = self.app.clone();
+        let nav_shell = Arc::downgrade(self);
         builder = builder.on_navigation(move |url| {
+            if PageRequest::is_request(url) {
+                if nav_origin.is_some()
+                    && let Some(shell) = nav_shell.upgrade()
+                {
+                    shell.handle_page_request(url);
+                }
+                return false;
+            }
             if RunNotification::is_request(url) {
                 if nav_origin.is_some()
                     && let Some(notification) = RunNotification::parse(url)
@@ -418,7 +459,16 @@ impl Shell {
 
         let popup_origin = origin.clone();
         let popup_app = self.app.clone();
+        let popup_shell = Arc::downgrade(self);
         builder = builder.on_new_window(move |url, _features| {
+            if PageRequest::is_request(&url) {
+                if popup_origin.is_some()
+                    && let Some(shell) = popup_shell.upgrade()
+                {
+                    shell.handle_page_request(&url);
+                }
+                return NewWindowResponse::Deny;
+            }
             if RunNotification::is_request(&url) {
                 if popup_origin.is_some()
                     && let Some(notification) = RunNotification::parse(&url)
@@ -529,6 +579,9 @@ impl Shell {
         if let Some(address) = address.as_deref() {
             query.push(("server", address));
         }
+        if matches!(&self.mode, Mode::Ready { cloud: Some(_), .. }) {
+            query.push(("cloud", "1"));
+        }
         self.show_page("signin.html", &query);
     }
 
@@ -547,6 +600,16 @@ impl Shell {
             }
         }
         self.show_page("status.html", &query);
+    }
+
+    fn handle_page_request(self: &Arc<Self>, url: &Url) {
+        match PageRequest::parse(url) {
+            Some(PageRequest::SignOut) => self.handle_action(ShellAction::SignOut),
+            Some(PageRequest::Theme(choice)) => {
+                self.app.state::<ThemeStore>().apply(&self.app, choice)
+            }
+            None => tracing::warn!("Ignored an unknown request from the workspace page"),
+        }
     }
 
     pub fn handle_action(self: &Arc<Self>, action: ShellAction) {
@@ -599,31 +662,39 @@ impl Shell {
         }
         let generation = self.bump();
         let (endpoint, issuer, waiting) = match &target {
-            SignInTarget::Cloud => (
-                cloud.url.join("/desktop").expect("a valid path"),
-                ExpectedIssuer::Cloud {
-                    base_domain: cloud.base_domain.clone(),
-                },
-                "cloud",
-            ),
+            SignInTarget::Cloud => {
+                let Some(cloud) = cloud else {
+                    return self.show_sign_in(&[]);
+                };
+                (
+                    cloud.url.join("/desktop").expect("a valid path"),
+                    ExpectedIssuer::Cloud {
+                        base_domain: cloud.base_domain.clone(),
+                    },
+                    "cloud",
+                )
+            }
             SignInTarget::Server(origin) => {
                 self.show_sign_in(&[("checking", "1")]);
                 let host = origin.origin().ascii_serialization();
-                let offered = api.desktop_sign_in_preflight(origin).await;
+                let support = api.server_support(origin).await;
                 if !self.current(generation) {
                     return;
                 }
-                match offered {
-                    Ok(Preflight::Offered) => {}
-                    Ok(Preflight::Failed(status)) => {
+                match support {
+                    Ok(ServerSupport::Supported) => {}
+                    Ok(ServerSupport::TooOld) => {
+                        return self.show_sign_in(&[("error", &too_old_message(&host))]);
+                    }
+                    Ok(ServerSupport::Failed(status)) => {
                         let message = format!(
                             "{host} answered with an error ({status}). Try again later, or ask your admin."
                         );
                         return self.show_sign_in(&[("error", &message)]);
                     }
-                    Ok(Preflight::Missing) => {
+                    Ok(ServerSupport::NotOmni) => {
                         let message = format!(
-                            "{host} doesn't offer the desktop app's sign-in. Check the address. If it's right, ask your admin to update Omni."
+                            "{host} isn't an Omni server. Check the address and try again."
                         );
                         return self.show_sign_in(&[("error", &message)]);
                     }
@@ -639,7 +710,7 @@ impl Shell {
                     origin.join("/desktop/authorize").expect("a valid path"),
                     ExpectedIssuer::Server {
                         origin: origin.origin().ascii_serialization(),
-                        base_domain: cloud.base_domain.clone(),
+                        base_domain: cloud.as_ref().map(|c| c.base_domain.clone()),
                     },
                     "server",
                 )
@@ -751,9 +822,29 @@ impl Shell {
             spinner: true,
             ..Default::default()
         });
-        if let Some(slug) = account.slug.as_deref()
+        if let (Some(slug), Some(cloud)) = (account.slug.as_deref(), cloud)
             && !self.wait_until_awake(cloud, api, slug, generation).await
         {
+            return;
+        }
+        // A newer app may need more than the server it signed in to has. Anything else that goes
+        // wrong here shows up when the workspace opens.
+        if let Ok(origin) = Url::parse(&account.origin)
+            && let Ok(ServerSupport::TooOld) = api.server_support(&origin).await
+        {
+            if self.current(generation) {
+                let message = too_old_message(&account_name(&account));
+                self.show_status(StatusPage {
+                    title: "Omni needs an upgrade",
+                    message: Some(&message),
+                    retry: true,
+                    sign_out: true,
+                    ..Default::default()
+                });
+            }
+            return;
+        }
+        if !self.current(generation) {
             return;
         }
         self.open_workspace(&account, generation, "/").await;
@@ -905,11 +996,17 @@ impl Shell {
         if let Ok(target) = origin_url.join(path) {
             let _ = window.navigate(target);
         }
-        self.connect_local_files(account, cloud.url.clone(), api.clone());
+        let cloud_url = cloud.as_ref().map(|c| c.url.clone());
+        self.connect_local_files(account, cloud_url, api.clone());
     }
 
     /// Opens the device channel for local folders. The workspace was just seen awake.
-    fn connect_local_files(self: &Arc<Self>, account: &Account, cloud_url: Url, api: CloudApi) {
+    fn connect_local_files(
+        self: &Arc<Self>,
+        account: &Account,
+        cloud_url: Option<Url>,
+        api: CloudApi,
+    ) {
         let slug = account.slug.clone();
         let weak = Arc::downgrade(self);
         let revoked_account = account.clone();
@@ -923,9 +1020,11 @@ impl Shell {
                 let cloud_url = cloud_url.clone();
                 let slug = slug.clone();
                 Box::pin(async move {
-                    match slug {
-                        Some(slug) => api.workspace_asleep(&cloud_url, &slug).await,
-                        None => false,
+                    match (slug, cloud_url) {
+                        (Some(slug), Some(cloud_url)) => {
+                            api.workspace_asleep(&cloud_url, &slug).await
+                        }
+                        _ => false,
                     }
                 })
             }),
@@ -986,6 +1085,13 @@ impl Shell {
     }
 }
 
+/// Written for anyone, since the person signing in often doesn't run the server.
+fn too_old_message(server: &str) -> String {
+    format!(
+        "{server} runs an older version of Omni. This app needs Omni {MIN_OMNI_VERSION} or later, so ask whoever runs Omni for you to upgrade it."
+    )
+}
+
 /// The Cloud workspace's name, or the server's host.
 fn account_name(account: &Account) -> String {
     match &account.slug {
@@ -1004,6 +1110,20 @@ fn cookie_expiry(at: time::OffsetDateTime) -> tauri::webview::cookie::Expiration
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_requests_from_the_workspace_page() {
+        let parse = |raw: &str| PageRequest::parse(&Url::parse(raw).unwrap());
+        assert_eq!(parse("omni-shell://sign-out"), Some(PageRequest::SignOut));
+        assert_eq!(
+            parse("omni-shell://theme?preference=dark"),
+            Some(PageRequest::Theme(ThemeChoice::Dark))
+        );
+        assert_eq!(parse("omni-shell://sign-out?x=1"), None);
+        assert_eq!(parse("omni-shell://theme?preference=blue"), None);
+        assert_eq!(parse("omni-shell://quit"), None);
+        assert_eq!(parse("https://acme.cloud.getomni.co/logout"), None);
+    }
 
     #[test]
     fn login_redirects_are_kept_on_the_workspace() {

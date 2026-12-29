@@ -12,7 +12,7 @@ use url::Url;
 use crate::cloud::is_loopback_host;
 
 const RELEASES_API: &str = "https://api.github.com/repos/getomnico/omni/releases?per_page=30";
-const TAG_PREFIX: &str = "desktop-tauri-v";
+const TAG_PREFIX: &str = "desktop-v";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Set at build time by the release workflow. Builds without it don't update themselves.
 const PUBKEY: Option<&str> = option_env!("OMNI_UPDATER_PUBKEY");
@@ -242,16 +242,16 @@ mod tests {
     fn picks_the_newest_published_desktop_release() {
         let found = newest(vec![
             release("v0.1.40", false, false),
-            release("desktop-v9.0.0", false, false),
-            release("desktop-tauri-v0.2.0", false, false),
-            release("desktop-tauri-v0.10.0", false, false),
-            release("desktop-tauri-v0.11.0", true, false),
-            release("desktop-tauri-v0.12.0", false, true),
-            release("desktop-tauri-v0.13.0-beta.1", false, false),
+            release("v9.0.0", false, false),
+            release("desktop-v0.2.0", false, false),
+            release("desktop-v0.10.0", false, false),
+            release("desktop-v0.11.0", true, false),
+            release("desktop-v0.12.0", false, true),
+            release("desktop-v0.13.0-beta.1", false, false),
         ])
         .unwrap();
         assert_eq!(found.version.to_string(), "0.10.0");
-        assert_eq!(found.tag, "desktop-tauri-v0.10.0");
+        assert_eq!(found.tag, "desktop-v0.10.0");
         assert_eq!(
             newest(vec![release("v1.0.0", false, false)]).map(|r| r.tag),
             None

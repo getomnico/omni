@@ -20,9 +20,16 @@ import { getConfig } from '$lib/server/config'
 import { isRateLimited, rateLimit } from '$lib/server/rateLimit'
 import { publishClose } from '$lib/server/desktopChannel'
 import { getUserConfiguration } from '$lib/server/db/userConfiguration'
+import { hasSecondFactor } from '$lib/server/two-factor'
 import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
 
 export const DEVICE_TOKEN_PREFIX = 'omnid_'
+
+/**
+ * What the desktop app may use on this server, reported by /api/desktop/info. Raise it when the
+ * app gets something new from the server, so an app that needs it can ask for an upgrade.
+ */
+export const DESKTOP_API_VERSION = 1
 export const DESKTOP_CODE_TTL_SECONDS = 60
 const DEVICE_AUTH_FAILURE_LIMIT = 30
 const LAST_SEEN_INTERVAL_MS = 60 * 60 * 1000
@@ -260,10 +267,13 @@ export async function issueDesktopSession(
     userId: string,
 ): Promise<{ token: string; session: Session } | null> {
     const token = generateSessionToken()
+    // The device was allowed from a session that passed the user's second factor, if they had one,
+    // so its sessions count as having passed it, like a remembered device.
+    const secondFactor = await hasSecondFactor(userId)
     const session = await createSession(
         token,
         userId,
-        { method: 'desktop', secondFactor: false, userAgent: null, ip: null },
+        { method: 'desktop', secondFactor, userAgent: null, ip: null },
         deviceId,
     )
 
@@ -279,6 +289,17 @@ export async function issueDesktopSession(
 
 export async function listDesktopDevices(userId: string): Promise<DeviceSummary[]> {
     return deviceRepository.listActiveForUser(userId)
+}
+
+/**
+ * Signs out every desktop device of the user. Called wherever all of a user's sessions end, such as
+ * a password reset or deactivation, since a device token would otherwise get new sessions.
+ */
+export async function revokeAllDesktopDevices(userId: string): Promise<void> {
+    for (const deviceId of await deviceRepository.revokeAllForUser(userId)) {
+        await invalidateDeviceSessions(deviceId)
+        await publishClose(deviceId, 'revoked', null)
+    }
 }
 
 export async function revokeDesktopDevice(deviceId: string, userId: string): Promise<boolean> {

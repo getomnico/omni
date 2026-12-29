@@ -16,48 +16,6 @@ const SHELL_SYNTAX: &[char] = &[
 /// Commands that run another command with more rights.
 const ELEVATORS: &[&str] = &["sudo", "doas", "su", "pkexec", "runas", "gsudo"];
 
-/// Programs that run whatever their arguments say, so the program name alone allows anything.
-const LAUNCHERS: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "fish",
-    "dash",
-    "ksh",
-    "csh",
-    "tcsh",
-    "cmd",
-    "cmd.exe",
-    "powershell",
-    "powershell.exe",
-    "pwsh",
-    "python",
-    "python3",
-    "py",
-    "node",
-    "deno",
-    "bun",
-    "ruby",
-    "perl",
-    "php",
-    "env",
-    "xargs",
-    "eval",
-    "exec",
-    "command",
-    "nohup",
-    "timeout",
-    "time",
-    "nice",
-    "watch",
-    "npx",
-    "bunx",
-    "pnpx",
-    "start",
-    "open",
-    "xdg-open",
-];
-
 const MAX_PREFIX_WORDS: usize = 3;
 pub const MAX_PREFIX_CHARS: usize = 200;
 
@@ -104,8 +62,8 @@ pub fn suggest_prefix(command: &str) -> Option<String> {
         .take_while(|word| PLAIN_WORD.is_match(word))
         .take(MAX_PREFIX_WORDS)
         .collect();
-    if prefix.is_empty() || prefix.len() == 1 && LAUNCHERS.contains(&base_name(prefix[0]).as_str())
-    {
+    // One word would allow every use of a tool: "git" also covers "git -c core.pager=… log".
+    if prefix.len() < 2 {
         return None;
     }
     let text = prefix.join(" ");
@@ -188,9 +146,10 @@ mod tests {
             ("cargo test -p omni-indexer", Some("cargo test")),
             ("go test ./...", Some("go test")),
             ("uv run pytest tests/unit -x", Some("uv run pytest")),
-            ("make", Some("make")),
-            ("pytest tests/test_app.py", Some("pytest")),
-            // Launchers would allow anything, and scripts in the folder can be edited by the assistant.
+            // One word would allow any use of the tool, and launchers would allow anything.
+            ("make", None),
+            ("pytest tests/test_app.py", None),
+            ("git --version", None),
             ("python script.py", None),
             ("python -m pytest", None),
             ("node -e \"process.exit(1)\"", None),
@@ -219,6 +178,10 @@ mod tests {
             Some("git status")
         );
         assert_eq!(matching_prefix("git push", &prefixes), None);
+        assert_eq!(
+            matching_prefix("git -c core.fsmonitor=evil status", &prefixes),
+            None
+        );
     }
 
     #[test]
