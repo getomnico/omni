@@ -622,6 +622,177 @@ async fn test_semantic_search_matches_the_query_embedding_model() -> Result<()> 
 }
 
 #[tokio::test]
+async fn test_hybrid_keeps_passages_and_counts_semantic_only_hits() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let query = "budgetneedle";
+    let first = "Budgetneedle résumé.";
+    let second = "Additional evidence in the second passage.";
+    let id = insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "budget",
+        "Budget report",
+        &format!("{first} {second}"),
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    let split = first.chars().count() as i32;
+    sqlx::query(
+        "INSERT INTO embeddings (id, document_id, chunk_index, chunk_start_offset, chunk_end_offset,
+                                 embedding, model_name, dimensions, created_at)
+         SELECT $1, document_id, 1, $2, chunk_end_offset, embedding, model_name, dimensions, NOW()
+         FROM embeddings WHERE document_id = $3",
+    )
+    .bind(Ulid::new().to_string())
+    .bind(split + 1)
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE embeddings SET chunk_end_offset = $1 WHERE document_id = $2 AND chunk_index = 0",
+    )
+    .bind(split)
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "forecast",
+        "Forecast",
+        "Financial outlook",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+
+    for mode in ["semantic", "hybrid"] {
+        let page = |offset| json!({"query":query, "mode":mode, "limit":1, "offset":offset, "include_facets":false});
+        let (status, response) = fixture.search_with_body(page(0)).await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {response}");
+        assert_eq!(result_titles(&response), ["Budget report"]);
+        assert_eq!(response["total_count"], 2);
+        assert_eq!(response["has_more"], true);
+        let hit = &response["results"][0];
+        assert_eq!(hit["match_type"], mode);
+        let snippets = hit["highlights"].as_array().unwrap();
+        assert_eq!(snippets[0], first);
+        assert_eq!(snippets[1], second);
+        if mode == "hybrid" {
+            assert!(
+                snippets
+                    .iter()
+                    .any(|s| s.as_str().unwrap().contains("**Budgetneedle**"))
+            );
+        }
+        let (status, response) = fixture.search_with_body(page(1)).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result_titles(&response), ["Forecast"]);
+        assert_eq!(response["total_count"], 2);
+        assert_eq!(response["has_more"], false);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_large_document_and_summary_have_excerpts_without_embeddings() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    sqlx::query("UPDATE embedding_providers SET is_current = FALSE")
+        .execute(pool)
+        .await?;
+    let query = "archivekeyword";
+    let content = format!(
+        "{}Archivekeyword evidence from the report.",
+        "padding ".repeat(6500)
+    );
+    let id = insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "archived",
+        "Archived report",
+        &content,
+        query,
+        "2024-01-01T00:00:00Z",
+    )
+    .await?;
+    insert_public_document_with_embedding(
+        pool,
+        TEST_SOURCE_ID,
+        "excluded",
+        "Excluded report",
+        "Archivekeyword outside the filter",
+        query,
+        "2026-01-01T00:00:00Z",
+    )
+    .await?;
+    let (status, response) = fixture
+        .search_with_body(json!({"query":query, "document_id":id}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(result_titles(&response), ["Archived report"]);
+    assert!(
+        response["results"][0]["highlights"][0]
+            .as_str()
+            .unwrap()
+            .contains("evidence")
+    );
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/search/ai-answer")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"query":format!("{query} before:2024"), "user_id":TEST_USER_ID}).to_string(),
+        ))?;
+    let response = fixture.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let prompts = fixture
+        .test_env
+        .mock_ai_server
+        .prompt_requests
+        .lock()
+        .unwrap();
+    let prompt = prompts[0]["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Archived report"), "{prompt}");
+    assert!(prompt.contains("evidence"), "{prompt}");
+    assert!(!prompt.contains("Excluded report"), "{prompt}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_hybrid_timeout_is_not_cached() -> Result<()> {
+    let fixture = SearcherTestFixture::with_semantic_timeout(0).await?;
+    fixture.seed_search_data().await?;
+    let (status, response) = fixture
+        .search("rust programming", Some("hybrid"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!result_titles(&response).is_empty());
+    assert!(
+        response["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit["match_type"] == "fulltext")
+    );
+    let mut conn = fixture
+        .test_env
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await?;
+    let keys: Vec<String> = redis::cmd("KEYS")
+        .arg("search:*")
+        .query_async(&mut conn)
+        .await?;
+    assert!(keys.is_empty(), "A timeout must allow an immediate retry");
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_hybrid_search() -> Result<()> {
     let fixture = SearcherTestFixture::new().await?;
     let _doc_ids = fixture.seed_search_data().await?;
@@ -729,6 +900,28 @@ async fn test_hybrid_pagination_matches_fused_ranking() -> Result<()> {
         combined_page_ids, first_four_ids,
         "Hybrid pages should be slices of the same fused RRF ranking"
     );
+
+    // With no keyword matches, total_count exposes the semantic window.
+    for generated in [true, false] {
+        let (status, response) = fixture
+            .search_with_body(json!({
+                "query": "zzagentwindowneedle",
+                "mode": "hybrid",
+                "limit": 1,
+                "offset": 0,
+                "include_facets": false,
+                "is_generated_query": generated
+            }))
+            .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result_document_ids(&response).len(), 1);
+        if generated {
+            assert_eq!(response["total_count"], 1);
+        } else {
+            assert!(response["total_count"].as_i64().unwrap() > 1);
+        }
+        assert_eq!(response["has_more"], !generated);
+    }
 
     Ok(())
 }
@@ -1286,6 +1479,219 @@ async fn test_highlighting() -> Result<()> {
         highlights.len()
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_author_boost_applies_before_paging_and_separates_generated_queries() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    seed_people(pool).await;
+    let mut ids = Vec::new();
+    for key in ["one", "two"] {
+        ids.push(
+            insert_public_document_with_embedding(
+                pool,
+                TEST_SOURCE_ID,
+                key,
+                "Budget",
+                "Forecast",
+                "forecast",
+                "2025-01-02T00:00:00Z",
+            )
+            .await?,
+        );
+    }
+    ids.sort();
+    for (id, author) in ids.iter().zip(["Bob Malice", "Alice Smith"]) {
+        sqlx::query(
+            "UPDATE documents SET metadata = metadata || jsonb_build_object('author', $2::text)
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(author)
+        .execute(pool)
+        .await?;
+    }
+    for mode in ["hybrid", "semantic", "fulltext"] {
+        let request = |person: &str, limit, offset| {
+            json!({
+                "query":format!("forecast by {person}"), "original_user_query":"compare forecasts",
+                "mode":mode, "limit":limit, "offset":offset, "include_facets":false
+            })
+        };
+        let (status, both) = fixture.search_with_body(request("Alice", 2, 0)).await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {both}");
+        assert_eq!(
+            result_document_ids(&both),
+            [ids[1].clone(), ids[0].clone()],
+            "{mode}"
+        );
+        let (_, first) = fixture.search_with_body(request("Alice", 1, 0)).await?;
+        let (_, second) = fixture.search_with_body(request("Alice", 1, 1)).await?;
+        assert_eq!(result_document_ids(&first), ids[1..], "{mode}");
+        assert_eq!(result_document_ids(&second), ids[..1], "{mode}");
+        let (_, other) = fixture.search_with_body(request("Bob", 2, 0)).await?;
+        assert_eq!(result_document_ids(&other), ids, "{mode}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_exact_document_types_and_filter_only_pagination() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let mut redis = fixture
+        .test_env
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await?;
+    redis::cmd("SET")
+        .arg("search:operators")
+        .arg(
+            json!([{"operator":"doctype", "attribute_key":"document_type", "value_type":"text"}])
+                .to_string(),
+        )
+        .query_async::<()>(&mut redis)
+        .await?;
+    fixture.operator_registry.refresh().await?;
+    sqlx::query("UPDATE sources SET source_type = 'paperless_ngx' WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .execute(pool)
+        .await?;
+
+    for (name, source_date, index_date, amount) in [
+        ("Invoice", "2025-01-01", "2025-02-01", 9),
+        ("Final Invoice", "2025-02-01", "2025-01-01", 10),
+        ("Invoice Note", "2025-03-01", "2024-12-01", 100),
+    ] {
+        let id = insert_public_document_with_embedding(
+            pool,
+            TEST_SOURCE_ID,
+            name,
+            name,
+            "Budget",
+            "budget",
+            source_date,
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE documents SET attributes = jsonb_build_object('document_type', $2::text, 'amount', $3::int),
+             updated_at = $4::timestamptz WHERE id = $1",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(amount)
+        .bind(index_date)
+        .execute(pool)
+        .await?;
+    }
+    for mode in ["hybrid", "semantic", "fulltext"] {
+        let (status, typed) = fixture
+            .search_with_body(json!({
+                "query": r#"budget in:paperless type:document doctype:"Final Invoice""#,
+                "mode":mode, "include_facets":false
+            }))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{mode}: {typed}");
+        assert_eq!(result_titles(&typed), ["Final Invoice"], "{mode}");
+        let (status, other_type) = fixture.search_with_body(json!({
+            "query": "in:paperless type:pdf doctype:Invoice", "mode":mode, "include_facets":false
+        })).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(result_titles(&other_type).is_empty());
+
+        for term in ["", "budget"] {
+            for (filters, expected) in [
+                (json!({"document_type":"invoice"}), vec!["Invoice"]),
+                (
+                    json!({"document_type":["Invoice", "Final Invoice"]}),
+                    vec!["Final Invoice", "Invoice"],
+                ),
+                (
+                    json!({"amount":{"gte":10, "lte":90}}),
+                    vec!["Final Invoice"],
+                ),
+            ] {
+                let (status, response) = fixture
+                    .search_with_body(json!({
+                        "query":term,"mode":mode,"attribute_filters":filters,"include_facets":false
+                    }))
+                    .await?;
+                assert_eq!(status, StatusCode::OK, "{mode} {term}: {response}");
+                let mut titles = result_titles(&response);
+                titles.sort();
+                assert_eq!(titles, expected, "{mode} {term} {filters}");
+            }
+        }
+    }
+    let (_, response) = fixture
+        .search_with_body(json!({"query":"after:2025", "limit":2}))
+        .await?;
+    assert_eq!(result_titles(&response), ["Invoice Note", "Final Invoice"]);
+    let (_, first) = fixture
+        .search_with_body(json!({"query":"after:2025", "limit":1}))
+        .await?;
+    assert_eq!(result_titles(&first), ["Invoice Note"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_search_modes_apply_the_same_document_filters() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    for (name, author, date, category) in [
+        (
+            "included",
+            "Alice Smith",
+            "2025-12-31T23:59:59.999999Z",
+            "finance",
+        ),
+        ("wrong author", "Malice", "2025-01-02T00:00:00Z", "finance"),
+        ("too early", "Alice", "2025-01-01T00:30:00+02:00", "finance"),
+        ("too late", "Alice", "2026-01-01T00:00:00Z", "finance"),
+        ("wrong category", "Alice", "2025-01-02T00:00:00Z", "sales"),
+    ] {
+        let id = insert_public_document_with_embedding(
+            pool,
+            TEST_SOURCE_ID,
+            name,
+            name,
+            "Budget report",
+            "budget",
+            date,
+        )
+        .await?;
+        sqlx::query(
+            "UPDATE documents SET metadata = metadata || jsonb_build_object('author', $2::text),
+             attributes = jsonb_build_object('category', $3::text) WHERE id = $1",
+        )
+        .bind(id)
+        .bind(author)
+        .bind(category)
+        .execute(pool)
+        .await?;
+    }
+
+    for mode in ["fulltext", "semantic", "hybrid"] {
+        for term in ["budget", ""] {
+            let (status, response) = fixture
+                .search_with_body(json!({
+                    "query": format!("{term} by:alice after:2025 before:2025"),
+                    "mode": mode,
+                    "attribute_filters": {"category": "finance"},
+                    "include_facets": false
+                }))
+                .await?;
+            assert_eq!(status, StatusCode::OK, "{mode} {term}: {response}");
+            assert_eq!(result_titles(&response), ["included"], "{mode} {term}");
+            if term.is_empty() {
+                assert_eq!(response["results"][0]["match_type"], "fulltext");
+            } else {
+                assert_eq!(response["results"][0]["match_type"], mode);
+            }
+        }
+    }
     Ok(())
 }
 

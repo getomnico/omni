@@ -3,7 +3,7 @@ use crate::models::{
 };
 use crate::operator_registry::OperatorRegistry;
 use crate::query_parser;
-use crate::search_repository::SearchDocumentRepository;
+use crate::search_repository::{LEXICAL_WINDOW, SearchDocumentRepository, SearchHit};
 use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
 use shared::clients::ai::TextEmbedding;
@@ -11,27 +11,126 @@ use shared::db::repositories::{
     DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
     PersonRepository, SourceRepository,
 };
-use shared::models::{ChunkResult, Document, Facet, FacetValue};
+use shared::models::{Document, Facet, FacetValue};
 use shared::utils::safe_str_slice;
 use shared::{
     AIClient, DatabasePool, ObjectStorage, Repository, SearcherConfig, StorageFactory,
     UserRepository,
 };
-use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info};
 
-/// Highest score first. Ties break on document id so the order, and therefore
-/// pagination, doesn't depend on `HashMap` iteration order.
-fn rank_order(a: &SearchResult, b: &SearchResult) -> Ordering {
-    b.score
-        .partial_cmp(&a.score)
-        .unwrap_or(Ordering::Equal)
-        .then_with(|| a.document.id.cmp(&b.document.id))
+// Keep the vector ranking independent of the page size. Limit the work for
+// common queries even when the lexical candidate set is much larger.
+const SEMANTIC_WINDOW: i64 = 100;
+
+fn semantic_window(request: &SearchRequest) -> i64 {
+    // The agent tool asks for a single page without facets. Fetching the
+    // entire interactive window can exhaust its semantic timeout.
+    if request.is_generated_query == Some(true)
+        && *request.search_mode() == SearchMode::Hybrid
+        && request.offset() == 0
+        && !request.include_facets()
+    {
+        return request.limit();
+    }
+    SEMANTIC_WINDOW
+}
+
+struct Passage {
+    index: i32,
+    start: i32,
+    end: i32,
+}
+
+struct SemanticContext {
+    model_name: String,
+    passages: HashMap<String, Vec<Passage>>,
+}
+
+struct RankedHit {
+    hit: SearchHit,
+    match_type: &'static str,
+}
+
+struct SearchPage {
+    results: Vec<SearchResult>,
+    total_count: i64,
+    cacheable: bool,
+}
+
+/// Reciprocal rank fusion combines rank positions, not raw scores.
+fn fuse_rankings(fulltext: Vec<SearchHit>, semantic: Vec<SearchHit>, k: f32) -> Vec<RankedHit> {
+    let mut ranked = HashMap::new();
+    for (rank, mut hit) in fulltext.into_iter().enumerate() {
+        hit.score = 1.0 / (k + (rank + 1) as f32);
+        ranked.insert(
+            hit.id.clone(),
+            RankedHit {
+                hit,
+                match_type: "fulltext",
+            },
+        );
+    }
+    for (rank, mut hit) in semantic.into_iter().enumerate() {
+        hit.score = 1.0 / (k + (rank + 1) as f32);
+        if let Some(existing) = ranked.get_mut(&hit.id) {
+            existing.hit.score += hit.score;
+            existing.match_type = "hybrid";
+        } else {
+            ranked.insert(
+                hit.id.clone(),
+                RankedHit {
+                    hit,
+                    match_type: "semantic",
+                },
+            );
+        }
+    }
+
+    // Highest score first. Ties break on document id so the order, and therefore
+    // pagination, doesn't depend on HashMap iteration order.
+    let mut results: Vec<_> = ranked.into_values().collect();
+    results.sort_by(|a, b| {
+        b.hit
+            .score
+            .total_cmp(&a.hit.score)
+            .then_with(|| a.hit.id.cmp(&b.hit.id))
+    });
+
+    // FTS and semantic search can choose different physical rows for the
+    // same logical document. Collapse them using the SQL deduplication key.
+    let mut seen = HashSet::new();
+    results.retain(|r| seen.insert((r.hit.source_type.clone(), r.hit.external_id.clone())));
+    results
+}
+
+fn apply_boosts(ranked: &mut [RankedHit], request: &SearchRequest) {
+    for result in ranked.iter_mut() {
+        // Implicit source words (e.g. "standup slack").
+        if request
+            .boosted_source_types
+            .contains(&result.hit.source_type)
+        {
+            result.hit.score *= 1.5;
+        }
+        // Natural language person patterns (e.g. "emails from john").
+        if !request.person_boosts.is_empty()
+            && let Some(author) = &result.hit.author
+            && author
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| request.person_boosts.iter().any(|name| word == name))
+        {
+            result.hit.score *= 2.0;
+        }
+    }
+    // Preserve the deterministic retrieval order for equal boosted scores.
+    ranked.sort_by(|a, b| b.hit.score.total_cmp(&a.hit.score));
 }
 
 /// A query vector and the embedding model that produced it.
@@ -196,6 +295,14 @@ impl SearchEngine {
     }
 
     pub async fn search(&self, request: SearchRequest) -> Result<SearchResponse> {
+        self.search_internal(request, false).await
+    }
+
+    async fn search_internal(
+        &self,
+        request: SearchRequest,
+        expand_context: bool,
+    ) -> Result<SearchResponse> {
         let start_time = Instant::now();
 
         info!(
@@ -235,17 +342,21 @@ impl SearchEngine {
         info!("Parsed query: {:?}", parsed);
         let has_parsed_filters = !parsed.attribute_filters.is_empty()
             || !parsed.source_types.is_empty()
-            || !parsed.boosted_source_types.is_empty()
             || !parsed.content_types.is_empty()
             || parsed.date_filter.is_some()
-            || !parsed.person_filters.is_empty()
-            || !parsed.person_boosts.is_empty();
+            || !parsed.person_filters.is_empty();
 
         // Preserve the original query (with operators) for display in the response
         request
             .original_user_query
             .get_or_insert(request.query.clone());
         request.query = parsed.cleaned_query;
+        request.boosted_source_types = parsed.boosted_source_types;
+        request.person_boosts = parsed
+            .person_boosts
+            .into_iter()
+            .map(|name| name.to_lowercase())
+            .collect();
 
         // Merge parsed attribute filters
         if !parsed.attribute_filters.is_empty() {
@@ -276,10 +387,12 @@ impl SearchEngine {
         }
 
         // Generate cache key based on request parameters
-        let cache_key = self.generate_cache_key(&request);
+        let cache_key = Self::generate_cache_key(&request, &user_groups)?;
 
-        // Try to get from cache first
-        if let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await {
+        // Summaries expand matching passages and need fresh document context.
+        if !expand_context
+            && let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await
+        {
             if let Ok(cached_response) = conn.get::<_, String>(&cache_key).await {
                 if let Ok(response) = serde_json::from_str::<SearchResponse>(&cached_response) {
                     info!("Cache hit for request: {:?}", request);
@@ -314,7 +427,11 @@ impl SearchEngine {
 
         let all_sources = repo.fetch_active_sources().await?;
         let all_source_ids: Vec<String> = all_sources.iter().map(|(id, _)| id.clone()).collect();
-        let filtered_source_ids: Vec<String> = if let Some(ref st) = request.source_types {
+        let filtered_source_ids: Vec<String> = if let Some(st) = request
+            .source_types
+            .as_ref()
+            .filter(|types| !types.is_empty())
+        {
             all_sources
                 .iter()
                 .filter(|(_, source_type)| st.iter().any(|t| t.as_str() == source_type.as_str()))
@@ -326,37 +443,14 @@ impl SearchEngine {
 
         let tantivy_query = search_repo.build_query_text(&request.query).await?;
 
-        let search_future = async {
-            let start_ts = Instant::now();
-            let res = match request.search_mode() {
-                SearchMode::Fulltext => {
-                    self.fulltext_search(
-                        &search_repo,
-                        &request,
-                        &filtered_source_ids,
-                        &user_groups,
-                        tantivy_query.as_deref(),
-                        request.limit(),
-                        request.offset(),
-                    )
-                    .await
-                }
-                SearchMode::Semantic => {
-                    let results = self
-                        .semantic_search(&request, &user_groups, request.limit(), request.offset())
-                        .await?;
-                    let total_count = results.len() as i64;
-                    Ok((results, total_count))
-                }
-                SearchMode::Hybrid => {
-                    self.hybrid_search(&request, &user_groups, tantivy_query.as_deref())
-                        .await
-                }
-            };
-
-            debug!("Search future completed in: {:?}", start_ts.elapsed());
-            res
-        };
+        let search_future = self.retrieve_page(
+            &search_repo,
+            &request,
+            &filtered_source_ids,
+            &user_groups,
+            tantivy_query.as_deref(),
+            expand_context,
+        );
 
         // Unfiltered facets: query + permissions only, no source_type/date/person/content filters
         let unfiltered_facets_future = async {
@@ -388,64 +482,14 @@ impl SearchEngine {
         };
 
         let (search_result, facets) = tokio::join!(search_future, unfiltered_facets_future);
-        let (mut results, total_count) = search_result?;
+        let SearchPage {
+            results,
+            total_count,
+            cacheable,
+        } = search_result?;
 
-        // Apply source boost for implicit source words (e.g. "standup slack")
-        if !parsed.boosted_source_types.is_empty() {
-            let boosted_source_ids: Vec<String> = all_sources
-                .iter()
-                .filter(|(_, st)| parsed.boosted_source_types.contains(st))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !boosted_source_ids.is_empty() {
-                const SOURCE_BOOST_MULTIPLIER: f32 = 1.5;
-                for result in &mut results {
-                    if boosted_source_ids.contains(&result.document.source_id) {
-                        result.score *= SOURCE_BOOST_MULTIPLIER;
-                    }
-                }
-            }
-        }
-
-        // Apply person boost for natural language patterns (e.g. "emails from john")
-        if !parsed.person_boosts.is_empty() {
-            const PERSON_BOOST_MULTIPLIER: f32 = 2.0;
-            let boosts_lower: Vec<String> = parsed
-                .person_boosts
-                .iter()
-                .map(|p| p.to_lowercase())
-                .collect();
-            for result in &mut results {
-                if let Some(author) = result
-                    .document
-                    .metadata
-                    .get("author")
-                    .and_then(|a| a.as_str())
-                {
-                    let author_lower = author.to_lowercase();
-                    if boosts_lower.iter().any(|p| author_lower.contains(p)) {
-                        result.score *= PERSON_BOOST_MULTIPLIER;
-                    }
-                }
-            }
-        }
-
-        // Re-sort if any boosts were applied
-        if !parsed.boosted_source_types.is_empty() || !parsed.person_boosts.is_empty() {
-            results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
-        }
-
-        self.populate_fulltext_highlights(&search_repo, &request.query, &mut results)
-            .await?;
-
-        let has_more = request.offset() + request.limit() < total_count;
+        let has_more = request.offset().saturating_add(request.limit()) < total_count;
         let query_time = start_time.elapsed().as_millis() as u64;
-
-        if !matches!(request.search_mode(), SearchMode::Fulltext)
-            && results.iter().any(|result| result.source_type.is_none())
-        {
-            self.populate_source_types(&mut results).await?;
-        }
 
         // Build active_filters from merged request state
         let active_filters = build_active_filters(&request);
@@ -477,8 +521,11 @@ impl SearchEngine {
             },
         };
 
-        // Cache the response for 5 minutes
-        if let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await {
+        // A transient timeout must not turn into five minutes of keyword-only results.
+        if cacheable
+            && !expand_context
+            && let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await
+        {
             if let Ok(response_json) = serde_json::to_string(&response) {
                 let _: Result<(), _> = conn.set_ex(&cache_key, response_json, 300).await;
             }
@@ -510,44 +557,44 @@ impl SearchEngine {
         let highlights = repo.fetch_highlights(&document_ids, query).await?;
         for result in results.iter_mut() {
             if let Some(snippets) = highlights.get(&result.document.id) {
-                result.highlights = snippets.clone();
+                for snippet in snippets {
+                    if !result.highlights.contains(snippet) {
+                        result.highlights.push(snippet.clone());
+                    }
+                }
             }
         }
 
         Ok(())
     }
 
-    /// Run fulltext search for a specific fetch window.
-    ///
-    /// `fetch_limit`/`fetch_offset` are intentionally separate from
-    /// `SearchRequest::limit`/`offset`: direct fulltext search uses the request
-    /// window, while hybrid search fetches from offset 0 with enough candidates
-    /// to apply RRF before final pagination.
-    async fn fulltext_search(
+    async fn retrieve_page(
         &self,
         repo: &SearchDocumentRepository,
         request: &SearchRequest,
         source_ids: &[String],
         user_groups: &[String],
         tantivy_query: Option<&str>,
-        fetch_limit: i64,
-        fetch_offset: i64,
-    ) -> Result<(Vec<SearchResult>, i64)> {
-        let start_time = Instant::now();
-        let content_types = request.content_types.as_deref();
-        let attribute_filters = request.attribute_filters.as_ref();
-
-        debug!("Running fulltext search for {}", &request.query);
-        let search_hits = repo
-            .search(
+        expand_context: bool,
+    ) -> Result<SearchPage> {
+        // There is nothing to embed when all terms were filter operators.
+        let mode = if request.query.trim().is_empty() {
+            &SearchMode::Fulltext
+        } else {
+            request.search_mode()
+        };
+        let limit = request.limit();
+        let offset = request.offset();
+        let fulltext = |count, start| {
+            repo.search(
                 &request.query,
                 tantivy_query,
                 source_ids,
-                content_types,
-                attribute_filters,
-                fetch_limit,
-                fetch_offset,
-                request.user_email().map(|e| e.as_str()),
+                request.content_types.as_deref(),
+                request.attribute_filters.as_ref(),
+                count,
+                start,
+                request.user_email().map(String::as_str),
                 user_groups,
                 request.document_id.as_deref(),
                 request.date_filter.as_ref(),
@@ -555,160 +602,222 @@ impl SearchEngine {
                 self.config.recency_boost_weight,
                 self.config.recency_half_life_days,
             )
-            .await?;
-        let (search_hits, total_count) = search_hits;
+        };
 
-        let mut results = Vec::new();
+        let mut cacheable = true;
+        let boosted = !request.query.trim().is_empty()
+            && (!request.boosted_source_types.is_empty() || !request.person_boosts.is_empty());
+        let sql_paged = *mode == SearchMode::Fulltext && !boosted;
+        let (mut ranked, total_count, context) = match mode {
+            SearchMode::Fulltext => {
+                let (hits, total) = if sql_paged {
+                    fulltext(limit, offset).await?
+                } else {
+                    let (hits, _) = fulltext(LEXICAL_WINDOW, 0).await?;
+                    let total = hits.len() as i64;
+                    (hits, total)
+                };
+                let ranked = hits
+                    .into_iter()
+                    .map(|hit| RankedHit {
+                        hit,
+                        match_type: "fulltext",
+                    })
+                    .collect();
+                (ranked, total, None)
+            }
+            SearchMode::Semantic => {
+                let (hits, context) = self.semantic_candidates(repo, request, user_groups).await?;
+                let total = hits.len() as i64;
+                let ranked = hits
+                    .into_iter()
+                    .map(|hit| RankedHit {
+                        hit,
+                        match_type: "semantic",
+                    })
+                    .collect();
+                (ranked, total, Some(context))
+            }
+            SearchMode::Hybrid => {
+                let semantic = async {
+                    // Embeddings are optional, so without a provider this is a keyword search.
+                    let providers = EmbeddingProviderRepository::new(self.db_pool.pool());
+                    if !providers.has_active_provider().await? {
+                        return Ok(None);
+                    }
+                    self.semantic_candidates(repo, request, user_groups)
+                        .await
+                        .map(Some)
+                };
+                let timeout = Duration::from_millis(self.config.semantic_search_timeout_ms);
+                let (lexical, vectors) = tokio::join!(
+                    fulltext(LEXICAL_WINDOW, 0),
+                    tokio::time::timeout(timeout, semantic),
+                );
+                let (hits, _) = lexical?;
+                let (semantic_hits, context) = match vectors {
+                    Ok(Ok(Some((hits, context)))) => (hits, Some(context)),
+                    Ok(Ok(None)) => (vec![], None),
+                    Ok(Err(e)) => {
+                        info!("Semantic search failed: {}, falling back to FTS only", e);
+                        cacheable = false;
+                        (vec![], None)
+                    }
+                    Err(_) => {
+                        info!(
+                            "Semantic search timed out after {:?}, falling back to FTS only",
+                            timeout
+                        );
+                        cacheable = false;
+                        (vec![], None)
+                    }
+                };
+                let ranked = fuse_rankings(hits, semantic_hits, self.config.rrf_k);
+                let total = ranked.len() as i64;
+                (ranked, total, context)
+            }
+        };
 
-        for search_hit in search_hits {
-            let doc = search_hit.document;
-            debug!(
-                "[FTS] Document {} [id={}] score={}",
-                doc.title, doc.id, search_hit.score,
-            );
-            let prepared_doc = self.prepare_document_for_response(doc);
-
-            let highlights = search_hit
-                .content_snippets
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<String>>();
-
-            results.push(SearchResult {
-                document: prepared_doc,
-                score: search_hit.score as f32,
-                highlights,
-                match_type: "fulltext".to_string(),
-                content: None,
-                source_type: search_hit.source_type,
-                also_in: Vec::new(),
-            });
+        // A boost can move a candidate across a page boundary. Only unboosted
+        // fulltext searches can safely apply the requested offset in SQL.
+        if boosted {
+            apply_boosts(&mut ranked, request);
         }
-
-        info!(
-            "Fulltext search completed in {}ms",
-            start_time.elapsed().as_millis()
-        );
-        Ok((results, total_count))
+        let skip = if sql_paged { 0 } else { offset };
+        let page: Vec<_> = ranked
+            .into_iter()
+            .skip(skip as usize)
+            .take(limit as usize)
+            .collect();
+        let mut results = self.load_page(page, context, expand_context).await?;
+        self.populate_fulltext_highlights(repo, &request.query, &mut results)
+            .await?;
+        Ok(SearchPage {
+            results,
+            total_count,
+            cacheable,
+        })
     }
 
-    async fn semantic_search(
+    async fn semantic_candidates(
         &self,
+        repo: &SearchDocumentRepository,
         request: &SearchRequest,
         user_groups: &[String],
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<SearchResult>> {
-        let start_time = Instant::now();
-        info!("Performing semantic search for query: '{}'", request.query);
-
-        let query_embedding = self.generate_query_embedding(&request.query).await?;
-
-        let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
-        let doc_repo = DocumentRepository::new(self.db_pool.pool());
-
-        let sources = request.source_types.as_deref();
-        let content_types = request.content_types.as_deref();
-
-        // Recency boost is applied in SQL (inside find_similar_with_filters)
-        // by over-fetching candidates and re-ranking with an exponential decay
-        // factor, consistent with how FTS handles recency in search_repository.
-        let chunk_results = search_repo
+    ) -> Result<(Vec<SearchHit>, SemanticContext)> {
+        let query = self.generate_query_embedding(&request.query).await?;
+        // Recency boost is applied in SQL by over-fetching candidates and
+        // re-ranking with an exponential decay factor, as in fulltext search.
+        let chunks = repo
             .find_similar_with_filters(
-                query_embedding.vector,
-                &query_embedding.model_name,
-                sources,
-                content_types,
-                limit,
-                offset,
-                request.user_email().map(|e| e.as_str()),
+                query.vector,
+                &query.model_name,
+                request,
+                semantic_window(request),
+                0,
                 user_groups,
-                request.document_id.as_deref(),
                 self.config.recency_boost_weight,
                 self.config.recency_half_life_days,
             )
             .await?;
+        let mut hits = Vec::new();
+        let mut passages: HashMap<String, Vec<Passage>> = HashMap::new();
+        for chunk in chunks {
+            let group = passages.entry(chunk.hit.id.clone()).or_default();
+            // SQL returns the highest scoring chunk of each document first.
+            if group.is_empty() {
+                hits.push(chunk.hit);
+            }
+            group.push(Passage {
+                index: chunk.chunk_index,
+                start: chunk.chunk_start_offset,
+                end: chunk.chunk_end_offset,
+            });
+        }
+        Ok((
+            hits,
+            SemanticContext {
+                model_name: query.model_name,
+                passages,
+            },
+        ))
+    }
 
-        // Get unique document IDs and batch fetch documents
-        let document_ids: Vec<String> = chunk_results
-            .iter()
-            .map(|chunk| chunk.document_id.clone())
-            .collect::<std::collections::HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        let documents = doc_repo.find_by_ids(&document_ids).await?;
-        let documents_map: HashMap<String, _> = documents
+    async fn load_page(
+        &self,
+        page: Vec<RankedHit>,
+        context: Option<SemanticContext>,
+        expand_context: bool,
+    ) -> Result<Vec<SearchResult>> {
+        let ids: Vec<_> = page.iter().map(|item| item.hit.id.clone()).collect();
+        let repo = DocumentRepository::new(self.db_pool.pool());
+        let mut documents: HashMap<_, _> = repo
+            .find_by_ids(&ids)
+            .await?
             .into_iter()
             .map(|doc| (doc.id.clone(), doc))
             .collect();
-
-        // Group chunks by document_id to collect all matching chunks per document
-        let mut document_chunks: HashMap<String, Vec<&ChunkResult>> = HashMap::new();
-        for chunk_result in &chunk_results {
-            document_chunks
-                .entry(chunk_result.document_id.clone())
-                .or_insert_with(Vec::new)
-                .push(chunk_result);
-        }
-
-        let mut results = Vec::new();
-        for (document_id, chunks) in document_chunks {
-            if let Some(doc) = documents_map.get(&document_id) {
-                // Use the highest scoring chunk as the document score.
-                // similarity_score already includes the recency boost from SQL.
-                let max_score = chunks
-                    .iter()
-                    .map(|chunk| chunk.similarity_score)
-                    .fold(f32::NEG_INFINITY, f32::max);
-
-                // Fetch document content and extract chunk text using offsets
-                let mut chunk_highlights: Vec<(f32, String)> = Vec::new();
-                if let Some(content_id) = &doc.content_id {
-                    if let Ok(content) = self.content_storage.get_text(content_id).await {
-                        for chunk in chunks {
-                            let chunk_text = self.extract_chunk_from_content(
-                                &content,
-                                chunk.chunk_start_offset,
-                                chunk.chunk_end_offset,
-                            );
-                            chunk_highlights
-                                .push((chunk.similarity_score, chunk_text.trim().to_string()));
-                        }
+        let content_ids = documents
+            .values()
+            .filter(|doc| {
+                context
+                    .as_ref()
+                    .is_some_and(|c| c.passages.contains_key(&doc.id))
+            })
+            .filter_map(|doc| doc.content_id.clone())
+            .collect();
+        let contents = self.content_storage.batch_get_text(content_ids).await?;
+        let embeddings = EmbeddingRepository::new(self.db_pool.pool());
+        let mut results = Vec::with_capacity(page.len());
+        for RankedHit { hit, match_type } in page {
+            let Some(doc) = documents.remove(&hit.id) else {
+                // A connector can delete the document between ranking and loading.
+                continue;
+            };
+            let mut highlights = hit.content_snippets.unwrap_or_default();
+            if let Some(context) = &context
+                && let Some(passages) = context.passages.get(&hit.id)
+                && let Some(content) = doc.content_id.as_ref().and_then(|id| contents.get(id))
+            {
+                let expanded;
+                let passages = if expand_context && self.config.rag_context_window > 0 {
+                    let indices: Vec<_> = passages.iter().map(|p| p.index).collect();
+                    expanded = embeddings
+                        .find_surrounding_chunks_for_document(
+                            &hit.id,
+                            &indices,
+                            self.config.rag_context_window,
+                            &context.model_name,
+                        )
+                        .await?
+                        .into_iter()
+                        .map(|chunk| Passage {
+                            index: chunk.chunk_index,
+                            start: chunk.chunk_start_offset,
+                            end: chunk.chunk_end_offset,
+                        })
+                        .collect::<Vec<_>>();
+                    &expanded
+                } else {
+                    passages
+                };
+                for passage in passages {
+                    let text = self.extract_chunk_from_content(content, passage.start, passage.end);
+                    if !text.trim().is_empty() {
+                        highlights.push(text.trim().to_owned());
                     }
                 }
-
-                // Sort by similarity score (highest first)
-                chunk_highlights.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
-
-                // Extract just the snippets in sorted order, limited to top 5
-                let all_highlights: Vec<String> = chunk_highlights
-                    .into_iter()
-                    .take(5)
-                    .map(|(_, snippet)| snippet)
-                    .collect();
-
-                let prepared_doc = self.prepare_document_for_response(doc.clone());
-                results.push(SearchResult {
-                    document: prepared_doc,
-                    score: max_score,
-                    highlights: all_highlights,
-                    match_type: "semantic".to_string(),
-                    content: None,
-                    source_type: None,
-                    also_in: Vec::new(),
-                });
             }
+            results.push(SearchResult {
+                document: self.prepare_document_for_response(doc),
+                score: hit.score,
+                highlights,
+                match_type: match_type.to_string(),
+                content: None,
+                source_type: Some(hit.source_type),
+                also_in: Vec::new(),
+            });
         }
-
-        // Sort results by score in descending order
-        results.sort_by(rank_order);
-
-        info!(
-            "Semantic search completed in {}ms",
-            start_time.elapsed().as_millis()
-        );
         Ok(results)
     }
 
@@ -848,7 +957,7 @@ impl SearchEngine {
                                     "Document content is large ({}B), using chunk-based retrieval",
                                     content_size
                                 );
-                                self.read_document_chunks(document_id, &doc, request)
+                                self.read_document_chunks(&doc, request, user_groups)
                                     .await?
                             }
                         }
@@ -859,7 +968,7 @@ impl SearchEngine {
                         "Failed to read document content: {}, falling back to chunk retrieval",
                         e
                     );
-                    self.read_document_chunks(document_id, &doc, request)
+                    self.read_document_chunks(&doc, request, user_groups)
                         .await?
                 }
             }
@@ -893,26 +1002,31 @@ impl SearchEngine {
     /// Read document chunks, optionally filtered by query for semantic search
     async fn read_document_chunks(
         &self,
-        document_id: &str,
-        doc: &shared::models::Document,
+        doc: &Document,
         request: &SearchRequest,
+        user_groups: &[String],
     ) -> Result<Vec<SearchResult>> {
-        let user_groups = if let Some(email) = request.user_email() {
-            let group_repo = GroupRepository::new(self.db_pool.pool());
-            group_repo.find_groups_for_user(email.as_str()).await?
-        } else {
-            vec![]
-        };
-
+        let document_id = &doc.id;
         let results = if !request.query.trim().is_empty() {
             // Query provided: do hybrid search within document
             info!("Query provided, hybrid search within document");
             let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
             let tantivy_query = search_repo.build_query_text(&request.query).await?;
-            let (results, _total_count) = self
-                .hybrid_search(request, &user_groups, tantivy_query.as_deref())
+            let source_ids = DocumentRepository::new(self.db_pool.pool())
+                .fetch_active_source_ids(request.source_types.as_deref())
                 .await?;
-            results
+            let mut request = request.clone();
+            request.mode = Some(SearchMode::Hybrid);
+            self.retrieve_page(
+                &search_repo,
+                &request,
+                &source_ids,
+                user_groups,
+                tantivy_query.as_deref(),
+                false,
+            )
+            .await?
+            .results
         } else {
             info!(
                 "No query provided, returning first 500 lines from document ID {}",
@@ -937,7 +1051,7 @@ impl SearchEngine {
                     .collect();
 
                 vec![SearchResult {
-                    document: doc.clone(),
+                    document: self.prepare_document_for_response(doc.clone()),
                     score: 1.0,
                     highlights: vec![truncated],
                     match_type: "fulltext".to_string(),
@@ -983,346 +1097,36 @@ impl SearchEngine {
         Ok(QueryEmbedding { vector, model_name })
     }
 
-    /// Get semantic search results enhanced with expanded context for RAG
-    async fn get_enhanced_semantic_results_for_rag(
-        &self,
-        request: &SearchRequest,
-        user_groups: &[String],
-    ) -> Result<Vec<SearchResult>> {
-        let start_time = Instant::now();
-        info!(
-            "Generating enhanced semantic search results for RAG query: '{}'",
-            request.query
-        );
-
-        let query_embedding = self.generate_query_embedding(&request.query).await?;
-        let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
-        let embedding_repo = EmbeddingRepository::new(self.db_pool.pool());
-        let doc_repo = DocumentRepository::new(self.db_pool.pool());
-
-        let sources = request.source_types.as_deref();
-        let content_types = request.content_types.as_deref();
-
-        // Recency boost is applied in SQL (see find_similar_with_filters).
-        let chunk_results = search_repo
-            .find_similar_with_filters(
-                query_embedding.vector,
-                &query_embedding.model_name,
-                sources,
-                content_types,
-                request.limit(),
-                request.offset(),
-                request.user_email().map(|e| e.as_str()),
-                user_groups,
-                None,
-                self.config.recency_boost_weight,
-                self.config.recency_half_life_days,
-            )
-            .await?;
-
-        // Group chunks by document_id
-        let mut document_chunks: HashMap<String, Vec<&ChunkResult>> = HashMap::new();
-        for chunk_result in &chunk_results {
-            document_chunks
-                .entry(chunk_result.document_id.clone())
-                .or_insert_with(Vec::new)
-                .push(chunk_result);
-        }
-
-        // Get documents
-        let document_ids: Vec<String> = document_chunks.keys().cloned().collect();
-        let documents = doc_repo.find_by_ids(&document_ids).await?;
-        let documents_map: HashMap<String, _> = documents
-            .into_iter()
-            .map(|doc| (doc.id.clone(), doc))
-            .collect();
-
-        let mut results = Vec::new();
-
-        for (document_id, chunks) in document_chunks {
-            if let Some(doc) = documents_map.get(&document_id) {
-                let max_score = chunks
-                    .iter()
-                    .map(|chunk| chunk.similarity_score)
-                    .fold(f32::NEG_INFINITY, f32::max);
-
-                // Extract chunk indices for this document
-                let chunk_indices: Vec<i32> = chunks.iter().map(|c| c.chunk_index).collect();
-
-                // Fetch expanded context using surrounding chunks
-                let expanded_chunks = embedding_repo
-                    .find_surrounding_chunks_for_document(
-                        &document_id,
-                        &chunk_indices,
-                        self.config.rag_context_window,
-                        &query_embedding.model_name,
-                    )
-                    .await?;
-
-                // Combine expanded chunks into continuous text
-                let expanded_context = if let Some(content_id) = &doc.content_id {
-                    if let Ok(content) = self.content_storage.get_text(content_id).await {
-                        let mut chunk_texts = Vec::new();
-                        for chunk in &expanded_chunks {
-                            let chunk_text = self.extract_chunk_from_content(
-                                &content,
-                                chunk.chunk_start_offset,
-                                chunk.chunk_end_offset,
-                            );
-                            if !chunk_text.trim().is_empty() {
-                                chunk_texts.push(chunk_text.trim().to_string());
-                            }
-                        }
-                        chunk_texts.join(" ")
-                    } else {
-                        String::new()
-                    }
-                } else {
-                    String::new()
-                };
-
-                let prepared_doc = self.prepare_document_for_response(doc.clone());
-                results.push(SearchResult {
-                    document: prepared_doc,
-                    score: max_score,
-                    highlights: if expanded_context.trim().is_empty() {
-                        vec![]
-                    } else {
-                        vec![expanded_context]
-                    },
-                    match_type: "semantic".to_string(),
-                    content: None,
-                    source_type: None,
-                    also_in: Vec::new(),
-                });
-            }
-        }
-
-        // Sort results by score in descending order
-        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
-
-        info!(
-            "Enhanced semantic search for RAG completed in {}ms",
-            start_time.elapsed().as_millis()
-        );
-        Ok(results)
-    }
-
-    async fn hybrid_search(
-        &self,
-        request: &SearchRequest,
-        user_groups: &[String],
-        tantivy_query: Option<&str>,
-    ) -> Result<(Vec<SearchResult>, i64)> {
-        info!("Performing hybrid search for query: '{}'", request.query);
-        let start_time = Instant::now();
-
-        let doc_repo = DocumentRepository::new(self.db_pool.pool());
-        let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
-        let source_ids = doc_repo
-            .fetch_active_source_ids(request.source_types.as_deref())
-            .await?;
-        let candidate_limit = request.offset() + request.limit();
-        let fts_future = self.fulltext_search(
-            &search_repo,
-            request,
-            &source_ids,
-            user_groups,
-            tantivy_query,
-            candidate_limit,
-            0,
-        );
-
-        let embedding_providers = EmbeddingProviderRepository::new(self.db_pool.pool());
-        let semantic_search = async {
-            // Embeddings are optional, so without a provider this is a keyword search.
-            if !embedding_providers.has_active_provider().await? {
-                return Ok(vec![]);
-            }
-            self.semantic_search(request, user_groups, candidate_limit, 0)
-                .await
-        };
-
-        // Apply timeout to semantic search
-        let semantic_future = tokio::time::timeout(
-            Duration::from_millis(self.config.semantic_search_timeout_ms),
-            semantic_search,
-        );
-
-        let (fts_results, semantic_results) = tokio::join!(fts_future, semantic_future);
-        let (fts_results, fts_total_count) = fts_results?;
-
-        // Handle semantic search timeout gracefully
-        let semantic_results = match semantic_results {
-            Ok(Ok(results)) => results,
-            Ok(Err(e)) => {
-                info!("Semantic search failed: {}, falling back to FTS only", e);
-                vec![]
-            }
-            Err(_) => {
-                info!(
-                    "Semantic search timed out after {}ms, falling back to FTS only",
-                    self.config.semantic_search_timeout_ms
-                );
-                vec![]
-            }
-        };
-        info!("Retrieved {} results from FTS", fts_results.len());
-        info!(
-            "Retrieved {} results from semantic search",
-            semantic_results.len()
-        );
-
-        // Reciprocal Rank Fusion: score by rank position, not raw scores
-        let k = self.config.rrf_k;
-        let mut combined_results: HashMap<String, SearchResult> = HashMap::new();
-        let mut rrf_scores: HashMap<String, f32> = HashMap::new();
-
-        for (rank, result) in fts_results.into_iter().enumerate() {
-            let doc_id = result.document.id.clone();
-            let rrf_contrib = 1.0 / (k + (rank + 1) as f32);
-            debug!(
-                "FTS result document {} [id={}], rank={}, rrf_contrib={:.6}",
-                result.document.title,
-                doc_id,
-                rank + 1,
-                rrf_contrib
-            );
-            *rrf_scores.entry(doc_id.clone()).or_insert(0.0) += rrf_contrib;
-            let prepared_doc = self.prepare_document_for_response(result.document);
-            combined_results.insert(
-                doc_id,
-                SearchResult {
-                    document: prepared_doc,
-                    score: 0.0,
-                    highlights: result.highlights,
-                    match_type: "fulltext".to_string(),
-                    content: result.content,
-                    source_type: result.source_type,
-                    also_in: Vec::new(),
-                },
-            );
-        }
-
-        for (rank, result) in semantic_results.into_iter().enumerate() {
-            let doc_id = result.document.id.clone();
-            let rrf_contrib = 1.0 / (k + (rank + 1) as f32);
-            debug!(
-                "Semantic result document {} [id={}], rank={}, rrf_contrib={:.6}",
-                result.document.title,
-                doc_id,
-                rank + 1,
-                rrf_contrib
-            );
-            *rrf_scores.entry(doc_id.clone()).or_insert(0.0) += rrf_contrib;
-            combined_results
-                .entry(doc_id)
-                .and_modify(|existing| {
-                    existing.match_type = "hybrid".to_string();
-                })
-                .or_insert_with(|| {
-                    let prepared_doc = self.prepare_document_for_response(result.document);
-                    SearchResult {
-                        document: prepared_doc,
-                        score: 0.0,
-                        highlights: result.highlights,
-                        match_type: "semantic".to_string(),
-                        content: result.content,
-                        source_type: None,
-                        also_in: Vec::new(),
-                    }
-                });
-        }
-
-        // Apply RRF scores and sort
-        let mut final_results: Vec<SearchResult> = combined_results
-            .into_iter()
-            .map(|(doc_id, mut result)| {
-                result.score = rrf_scores[&doc_id];
-                result
-            })
-            .collect();
-        final_results.sort_by(rank_order);
-        self.populate_source_types(&mut final_results).await?;
-        final_results = Self::deduplicate_ranked_results_by_external_id(final_results);
-
-        final_results = final_results
-            .into_iter()
-            .skip(request.offset() as usize)
-            .take(request.limit() as usize)
-            .collect();
-
-        info!(
-            "Hybrid search completed in {}ms",
-            start_time.elapsed().as_millis()
-        );
-        Ok((final_results, fts_total_count))
-    }
-
-    /// Collapse an already-ranked result list by the same generic dedupe key
-    /// used by SQL search: `(source_type, external_id)`. Hybrid search needs
-    /// this final pass because FTS and semantic search dedupe independently and
-    /// can choose different physical rows for the same logical document.
-    fn deduplicate_ranked_results_by_external_id(results: Vec<SearchResult>) -> Vec<SearchResult> {
-        let mut seen = std::collections::HashSet::new();
-        results
-            .into_iter()
-            .filter(|result| {
-                let source_type = result
-                    .source_type
-                    .as_ref()
-                    .expect("source_type is populated before hybrid dedupe");
-                seen.insert((source_type.clone(), result.document.external_id.clone()))
-            })
-            .collect()
-    }
-
-    fn generate_cache_key(&self, request: &SearchRequest) -> String {
+    fn generate_cache_key(request: &SearchRequest, user_groups: &[String]) -> Result<String> {
         let mut hasher = DefaultHasher::new();
         request.query.hash(&mut hasher);
+        request.original_user_query.hash(&mut hasher);
+        request.is_generated_query.hash(&mut hasher);
+        request.user_id.hash(&mut hasher);
+        request.admin_access.hash(&mut hasher);
+        user_groups.hash(&mut hasher);
         request.search_mode().hash(&mut hasher);
         request.limit().hash(&mut hasher);
         request.offset().hash(&mut hasher);
 
-        if let Some(sources) = &request.source_types {
-            for source in sources {
-                source.hash(&mut hasher);
-            }
-        }
-
-        if let Some(content_types) = &request.content_types {
-            for ct in content_types {
-                ct.hash(&mut hasher);
-            }
-        }
-
+        request.source_types.hash(&mut hasher);
+        request.content_types.hash(&mut hasher);
         request.include_facets().hash(&mut hasher);
-
-        if let Some(attribute_filters) = &request.attribute_filters {
-            let json = serde_json::to_string(attribute_filters).unwrap_or_default();
-            json.hash(&mut hasher);
+        request.user_email.hash(&mut hasher);
+        request.person_filters.hash(&mut hasher);
+        request.boosted_source_types.hash(&mut hasher);
+        request.person_boosts.hash(&mut hasher);
+        request.user_configuration.hash(&mut hasher);
+        if let Some(date) = &request.date_filter {
+            date.after.hash(&mut hasher);
+            date.before.hash(&mut hasher);
+        }
+        if let Some(attributes) = &request.attribute_filters {
+            let ordered: BTreeMap<_, _> = attributes.iter().collect();
+            serde_json::to_string(&ordered)?.hash(&mut hasher);
         }
 
-        if let Some(user_email) = &request.user_email {
-            user_email.hash(&mut hasher);
-        }
-
-        if let Some(date_filter) = &request.date_filter {
-            if let Some(after) = &date_filter.after {
-                after.unix_timestamp().hash(&mut hasher);
-            }
-            if let Some(before) = &date_filter.before {
-                before.unix_timestamp().hash(&mut hasher);
-            }
-        }
-
-        if let Some(person_filters) = &request.person_filters {
-            for person in person_filters {
-                person.hash(&mut hasher);
-            }
-        }
-
-        format!("search:{:x}", hasher.finish())
+        Ok(format!("search:{:x}", hasher.finish()))
     }
 
     /// Store search history for a user in Redis
@@ -1390,69 +1194,10 @@ impl SearchEngine {
     pub async fn get_rag_context(&self, request: &SearchRequest) -> Result<Vec<SearchResult>> {
         info!("Generating RAG context for query: '{}'", request.query);
         let mut request = request.clone();
-        self.validate_request_identity(&mut request).await?;
-
-        let user_groups = if let Some(email) = request.user_email() {
-            let group_repo = GroupRepository::new(self.db_pool.pool());
-            group_repo.find_groups_for_user(email.as_str()).await?
-        } else {
-            vec![]
-        };
-
-        let doc_repo = DocumentRepository::new(self.db_pool.pool());
-        let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
-        let source_ids = doc_repo
-            .fetch_active_source_ids(request.source_types.as_deref())
-            .await?;
-        let tantivy_query = search_repo.build_query_text(&request.query).await?;
-        let (fts_results, _fts_total_count) = self
-            .fulltext_search(
-                &search_repo,
-                &request,
-                &source_ids,
-                &user_groups,
-                tantivy_query.as_deref(),
-                request.limit(),
-                request.offset(),
-            )
-            .await?;
-
-        // Get semantic search results enhanced with expanded context for RAG
-        let semantic_results = self
-            .get_enhanced_semantic_results_for_rag(&request, &user_groups)
-            .await?;
-
-        // Combine semantic and fulltext context
-        let mut combined_results = Vec::new();
-
-        // Add enhanced semantic search results
-        for semantic_result in semantic_results {
-            combined_results.push(semantic_result);
-        }
-
-        // Add context around fulltext matches
-        for fts_result in fts_results.into_iter().take(5) {
-            // For fulltext matches, we already have highlights generated
-            combined_results.push(fts_result);
-        }
-
-        // Sort by score and take top results
-        combined_results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
-        combined_results.truncate(10);
-
-        info!(
-            "Generated RAG context with {} chunks",
-            combined_results.len()
-        );
-        Ok(combined_results)
-    }
-
-    /// Generate cache key for AI answers based on query and timezone-sensitive context.
-    pub fn generate_ai_cache_key(&self, request: &SearchRequest) -> String {
-        let mut hasher = DefaultHasher::new();
-        request.query.trim().to_lowercase().hash(&mut hasher);
-        request.user_configuration.hash(&mut hasher);
-        format!("ai_answer:{:x}", hasher.finish())
+        request.mode = Some(SearchMode::Hybrid);
+        request.include_facets = Some(false);
+        request.limit = Some(request.limit().min(10));
+        Ok(self.search_internal(request, true).await?.results)
     }
 
     /// Build RAG prompt with context chunks and citation instructions
@@ -1477,26 +1222,8 @@ impl SearchEngine {
                 result.match_type,
             ));
 
-            match result.match_type.as_str() {
-                "semantic" => {
-                    // For semantic chunks, use the highlights if available
-                    if !result.highlights.is_empty() {
-                        prompt.push_str(&format!("Content: {}\n", result.highlights[0]));
-                    }
-                }
-                "fulltext" => {
-                    // For fulltext matches, use the highlights which contain context around matches
-                    if !result.highlights.is_empty() {
-                        prompt.push_str(&format!("Relevant excerpt: {}\n", result.highlights[0]));
-                    }
-                }
-                _ => {
-                    if let Some(_content_id) = &result.document.content_id {
-                        if !result.highlights.is_empty() {
-                            prompt.push_str(&format!("Content: {}\n", result.highlights[0]));
-                        }
-                    }
-                }
+            if !result.highlights.is_empty() {
+                prompt.push_str(&format!("Content: {}\n", result.highlights.join("\n")));
             }
             prompt.push_str("\n");
         }
@@ -1529,13 +1256,22 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
         let mut values = Vec::new();
         if let Some(after) = date_filter.after {
             values.push(FacetValue {
-                value: format!("after:{}", after.date()),
+                value: format!(
+                    "after:{}",
+                    query_parser::local_date(after, &request.user_configuration)
+                ),
                 count: None,
             });
         }
         if let Some(before) = date_filter.before {
             values.push(FacetValue {
-                value: format!("before:{}", before.date()),
+                value: format!(
+                    "before:{}",
+                    query_parser::local_date(
+                        before - time::Duration::SECOND,
+                        &request.user_configuration
+                    )
+                ),
                 count: None,
             });
         }
@@ -1591,8 +1327,76 @@ fn build_active_filters(request: &SearchRequest) -> Vec<Facet> {
 }
 
 #[cfg(test)]
-mod narrow_source_types_tests {
-    use super::narrow_source_types;
+mod tests {
+    use super::{
+        SearchEngine, SearchMode, SearchRequest, build_active_filters, narrow_source_types,
+        semantic_window,
+    };
+    use shared::models::{DateFilter, UserConfiguration};
+
+    #[test]
+    fn agent_search_uses_its_own_candidate_window_and_cache_entry() {
+        let mut request = SearchRequest {
+            query: "report".into(),
+            mode: Some(SearchMode::Hybrid),
+            limit: Some(10),
+            include_facets: Some(false),
+            is_generated_query: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(semantic_window(&request), 10);
+        let agent_key = SearchEngine::generate_cache_key(&request, &[]).unwrap();
+        request.is_generated_query = None;
+        assert_ne!(
+            agent_key,
+            SearchEngine::generate_cache_key(&request, &[]).unwrap()
+        );
+        assert_eq!(semantic_window(&request), 100);
+        request.is_generated_query = Some(true);
+        request.offset = Some(10);
+        assert_eq!(semantic_window(&request), 100);
+        request.offset = None;
+        request.include_facets = Some(true);
+        assert_eq!(semantic_window(&request), 100);
+        request.include_facets = Some(false);
+        request.mode = Some(SearchMode::Semantic);
+        assert_eq!(semantic_window(&request), 100);
+    }
+
+    #[test]
+    fn date_labels_show_the_selected_days_in_the_users_timezone() {
+        let request = SearchRequest {
+            user_configuration: UserConfiguration {
+                timezone: Some("Europe/Berlin".into()),
+                ..Default::default()
+            },
+            date_filter: Some(DateFilter {
+                after: Some(time::macros::datetime!(2025-03-29 23:00 UTC)),
+                before: Some(time::macros::datetime!(2025-03-30 22:00 UTC)),
+            }),
+            ..Default::default()
+        };
+        let filters = build_active_filters(&request);
+        assert_eq!(filters[0].values[0].value, "after:2025-03-30");
+        assert_eq!(filters[0].values[1].value, "before:2025-03-30");
+    }
+
+    #[test]
+    fn search_cache_distinguishes_filter_fields_and_membership() {
+        let mut request = SearchRequest {
+            query: "report".into(),
+            source_types: Some(types(&["document"])),
+            ..Default::default()
+        };
+        let source_key = SearchEngine::generate_cache_key(&request, &[]).unwrap();
+        request.content_types = request.source_types.take();
+        let content_key = SearchEngine::generate_cache_key(&request, &[]).unwrap();
+        assert_ne!(source_key, content_key);
+        assert_ne!(
+            content_key,
+            SearchEngine::generate_cache_key(&request, &types(&["team"])).unwrap()
+        );
+    }
 
     fn types(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
