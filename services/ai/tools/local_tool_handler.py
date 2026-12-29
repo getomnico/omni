@@ -49,6 +49,8 @@ DEFAULT_COMMAND_TIMEOUT_SECONDS = 120
 MAX_COMMAND_TIMEOUT_SECONDS = 600
 DEVICE_CONFIRM_SECONDS = 300
 COMMAND_RESULT_MARGIN_SECONDS = 30
+# omni-web's PRESENCE_TTL_SECONDS: a device away this long has gone, not just dropped its stream.
+DEVICE_GONE_SECONDS = 90
 
 
 # omni-web uses the same keys (web/src/lib/server/desktopChannel.ts).
@@ -60,6 +62,10 @@ def device_roots_key(device_id: str) -> str:
     return f"desktop:device:{device_id}:roots"
 
 
+def device_connection_key(device_id: str) -> str:
+    return f"desktop:device:{device_id}:connection"
+
+
 def request_device_key(request_id: str) -> str:
     return f"desktop:request:{request_id}"
 
@@ -68,21 +74,59 @@ def request_result_key(request_id: str) -> str:
     return f"desktop:result:{request_id}"
 
 
+class WaitEnd(StrEnum):
+    TIMED_OUT = "timed_out"
+    STOPPED = "stopped"
+    DISCONNECTED = "disconnected"
+
+
+async def _app_instance(redis: aioredis.Redis, device_id: str) -> str | None:
+    """The run of the app that's connected now, if the app names it (omni-web's openDeviceChannel)."""
+    connection = await redis.get(device_connection_key(device_id))
+    if connection is None:
+        return None
+    if isinstance(connection, bytes):
+        connection = connection.decode()
+    instance, slash, _ = connection.partition("/")
+    return instance if slash else None
+
+
 async def _wait_for_result(
-    redis: aioredis.Redis, key: str, timeout_seconds: float, chat_id: str
-) -> list[str] | None:
-    """The device's result, or None when the wait timed out or the run was stopped."""
+    redis: aioredis.Redis,
+    key: str,
+    timeout_seconds: float,
+    chat_id: str,
+    device_id: str,
+    asked_instance: str | None,
+) -> list[str] | WaitEnd:
+    """The device's result, or why the wait ended without one."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_seconds
+    away_since: float | None = None
     while True:
         remaining = deadline - loop.time()
         if remaining <= 0:
-            return None
+            return WaitEnd.TIMED_OUT
         popped = await redis.blpop([key], timeout=min(remaining, RESULT_POLL_SECONDS))
         if popped is not None:
             return popped
         if await is_run_cancelled(redis, chat_id):
-            return None
+            return WaitEnd.STOPPED
+        # A device that reconnects still sends its result, so only a long absence ends the wait.
+        # An app that restarted has dropped the request, so that ends it at once.
+        if await redis.exists(device_connection_key(device_id)):
+            instance = await _app_instance(redis, device_id)
+            if (
+                asked_instance is not None
+                and instance is not None
+                and instance != asked_instance
+            ):
+                return WaitEnd.DISCONNECTED
+            away_since = None
+        elif away_since is None:
+            away_since = loop.time()
+        elif loop.time() - away_since >= DEVICE_GONE_SECONDS:
+            return WaitEnd.DISCONNECTED
 
 
 class DeviceRoot(BaseModel):
@@ -487,6 +531,7 @@ class LocalToolHandler:
             ex=int(timeout_seconds) + REQUEST_TTL_MARGIN_SECONDS,
         )
         answered = False
+        asked_instance = await _app_instance(self._redis, device_id)
         try:
             receivers = await self._redis.publish(
                 device_channel_key(device_id), request.channel_message()
@@ -498,9 +543,14 @@ class LocalToolHandler:
                     "then try again."
                 )
             popped = await _wait_for_result(
-                self._redis, result_key, timeout_seconds, context.chat_id
+                self._redis,
+                result_key,
+                timeout_seconds,
+                context.chat_id,
+                device_id,
+                asked_instance,
             )
-            answered = popped is not None
+            answered = not isinstance(popped, WaitEnd)
         finally:
             # A result that arrives after this is turned away as unknown.
             await self._redis.delete(request_key)
@@ -512,9 +562,14 @@ class LocalToolHandler:
                     )
                 )
 
-        if popped is None and await is_run_cancelled(self._redis, context.chat_id):
+        if popped is WaitEnd.STOPPED:
             return _error("The user stopped the run before the desktop app answered.")
-        if popped is None:
+        if popped is WaitEnd.DISCONNECTED:
+            return _error(
+                "The desktop app disconnected before it answered, for example because it "
+                "was closed. If this was a command, it may not have finished."
+            )
+        if popped is WaitEnd.TIMED_OUT:
             logger.warning(
                 "Local tool %s timed out on device %s (chat %s)",
                 tool_name,

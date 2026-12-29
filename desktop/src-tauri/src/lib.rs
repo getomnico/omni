@@ -102,7 +102,32 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     menu::refresh(&handle);
     shell.open_main_window();
     updater.start();
+    #[cfg(unix)]
+    quit_on_signal(handle);
     Ok(())
+}
+
+/// Quits the usual way when the system asks the app to stop, as on logout, so commands it runs
+/// are ended too.
+#[cfg(unix)]
+fn quit_on_signal(app: tauri::AppHandle) {
+    use tokio::signal::unix::{SignalKind, signal};
+    tauri::async_runtime::spawn(async move {
+        let (Ok(mut terminate), Ok(mut interrupt), Ok(mut hangup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::hangup()),
+        ) else {
+            tracing::warn!("The app can't listen for stop signals");
+            return;
+        };
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+            _ = hangup.recv() => {}
+        }
+        app.exit(0);
+    });
 }
 
 pub fn run() {

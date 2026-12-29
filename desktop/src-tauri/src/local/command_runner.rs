@@ -174,6 +174,26 @@ pub struct CommandRun {
     pub duration: Duration,
 }
 
+/// Commands running now, by process id, so they can be ended when the app quits.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Ends every running command now. The app is quitting, so their own tasks won't get to.
+pub fn end_all() {
+    let pids: Vec<u32> = RUNNING.lock().expect("running lock").clone();
+    for pid in &pids {
+        kill_tree(*pid);
+    }
+    #[cfg(unix)]
+    if !pids.is_empty() {
+        // The follow-up kill in kill_tree runs on a thread that won't outlive the app.
+        std::thread::sleep(KILL_GRACE.min(Duration::from_secs(1)));
+        for pid in pids {
+            // SAFETY: kill takes no pointers. The group may be gone already, which is fine.
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        }
+    }
+}
+
 /// Ends the process and everything it started.
 fn kill_tree(pid: u32) {
     #[cfg(unix)]
@@ -303,6 +323,9 @@ pub async fn run_command(
         Err(err) => return finish(CommandEnd::FailedToStart(err.to_string())),
     };
     let pid = child.id();
+    if let Some(pid) = pid {
+        RUNNING.lock().expect("running lock").push(pid);
+    }
     let readers = [
         child
             .stdout
@@ -329,6 +352,7 @@ pub async fn run_command(
     // Background processes the command started would keep the pipes open.
     if let Some(pid) = pid {
         kill_tree(pid);
+        RUNNING.lock().expect("running lock").retain(|p| *p != pid);
     }
     let drain = async {
         for reader in readers.into_iter().flatten() {

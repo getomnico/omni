@@ -168,10 +168,16 @@ return 0
  * are written to it as `tool_request` events. A newer stream for the same
  * device closes this one.
  */
-export async function openDeviceChannel(deviceId: string): Promise<Response> {
+export async function openDeviceChannel(
+    deviceId: string,
+    appInstance: string | null = null,
+): Promise<Response> {
     const redis = await getRedisClient()
     const sub = await getSubscriber()
-    const connectionId = crypto.randomUUID()
+    // omni-ai reads the app's run from the part before the slash: a new one means the app
+    // restarted, and nothing it was asked before will be answered.
+    const connectionId =
+        appInstance === null ? crypto.randomUUID() : `${appInstance}/${crypto.randomUUID()}`
     const channel = deviceChannelKey(deviceId)
     const encoder = new TextEncoder()
 

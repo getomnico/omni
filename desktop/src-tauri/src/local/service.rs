@@ -247,6 +247,7 @@ impl LocalFiles {
         for token in self.running.lock().expect("running lock").values() {
             token.cancel();
         }
+        super::command_runner::end_all();
         self.disconnect();
         self.flush_log();
     }

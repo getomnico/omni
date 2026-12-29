@@ -185,6 +185,15 @@ async fn run<H: ChannelHost>(inner: Arc<Inner<H>>) {
     }
 }
 
+const APP_INSTANCE_HEADER: &str = "x-omni-app-instance";
+
+/// Names this run of the app, so the workspace can tell a restart, which drops all running work,
+/// from a dropped connection, after which the app still sends its results.
+fn app_instance() -> &'static str {
+    static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| uuid::Uuid::new_v4().to_string())
+}
+
 async fn connect_once<H: ChannelHost>(inner: &Arc<Inner<H>>) -> Outcome {
     let request = inner
         .client
@@ -192,6 +201,7 @@ async fn connect_once<H: ChannelHost>(inner: &Arc<Inner<H>>) -> Outcome {
         .bearer_auth(&inner.token)
         .header(header::ACCEPT, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-store")
+        .header(APP_INSTANCE_HEADER, app_instance())
         .send();
     let response = tokio::select! {
         () = inner.stop.cancelled() => return Outcome::Stopped,

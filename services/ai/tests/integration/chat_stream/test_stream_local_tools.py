@@ -26,6 +26,7 @@ from tests.integration.chat_stream.support import _build_chat_app, _client
 from tools.local_tool_handler import (
     LocalFolder,
     device_channel_key,
+    device_connection_key,
     device_roots_key,
     request_result_key,
 )
@@ -293,6 +294,72 @@ class TestLocalTools:
                 await asyncio.sleep(0.05)
 
         assert device.cancels == [device.requests[0]["id"]]
+
+    @pytest.mark.asyncio
+    async def test_app_closed_mid_command_ends_the_wait(
+        self, seeded_chat, device_id, db_pool, redis_client, redis_keys, monkeypatch
+    ):
+        # The app got the request, then closed: its connection is gone and no result comes.
+        monkeypatch.setattr("tools.local_tool_handler.DEVICE_GONE_SECONDS", 0)
+        chat_id, _user_id, model_id = seeded_chat
+        await share_roots(redis_client, device_id, allow_commands=True)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {"name": "local_run_command", "input": {"command": "sleep 60"}},
+                ),
+                ("text", "The app went away."),
+            ],
+            model_id,
+        )
+
+        async with online_device(redis_client, device_id, lambda _request: None):
+            await asyncio.wait_for(
+                run_stream(llm, redis_client, model_id, chat_id, device_id), timeout=30
+            )
+
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "disconnected before it answered" in text
+
+    @pytest.mark.asyncio
+    async def test_app_restarted_mid_command_ends_the_wait(
+        self, seeded_chat, device_id, db_pool, redis_client, redis_keys
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        await share_roots(redis_client, device_id, allow_commands=True)
+        await redis_client.set(device_connection_key(device_id), "run-1/conn-1", ex=90)
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {"name": "local_run_command", "input": {"command": "sleep 60"}},
+                ),
+                ("text", "The app restarted."),
+            ],
+            model_id,
+        )
+
+        restarts: list[asyncio.Task] = []
+
+        def restart(_request: dict) -> None:
+            restarts.append(
+                asyncio.create_task(
+                    redis_client.set(
+                        device_connection_key(device_id), "run-2/conn-2", ex=90
+                    )
+                )
+            )
+
+        async with online_device(redis_client, device_id, restart):
+            await asyncio.wait_for(
+                run_stream(llm, redis_client, model_id, chat_id, device_id), timeout=30
+            )
+
+        text, is_error = tool_result_text(llm, 1)
+        assert is_error
+        assert "disconnected before it answered" in text
 
     @pytest.mark.asyncio
     async def test_device_refusal_is_a_tool_error(
