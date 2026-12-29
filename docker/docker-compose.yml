@@ -950,26 +950,6 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # Plain HTTP on this machine, so a new install works at APP_URL=http://localhost:3000.
-  # Behind a profile so that upgrading doesn't open a port on existing installs.
-  web-localhost:
-    image: caddy:2-alpine
-    <<: *resources-high
-    cpus: ${OMNI_CADDY_CPUS:-0.2}
-    mem_limit: ${OMNI_CADDY_MEMORY:-128m}
-    container_name: omni-web-localhost
-    profiles:
-      - localhost
-    command: caddy reverse-proxy --from :${WEB_PORT} --to web:${WEB_PORT}
-    ports:
-      - "127.0.0.1:${WEB_PORT}:${WEB_PORT}"
-    networks:
-      - omni-network
-    depends_on:
-      - web
-    restart: unless-stopped
-    logging: *default-logging
-
   # Load Balancer / Reverse Proxy
   caddy:
     image: caddy:2-alpine

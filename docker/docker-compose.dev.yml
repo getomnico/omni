@@ -274,11 +274,6 @@ services:
     ports:
       - "${LOCAL_EMBEDDINGS_PORT}:${LOCAL_EMBEDDINGS_PORT}"
 
-  # The dev web service publishes its port itself.
-  web-localhost:
-    profiles: !override
-      - production
-
   caddy:
     profiles:
       - production
