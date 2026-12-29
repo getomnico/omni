@@ -48,6 +48,7 @@ async def build(app_state: AppState, loaded: set[str], **options):
         chat,
         is_admin=False,
         loaded_toolsets=loaded,
+        local_folder=None,
         **options,
     )
 

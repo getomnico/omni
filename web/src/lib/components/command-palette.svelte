@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { shortcutLabel } from '$lib/utils/shortcuts.svelte'
     import { goto } from '$app/navigation'
     import * as Command from '$lib/components/ui/command'
     import { Skeleton } from '$lib/components/ui/skeleton'
@@ -63,7 +64,12 @@
     const needle = $derived(trimmed.toLowerCase())
 
     const actions = $derived<PaletteAction[]>([
-        { label: 'New chat', href: '/', icon: MessageCircle, hint: '⇧⌘O' },
+        {
+            label: 'New chat',
+            href: '/',
+            icon: MessageCircle,
+            hint: shortcutLabel('O', { shift: true }),
+        },
         { label: 'New project', href: '/projects', icon: Plus },
         {
             label: 'Settings',

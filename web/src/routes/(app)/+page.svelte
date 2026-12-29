@@ -17,6 +17,9 @@
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderBridge, type ChatFolder } from '$lib/desktop/folders'
     import { themeStore } from '$lib/themes/store.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { Chip, SourceLogo } from '$lib/components/app'
@@ -49,9 +52,17 @@
         size_bytes: number
         created_at: string
     }
+    let pendingFolder = $state<ChatFolder | null>(null)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
     let uploadInputEl: HTMLInputElement | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(homeUploads.items.length > 0 && !isSearching)
+
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+        if (canUseFolders) void chatFolders.refresh()
+    })
 
     onMount(() => {
         greeting = greetingFor(new Date().getHours())
@@ -184,6 +195,8 @@
             }
 
             const { chatId } = await response.json()
+
+            if (pendingFolder) chatFolders.setFolder(chatId, pendingFolder)
 
             const msgResponse = await fetch(`/api/chat/${chatId}/messages`, {
                 method: 'POST',
@@ -323,6 +336,15 @@
                     selectedModelId = id
                     setPreferredModelId(id)
                 }} />
+            {#if canUseFolders && inputMode === 'chat'}
+                <div class="mt-2 flex">
+                    <ChatFolderMenu
+                        class="max-w-full"
+                        folder={pendingFolder}
+                        emptyLabel="Work in a folder"
+                        onChoose={(folder) => (pendingFolder = folder)} />
+                </div>
+            {/if}
         </div>
     </div>
 

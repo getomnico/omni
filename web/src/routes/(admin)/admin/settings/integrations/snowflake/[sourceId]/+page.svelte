@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { onMount, untrack } from 'svelte'
     import { toast } from 'svelte-sonner'
@@ -114,6 +115,10 @@
     onMount(() => {
         void checkOAuth()
     })
+
+    const userReadOAuthUrl = $derived(
+        `/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`,
+    )
 </script>
 
 <UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
@@ -357,7 +362,8 @@
                     type="button"
                     variant="outline"
                     disabled={oauthDialogLoading || oauthConfigured !== true}
-                    href={`/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`}>
+                    href={userReadOAuthUrl}
+                    onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
                     {data.actionAuth.authorized ? 'Re-authorize Snowflake' : 'Authorize Snowflake'}
                 </Button>
             </div>

@@ -21,9 +21,26 @@ import {
 } from '$lib/server/extensions/events'
 import type { Actions, PageServerLoad } from './$types.js'
 
+/** A same-site path to return to after signing in, such as the desktop app's consent page. */
+function readRedirectTo(url: URL): string | null {
+    const value = url.searchParams.get('redirect_to')
+    if (!value?.startsWith('/')) return null
+    // Parsed the way a browser would read it, since browsers drop tabs and newlines and treat
+    // backslashes as slashes: "/\t/evil.com" would leave the site.
+    let target: URL
+    try {
+        target = new URL(value, url.origin)
+    } catch {
+        return null
+    }
+    if (target.origin !== url.origin) return null
+    return target.pathname + target.search + target.hash
+}
+
 export const load: PageServerLoad = async ({ locals, url }) => {
+    const redirectTo = readRedirectTo(url)
     if (locals.user) {
-        throw redirect(302, '/')
+        throw redirect(302, redirectTo ?? '/')
     }
 
     // Check if this is a first-time setup (system not initialized)
@@ -47,7 +64,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     const entraAuthEnabled =
         (entraConfig?.enabled && (await loadEntraOAuthService()) !== null) ?? false
     const passwordAuthEnabled = await isPasswordAuthEnabled()
+    // SSO sign-in only returns to absolute same-origin URLs.
+    const ssoRedirectUri = redirectTo ? new URL(redirectTo, url.origin).toString() : null
     const methods = {
+        ssoRedirectUri,
         googleAuthEnabled,
         oktaAuthEnabled,
         entraAuthEnabled,
@@ -247,6 +267,6 @@ export const actions: Actions = {
             })
         }
 
-        throw redirect(302, next)
+        throw redirect(302, next === '/' ? (readRedirectTo(event.url) ?? next) : next)
     },
 }

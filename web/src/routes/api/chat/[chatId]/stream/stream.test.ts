@@ -69,9 +69,52 @@ async function proxyStream(body: ReadableStream<Uint8Array>): Promise<string> {
     return response.text()
 }
 
+async function openWithFolder(sessionDeviceId: string | null) {
+    const fetchMock = vi.fn(
+        async () =>
+            new Response(
+                upstreamBody((controller) => controller.close()),
+                {
+                    status: 200,
+                    headers: { 'Content-Type': 'text/event-stream' },
+                },
+            ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const url = new URL('http://localhost/api/chat/chat-1/stream?deviceId=dev-1&rootId=root-1')
+    const response = await GET({
+        params: { chatId: 'chat-1' },
+        locals: {
+            user: { id: 'user-1', role: 'member' },
+            session: { deviceId: sessionDeviceId },
+            logger: testLogger(),
+        },
+        cookies: { get: () => undefined },
+        request: new Request(url),
+        url,
+    } as unknown as Parameters<typeof GET>[0])
+    return { text: await response.text(), fetchMock }
+}
+
 describe('GET /api/chat/[chatId]/stream', () => {
     afterEach(() => {
         vi.unstubAllGlobals()
+    })
+
+    it("passes the app's folder for the chat on to omni-ai", async () => {
+        const { fetchMock } = await openWithFolder('dev-1')
+
+        const [aiUrl] = fetchMock.mock.calls[0] as unknown as [string]
+        const query = new URL(aiUrl).searchParams
+        expect(query.get('local_device_id')).toBe('dev-1')
+        expect(query.get('local_root_id')).toBe('root-1')
+    })
+
+    it("refuses a folder named by a session that isn't that device's app", async () => {
+        const { text, fetchMock } = await openWithFolder(null)
+
+        expect(fetchMock).not.toHaveBeenCalled()
+        expect(text).toContain('event: stream_error')
     })
 
     it('forwards events and closes when omni-ai ends the stream', async () => {

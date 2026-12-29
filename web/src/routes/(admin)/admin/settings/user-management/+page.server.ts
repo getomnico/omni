@@ -9,6 +9,7 @@ import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/e
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
 import { twoFactorRepository } from '$lib/server/db/two-factor'
 import { resetTwoFactor } from '$lib/server/two-factor'
+import { revokeAllDesktopDevices } from '$lib/server/desktop'
 import { getEmailProvider } from '$lib/server/email/factory'
 import { app } from '$lib/server/config'
 import { sendInvite } from '$lib/server/invites'
@@ -69,6 +70,7 @@ export const actions: Actions = {
             return fail(404, { error: 'User not found' })
         }
         await resetTwoFactor(userId)
+        await revokeAllDesktopDevices(userId)
         await emitAdminEvent(event, 'user.twoFactorReset', { userId, email: target.email })
         return { success: true, action: 'resetTwoFactor' }
     },

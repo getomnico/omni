@@ -1,6 +1,7 @@
 <script lang="ts">
     import { ConnectorSheet, Section, SourceLogo, StatusBadge } from '$lib/components/app'
     import googleLogo from '$lib/images/icons/google.svg'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Checkbox } from '$lib/components/ui/checkbox'
     import { toast } from 'svelte-sonner'
     import googleDriveLogo from '$lib/images/icons/google-drive.svg'
@@ -49,7 +50,10 @@
         if (gmailSelected) serviceTypes.push('gmail')
 
         const returnParam = returnTo ? `&return_to=${encodeURIComponent(returnTo)}` : ''
-        window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}${returnParam}`
+        void openConnectorOAuth(
+            `/api/oauth/start?source_types=${serviceTypes.join(',')}${returnParam}`,
+            (url) => (window.location.href = url),
+        )
     }
 
     function handleCancel() {

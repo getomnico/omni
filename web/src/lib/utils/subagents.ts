@@ -287,6 +287,7 @@ function stepText(step: ToolMessageContent): string {
         case 'read_file':
             return detail ? `Reading ${detail}` : 'Reading a file'
         case 'run_bash':
+        case 'local_run_command':
             return 'Running a command'
         case 'run_python':
             return 'Running a script'

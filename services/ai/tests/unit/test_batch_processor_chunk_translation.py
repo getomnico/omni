@@ -103,7 +103,9 @@ class TestBatchProcessorChunkIndexTranslation:
 
         return embeddings_repo.replace_for_document_if_claimed.await_args.args[1]
 
-    async def test_heartbeat_loss_stops_batch_regardless_of_current_status(self, monkeypatch):
+    async def test_heartbeat_loss_stops_batch_regardless_of_current_status(
+        self, monkeypatch
+    ):
         monkeypatch.setattr(bp, "HEARTBEAT_INTERVAL", 0)
         processor = EmbeddingBatchProcessor(
             documents_repo=AsyncMock(),
@@ -116,9 +118,7 @@ class TestBatchProcessorChunkIndexTranslation:
         item.id = "task-1"
         lease_lost = asyncio.Event()
         heartbeat_task = asyncio.create_task(
-            processor._heartbeat_claim(
-                [item], "claim-token", lease_lost, {item.id}
-            )
+            processor._heartbeat_claim([item], "claim-token", lease_lost, {item.id})
         )
         try:
             await asyncio.sleep(0)
@@ -185,7 +185,9 @@ class TestBatchProcessorChunkIndexTranslation:
         )
 
         provider = SentenceChunkingProvider(chunk_max_chars=250)
-        rows = await TestBatchProcessorChunkIndexTranslation._process_content(content, provider)
+        rows = await TestBatchProcessorChunkIndexTranslation._process_content(
+            content, provider
+        )
 
         assert len(provider.calls) > len(content) // window_size
         for piece, _ in provider.calls:
