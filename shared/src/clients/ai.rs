@@ -52,6 +52,10 @@ pub struct PromptRequest {
     pub user_id: Option<String>,
 }
 
+/// Longer than the AI service's own limit per file (OCR_TIMEOUT_SECONDS plus
+/// 5 minutes, 15 minutes by default) plus time in its queue.
+const EXTRACT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 #[derive(Deserialize)]
 struct ExtractTextResponse {
     text: String,
@@ -64,14 +68,17 @@ struct ErrorResponse {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtractTextError {
-    /// The AI service, or the Docling service behind it, is busy or down;
-    /// the file can be sent again later.
+    /// The AI service, or the Docling service behind it, is busy or down, or
+    /// its worker crashed or ran out of time; the file can be sent again later.
     #[error("{reason}")]
     Unavailable {
         reason: String,
         retry_after_secs: Option<u64>,
     },
-    /// The file could not be read, or the AI service failed on it.
+    /// The file could not be read; sending it again won't help.
+    #[error("{0}")]
+    Unreadable(String),
+    /// The AI service failed on the request.
     #[error("{0}")]
     Failed(String),
 }
@@ -263,18 +270,21 @@ impl AIClient {
     }
 
     /// Text of a file for the index, read by the AI service: by Docling when
-    /// an admin enabled it for the format, else by its built-in readers.
+    /// an admin enabled it for the format, else by its built-in readers. The
+    /// AI service cuts the text to `max_text_bytes`.
     pub async fn extract_text(
         &self,
         data: Vec<u8>,
         mime_type: &str,
         filename: Option<&str>,
         max_spreadsheet_rows: usize,
+        max_text_bytes: usize,
     ) -> Result<String, ExtractTextError> {
         let mut form = multipart::Form::new()
             .part("file", multipart::Part::bytes(data).file_name("upload"))
             .text("mime_type", mime_type.to_string())
-            .text("max_spreadsheet_rows", max_spreadsheet_rows.to_string());
+            .text("max_spreadsheet_rows", max_spreadsheet_rows.to_string())
+            .text("max_text_bytes", max_text_bytes.to_string());
         if let Some(filename) = filename {
             form = form.text("filename", filename.to_string());
         }
@@ -283,6 +293,7 @@ impl AIClient {
             .post(format!("{}/extract", self.base_url))
             .header(CALLER_SECRET_HEADER, &self.caller_secret)
             .multipart(form)
+            .timeout(EXTRACT_TIMEOUT)
             .with_trace_context()
             .send()
             .await
@@ -306,7 +317,7 @@ impl AIClient {
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
-        let detail = error_detail(response).await;
+        let (detail, from_extraction) = error_detail(response).await;
         match status {
             StatusCode::TOO_MANY_REQUESTS
             | StatusCode::BAD_GATEWAY
@@ -315,7 +326,11 @@ impl AIClient {
                 reason: detail,
                 retry_after_secs,
             }),
-            StatusCode::UNPROCESSABLE_ENTITY => Err(ExtractTextError::Failed(detail)),
+            // FastAPI answers 422 for a malformed request too, with a list of
+            // errors as its detail.
+            StatusCode::UNPROCESSABLE_ENTITY if from_extraction => {
+                Err(ExtractTextError::Unreadable(detail))
+            }
             _ => Err(ExtractTextError::Failed(format!(
                 "AI service answered {}: {}",
                 status, detail
@@ -324,13 +339,14 @@ impl AIClient {
     }
 }
 
-/// The `detail` of a FastAPI error response, or the body as it is when it
-/// has none (validation errors carry a list there).
-async fn error_detail(response: Response) -> String {
+/// The `detail` of a FastAPI error response and true, or the body as it is
+/// and false when it has no text detail (validation errors carry a list).
+async fn error_detail(response: Response) -> (String, bool) {
     match response.text().await {
-        Ok(body) => serde_json::from_str::<ErrorResponse>(&body)
-            .map(|error| error.detail)
-            .unwrap_or(body),
-        Err(e) => format!("Failed to read the response: {}", e),
+        Ok(body) => match serde_json::from_str::<ErrorResponse>(&body) {
+            Ok(error) => (error.detail, true),
+            Err(_) => (body, false),
+        },
+        Err(e) => (format!("Failed to read the response: {}", e), false),
     }
 }

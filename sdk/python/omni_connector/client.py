@@ -11,6 +11,13 @@ from .models import ConnectorEvent, SdkSourceSyncData
 
 logger = logging.getLogger(__name__)
 
+# Extraction can OCR a scanned file for minutes, and the AI service stops
+# working on a file once its client gave up, so extraction waits longer than
+# other requests: longer than the AI service's own limit per file
+# (OCR_TIMEOUT_SECONDS plus 5 minutes, 15 minutes by default) plus time in
+# its queue.
+EXTRACT_TIMEOUT_SECONDS = 30 * 60
+
 
 def _response_field(response: httpx.Response, field: str) -> str:
     payload = response.json()
@@ -168,6 +175,7 @@ class SdkClient:
             f"{self.base_url}/sdk/extract-content",
             data=form_data,
             files=files,
+            timeout=max(self._timeout, EXTRACT_TIMEOUT_SECONDS),
         )
 
         if response.status_code == 429:
@@ -220,6 +228,7 @@ class SdkClient:
             f"{self.base_url}/sdk/extract-text",
             data=form_data,
             files=files,
+            timeout=max(self._timeout, EXTRACT_TIMEOUT_SECONDS),
         )
 
         if response.status_code == 429:

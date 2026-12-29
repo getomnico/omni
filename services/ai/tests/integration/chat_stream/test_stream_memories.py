@@ -192,7 +192,6 @@ async def test_a_project_chat_saves_to_its_project(seeded_chat, chat_app, db_poo
         "subject": "Codename",
         "content": "Bluefin",
         "kind": "note",
-        "scope": "project",
     }
     save = {"name": "save_memory", "input": entry, "id": "toolu_save"}
     llm.responses = [("tool_call", save), ("text", "Saved.")]

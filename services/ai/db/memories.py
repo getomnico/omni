@@ -311,7 +311,7 @@ class MemoriesRepository:
             deleted = await conn.fetchrow(
                 f"""
                 DELETE FROM memories WHERE id = $1 AND user_id = $2 AND {_visible(3, 4)}
-                RETURNING subject, content
+                RETURNING subject, content, project_id
                 """,
                 memory_id,
                 user_id,
@@ -320,14 +320,18 @@ class MemoriesRepository:
             )
             if deleted is None:
                 return False
-            # A chat still waiting for its review may hold the fact just deleted.
+            # A chat still waiting for its review may hold the fact just deleted. The
+            # review reads this text, so a project's stays with the project's chats.
             await conn.execute(
                 """
-                UPDATE chat_memory_reviews SET forgotten = array_append(forgotten, $2)
-                WHERE user_id = $1
+                UPDATE chat_memory_reviews r SET forgotten = array_append(forgotten, $2)
+                FROM chats c
+                WHERE r.user_id = $1 AND c.id = r.chat_id
+                  AND ($3::varchar IS NULL OR c.project_id = $3)
                 """,
                 user_id,
                 f"{deleted['subject']}: {deleted['content']}",
+                deleted["project_id"],
             )
         return True
 

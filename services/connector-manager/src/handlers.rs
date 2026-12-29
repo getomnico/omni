@@ -2233,6 +2233,9 @@ pub enum ApiError {
     #[error("Payload too large: {0}")]
     PayloadTooLarge(String),
 
+    #[error("Unprocessable: {0}")]
+    Unprocessable(String),
+
     #[error("Precondition failed")]
     PreconditionFailedJson(Value),
 
@@ -2311,6 +2314,7 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
             ApiError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
             ApiError::PayloadTooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
+            ApiError::Unprocessable(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg.clone()),
             ApiError::PreconditionFailedJson(body) => {
                 return (StatusCode::PRECONDITION_FAILED, Json(body.clone())).into_response();
             }
@@ -3511,7 +3515,7 @@ async fn parse_extract_multipart(
 }
 
 /// Text of a file, read by the AI service (with Docling when an admin enabled
-/// it), cut to the configured size.
+/// it) and cut there to the configured size.
 async fn do_extract_text(
     state: &AppState,
     sync_run_id: &str,
@@ -3519,9 +3523,16 @@ async fn do_extract_text(
     filename: Option<&str>,
     data: Vec<u8>,
 ) -> Result<String, ApiError> {
+    let max_bytes = max_extracted_text_bytes();
     let text = state
         .ai_client
-        .extract_text(data, mime_type, filename, spreadsheet_max_indexed_rows())
+        .extract_text(
+            data,
+            mime_type,
+            filename,
+            spreadsheet_max_indexed_rows(),
+            max_bytes,
+        )
         .await
         .map_err(|error| {
             warn!(
@@ -3537,13 +3548,17 @@ async fn do_extract_text(
                     retry_after_secs: retry_after_secs
                         .unwrap_or(state.config.extraction_retry_after_seconds),
                 },
+                ExtractTextError::Unreadable(reason) => {
+                    ApiError::Unprocessable(format!("Unreadable file: {}", reason))
+                }
                 ExtractTextError::Failed(reason) => {
                     ApiError::Internal(format!("Content extraction failed: {}", reason))
                 }
             }
         })?;
 
-    let max_bytes = max_extracted_text_bytes();
+    // The AI service cuts the text already; this guards against one that
+    // doesn't.
     if text.len() > max_bytes {
         warn!(
             "Truncating extracted content for {:?}: {} bytes > {} byte limit",

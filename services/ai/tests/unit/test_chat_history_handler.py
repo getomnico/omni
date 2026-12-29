@@ -490,7 +490,7 @@ async def test_looking_in_another_project_warns_against_saving_what_is_found() -
     ).execute("list_chats", {"project": "atlas"}, _context())
 
     assert 'from the project "Atlas"' in result.content[0]["text"]
-    assert "don't save it to user memory" in result.content[0]["text"]
+    assert "can't be saved to memory" in result.content[0]["text"]
 
 
 @pytest.mark.asyncio

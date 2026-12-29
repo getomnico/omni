@@ -7,15 +7,18 @@
 //! versioning is best-effort around the primary operation.
 
 use std::collections::HashMap;
+use std::io::Seek;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::fs::File;
 use tokio::sync::{Mutex, Semaphore};
 use tracing::debug;
 
-use crate::SandboxConfig;
-use crate::executor::{sandboxed_command, write_new_file};
+use crate::executor::{bounded_output, sandboxed_command, write_new_file};
+use crate::{SandboxConfig, SandboxError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GIT_AUTHOR_NAME: &str = "omni-sandbox";
@@ -53,6 +56,7 @@ async fn run_git(
     config: &SandboxConfig,
     chat_dir: &Path,
     args: &[&str],
+    stdout: Stdio,
 ) -> Result<Vec<u8>, String> {
     let author_name = format!("user.name={GIT_AUTHOR_NAME}");
     let author_email = format!("user.email={GIT_AUTHOR_EMAIL}");
@@ -70,11 +74,12 @@ async fn run_git(
     command.extend_from_slice(args);
 
     let output = tokio::time::timeout(GIT_TIMEOUT, async {
-        sandboxed_command(config, chat_dir, &command)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        let mut git = sandboxed_command(config, chat_dir, &command);
+        git.env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
+            .stdout(stdout);
+        bounded_output(git)
             .await
             .map_err(|e| format!("git spawn failed: {e}"))
     })
@@ -99,7 +104,7 @@ pub async fn ensure_repo(config: &SandboxConfig, chat_dir: &Path) {
         return;
     }
 
-    if let Err(e) = run_git(config, chat_dir, &["init", "-q"]).await {
+    if let Err(e) = run_git(config, chat_dir, &["init", "-q"], Stdio::piped()).await {
         debug!(error = %e, "git init failed for chat dir");
         return;
     }
@@ -120,7 +125,7 @@ pub async fn commit(
     // One commit runs at a time, so a lock here was left by a git that got killed.
     let _ = tokio::fs::remove_file(chat_dir.join(".git/index.lock")).await;
 
-    if let Err(e) = run_git(config, chat_dir, &["add", "-A", "--", "."]).await {
+    if let Err(e) = run_git(config, chat_dir, &["add", "-A", "--", "."], Stdio::piped()).await {
         debug!(error = %e, "git add failed for chat dir");
         return;
     }
@@ -131,6 +136,7 @@ pub async fn commit(
         config,
         chat_dir,
         &["commit", "-q", "-m", message, "--allow-empty"],
+        Stdio::piped(),
     )
     .await
         && !e.contains("nothing to commit")
@@ -156,6 +162,7 @@ pub async fn head_version(
             "--",
             &sanitize_git_path(rel_path),
         ],
+        Stdio::piped(),
     )
     .await
     .ok()?;
@@ -169,7 +176,7 @@ pub struct FileVersion {
     pub message: String,
 }
 
-/// Commit history for one file, newest first.
+/// The latest 500 commits of one file, newest first.
 pub async fn list_versions(
     config: &SandboxConfig,
     chat_dir: &Path,
@@ -180,10 +187,12 @@ pub async fn list_versions(
         chat_dir,
         &[
             "log",
+            "--max-count=500",
             "--format=%H%x1f%aI%x1f%s",
             "--",
             &sanitize_git_path(rel_path),
         ],
+        Stdio::piped(),
     )
     .await?;
 
@@ -209,16 +218,24 @@ pub async fn read_version(
     chat_dir: &Path,
     sha: &str,
     rel_path: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<File, SandboxError> {
     if !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid version ref".into());
+        return Err(SandboxError::NotFound("Invalid version ref".into()));
     }
+    let failed =
+        |e: std::io::Error| SandboxError::Internal(format!("Cannot store the file version: {e}"));
+    // The file has no name, so user code can't reach it and it's gone once it's closed.
+    let mut content = tempfile::tempfile_in(&config.scratch_dir).map_err(failed)?;
     run_git(
         config,
         chat_dir,
         &["show", &format!("{sha}:{}", sanitize_git_path(rel_path))],
+        content.try_clone().map_err(failed)?.into(),
     )
     .await
+    .map_err(SandboxError::NotFound)?;
+    content.rewind().map_err(failed)?;
+    Ok(File::from_std(content))
 }
 
 /// Refuse paths git would interpret as options; callers already validated the
