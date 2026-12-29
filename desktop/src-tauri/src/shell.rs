@@ -25,6 +25,7 @@ use crate::navigation::{
     is_allowed_external, is_bundled_page, open_in_browser, same_origin, workspace_may_load,
 };
 use crate::notifications::RunNotification;
+use crate::theme::{self, ThemeChoice, ThemeStore};
 use crate::window_state::{DEFAULT_HEIGHT, DEFAULT_WIDTH, WindowStateStore};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -33,6 +34,35 @@ const WAKE_POLL: Duration = Duration::from_secs(3);
 const SESSION_RETRY: Duration = Duration::from_secs(60);
 pub const MAIN_WINDOW_PREFIX: &str = "main-";
 const SIGNED_OUT_NOTICE: &str = "This device was signed out. Sign in again.";
+const PAGE_REQUEST_SCHEME: &str = "omni-shell";
+
+/// What the workspace page asks of the app, through the bridge, by opening an `omni-shell:`
+/// address that the window refuses.
+#[derive(Debug, PartialEq, Eq)]
+enum PageRequest {
+    SignOut,
+    Theme(ThemeChoice),
+}
+
+impl PageRequest {
+    fn is_request(url: &Url) -> bool {
+        url.scheme() == PAGE_REQUEST_SCHEME
+    }
+
+    fn parse(url: &Url) -> Option<PageRequest> {
+        if !Self::is_request(url) {
+            return None;
+        }
+        let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        match (url.host_str(), query.as_slice()) {
+            (Some("sign-out"), []) => Some(PageRequest::SignOut),
+            (Some("theme"), [(key, value)]) if key == "preference" => {
+                ThemeChoice::parse(value).map(PageRequest::Theme)
+            }
+            _ => None,
+        }
+    }
+}
 
 const BRIDGE_SCRIPT: &str = include_str!("workspace_bridge.js");
 
@@ -378,6 +408,7 @@ impl Shell {
                 .disable_drag_drop_handler()
                 // A hidden window must keep hearing that a run finished (macOS suspends it).
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
+                .theme(theme::window_theme(&self.app))
                 .enable_clipboard_access();
 
         if let Some(origin) = origin.clone() {
@@ -398,7 +429,16 @@ impl Shell {
         let nav_origin = origin.clone();
         let nav_pages = pages_allowed.clone();
         let nav_app = self.app.clone();
+        let nav_shell = Arc::downgrade(self);
         builder = builder.on_navigation(move |url| {
+            if PageRequest::is_request(url) {
+                if nav_origin.is_some()
+                    && let Some(shell) = nav_shell.upgrade()
+                {
+                    shell.handle_page_request(url);
+                }
+                return false;
+            }
             if RunNotification::is_request(url) {
                 if nav_origin.is_some()
                     && let Some(notification) = RunNotification::parse(url)
@@ -419,7 +459,16 @@ impl Shell {
 
         let popup_origin = origin.clone();
         let popup_app = self.app.clone();
+        let popup_shell = Arc::downgrade(self);
         builder = builder.on_new_window(move |url, _features| {
+            if PageRequest::is_request(&url) {
+                if popup_origin.is_some()
+                    && let Some(shell) = popup_shell.upgrade()
+                {
+                    shell.handle_page_request(&url);
+                }
+                return NewWindowResponse::Deny;
+            }
             if RunNotification::is_request(&url) {
                 if popup_origin.is_some()
                     && let Some(notification) = RunNotification::parse(&url)
@@ -551,6 +600,16 @@ impl Shell {
             }
         }
         self.show_page("status.html", &query);
+    }
+
+    fn handle_page_request(self: &Arc<Self>, url: &Url) {
+        match PageRequest::parse(url) {
+            Some(PageRequest::SignOut) => self.handle_action(ShellAction::SignOut),
+            Some(PageRequest::Theme(choice)) => {
+                self.app.state::<ThemeStore>().apply(&self.app, choice)
+            }
+            None => tracing::warn!("Ignored an unknown request from the workspace page"),
+        }
     }
 
     pub fn handle_action(self: &Arc<Self>, action: ShellAction) {
@@ -1051,6 +1110,20 @@ fn cookie_expiry(at: time::OffsetDateTime) -> tauri::webview::cookie::Expiration
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_requests_from_the_workspace_page() {
+        let parse = |raw: &str| PageRequest::parse(&Url::parse(raw).unwrap());
+        assert_eq!(parse("omni-shell://sign-out"), Some(PageRequest::SignOut));
+        assert_eq!(
+            parse("omni-shell://theme?preference=dark"),
+            Some(PageRequest::Theme(ThemeChoice::Dark))
+        );
+        assert_eq!(parse("omni-shell://sign-out?x=1"), None);
+        assert_eq!(parse("omni-shell://theme?preference=blue"), None);
+        assert_eq!(parse("omni-shell://quit"), None);
+        assert_eq!(parse("https://acme.cloud.getomni.co/logout"), None);
+    }
 
     #[test]
     fn login_redirects_are_kept_on_the_workspace() {

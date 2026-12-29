@@ -9,6 +9,7 @@ mod menu;
 mod navigation;
 mod notifications;
 mod shell;
+mod theme;
 mod updater;
 mod window_state;
 
@@ -22,6 +23,7 @@ use tauri::{Manager, RunEvent};
 use crate::cloud::{CloudApi, CloudConfig};
 use crate::local::service::LocalFiles;
 use crate::shell::{Mode, Shell, manual_workspace};
+use crate::theme::ThemeStore;
 use crate::updater::{UpdateState, Updater};
 
 /// WebKitGTK's DMA-BUF renderer shows a blank window on many GPU and driver setups.
@@ -79,6 +81,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         &dir.join("settings.json"),
         CloudApi::new(client.clone(), no_redirects),
     );
+
+    let theme = ThemeStore::new(&dir);
+    app.manage(theme);
 
     let local = LocalFiles::new(handle.clone(), dir.clone())?;
     app.manage(local.clone());
