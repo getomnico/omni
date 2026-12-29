@@ -1,6 +1,6 @@
 use crate::operator_registry::OperatorRegistry;
 use async_trait::async_trait;
-use chrono::{Datelike, LocalResult, NaiveDate, TimeZone};
+use chrono::{Datelike, LocalResult, Months, NaiveDate, TimeZone};
 use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::Value as JsonValue;
@@ -8,7 +8,7 @@ use shared::db::repositories::PersonRepository;
 use shared::models::UserConfiguration;
 use shared::models::{AttributeFilter, DateFilter};
 use std::collections::HashMap;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, format_description};
 
 #[async_trait]
 pub trait PersonLookup: Send + Sync {
@@ -186,14 +186,8 @@ fn offset_datetime_to_chrono_utc(dt: OffsetDateTime) -> Option<chrono::DateTime<
     chrono::DateTime::from_timestamp(dt.unix_timestamp(), 0)
 }
 
-fn local_datetime_to_utc(
-    date: NaiveDate,
-    hour: u32,
-    minute: u32,
-    second: u32,
-    timezone: Tz,
-) -> Option<OffsetDateTime> {
-    let naive = date.and_hms_opt(hour, minute, second)?;
+fn local_midnight_to_utc(date: NaiveDate, timezone: Tz) -> Option<OffsetDateTime> {
+    let naive = date.and_hms_opt(0, 0, 0)?;
     let local_dt = match timezone.from_local_datetime(&naive) {
         LocalResult::Single(dt) => dt,
         LocalResult::Ambiguous(earliest, _) => earliest,
@@ -202,8 +196,12 @@ fn local_datetime_to_utc(
     chrono_to_offset_datetime(local_dt.with_timezone(&chrono::Utc))
 }
 
-fn local_midnight_to_utc(date: NaiveDate, timezone: Tz) -> Option<OffsetDateTime> {
-    local_datetime_to_utc(date, 0, 0, 0, timezone)
+pub(crate) fn local_date(dt: OffsetDateTime, configuration: &UserConfiguration) -> NaiveDate {
+    // All values accepted by time::OffsetDateTime are within chrono's date range.
+    offset_datetime_to_chrono_utc(dt)
+        .expect("valid search date")
+        .with_timezone(&resolve_timezone(configuration))
+        .date_naive()
 }
 
 fn time_date_to_naive_date(date: time::Date) -> Option<NaiveDate> {
@@ -375,61 +373,28 @@ fn merge_attribute_filter(filters: &mut HashMap<String, AttributeFilter>, key: &
 }
 
 fn parse_date_value(value: &str, is_before: bool, timezone: Tz) -> Option<OffsetDateTime> {
-    use time::format_description;
-
+    // Use an exclusive upper bound at the next local midnight. This includes
+    // fractional seconds and respects changes in UTC offset at day boundaries.
+    let format = format_description::parse("[year]-[month]-[day]").ok()?;
     // Full date: 2024-06-01
-    if let Ok(date) = time::Date::parse(
-        value,
-        &format_description::parse("[year]-[month]-[day]").unwrap(),
-    ) {
-        let date = time_date_to_naive_date(date)?;
-        return if is_before {
-            local_datetime_to_utc(date, 23, 59, 59, timezone)
-        } else {
-            local_midnight_to_utc(date, timezone)
-        };
+    if let Ok(date) = time::Date::parse(value, &format) {
+        let start = time_date_to_naive_date(date)?;
+        return local_midnight_to_utc(if is_before { start.succ_opt()? } else { start }, timezone);
     }
-
-    // Year-month: 2024-06
-    if let Ok(date) = time::Date::parse(
-        &format!("{}-01", value),
-        &format_description::parse("[year]-[month]-[day]").unwrap(),
-    ) {
-        if is_before {
-            // Last day of month
-            let next_month = if date.month() == time::Month::December {
-                time::Date::from_calendar_date(date.year() + 1, time::Month::January, 1).unwrap()
-            } else {
-                date.replace_month(date.month().next())
-                    .unwrap()
-                    .replace_day(1)
-                    .unwrap()
-            };
-            let last_day = next_month - time::Duration::days(1);
-            let last_day = time_date_to_naive_date(last_day)?;
-            return local_datetime_to_utc(last_day, 23, 59, 59, timezone);
-        } else {
-            let date = time_date_to_naive_date(date)?;
-            return local_midnight_to_utc(date, timezone);
-        }
-    }
-
-    // Year only: 2024
-    if value.len() == 4 {
-        if let Ok(year) = value.parse::<i32>() {
-            if is_before {
-                let date = time::Date::from_calendar_date(year, time::Month::December, 31).unwrap();
-                let date = time_date_to_naive_date(date)?;
-                return local_datetime_to_utc(date, 23, 59, 59, timezone);
-            } else {
-                let date = time::Date::from_calendar_date(year, time::Month::January, 1).unwrap();
-                let date = time_date_to_naive_date(date)?;
-                return local_midnight_to_utc(date, timezone);
-            }
-        }
-    }
-
-    None
+    // Year-month: 2024-06, or year only: 2024
+    let (start, months) = if let Ok(date) = time::Date::parse(&format!("{value}-01"), &format) {
+        (time_date_to_naive_date(date)?, 1)
+    } else if value.len() == 4 && value.bytes().all(|b| b.is_ascii_digit()) {
+        (NaiveDate::from_ymd_opt(value.parse().ok()?, 1, 1)?, 12)
+    } else {
+        return None;
+    };
+    let date = if is_before {
+        start.checked_add_months(Months::new(months))?
+    } else {
+        start
+    };
+    local_midnight_to_utc(date, timezone)
 }
 
 #[cfg(test)]
@@ -733,9 +698,7 @@ mod tests {
         let parsed = test_parse("before:2024 report");
         let df = parsed.date_filter.unwrap();
         let before = df.before.unwrap();
-        assert_eq!(before.year(), 2024);
-        assert_eq!(before.month(), time::Month::December);
-        assert_eq!(before.day(), 31);
+        assert_eq!(before, time::macros::datetime!(2025-01-01 00:00 UTC));
     }
 
     #[test]
@@ -766,9 +729,16 @@ mod tests {
         assert_eq!(before.year(), 2024);
         assert_eq!(before.month(), time::Month::January);
         assert_eq!(before.day(), 2);
-        assert_eq!(before.hour(), 4);
-        assert_eq!(before.minute(), 59);
-        assert_eq!(before.second(), 59);
+        assert_eq!(before.hour(), 5);
+        assert_eq!(before.minute(), 0);
+        assert_eq!(before.second(), 0);
+    }
+
+    #[test]
+    fn test_before_month_ends_at_next_local_midnight_after_dst_change() {
+        let parsed = test_parse_with_timezone("before:2025-03 report", "Europe/Berlin");
+        let before = parsed.date_filter.unwrap().before.unwrap();
+        assert_eq!(before, time::macros::datetime!(2025-03-31 22:00 UTC));
     }
 
     #[test]

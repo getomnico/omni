@@ -128,8 +128,9 @@ class TestConnectorProperties:
         op_map = {op.operator: op for op in operators}
         assert "correspondent" in op_map
         assert op_map["correspondent"].attribute_key == "correspondent"
-        assert "type" in op_map
-        assert op_map["type"].attribute_key == "document_type"
+        assert "type" not in op_map
+        assert op_map["doctype"].attribute_key == "document_type"
+        assert op_map["doctype"].value_type == "text"
         assert "tag" in op_map
         assert op_map["tag"].attribute_key == "tags"
 

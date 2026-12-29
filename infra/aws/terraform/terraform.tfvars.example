@@ -38,7 +38,7 @@ log_retention_days = 30
 # ai_workers              = "1"
 
 # Optional: Searcher Configuration
-# semantic_search_timeout_ms = "1000"
+# semantic_search_timeout_ms = "5000"
 # rag_context_window         = "2"
 
 # Optional: Connector Manager Configuration

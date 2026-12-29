@@ -45,7 +45,7 @@ describe('POST /api/search', () => {
             new Request('http://localhost/api/search', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query: 'secret' }),
+                body: JSON.stringify({ query: 'secret', source_types: ['slack'] }),
             }),
         )
         await POST(ctx)
@@ -56,6 +56,7 @@ describe('POST /api/search', () => {
             user_id: user.id,
             user_email: user.email,
             query: 'secret',
+            source_types: ['slack'],
         })
     })
 })

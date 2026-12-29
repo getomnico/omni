@@ -25,7 +25,7 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
 
     const queryData = {
         query: searchRequest.query.trim(),
-        sources: searchRequest.sources,
+        source_types: searchRequest.source_types,
         content_types: searchRequest.content_types,
         limit: searchRequest.limit || 20,
         offset: searchRequest.offset || 0,
