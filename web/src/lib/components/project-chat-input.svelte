@@ -1,11 +1,20 @@
 <script lang="ts">
-    import { onDestroy } from 'svelte'
+    import { onDestroy, onMount } from 'svelte'
     import { goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { z } from 'zod'
     import { toast } from 'svelte-sonner'
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import {
+        fetchAppFolders,
+        folderBridge,
+        projectDefaultRootId,
+        setProjectDefaultRootId,
+        type ChatFolder,
+    } from '$lib/desktop/folders'
     import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
     import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
     import {
@@ -48,6 +57,12 @@
     let mentionedDocs = $state<MentionedDocument[]>([])
     let uploads = $state<PendingUpload[]>([])
     let uploadInput = $state<HTMLInputElement>()
+    let pendingFolder = $state<ChatFolder | null>(null)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+    })
     let submitting = $state(false)
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
@@ -60,6 +75,21 @@
             !uploads.some((u) => u.uploading) &&
             (value.trim().length > 0 || mentionedDocs.length > 0 || uploads.length > 0),
     )
+
+    $effect(() => {
+        const defaultRootId = canUseFolders ? projectDefaultRootId(projectId) : null
+        if (defaultRootId === null) return
+        fetchAppFolders()
+            .then((folders) => {
+                pendingFolder ??= folders?.find((f) => f.rootId === defaultRootId) ?? null
+            })
+            .catch((error) => console.error('Failed to load the default folder', error))
+    })
+
+    function chooseFolder(folder: ChatFolder | null) {
+        pendingFolder = folder
+        setProjectDefaultRootId(projectId, folder?.rootId ?? null)
+    }
 
     async function attachFiles(files: FileList | File[] | null) {
         if (!files || disabled || submitting || messageSent) return
@@ -123,6 +153,7 @@
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
+                if (pendingFolder) chatFolders.setFolder(createdChatId, pendingFolder)
             }
             if (!messageSent) {
                 const response = await fetch(`/api/chat/${createdChatId}/messages`, {
@@ -201,6 +232,15 @@
             selectedModelId = id
             setPreferredModelId(id)
         }} />
+    {#if canUseFolders}
+        <div class="mt-2 flex">
+            <ChatFolderMenu
+                class="max-w-full"
+                folder={pendingFolder}
+                emptyLabel="Work in a folder"
+                onChoose={chooseFolder} />
+        </div>
+    {/if}
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"

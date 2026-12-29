@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { signOut } from '$lib/utils/sign-out'
     import { Button } from '$lib/components/ui/button/index.js'
     import { cn } from '$lib/utils'
     import type { Snippet } from 'svelte'
@@ -13,12 +14,7 @@
 
     let { data, children }: Props = $props()
 
-    async function logout() {
-        await fetch('/logout', {
-            method: 'POST',
-        })
-        window.location.href = '/login'
-    }
+    const logout = signOut
 </script>
 
 <!-- <div class="flex max-h-[100vh] w-full flex-col">

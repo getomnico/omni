@@ -208,7 +208,7 @@
                                         <Pencil /> Edit
                                     </DropdownMenu.Item>
                                     <DropdownMenu.Item
-                                        class="text-danger-foreground"
+                                        variant="destructive"
                                         onclick={() => {
                                             deletingSkill = skill
                                             showDeleteConfirm = true

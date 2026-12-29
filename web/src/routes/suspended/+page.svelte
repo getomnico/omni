@@ -1,11 +1,9 @@
 <script lang="ts">
+    import { signOut } from '$lib/utils/sign-out'
     import { AuthShell } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button/index.js'
 
-    async function logout() {
-        await fetch('/logout', { method: 'POST' })
-        window.location.href = '/login'
-    }
+    const logout = signOut
 </script>
 
 <svelte:head>

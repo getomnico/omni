@@ -260,9 +260,9 @@ class TestCharacterBasedChunking:
         for chunk in chunks:
             stripped = chunk.strip()
             assert stripped, f"chunk is whitespace only: {chunk!r}"
-            assert not re.fullmatch(r"[.!?]+", stripped), (
-                f"terminal punctuation stranded in its own chunk: {chunk!r}"
-            )
+            assert not re.fullmatch(
+                r"[.!?]+", stripped
+            ), f"terminal punctuation stranded in its own chunk: {chunk!r}"
 
     def test_chunk_sentences_by_chars_boundaries_do_not_split_words(self):
         """Char fallback splits of an over-long run should fall between words
@@ -310,7 +310,9 @@ OVERSIZED_INPUTS = {
     "whitespace_pdf": WHITESPACE_PDF,
     "punctuation_only": "-" * 9_000,
     "single_unbroken_word": "x" * 9_000,
-    "prose_then_whitespace_then_prose": "Erster Satz. " * 40 + " " * 20_000 + "Letzter Satz. " * 40,
+    "prose_then_whitespace_then_prose": "Erster Satz. " * 40
+    + " " * 20_000
+    + "Letzter Satz. " * 40,
     "leading_whitespace": "\n" * 30_000 + "Hallo Welt. Zweiter Satz.",
 }
 
@@ -332,9 +334,9 @@ class TestOversizedRunsStayWithinLimits:
         assert windows
         for start, end in windows:
             assert 0 <= start < end <= len(text)
-            assert end - start <= self.WINDOW_SIZE, (
-                f"{name}: window {start}-{end} has {end - start} chars"
-            )
+            assert (
+                end - start <= self.WINDOW_SIZE
+            ), f"{name}: window {start}-{end} has {end - start} chars"
         for (_, previous_end), (next_start, _) in pairwise(windows):
             assert previous_end <= next_start, f"{name}: windows overlap"
 
@@ -346,20 +348,22 @@ class TestOversizedRunsStayWithinLimits:
         assert spans
         for start, end in spans:
             assert 0 <= start < end <= len(text)
-            assert end - start <= self.MAX_CHARS, (
-                f"{name}: chunk {start}-{end} has {end - start} chars"
-            )
+            assert (
+                end - start <= self.MAX_CHARS
+            ), f"{name}: chunk {start}-{end} has {end - start} chars"
 
-    @pytest.mark.parametrize("name", sorted(set(OVERSIZED_INPUTS) - {"punctuation_only"}))
+    @pytest.mark.parametrize(
+        "name", sorted(set(OVERSIZED_INPUTS) - {"punctuation_only"})
+    )
     def test_blank_runs_are_not_embedded(self, name):
         text = OVERSIZED_INPUTS[name]
         spans = Chunker.window_spans(text, self.WINDOW_SIZE)
         spans += Chunker.chunk_sentences_by_chars(text, self.MAX_CHARS)
 
         for start, end in spans:
-            assert any(ch.isalnum() for ch in text[start:end]), (
-                f"{name}: span {start}-{end} has no letters or digits"
-            )
+            assert any(
+                ch.isalnum() for ch in text[start:end]
+            ), f"{name}: span {start}-{end} has no letters or digits"
 
     def test_inline_base64_keeps_every_character(self):
         """Base64 lines all carry letters and digits, so splitting them into
@@ -446,9 +450,7 @@ class TestLongDocumentTwoLevelChunking:
         chunker embedded. The offset arithmetic itself is not the bug."""
         text = " ".join(s for _ in range(4) for s in self.SENTENCES)
 
-        for offset, window_end in Chunker.window_spans(
-            text, self.WINDOW_SIZE
-        ):
+        for offset, window_end in Chunker.window_spans(text, self.WINDOW_SIZE):
             piece = text[offset:window_end]
             window_spans = Chunker.chunk_sentences_by_chars(piece, self.MAX_CHARS)
             for start, end in window_spans:
@@ -465,13 +467,13 @@ class TestLongDocumentTwoLevelChunking:
 
         for start, end in spans:
             if start > 0:
-                assert text[:start].rstrip().endswith((".", "!", "?")), (
-                    f"chunk starts mid-sentence at {start}: {text[start:start + 40]!r}"
-                )
+                assert (
+                    text[:start].rstrip().endswith((".", "!", "?"))
+                ), f"chunk starts mid-sentence at {start}: {text[start:start + 40]!r}"
             if end < len(text):
-                assert text[:end].rstrip().endswith((".", "!", "?")), (
-                    f"chunk ends mid-sentence at {end}: ...{text[end - 40 : end]!r}"
-                )
+                assert (
+                    text[:end].rstrip().endswith((".", "!", "?"))
+                ), f"chunk ends mid-sentence at {end}: ...{text[end - 40 : end]!r}"
 
     def test_long_document_chunk_offsets_do_not_split_words(self):
         """Window seams must not cut through a word in the source document, since
@@ -481,13 +483,13 @@ class TestLongDocumentTwoLevelChunking:
 
         for start, end in spans:
             if start > 0:
-                assert not (text[start - 1].isalnum() and text[start].isalnum()), (
-                    f"chunk starts mid-word at {start}: {text[start - 20 : start + 20]!r}"
-                )
+                assert not (
+                    text[start - 1].isalnum() and text[start].isalnum()
+                ), f"chunk starts mid-word at {start}: {text[start - 20 : start + 20]!r}"
             if end < len(text):
-                assert not (text[end - 1].isalnum() and text[end].isalnum()), (
-                    f"chunk ends mid-word at {end}: {text[end - 20 : end + 20]!r}"
-                )
+                assert not (
+                    text[end - 1].isalnum() and text[end].isalnum()
+                ), f"chunk ends mid-word at {end}: {text[end - 20 : end + 20]!r}"
 
 
 if __name__ == "__main__":

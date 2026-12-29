@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use omni_connector_sdk::{ConnectorEvent, DocumentMetadata, DocumentPermissions};
 use scraper::{ElementRef, Html, Selector};
@@ -162,6 +162,14 @@ impl WebPage {
     pub fn url_to_document_id(url: &str) -> String {
         use base64::Engine;
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url)
+    }
+
+    pub fn document_id_to_url(document_id: &str) -> Result<String> {
+        use base64::Engine;
+        let url = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(document_id)
+            .with_context(|| format!("{document_id} is not a web page's document ID"))?;
+        Ok(String::from_utf8(url)?)
     }
 
     fn extract_path_from_url(url: &str) -> String {

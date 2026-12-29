@@ -4328,6 +4328,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shared",
+ "sitemap",
  "spider",
  "sqlx",
  "testcontainers",

@@ -184,7 +184,7 @@ Notes on these choices:
 - **Never `text-faint-foreground` on `bg-accent`.** That pair is 4.4:1 in light and 3.9:1 in dark. Text on a selected or hovered fill is `text-foreground` or `text-muted-foreground`.
 - **Overlay and shadows are not tokens.** The overlay is `bg-black/50` and shadows are Tailwind's `shadow-sm`, `shadow-md` and `shadow-lg`, the same in both themes. (The mockups name these values `--overlay` and `--shadow-color`; the app does not need them.)
 - **Success exists as a tone but is never a StatusBadge.** It is used for a success Toast icon and a transient "Connected" confirmation line. See 4.7.
-- **No status dots.** No `size-2 rounded-full bg-*` elements anywhere, in any colour. Tone is carried by a tinted background and, where useful, a 12px icon. The one exception is the unread dot on a sidebar chat (`chat-activity-indicator.svelte`): a small solid `bg-foreground` dot at the end of the row, with the title in semibold.
+- **No status dots.** No `size-2 rounded-full bg-*` elements anywhere, in any colour. Tone is carried by a tinted background and, where useful, a 12px icon. The one exception is the unread dot on a sidebar chat (`chat-activity-indicator.svelte`): a small solid `bg-faint-foreground` dot at the end of the row, with the title in `font-medium`.
 
 ### 2.2 Typography
 

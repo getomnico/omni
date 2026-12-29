@@ -47,6 +47,7 @@ vi.mock('$lib/server/userActivity.js', () => ({ recordUserActivity }))
 vi.mock('$lib/server/auth.js', () => ({
     sessionCookieName: 'session',
     isLocalSignInMethod: () => false,
+    sessionSignInMethod: () => 'password',
     validateSessionToken: vi.fn(async () => ({
         session: {
             id: 'session-1',

@@ -24,7 +24,7 @@
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import { onDestroy, onMount, untrack } from 'svelte'
-    import { MediaQuery } from 'svelte/reactivity'
+    import { MediaQuery, SvelteMap } from 'svelte/reactivity'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -58,6 +58,8 @@
     import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderStreamParams } from '$lib/desktop/folders'
     import QuestionCard from '$lib/components/question-card.svelte'
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
@@ -1549,6 +1551,23 @@
             }
         }
 
+        // A live approval_required event arrives before the paused tool call has a persisted
+        // result, so without this its row reads as stopped while it waits.
+        for (const approval of actionApprovals()) {
+            updateApprovalRequired(approval.tool_call_id, approval.approval_id)
+        }
+
+        // A denied call's result is an error, so without this its row reads as failed.
+        for (const { toolCallId, approvalId } of [
+            ...data.deniedApprovals,
+            ...deniedThisVisit.values(),
+        ]) {
+            updateToolBlock(toolCallId, (block) => ({
+                ...block,
+                approval: { approvalId, status: ToolApprovalStatus.Denied },
+            }))
+        }
+
         return result
     }
 
@@ -2010,9 +2029,20 @@
                 eventSource.close()
                 eventSource = null
             }
-            const base = `/api/chat/${chatId}/stream`
+            // The app sends its folder for the chat with every connection; the workspace uses it
+            // only when this connection starts a run. A folder the app no longer shares is left
+            // out, so the chat still answers; the folder button shows the warning.
+            const query = new URLSearchParams()
+            const folder = chatFolders.folderOf(chatId)
+            if (folder && chatFolders.statusOf(folder) === 'ready') {
+                for (const [key, value] of Object.entries(folderStreamParams(folder))) {
+                    query.set(key, value)
+                }
+            }
+            if (resumeFromId) query.set('last_event_id', resumeFromId)
+            const search = query.toString()
             eventSource = new EventSource(
-                resumeFromId ? `${base}?last_event_id=${encodeURIComponent(resumeFromId)}` : base,
+                `/api/chat/${chatId}/stream${search ? `?${search}` : ''}`,
                 { withCredentials: true },
             )
 
@@ -2496,6 +2526,8 @@
         ),
     )
 
+    const deniedThisVisit = new SvelteMap<string, { toolCallId: string; approvalId: string }>()
+
     function actionApprovals(): ApprovalRequiredItem[] {
         return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
             (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
@@ -2555,6 +2587,14 @@
                 denialMessageId?: string | null
             }
             const approvalItems = items.filter((approval) => !approval.agent_run_id)
+            if (decision === 'denied') {
+                for (const approval of approvalItems) {
+                    deniedThisVisit.set(approval.tool_call_id, {
+                        toolCallId: approval.tool_call_id,
+                        approvalId: approval.approval_id,
+                    })
+                }
+            }
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {

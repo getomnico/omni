@@ -5,6 +5,7 @@ import type * as table from '$lib/server/db/schema'
 import { userRepository } from '$lib/server/db/users'
 import { DomainService } from '$lib/server/domains'
 import { invalidateUserSessions } from '$lib/server/auth'
+import { revokeAllDesktopDevices } from '$lib/server/desktop'
 import {
     emitEvent,
     userActor,
@@ -197,6 +198,7 @@ export async function setUserActive(input: SetUserActiveInput): Promise<UserReco
 
     if (!input.isActive) {
         await invalidateUserSessions(input.userId)
+        await revokeAllDesktopDevices(input.userId)
     }
 
     await emitEvent('user.activeChanged', {

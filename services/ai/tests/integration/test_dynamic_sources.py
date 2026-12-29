@@ -517,6 +517,7 @@ async def test_build_registry_search_tool_has_dynamic_sources(
             is_admin=False,
             loaded_toolsets=set(),
             memory_enabled=False,
+            local_folder=None,
         )
 
         # Verify search tool has query with operator syntax
@@ -623,6 +624,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
             is_admin=False,
             loaded_toolsets=loaded_tools,
             memory_enabled=False,
+            local_folder=None,
         )
 
         assert result.connector_handler is not None
@@ -912,6 +914,7 @@ async def test_build_registry_no_sources_generic_description(
         is_admin=False,
         loaded_toolsets=set(),
         memory_enabled=False,
+        local_folder=None,
     )
 
     search_tools = result.registry.get_all_tools()
@@ -969,6 +972,7 @@ async def test_build_registry_deleted_sources_excluded(
             is_admin=False,
             loaded_toolsets=set(),
             memory_enabled=False,
+            local_folder=None,
         )
 
         search_tools = result.registry.get_all_tools()

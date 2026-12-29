@@ -141,6 +141,14 @@ impl WebSourceConfig {
         (respect_robots, max_pages, max_depth)
     }
 
+    /// The most pages a crawl may fetch.
+    pub fn page_limit(&self) -> usize {
+        match self.effective_limits(crawl_caps()) {
+            (_, 0, _) => usize::MAX,
+            (_, max_pages, _) => max_pages,
+        }
+    }
+
     pub fn from_json(config: &serde_json::Value) -> Result<Self> {
         serde_json::from_value(config.clone()).context("Failed to parse web source configuration")
     }

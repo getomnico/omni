@@ -34,7 +34,7 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
             },
             body: JSON.stringify({
                 query: searchRequest.query.trim(),
-                sources: searchRequest.sources,
+                source_types: searchRequest.source_types,
                 content_types: searchRequest.content_types,
                 limit: searchRequest.limit || 20,
                 offset: searchRequest.offset || 0,
@@ -55,7 +55,7 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
             status: 200,
             headers: {
                 'Content-Type': 'text/plain; charset=utf-8',
-                'Cache-Control': 'no-cache',
+                'Cache-Control': 'private, no-store',
                 Connection: 'keep-alive',
                 // Add CORS headers if needed
                 'Access-Control-Allow-Origin': '*',
