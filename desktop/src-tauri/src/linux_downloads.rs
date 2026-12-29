@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::WebviewWindow;
+use url::Url;
 use webkit2gtk::{DownloadExt, WebContextExt, WebViewExt};
 
 use crate::shell::unique_download_path;
@@ -20,14 +21,19 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Saves downloads to the Downloads folder, without overwriting, and shows each one in the file
 /// manager when it's done. Only the first call does anything.
 pub fn install(window: &WebviewWindow, downloads: Option<PathBuf>) {
-    if INSTALLED.swap(true, Ordering::SeqCst) {
+    if INSTALLED.load(Ordering::SeqCst) {
         return;
     }
+    // Set on the main thread once the hook is connected, so a window closed before its closure ran doesn't count.
     let result = window.with_webview(move |webview| {
+        if INSTALLED.load(Ordering::SeqCst) {
+            return;
+        }
         let Some(context) = webview.inner().context() else {
             tracing::warn!("The window has no web context, so downloads won't be saved");
             return;
         };
+        INSTALLED.store(true, Ordering::SeqCst);
         context.connect_download_started(move |_, download| {
             let downloads = downloads.clone();
             download.connect_decide_destination(move |download, suggested| {
@@ -54,15 +60,16 @@ pub fn install(window: &WebviewWindow, downloads: Option<PathBuf>) {
                 }
                 if let Some(destination) = download.destination() {
                     // Older WebKitGTK reports a file URI rather than a path.
-                    let path = destination.as_str();
-                    let path = path.strip_prefix("file://").unwrap_or(path);
-                    let _ = tauri_plugin_opener::reveal_item_in_dir(PathBuf::from(path));
+                    let path = Url::parse(destination.as_str())
+                        .ok()
+                        .and_then(|url| url.to_file_path().ok())
+                        .unwrap_or_else(|| PathBuf::from(destination.as_str()));
+                    let _ = tauri_plugin_opener::reveal_item_in_dir(path);
                 }
             });
         });
     });
     if let Err(err) = result {
-        INSTALLED.store(false, Ordering::SeqCst);
         tracing::warn!("Downloads couldn't be set up: {err}");
     }
 }
