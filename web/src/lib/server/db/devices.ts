@@ -108,6 +108,16 @@ export class DeviceRepository {
             .where(and(eq(devices.id, deviceId), lt(devices.lastSeenAt, staleBefore)))
     }
 
+    /** Returns the ids of the devices it revoked. */
+    async revokeAllForUser(userId: string): Promise<string[]> {
+        const rows = await this.db
+            .update(devices)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(devices.userId, userId), isNull(devices.revokedAt)))
+            .returning({ id: devices.id })
+        return rows.map((row) => row.id)
+    }
+
     /** Returns false when the device is not the user's or was already revoked. */
     async revoke(deviceId: string, userId: string): Promise<boolean> {
         const rows = await this.db

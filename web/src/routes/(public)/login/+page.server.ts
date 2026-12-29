@@ -24,10 +24,17 @@ import type { Actions, PageServerLoad } from './$types.js'
 /** A same-site path to return to after signing in, such as the desktop app's consent page. */
 function readRedirectTo(url: URL): string | null {
     const value = url.searchParams.get('redirect_to')
-    if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
+    if (!value?.startsWith('/')) return null
+    // Parsed the way a browser would read it, since browsers drop tabs and newlines and treat
+    // backslashes as slashes: "/\t/evil.com" would leave the site.
+    let target: URL
+    try {
+        target = new URL(value, url.origin)
+    } catch {
         return null
     }
-    return value
+    if (target.origin !== url.origin) return null
+    return target.pathname + target.search + target.hash
 }
 
 export const load: PageServerLoad = async ({ locals, url }) => {

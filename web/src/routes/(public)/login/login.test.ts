@@ -135,8 +135,14 @@ describe('password login', () => {
         await expect(
             actions.default(makeEvent(`/login?redirect_to=${encodeURIComponent(target)}`)),
         ).rejects.toMatchObject({ status: 302, location: target })
-        await expect(
-            actions.default(makeEvent('/login?redirect_to=%2F%2Fevil.example')),
-        ).rejects.toMatchObject({ status: 302, location: '/' })
+        for (const away of [
+            '%2F%2Fevil.example',
+            '%2F%09%2Fevil.example',
+            '%2F%5C%0Aevil.example',
+        ]) {
+            await expect(
+                actions.default(makeEvent(`/login?redirect_to=${away}`)),
+            ).rejects.toMatchObject({ status: 302, location: '/' })
+        }
     })
 })

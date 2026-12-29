@@ -81,7 +81,7 @@ vi.mock('$lib/server/oauth/connectorOAuth', async (importOriginal) => {
 const startRoute = await import('../../../routes/api/oauth/start/+server')
 const startLinkRoute = await import('../../../routes/api/oauth/start-link/+server')
 const linkStatusRoute = await import('../../../routes/api/oauth/start-link/[linkId]/+server')
-const beginRoute = await import('../../../routes/oauth/begin/+server')
+const beginRoute = await import('../../../routes/oauth/begin/+page.server')
 const callbackRoute = await import('../../../routes/api/oauth/callback/+server')
 const { OAUTH_LINK_COOKIE } = await import('./startLink')
 
@@ -196,12 +196,19 @@ async function createLink(user: TestUser, params: Record<string, string>) {
 
 async function begin(ticket: string, cookies = new CookieJar()) {
     return thrown(() =>
-        beginRoute.GET(
+        beginRoute.actions.default(
             makeEvent({
                 url: `/oauth/begin?ticket=${encodeURIComponent(ticket)}`,
+                method: 'POST',
                 cookies,
             }) as never,
         ),
+    )
+}
+
+function openBeginPage(ticket: string, user: TestUser | null = null) {
+    return beginRoute.load(
+        makeEvent({ url: `/oauth/begin?ticket=${encodeURIComponent(ticket)}`, user }) as never,
     )
 }
 
@@ -246,6 +253,17 @@ describe('OAuth start links', () => {
 
         const second = await begin(ticket)
         expect(isHttpError(second, 410)).toBe(true)
+    })
+
+    it("ask whose Omni the account goes to, and refuse another user's browser", async () => {
+        const { ticket } = await createLink(alice, userRead(aliceSource))
+        expect(await openBeginPage(ticket)).toEqual({ email: alice.email })
+
+        const otherUser = await thrown(() => openBeginPage(ticket, bob))
+        expect(isHttpError(otherUser, 403)).toBe(true)
+
+        // Neither spent the ticket.
+        expect(isRedirect(await begin(ticket))).toBe(true)
     })
 
     it('expire after two minutes', async () => {
