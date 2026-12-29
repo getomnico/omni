@@ -596,7 +596,7 @@ mod tests {
             ws.state.lock().unwrap().roots[0],
             serde_json::json!({ "roots": [{ "root_id": "r1", "label": "project", "read_only": false, "allow_commands": false }] })
         );
-        let request = r#"{"id":"q1","chat_id":"c1","root_id":"r1","tool":"local_read_file","input":{"path":"README.md"},"approval_id":null}"#;
+        let request = r#"{"id":"q1","chat_id":"c1","root_id":"r1","tool":"local_read_file","input":{"path":"README.md"}}"#;
         ws.write(0, &format!("event: tool_request\ndata: {request}\n\n"));
         ws.write(0, "event: tool_request\ndata: {\"id\":\"q2\",\"chat_id\":\"c1\",\"root_id\":\"r1\",\"tool\":\"format_disk\",\"input\":{}}\n\n");
         ws.wait_for(|s| s.results.len() == 2).await;

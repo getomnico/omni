@@ -11,26 +11,16 @@
         type ApprovalInputDisplayField,
     } from '$lib/utils/approval-display'
     import { getSourceIconPath } from '$lib/utils/icons'
-    import { isLocalEditTool, localEditPreview } from '$lib/utils/local-edit'
-    import LocalEditDiff from '$lib/components/local-edit-diff.svelte'
 
     type Decision = 'approved' | 'denied'
     type Props = {
         approvals: ApprovalRequiredItem[]
-        onDecide: (decision: Decision, allowEditsForChat?: boolean) => Promise<void> | void
+        onDecide: (decision: Decision) => Promise<void> | void
     }
 
     let { approvals, onDecide }: Props = $props()
 
     let sending = $state<Decision | null>(null)
-
-    const hasLocalEdit = $derived(approvals.some((approval) => isLocalEditTool(approval.tool_name)))
-
-    function localActionLabel(toolName: string): string | null {
-        if (toolName === 'local_edit_file') return 'edit a file'
-        if (toolName === 'local_write_file') return 'write a file'
-        return null
-    }
 
     const items = $derived(
         approvals.map((approval) => {
@@ -38,9 +28,7 @@
             return {
                 approval,
                 details: compactApproval(approval.tool_input),
-                action:
-                    localActionLabel(approval.tool_name) ?? approvalActionLabel(approval.tool_name),
-                hasPreview: localEditPreview(approval.tool_name, approval.tool_input) !== null,
+                action: approvalActionLabel(approval.tool_name),
                 icon: sourceType ? getSourceIconPath(sourceType) : null,
             }
         }),
@@ -73,11 +61,11 @@
         else expandedRows.add(key)
     }
 
-    async function decide(decision: Decision, allowEditsForChat?: boolean) {
+    async function decide(decision: Decision) {
         if (sending) return
         sending = decision
         try {
-            await onDecide(decision, allowEditsForChat)
+            await onDecide(decision)
         } finally {
             sending = null
         }
@@ -172,26 +160,18 @@
                     {@render who()}
                     {item.action}
                 </div>
-                {#if item.hasPreview}
-                    <LocalEditDiff
-                        toolName={item.approval.tool_name}
-                        input={item.approval.tool_input} />
-                {:else}
-                    {#if item.details.inline.length > 0}
-                        {@render inlineFields(item.details.inline)}
-                    {/if}
-                    {#each item.details.long as field (field.label)}
-                        {@render peek(`0:${field.label}`, field)}
-                    {/each}
+                {#if item.details.inline.length > 0}
+                    {@render inlineFields(item.details.inline)}
                 {/if}
+                {#each item.details.long as field (field.label)}
+                    {@render peek(`0:${field.label}`, field)}
+                {/each}
             </div>
             <div class="mt-[5px]">{@render buttons('Approve', 'Deny')}</div>
         </div>
-        {#if !item.hasPreview}
-            {#each item.details.long as field (field.label)}
-                {@render fullText(`0:${field.label}`, field, '-mt-0.5 mr-3 mb-3 ml-[38px]')}
-            {/each}
-        {/if}
+        {#each item.details.long as field (field.label)}
+            {@render fullText(`0:${field.label}`, field, '-mt-0.5 mr-3 mb-3 ml-[38px]')}
+        {/each}
     {:else}
         <div class="flex items-center gap-2.5 py-[9px] pr-2.5 pl-3">
             <div class="min-w-0 flex-1 truncate text-sm leading-7 font-medium">
@@ -220,32 +200,16 @@
                 </button>
                 {#if expanded}
                     <div class="mr-3 mb-1.5 ml-9 space-y-1">
-                        {#if item.hasPreview}
-                            <LocalEditDiff
-                                toolName={item.approval.tool_name}
-                                input={item.approval.tool_input} />
-                        {:else if item.details.inline.length > 0}
+                        {#if item.details.inline.length > 0}
                             {@render inlineFields(item.details.inline)}
                         {/if}
-                        {#each item.hasPreview ? [] : item.details.long as field (field.label)}
+                        {#each item.details.long as field (field.label)}
                             {@render peek(`${index}:${field.label}`, field)}
                             {@render fullText(`${index}:${field.label}`, field, '')}
                         {/each}
                     </div>
                 {/if}
             {/each}
-        </div>
-    {/if}
-    {#if hasLocalEdit}
-        <div class="flex justify-end border-t px-2.5 py-1.5">
-            <Button
-                size="sm"
-                variant="ghost"
-                class="h-7 cursor-pointer px-2.5 text-[12.5px]"
-                disabled={sending !== null}
-                onclick={() => decide('approved', true)}>
-                Allow edits for this chat
-            </Button>
         </div>
     {/if}
 </div>

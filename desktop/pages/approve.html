@@ -5,11 +5,11 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="stylesheet" href="page.css" />
         <link rel="stylesheet" href="approve.css" />
-        <title>Run a command?</title>
+        <title>Omni</title>
     </head>
     <body>
-        <main class="approve">
-            <h1>Run this command in <span id="folder"></span>?</h1>
+        <main class="approve" id="command-question" hidden>
+            <h1>Run this command in <span class="folder"></span>?</h1>
             <pre id="command"></pre>
             <p>It runs on this computer with your access, so it can change or delete files.</p>
             <label id="always" hidden>
@@ -18,8 +18,21 @@
             </label>
             <p id="no-prefix" hidden></p>
             <div class="actions">
-                <button type="button" id="decline" class="secondary">Don't run</button>
-                <button type="button" id="run">Run</button>
+                <button type="button" class="secondary decline">Don't run</button>
+                <button type="button" class="accept">Run</button>
+            </div>
+        </main>
+        <main class="approve" id="edit-question" hidden>
+            <h1><span id="edit-verb"></span> <code id="path"></code> in <span class="folder"></span>?</h1>
+            <pre id="diff" class="diff"></pre>
+            <p id="hidden-lines" hidden></p>
+            <label>
+                <input type="checkbox" id="allow-chat" />
+                <span>Allow edits in this folder for the rest of this chat</span>
+            </label>
+            <div class="actions">
+                <button type="button" class="secondary decline">Don't change</button>
+                <button type="button" class="accept">Change file</button>
             </div>
         </main>
         <script src="bridge.js"></script>

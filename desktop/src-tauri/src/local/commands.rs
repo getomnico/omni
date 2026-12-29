@@ -310,7 +310,7 @@ mod tests {
 
     async fn run(h: &Harness, command: &str, stop: &CancellationToken) -> CommandResult {
         let request = parse_tool_request(&json!({
-            "id": "q1", "chat_id": "c1", "root_id": "r1", "approval_id": "a1", "tool": "local_run_command",
+            "id": "q1", "chat_id": "c1", "root_id": "r1", "tool": "local_run_command",
             "input": { "command": command, "timeout_seconds": 10 }
         }))
         .unwrap();

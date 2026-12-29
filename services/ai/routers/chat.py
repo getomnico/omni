@@ -37,7 +37,6 @@ from config import (
     SANDBOX_URL,
 )
 from db import (
-    ChatLocalFoldersRepository,
     ChatsRepository,
     CompactionsRepository,
     MessagesRepository,
@@ -142,7 +141,11 @@ from tools.connector_handler import (
     ToolsetSummary,
     fetch_active_sources_from_connector_manager,
 )
-from tools.local_tool_handler import LocalToolHandler
+from tools.local_tool_handler import (
+    LocalFolder,
+    LocalFolderUnavailable,
+    LocalToolHandler,
+)
 from tools.mcp_capability_handler import McpCapabilityHandler
 from tools.meta_handler import (
     MetaToolHandler,
@@ -319,6 +322,7 @@ async def _build_registry(
     is_admin: bool,
     loaded_toolsets: set[str],
     memory_enabled: bool,
+    local_folder: LocalFolder | None,
     for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
@@ -471,7 +475,7 @@ async def _build_registry(
         registry.register(skill_handler)
         always_on_handlers.append(skill_handler)
 
-    local_tool_handler = await _build_local_tool_handler(request, chat)
+    local_tool_handler = await _build_local_tool_handler(request, chat, local_folder)
     if local_tool_handler is not None:
         registry.register(local_tool_handler)
         always_on_handlers.append(local_tool_handler)
@@ -490,19 +494,19 @@ async def _build_registry(
 
 
 async def _build_local_tool_handler(
-    request: Request, chat: Chat
+    request: Request, chat: Chat, folder: LocalFolder | None
 ) -> LocalToolHandler | None:
-    """Local file tools, only for a chat with a folder on the user's device attached.
+    """Local file tools, only for a run the desktop app started in one of its folders.
 
     Agent chats never get them: their registry is built elsewhere.
     """
     redis_client = request.app.state.redis_client
-    if chat.agent_id is not None or redis_client is None:
+    if folder is None or chat.agent_id is not None or redis_client is None:
         return None
-    folder = await ChatLocalFoldersRepository().get(chat.id)
-    if folder is None:
-        return None
-    return await LocalToolHandler.for_folder(folder, redis_client)
+    try:
+        return await LocalToolHandler.for_folder(folder, redis_client)
+    except LocalFolderUnavailable as err:
+        raise HTTPException(status_code=409, detail=str(err)) from err
 
 
 async def _build_delegate_handler(
@@ -517,6 +521,7 @@ async def _build_delegate_handler(
     user_configuration: UserConfiguration | None,
     compactor: ConversationCompactor,
     approvals_repo: ToolApprovalsRepository,
+    local_folder: LocalFolder | None,
 ) -> DelegateToolHandler:
     # Every sub-agent of the chat shares one fetch of sources, connector
     # catalog, skills and operator values. Only the meta handler, which tracks
@@ -534,6 +539,7 @@ async def _build_delegate_handler(
                     is_admin=is_admin,
                     loaded_toolsets=set(),
                     memory_enabled=memory_enabled,
+                    local_folder=local_folder,
                     for_subagent=True,
                 )
             result = shared
@@ -900,10 +906,17 @@ async def enqueue_chat_steering(
 
 
 class StreamChatHandler:
-    def __init__(self, request: Request, chat_id: str, auto_start: bool) -> None:
+    def __init__(
+        self,
+        request: Request,
+        chat_id: str,
+        auto_start: bool,
+        local_folder: LocalFolder | None,
+    ) -> None:
         self.request = request
         self.chat_id = chat_id
         self.auto_start = auto_start
+        self.local_folder = local_folder
 
     async def handle(self) -> StreamingResponse:
         """Stream AI response for a chat thread using Server-Sent Events"""
@@ -1081,6 +1094,10 @@ class StreamChatHandler:
                     status_code=404, detail="No messages found for chat"
                 )
 
+            # Refused before the turn touches memory, so a folder the app stopped sharing
+            # leaves nothing behind.
+            await _build_local_tool_handler(request, chat, self.local_folder)
+
             if MODEL_ROUTING_SHADOW_MODE and not routed and len(chat_messages) == 1:
                 start_shadow_routing(
                     request.app.state.provider_cache, chat, chat_messages[0]
@@ -1126,6 +1143,7 @@ class StreamChatHandler:
                 is_admin=is_admin,
                 loaded_toolsets=loaded_toolsets,
                 memory_enabled=memory is not None,
+                local_folder=self.local_folder,
             )
             if build_result.connector_handler is not None:
                 loaded_toolsets.update(
@@ -1434,6 +1452,7 @@ class StreamChatHandler:
                 user_configuration=user_configuration,
                 compactor=compactor,
                 approvals_repo=approvals_repo,
+                local_folder=self.local_folder,
             )
             registry.register(delegate_handler)
             build_result.always_on_handlers.append(delegate_handler)
@@ -1534,8 +1553,24 @@ async def stream_chat(
     auto_start: bool = Query(
         False, description="Auto-inject initial message for agent chats"
     ),
+    local_device_id: str | None = Query(
+        None, description="The desktop device whose folder a new run works in"
+    ),
+    local_root_id: str | None = Query(
+        None, description="The folder on that device, as the device announces it"
+    ),
 ):
-    return await StreamChatHandler(request, chat_id, auto_start).handle()
+    if (local_device_id is None) != (local_root_id is None):
+        raise HTTPException(
+            status_code=400,
+            detail="local_device_id and local_root_id go together",
+        )
+    local_folder = (
+        LocalFolder(device_id=local_device_id, root_id=local_root_id)
+        if local_device_id is not None and local_root_id is not None
+        else None
+    )
+    return await StreamChatHandler(request, chat_id, auto_start, local_folder).handle()
 
 
 # Route: cancel

@@ -151,6 +151,22 @@
         askApp('omni-shell://theme?preference=' + preference);
     }
 
+    // WebKitGTK draws GTK's overlay scrollbars above everything, so a menu that opens over a
+    // scrolled list gets a scrollbar painted through it. Styled scrollbars are drawn in place.
+    if (PLATFORM === 'linux') {
+        const style = document.createElement('style');
+        style.textContent = [
+            '::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }',
+            '::-webkit-scrollbar-thumb { border-radius: 4px; border: 2px solid transparent;',
+            '  background-clip: padding-box; background-color: color-mix(in srgb, currentColor 25%, transparent); }',
+            '::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, currentColor 40%, transparent); }',
+            '::-webkit-scrollbar-corner { background: transparent; }',
+        ].join('\n');
+        const add = () => document.head.appendChild(style);
+        if (document.head) add();
+        else document.addEventListener('DOMContentLoaded', add, { once: true });
+    }
+
     // A workspace opened by address, without signing in through Omni Cloud, has no device to share folders.
     const bridge = { version: VERSION, platform: PLATFORM, openExternal, notifications, signOut, setTheme };
     if (DEVICE_ID !== null) Object.assign(bridge, { deviceId: DEVICE_ID, files });

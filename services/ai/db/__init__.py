@@ -1,4 +1,3 @@
-from .chat_local_folders import ChatLocalFolder, ChatLocalFoldersRepository
 from .chats import ChatsRepository
 from .compactions import AgentRunCompaction, ChatCompaction, CompactionsRepository
 from .configuration import ConfigurationRepository
@@ -56,8 +55,6 @@ from .web_fetch_providers import WebFetchProviderRecord, WebFetchProvidersReposi
 from .web_search_providers import WebSearchProviderRecord, WebSearchProvidersRepository
 
 __all__ = [
-    "ChatLocalFolder",
-    "ChatLocalFoldersRepository",
     "get_db_pool",
     "close_db_pool",
     "User",
