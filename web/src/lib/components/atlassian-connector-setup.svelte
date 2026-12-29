@@ -136,7 +136,7 @@
                 throw new Error('Failed to create JIRA service credentials')
             }
 
-            toast.success('Atlassian connected successfully!')
+            toast.success('Atlassian added')
             reset()
 
             if (onSuccess) {

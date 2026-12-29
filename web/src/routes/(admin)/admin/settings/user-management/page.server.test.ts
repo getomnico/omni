@@ -7,6 +7,7 @@ vi.mock('$lib/server/authHelpers', () => ({
 }))
 vi.mock('$lib/server/db', () => ({ db: {} }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
+vi.mock('$lib/server/desktop', () => ({ revokeAllDesktopDevices: vi.fn() }))
 vi.mock('$lib/server/db/users', () => ({
     userRepository: {
         emailExists: vi.fn(async () => false),

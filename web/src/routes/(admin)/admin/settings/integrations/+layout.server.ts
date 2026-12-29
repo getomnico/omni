@@ -1,7 +1,13 @@
 import { serviceFetch } from '$lib/server/service-secret'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
-import { fetchConnectorRunState, type ConnectorRunState } from '$lib/server/connector-catalog'
+import type { ConnectorDeployment } from '$lib/connector-enablement'
+import {
+    fetchConnectorDeployment,
+    fetchConnectorRunState,
+    type ConnectorRunState,
+} from '$lib/server/connector-catalog'
+import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import type { LayoutServerLoad } from './$types.js'
@@ -59,6 +65,8 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             syncRuns: [],
             documentCount: null,
             connectorRunState: null,
+            connector: null,
+            connectorDeployment: null,
         }
     }
 
@@ -78,10 +86,12 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             syncRuns: [],
             documentCount: null,
             connectorRunState: null,
+            connector: null,
+            connectorDeployment: null,
         }
     }
 
-    const [overview, documentCount, connectorRunState] = await Promise.all([
+    const [overview, documentCount, connectorRunState, connectorDeployment] = await Promise.all([
         overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
         sourcesRepository.getDocumentCount(params.sourceId),
         fetchConnectorRunState().catch((error): ConnectorRunState | null => {
@@ -89,13 +99,28 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             locals.logger.warn('Failed to check whether the connector is running', error)
             return null
         }),
+        fetchConnectorDeployment().catch((error): ConnectorDeployment | null => {
+            locals.logger.warn('Failed to read how connectors are deployed', error)
+            return null
+        }),
     ])
+    const source = mapSource(overview.source)
+    const connector = connectorDeployment
+        ? await loadConnectorSetupForSourceType(source.sourceType)
+              .then((setup) => setup.info)
+              .catch((error) => {
+                  locals.logger.warn('Failed to load the connector for this source', error)
+                  return null
+              })
+        : null
 
     return {
-        source: mapSource(overview.source),
+        source,
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
         documentCount,
         connectorRunState,
+        connector,
+        connectorDeployment,
     }
 }

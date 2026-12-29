@@ -54,6 +54,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'slack',
                     authType: AuthType.BOT_TOKEN,
                     credentials: {
@@ -67,7 +68,7 @@
                 throw new Error('Failed to create Slack service credentials')
             }
 
-            toast.success('Slack connected successfully!')
+            toast.success('Slack added')
 
             botToken = ''
             appToken = ''

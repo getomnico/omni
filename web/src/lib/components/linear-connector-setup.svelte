@@ -45,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'linear',
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey },
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Linear service credentials')
             }
 
-            toast.success('Linear connected successfully!')
+            toast.success('Linear added')
 
             apiKey = ''
 

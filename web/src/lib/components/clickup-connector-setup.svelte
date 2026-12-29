@@ -57,7 +57,7 @@
                 throw new Error('Failed to create ClickUp service credentials')
             }
 
-            toast.success('ClickUp connected successfully!')
+            toast.success('ClickUp added')
 
             token = ''
             includeDocs = true

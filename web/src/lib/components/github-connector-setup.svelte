@@ -73,6 +73,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'github',
                     authType: AuthType.BEARER_TOKEN,
                     credentials: { token } satisfies GitHubCredentials,
@@ -83,7 +84,7 @@
                 throw new Error('Failed to create GitHub service credentials')
             }
 
-            toast.success('GitHub connected successfully!')
+            toast.success('GitHub added')
 
             token = ''
             apiUrl = ''

@@ -3592,6 +3592,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

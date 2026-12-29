@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('$lib/server/db', () => ({ db: {} }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
+vi.mock('$lib/server/desktop', () => ({ revokeAllDesktopDevices: vi.fn() }))
 vi.mock('$lib/server/db/users', () => ({
     userRepository: {
         create: vi.fn(),
@@ -18,6 +19,7 @@ const { createUser, setUserActive, updateUserProfile, UserEmailTakenError, UserN
     await import('./users')
 const { emitEvent, systemActor, userActor } = await import('$lib/server/extensions/events')
 const { invalidateUserSessions } = await import('$lib/server/auth')
+const { revokeAllDesktopDevices } = await import('$lib/server/desktop')
 const { userRepository } = await import('$lib/server/db/users')
 
 const request = { ip: '10.0.0.1', userAgent: 'test-agent', requestId: 'req-1' }
@@ -275,6 +277,7 @@ describe('setUserActive', () => {
             updatedAt: expect.any(Date),
         })
         expect(invalidateUserSessions).toHaveBeenCalledWith('user-2')
+        expect(revokeAllDesktopDevices).toHaveBeenCalledWith('user-2')
         expect(emitEvent).toHaveBeenCalledWith('user.activeChanged', {
             actor: directoryActor,
             occurredAt: expect.any(Date),
@@ -295,6 +298,7 @@ describe('setUserActive', () => {
         await setUserActive({ userId: 'user-2', isActive: true, actor: directoryActor, request })
 
         expect(invalidateUserSessions).not.toHaveBeenCalled()
+        expect(revokeAllDesktopDevices).not.toHaveBeenCalled()
         expect(emitEvent).toHaveBeenCalledWith(
             'user.activeChanged',
             expect.objectContaining({ isActive: true }),

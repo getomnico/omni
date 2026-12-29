@@ -60,6 +60,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: ServiceProvider.PAPERLESS_NGX,
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey.trim() },
@@ -71,7 +72,7 @@
                 throw new Error(`Failed to save API key: ${text}`)
             }
 
-            toast.success('Paperless-ngx connected successfully!')
+            toast.success('Paperless-ngx added')
             resetForm()
 
             if (onSuccess) {

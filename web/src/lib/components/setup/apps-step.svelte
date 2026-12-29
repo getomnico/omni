@@ -1,10 +1,13 @@
 <script lang="ts">
     import { invalidateAll } from '$app/navigation'
     import { resolve } from '$app/paths'
-    import { EmptyState, List, ListRow, Section } from '$lib/components/app'
+    import { EmptyState, List, ListRow, Section, StatusBadge } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import OrgConnectorSetup from '$lib/components/connectors/org-connector-setup.svelte'
+    import ConnectorNotEnabledDialog from '$lib/components/connectors/connector-not-enabled-dialog.svelte'
+    import StartSourceButton from '$lib/components/sources/start-source-button.svelte'
+    import { needsEnabling } from '$lib/connector-enablement'
     import ConnectorLogo from './connector-logo.svelte'
     import SyncBadge from './sync-badge.svelte'
     import { syncStatus } from './sync-summary'
@@ -33,6 +36,13 @@
     })
     const shown = $derived(showAll || searching ? matches : matches.slice(0, COLLAPSED_COUNT))
 
+    let notEnabled = $state<{ id: string; name: string } | null>(null)
+
+    function add(connector: AppsStepData['connectors'][number]) {
+        if (needsEnabling(connector, step.deployment)) notEnabled = connector
+        else activeSetup = connector.id
+    }
+
     async function setupDone() {
         activeSetup = null
         await invalidateAll()
@@ -48,7 +58,18 @@
                     <ListRow title={source.name} meta={sync.meta} href={sourcesHref}>
                         {#snippet icon()}<ConnectorLogo
                                 connectorId={source.connectorId} />{/snippet}
-                        {#snippet status()}<SyncBadge status={sync} />{/snippet}
+                        {#snippet status()}
+                            {#if source.canStart}
+                                <StatusBadge tone="warning" label="Not started" />
+                            {:else}
+                                <SyncBadge status={sync} />
+                            {/if}
+                        {/snippet}
+                        {#snippet trailing()}
+                            {#if source.canStart}
+                                <StartSourceButton sourceId={source.sourceId} />
+                            {/if}
+                        {/snippet}
                     </ListRow>
                 {/each}
             </List>
@@ -85,7 +106,7 @@
                                 size="sm"
                                 aria-label="Add {connector.name}"
                                 disabled={!connector.org.available}
-                                onclick={() => (activeSetup = connector.id)}>
+                                onclick={() => add(connector)}>
                                 Add
                             </Button>
                         {/snippet}
@@ -116,6 +137,12 @@
         they see what Omni finds in them.
     </p>
 </div>
+
+<ConnectorNotEnabledDialog
+    connector={notEnabled}
+    deployment={step.deployment}
+    isAdmin
+    onClose={() => (notEnabled = null)} />
 
 <OrgConnectorSetup
     active={activeSetup}

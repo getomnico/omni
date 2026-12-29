@@ -4,6 +4,8 @@
 mod account;
 mod cloud;
 mod ipc;
+#[cfg(target_os = "linux")]
+mod linux_downloads;
 pub mod local;
 mod menu;
 mod navigation;
