@@ -16,6 +16,7 @@ import {
 import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { ServiceProvider, AuthType, IntegrationType, supportsDataSync } from '$lib/types'
+import { canTurnOnSync } from '$lib/server/sources/can-sync'
 import {
     emitAdminEvent,
     emitCredentialsSaved,
@@ -172,7 +173,7 @@ export const POST: RequestHandler = async (event) => {
             secretReplaced: true,
         })
 
-        if (activate === true) {
+        if (activate === true && (await canTurnOnSync(source))) {
             await updateSourceById(sourceId, { isActive: true })
             await emitSourceUpdated(event, source)
         }

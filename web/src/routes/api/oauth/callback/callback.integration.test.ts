@@ -197,6 +197,42 @@ describe('an admin connecting an org source', () => {
         expect(syncCalls()).toHaveLength(1)
     })
 
+    it('leaves a paused source paused when signing in again', async () => {
+        const source = await insertSource({ isActive: false })
+        exchangeFor({ type: 'org_source', sourceId: source.id })
+        await run(callback('?code=c&state=s'))
+        await getTestDb()
+            .update(schema.sources)
+            .set({ isActive: false })
+            .where(eq(schema.sources.id, source.id))
+        exchangeFor({ type: 'org_source', sourceId: source.id })
+        await run(callback('?code=c&state=s'))
+
+        const [row] = await getTestDb()
+            .select()
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.id))
+        expect(row.isActive).toBe(false)
+    })
+
+    it('leaves a paused source paused when signing in again', async () => {
+        const source = await insertSource({ isActive: false })
+        exchangeFor({ type: 'org_source', sourceId: source.id })
+        await run(callback('?code=c&state=s'))
+        await getTestDb()
+            .update(schema.sources)
+            .set({ isActive: false })
+            .where(eq(schema.sources.id, source.id))
+        exchangeFor({ type: 'org_source', sourceId: source.id })
+        await run(callback('?code=c&state=s'))
+
+        const [row] = await getTestDb()
+            .select()
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.id))
+        expect(row.isActive).toBe(false)
+    })
+
     it('refuses a member', async () => {
         const source = await insertSource()
         exchangeFor({ type: 'org_source', sourceId: source.id })

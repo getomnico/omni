@@ -178,6 +178,7 @@
                 body: JSON.stringify({
                     sourceId: source.id,
                     provider: 'salesforce',
+                    activate: true,
                     authType,
                     credentials,
                 }),

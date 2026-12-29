@@ -25,8 +25,6 @@ import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { logger } from '$lib/server/logger'
 import { getConfig } from '$lib/server/config'
 import { getSourceById, getSourcesByType, updateSourceById } from '$lib/server/db/sources'
-import { getSourceTypeOwner } from '$lib/server/db/connectors'
-import { sourcesRepository } from '$lib/server/repositories/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
 import {
@@ -34,8 +32,9 @@ import {
     emitSourceEvent,
     emitSourceUpdated,
 } from '$lib/server/extensions/admin-events'
-import { IntegrationType, SourceType, supportsDataSync } from '$lib/types'
-import { hasSyncChoices, isSyncDisabledConfig } from '$lib/utils/sources'
+import { IntegrationType, SourceType } from '$lib/types'
+import { canTurnOnSync } from '$lib/server/sources/can-sync'
+import { hasSyncChoices } from '$lib/utils/sources'
 
 function isSafeLocalPath(value: string): boolean {
     return value.startsWith('/') && !value.startsWith('//')
@@ -424,15 +423,12 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             await emitSourceUpdated(event, source)
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
-        // A source that has never synced and has nothing to choose starts now.
-        const owner = await getSourceTypeOwner(source.sourceType)
-        const canSync =
-            supportsDataSync(source.integrationType) &&
-            owner?.deliveryMode === 'pull' &&
-            !isSyncDisabledConfig(source.config)
-        if (canSync && !source.isActive && !hasSyncChoices(source.sourceType)) {
-            const runs = await sourcesRepository.getLatestSyncRunsForSourceIds([source.id])
-            if (runs.size === 0) await updateSourceById(source.id, { isActive: true })
+        // A source signed in for the first time with nothing to choose starts now.
+        // Signing in again leaves a paused source paused.
+        const canSync = await canTurnOnSync(source)
+        const firstSignIn = !existingCredentials.access_token && !existingCredentials.refresh_token
+        if (canSync && firstSignIn && !source.isActive && !hasSyncChoices(source.sourceType)) {
+            await updateSourceById(source.id, { isActive: true })
         }
         await emitSourceUpdated(event, source)
 

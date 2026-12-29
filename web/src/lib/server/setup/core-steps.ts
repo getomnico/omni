@@ -1,6 +1,6 @@
 import { fetchConnectorDeployment } from '$lib/server/connector-catalog'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
-import { isSyncDisabledConfig } from '$lib/utils/sources'
+import { hasSyncChoices, isSyncDisabledConfig } from '$lib/utils/sources'
 import { getEmailProvider } from '$lib/server/email/factory'
 import { compareConnectorsForDisplay } from '$lib/connector-setup'
 import { isLlmProviderType } from '$lib/llm-providers'
@@ -138,6 +138,8 @@ const appsStep: SetupStepDefinition = {
                 sync: syncOf(latestRuns.get(source.id)),
                 canStart:
                     !source.isActive &&
+                    !deployment.startsOnDemand &&
+                    !hasSyncChoices(source.sourceType) &&
                     !latestRuns.has(source.id) &&
                     !pushed.has(source.id) &&
                     !isSyncDisabledConfig(source.config),
