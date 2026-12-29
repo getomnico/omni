@@ -13,17 +13,13 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 
 import redis.asyncio as aioredis
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from db.chat_local_folders import ChatLocalFolder
-from db.local_command_runs import (
-    CommandDecisionKind,
-    LocalCommandRun,
-    LocalCommandRunsRepository,
-)
 from db.tool_approvals import ToolApprovalStatus
 from tools.registry import ToolContext, ToolResult
 
@@ -92,6 +88,12 @@ class DeviceRoot(BaseModel):
     label: str
     read_only: bool
     allow_commands: bool
+
+
+class CommandDecisionKind(StrEnum):
+    APPROVED = "approved"
+    DECLINED = "declined"
+    ALLOWED_BY_PREFIX = "allowed_by_prefix"
 
 
 class CommandDecision(BaseModel):
@@ -331,14 +333,12 @@ class LocalToolHandler:
         redis_client: aioredis.Redis,
         read_only: bool,
         allow_commands: bool,
-        command_runs: LocalCommandRunsRepository,
         timeout_seconds: float = RESULT_TIMEOUT_SECONDS,
     ) -> None:
         self._folder = folder
         self._redis = redis_client
         self._read_only = read_only
         self._allow_commands = allow_commands
-        self._command_runs = command_runs
         self._timeout_seconds = timeout_seconds
 
     @classmethod
@@ -355,7 +355,6 @@ class LocalToolHandler:
             redis_client=redis_client,
             read_only=read_only,
             allow_commands=allow_commands,
-            command_runs=LocalCommandRunsRepository(),
             timeout_seconds=RESULT_TIMEOUT_SECONDS,
         )
 
@@ -480,8 +479,9 @@ class LocalToolHandler:
             logger.exception("Malformed local tool result from device %s", device_id)
             return _error("The desktop app sent a result that could not be read.")
 
-        # Every command that ran carries the app's decision; a refused one (commands off,
-        # folder gone) has none, and file tools never do.
+        # Every command the user decided about carries the app's decision; a refused one
+        # (commands off, folder gone) has none, and file tools never do. The chat's stored
+        # tool call and result are the record of what ran.
         decision_fits = (
             result.command is not None
             if tool_name == RUN_COMMAND and result.ok
@@ -494,8 +494,6 @@ class LocalToolHandler:
                 tool_name,
             )
             return _error("The desktop app sent a result that could not be read.")
-        if result.command is not None:
-            await self._record_command(tool_input, result.command, context)
 
         if not result.ok:
             if result.error is None:
@@ -505,32 +503,3 @@ class LocalToolHandler:
             return _error(result.error)
         text = "Done." if result.content is None else _cap_content(result.content)
         return ToolResult(content=[{"type": "text", "text": text}])
-
-    async def _record_command(
-        self, tool_input: dict, decision: CommandDecision, context: ToolContext
-    ) -> None:
-        if context.user_id is None:
-            raise ValueError("Local commands run only in a user's chat")
-        command = tool_input.get("command")
-        if not isinstance(command, str):
-            raise ValueError("A command that ran must have its command text")
-        try:
-            await self._command_runs.record(
-                LocalCommandRun(
-                    chat_id=context.chat_id,
-                    user_id=context.user_id,
-                    device_id=self._folder.device_id,
-                    tool_call_id=context.tool_call_id,
-                    root_label=self._folder.root_label,
-                    command=command,
-                    decision=decision.decision,
-                    prefix=decision.prefix,
-                    decided_at=decision.decided_at,
-                    exit_code=decision.exit_code,
-                )
-            )
-        except Exception:
-            # The command already ran; losing the record mustn't hide its output from the model.
-            logger.exception(
-                "Could not record local command decision for chat %s", context.chat_id
-            )

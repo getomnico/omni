@@ -14,8 +14,7 @@ import pytest
 from ulid import ULID
 
 import routers.chat as chat_module
-from db import ChatsRepository
-from db.local_command_runs import CommandDecisionKind, LocalCommandRunsRepository
+from db import ChatsRepository, MessagesRepository
 from db.tool_approvals import (
     ToolApprovalsRepository,
     ToolApprovalStatus,
@@ -116,9 +115,6 @@ async def device_id(seeded_chat, db_pool) -> AsyncIterator[str]:
             )
             await conn.execute(
                 "DELETE FROM tool_approvals WHERE chat_id = $1", _chat_id
-            )
-            await conn.execute(
-                "DELETE FROM local_command_runs WHERE chat_id = $1", _chat_id
             )
             await conn.execute("DELETE FROM devices WHERE id = $1", device_id)
 
@@ -470,6 +466,33 @@ def ran_without_decision(request: dict) -> dict:
     return {"ok": True, "content": "done", "error": None, "command": None}
 
 
+async def stored_command(db_pool, chat_id: str) -> tuple[dict, str, bool]:
+    """The command's stored tool call input, and its result text and error flag. With the
+    app deciding about commands, the chat's messages are the workspace's only record of them.
+    """
+    messages = [
+        m.message for m in await MessagesRepository(db_pool).get_by_chat(chat_id)
+    ]
+    blocks = [
+        block
+        for message in messages
+        if isinstance(message["content"], list)
+        for block in message["content"]
+    ]
+    [call] = [
+        b
+        for b in blocks
+        if b["type"] == "tool_use" and b["name"] == "local_run_command"
+    ]
+    [result] = [
+        b
+        for b in blocks
+        if b["type"] == "tool_result" and b["tool_use_id"] == call["id"]
+    ]
+    [text] = [part["text"] for part in result["content"] if part["type"] == "text"]
+    return call["input"], text, result.get("is_error") is True
+
+
 def command_call(command: str) -> tuple[str, dict]:
     return ("tool_call", {"name": "local_run_command", "input": {"command": command}})
 
@@ -490,7 +513,7 @@ class TestLocalCommands:
         assert "local_run_command" not in llm.calls[0]["system_prompt"]
 
     @pytest.mark.asyncio
-    async def test_the_app_decides_and_the_workspace_records_it(
+    async def test_the_app_decides_and_the_chat_keeps_the_record(
         self, seeded_chat, device_id, db_pool, redis_client, redis_keys
     ):
         chat_id, user_id, model_id = seeded_chat
@@ -518,20 +541,14 @@ class TestLocalCommands:
         )
         assert approvals == []
 
-        [run] = await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id)
-        assert (run.user_id, run.device_id, run.root_label, run.command) == (
-            user_id,
-            device_id,
-            ROOT_LABEL,
-            "git status",
+        assert await stored_command(db_pool, chat_id) == (
+            {"command": "git status"},
+            "nothing to commit\n\n[Exit code 0, after 0.1 s.]",
+            False,
         )
-        assert run.decision == CommandDecisionKind.APPROVED
-        assert run.exit_code == 0
-        assert run.decided_at.isoformat() == "2026-12-14T10:00:00+00:00"
-        assert run.tool_call_id is not None
 
     @pytest.mark.asyncio
-    async def test_a_declined_command_is_recorded(
+    async def test_a_declined_command_stays_in_the_chat(
         self, seeded_chat, device_id, db_pool, redis_client, redis_keys
     ):
         chat_id, _user_id, model_id = seeded_chat
@@ -547,12 +564,10 @@ class TestLocalCommands:
         text, is_error = tool_result_text(llm, 1)
         assert is_error
         assert "chose not to run" in text
-        [run] = await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id)
-        assert (run.command, run.decision, run.exit_code) == (
-            "rm -r build",
-            CommandDecisionKind.DECLINED,
-            None,
-        )
+        command, stored_text, stored_error = await stored_command(db_pool, chat_id)
+        assert command == {"command": "rm -r build"}
+        assert stored_error
+        assert "chose not to run" in stored_text
 
     @pytest.mark.asyncio
     async def test_a_command_result_without_the_apps_decision_is_refused(
@@ -569,7 +584,6 @@ class TestLocalCommands:
         text, is_error = tool_result_text(llm, 1)
         assert is_error
         assert "could not be read" in text
-        assert await LocalCommandRunsRepository(db_pool).list_for_chat(chat_id) == []
 
     @pytest.mark.asyncio
     async def test_unanswered_command_is_cancelled_on_the_device(
