@@ -116,28 +116,34 @@
 
 <div
     bind:this={root}
-    class="not-prose mt-3 flex w-full max-w-xl flex-col items-start gap-2 text-sm"
+    class={cn(
+        'not-prose flex w-full max-w-xl flex-col items-start gap-2 text-sm',
+        pending && 'mt-3',
+    )}
     data-testid={pending ? 'question-card' : 'question-answer'}>
     <button
         type="button"
-        class="text-muted-foreground ml-1.5 inline-flex h-6 cursor-pointer items-center gap-1.5"
+        class={cn(
+            'text-muted-foreground inline-flex cursor-pointer items-center',
+            pending ? 'ml-1.5 h-6 gap-1.5' : 'hover:text-foreground h-8 gap-2',
+        )}
         aria-expanded={open}
         onclick={() => (open = !open)}>
         <span
             class={cn(
-                'flex size-3.5 items-center justify-center rounded-full',
-                pending && 'border-muted-foreground/50 border-2',
+                'flex items-center justify-center rounded-full',
+                pending ? 'border-muted-foreground/50 size-3.5 border-2' : 'size-4',
             )}>
             {#if pending}
                 <span class="bg-muted-foreground/80 size-1.5 animate-pulse rounded-full"></span>
             {:else}
-                <Check class="size-3" strokeWidth={3} />
+                <Check class="size-4" />
             {/if}
         </span>
         <span
             class={cn(
-                'text-xs leading-4 font-medium',
-                pending && 'bg-secondary text-foreground/75 rounded-full px-2.5 py-0.5',
+                pending &&
+                    'bg-secondary text-foreground/75 rounded-full px-2.5 py-0.5 text-xs leading-4 font-medium',
             )}>
             {#if asker}
                 <CornerDownRight class="mr-0.5 inline size-3 align-text-bottom" />{asker}

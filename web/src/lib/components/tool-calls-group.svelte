@@ -94,7 +94,6 @@
         allWorkItems.filter((item) =>
             item.type === 'tools'
                 ? item.group.toolName !== 'present_artifact' &&
-                  item.group.toolName !== ASK_USER_TOOL_NAME &&
                   item.group.toolName !== WAIT_TOOL_NAME
                 : stripThinkingContent(item.block.text, 'thinking').trim().length > 0,
         ),
@@ -103,13 +102,6 @@
         allWorkItems.filter(
             (item): item is Extract<ToolCallDisplayItem, { type: 'tools' }> =>
                 item.type === 'tools' && item.group.toolName === 'present_artifact',
-        ),
-    )
-    // The user's own answers stay visible even when the rest of the work folds away.
-    let questionItems = $derived(
-        allWorkItems.filter(
-            (item): item is Extract<ToolCallDisplayItem, { type: 'tools' }> =>
-                item.type === 'tools' && item.group.toolName === ASK_USER_TOOL_NAME,
         ),
     )
     let toolBlocks = $derived(
@@ -189,6 +181,12 @@
                         {resolveCitation}
                         {onPreviewCitation} />
                 </div>
+            {:else if item.group.toolName === ASK_USER_TOOL_NAME}
+                {#each item.group.messages as message (message.toolUse.id)}
+                    <div in:fly={{ y: 4, duration: 300 }}>
+                        <QuestionAnswerRow {message} />
+                    </div>
+                {/each}
             {:else if item.group.toolName === DELEGATE_TOOL_NAME}
                 {#each item.group.messages as message (message.toolUse.id)}
                     <div in:fly={{ y: 4, duration: 300 }}>
@@ -233,16 +231,6 @@
             </div>
         {/each}
     </div>
-{/snippet}
-
-{#snippet questionList()}
-    {#each questionItems as item (workItemKey(item))}
-        {#each item.group.messages as message (message.toolUse.id)}
-            <div in:fly={{ y: 4, duration: 300 }}>
-                <QuestionAnswerRow {message} />
-            </div>
-        {/each}
-    {/each}
 {/snippet}
 
 {#snippet inlineBlock(block: ToolMessageContent)}
@@ -294,7 +282,6 @@
                 </Accordion.Content>
             </Accordion.Item>
         </Accordion.Root>
-        {@render questionList()}
         {@render artifactList()}
     </div>
 {:else}
@@ -320,7 +307,6 @@
                 </Accordion.Root>
             {/if}
             <div>{@render workTimeline(streamingPartition.visible)}</div>
-            {@render questionList()}
             {@render artifactList()}
             {#if awaitingModel}
                 <div class="flex pt-2">

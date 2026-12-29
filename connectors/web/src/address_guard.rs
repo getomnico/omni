@@ -93,6 +93,18 @@ impl AddressGuard {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_loopback_site(config: &WebSourceConfig) -> Self {
+        let config = WebSourceConfig {
+            private_network: true,
+            ..config.clone()
+        };
+        Self {
+            allow_loopback: true,
+            ..Self::new(&config, false)
+        }
+    }
+
     /// Whether the crawl may connect to `host` at `ip`.
     fn allows(&self, host: &str, ip: IpAddr) -> bool {
         #[cfg(test)]
@@ -208,7 +220,8 @@ fn normalize(host: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::{PageSource, SpiderPageSource};
+    use crate::crawl::SpiderPageSource;
+    use crate::sync::PageSource;
     use axum::http::{StatusCode, Uri, header};
     use axum::response::IntoResponse;
     use axum::{Router, extract::State};
@@ -277,17 +290,14 @@ mod tests {
     }
 
     fn private_guard(root_url: &str) -> AddressGuard {
-        AddressGuard {
-            allow_loopback: true,
-            ..AddressGuard::new(&source(root_url, true), false)
-        }
+        AddressGuard::for_loopback_site(&source(root_url, true))
     }
 
     async fn crawl(guard: Option<AddressGuard>, root_url: String) -> Result<usize> {
         let config = source(&root_url, false);
         let (tx, mut rx) = mpsc::channel(32);
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        let result = SpiderPageSource { guard }.crawl(&config, tx).await;
+        let result = SpiderPageSource { guard }.crawl(&config, &[], tx).await;
         drain.await.unwrap();
         result.map(|r| r.pages_crawled)
     }
