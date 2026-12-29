@@ -213,6 +213,17 @@ fn check_denied(parts: &[String], grant: &Grant, shown: &str) -> Result<(), Tool
     }
 }
 
+/// Git runs hooks and config from .git, so a file written there could run code the next time an
+/// allowed command such as "git status" runs.
+fn check_writable(parts: &[String], shown: &str) -> Result<(), ToolError> {
+    if parts.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
+        return Err(ToolError(format!(
+            "Refused {shown}: Omni doesn't change files inside .git"
+        )));
+    }
+    Ok(())
+}
+
 fn join(root: &Path, parts: &[String]) -> PathBuf {
     let mut path = root.to_path_buf();
     path.extend(parts);
@@ -256,6 +267,7 @@ pub fn resolve_for_write(grant: &Grant, raw: &str) -> Result<(Resolved, bool), T
         return Err(ToolError::new("Give a file path, not the folder itself").into());
     }
     check_denied(&parts, grant, &shown)?;
+    check_writable(&parts, &shown)?;
     for i in (0..=parts.len()).rev() {
         let real = match realpath(&join(&root, &parts[..i])) {
             Ok(real) => real,
@@ -271,6 +283,7 @@ pub fn resolve_for_write(grant: &Grant, raw: &str) -> Result<(Resolved, bool), T
         let abs = join(&real, &parts[i..]);
         let below = parts_below(&root, &abs).unwrap_or_default();
         check_denied(&below, grant, &shown)?;
+        check_writable(&below, &shown)?;
         return Ok((
             Resolved {
                 abs,
@@ -495,6 +508,18 @@ pub(crate) mod tests {
             resolve_for_write(&f.grant, "app/.env"),
             Err(ToolOrIo::Tool(_))
         ));
+        for git in [".git/config", ".git/hooks/pre-commit", "sub/.GIT/config"] {
+            assert!(
+                tool_error(resolve_for_write(&f.grant, git).map(|(r, _)| r)).contains(".git"),
+                "{git}"
+            );
+        }
+        // A link that lands in .git is refused by where it lands.
+        fs::create_dir_all(f.root.join(".git")).unwrap();
+        std::os::unix::fs::symlink(f.root.join(".git"), f.root.join("meta")).unwrap();
+        assert!(
+            tool_error(resolve_for_write(&f.grant, "meta/config").map(|(r, _)| r)).contains(".git")
+        );
     }
 
     #[test]
