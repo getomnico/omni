@@ -6,10 +6,11 @@ use sitemap::structs::Location;
 use spider::client::StatusCode;
 use spider::hashbrown::HashSet as LinkSet;
 use spider::page::{Page, PageLinkBuildSettings};
+use spider::reqwest::header::CONTENT_TYPE;
 use spider::url::Url;
 use spider::website::{ProcessLinkStatus, Website};
 use spider::{CaseInsensitiveString, Client, RelativeSelectors};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -57,7 +58,7 @@ impl PageSource for SpiderPageSource {
         info!("Starting crawl of {}", config.root_url);
         let start = Instant::now();
         let mut crawl = Crawl::new(website, config.page_limit(), tx).await;
-        crawl.run(config, known_urls).await?;
+        crawl.run(known_urls).await?;
         info!(
             "Fetched {} pages from {} in {:?}, {} of them failed",
             crawl.fetched,
@@ -67,7 +68,7 @@ impl PageSource for SpiderPageSource {
         );
         Ok(CrawlResult {
             pages_crawled: crawl.fetched,
-            failed_urls: crawl.failed_urls,
+            unread_urls: crawl.unread_urls(known_urls),
         })
     }
 }
@@ -102,6 +103,7 @@ impl FetchedPage {
                 WebPage::from_spider_page(page).map_or(PageContent::NoText, PageContent::Read)
             }
             StatusCode::NOT_FOUND | StatusCode::GONE => PageContent::Removed,
+            StatusCode::GATEWAY_TIMEOUT if is_skipped_file(page) => PageContent::NoText,
             status => PageContent::Failed(status),
         };
         Self {
@@ -125,9 +127,14 @@ struct Crawl {
     tx: mpsc::Sender<WebPage>,
     /// Pages to fetch. Each URL is added once, and no more than `limit` in total.
     queue: VecDeque<CaseInsensitiveString>,
+    /// Normalized URLs that were queued. Spider has its own set, but it moves that to disk at
+    /// 15,000 URLs, where its URL rules no longer check it.
+    seen: HashSet<CaseInsensitiveString>,
     queued: usize,
+    limit_reached: bool,
     fetched: usize,
-    pages_read: usize,
+    /// The hosts that pages were read from.
+    read_hosts: HashSet<String>,
     failed_urls: Vec<String>,
     /// Whether links may have been missed, so an unseen page may still exist.
     missed_links: bool,
@@ -144,25 +151,20 @@ impl Crawl {
             limit,
             tx,
             queue: VecDeque::new(),
+            seen: HashSet::new(),
             queued: 0,
+            limit_reached: false,
             fetched: 0,
-            pages_read: 0,
+            read_hosts: HashSet::new(),
             failed_urls: Vec::new(),
             missed_links: false,
         }
     }
 
-    async fn run(&mut self, config: &WebSourceConfig, known_urls: &[String]) -> Result<()> {
+    async fn run(&mut self, known_urls: &[String]) -> Result<()> {
         let root = self.website.get_url().clone();
-        self.enqueue(vec![root]).await;
-        let Some(root) = self.queue.pop_front() else {
-            info!(
-                "The crawl settings or robots.txt don't allow {}",
-                config.root_url
-            );
-            return Ok(());
-        };
-        let (context, sitemap_link) = self.fetch_root(root).await;
+        self.enqueue(vec![root]);
+        let (context, sitemap_link) = self.fetch_root().await;
         let context = Arc::new(context);
 
         self.fetch_queue(&context).await?;
@@ -170,35 +172,60 @@ impl Crawl {
         self.fetch_queue(&context).await?;
 
         // The only links to a page may be on one that couldn't be read, so ask for the missing
-        // pages themselves. If nothing was read, the whole site is likely down.
-        if self.missed_links && self.pages_read > 0 {
-            let site_url = context.site_url.as_deref();
+        // pages themselves. A host that no page was read from is likely down, or not part of
+        // the site any more.
+        if self.missed_links {
             let missing = known_urls
                 .iter()
-                .filter(|url| is_on_site(url, config, site_url))
+                .filter(|url| host(url).is_some_and(|host| self.read_hosts.contains(&host)))
                 .map(|url| CaseInsensitiveString::from(url.as_str()))
                 .collect();
-            self.enqueue(missing).await;
+            self.enqueue(missing);
             self.fetch_queue(&context).await?;
         }
         Ok(())
     }
 
-    async fn enqueue(&mut self, urls: Vec<CaseInsensitiveString>) {
+    /// The pages that may still exist but weren't read. After a complete crawl there are none.
+    fn unread_urls(&mut self, known_urls: &[String]) -> Vec<String> {
+        let mut unread = self.failed_urls.clone();
+        if self.missed_links || self.limit_reached {
+            for url in known_urls {
+                let link = CaseInsensitiveString::from(url.as_str());
+                if !self.seen.contains(&link) && self.is_allowed(&link) {
+                    unread.push(url.clone());
+                }
+            }
+        }
+        unread
+    }
+
+    fn is_allowed(&mut self, url: &CaseInsensitiveString) -> bool {
+        self.website.is_allowed_budgetless(url) == ProcessLinkStatus::Allowed
+    }
+
+    fn enqueue(&mut self, urls: Vec<CaseInsensitiveString>) {
         for url in urls {
-            if self.queued >= self.limit {
+            if self.limit_reached {
                 return;
             }
-            if self.website.is_allowed_budgetless(&url) == ProcessLinkStatus::Allowed {
-                self.website.insert_link(&url).await;
-                self.queue.push_back(url);
-                self.queued += 1;
+            let key = CaseInsensitiveString::from(WebPage::normalize_url(url.inner()));
+            if self.seen.contains(&key) || !self.is_allowed(&url) {
+                continue;
             }
+            if self.queued >= self.limit {
+                self.limit_reached = true;
+                return;
+            }
+            self.seen.insert(key);
+            self.queue.push_back(url);
+            self.queued += 1;
         }
     }
 
-    /// Fetches the first page, following the site to another host if it redirects there.
-    async fn fetch_root(&mut self, root: CaseInsensitiveString) -> (FetchContext, Option<String>) {
+    /// Fetches the first page if it's allowed, following the site to another host if it
+    /// redirects there.
+    async fn fetch_root(&mut self) -> (FetchContext, Option<String>) {
         let mut selectors = self.website.setup_selectors();
         let original_url = self.website.get_url_parsed().clone();
         let mut redirected_url = None;
@@ -211,27 +238,30 @@ impl Crawl {
             ..Default::default()
         };
 
-        let page = Page::new_page_streaming(
-            root.inner(),
-            &self.client,
-            false,
-            &mut selectors,
-            &external_domains,
-            &PageLinkBuildSettings {
-                ssg_build: true,
-                ..link_settings
-            },
-            &mut links,
-            Some(&mut script_links),
-            &original_url,
-            &mut redirected_url,
-            &mut None,
-            (None, None),
-        )
-        .await;
-        links.extend(script_links);
-        let sitemap_link = find_sitemap_link(&page.get_html());
-        self.handle_fetched(FetchedPage::new(&page, links)).await;
+        let mut sitemap_link = None;
+        if let Some(root) = self.queue.pop_front() {
+            let page = Page::new_page_streaming(
+                root.inner(),
+                &self.client,
+                false,
+                &mut selectors,
+                &external_domains,
+                &PageLinkBuildSettings {
+                    ssg_build: true,
+                    ..link_settings
+                },
+                &mut links,
+                Some(&mut script_links),
+                &original_url,
+                &mut redirected_url,
+                &mut None,
+                (None, None),
+            )
+            .await;
+            links.extend(script_links);
+            sitemap_link = find_sitemap_link(&page.get_html());
+            self.handle_fetched(FetchedPage::new(&page, links)).await;
+        }
 
         let context = FetchContext {
             client: self.client.clone(),
@@ -276,12 +306,12 @@ impl Crawl {
         // Sorted so that a page limit cuts off the same pages every time.
         let mut links: Vec<_> = fetched.links.into_iter().collect();
         links.sort_unstable_by(|a, b| a.inner().cmp(b.inner()));
-        self.enqueue(links).await;
+        self.enqueue(links);
 
         self.missed_links |= fetched.truncated;
         match fetched.content {
             PageContent::Read(page) => {
-                self.pages_read += 1;
+                self.read_hosts.extend(host(&page.url));
                 // Only fails when the sync was cancelled, which ends the crawl.
                 let _ = self.tx.send(page).await;
             }
@@ -313,18 +343,20 @@ impl Crawl {
         let mut sitemaps = VecDeque::from([default_url.to_string()]);
         let mut fallback = sitemap_link.and_then(|link| site_url.join(&link).ok());
         while let Some(sitemap_url) = sitemaps.pop_front() {
-            if self.queued >= self.limit || self.tx.is_closed() {
+            if self.queued >= self.limit {
+                self.limit_reached = true;
+            }
+            if self.limit_reached || self.tx.is_closed() {
                 break;
             }
             let link = CaseInsensitiveString::from(sitemap_url.as_str());
-            if self.website.is_allowed_budgetless(&link) != ProcessLinkStatus::Allowed {
+            if !self.is_allowed(&link) || !self.seen.insert(link) {
                 continue;
             }
-            self.website.insert_link(&link).await;
 
             match fetch_sitemap(&self.client, &sitemap_url).await {
                 Ok(SitemapFile::Found(body)) => {
-                    sitemaps.extend(self.enqueue_sitemap_entries(&sitemap_url, &body).await);
+                    sitemaps.extend(self.enqueue_sitemap_entries(&sitemap_url, &body));
                 }
                 Ok(SitemapFile::Missing) => {
                     sitemaps.extend(fallback.take().map(|url| url.to_string()));
@@ -340,7 +372,7 @@ impl Crawl {
     }
 
     /// Queues the pages in a sitemap and returns the sitemaps it points to.
-    async fn enqueue_sitemap_entries(&mut self, sitemap_url: &str, body: &[u8]) -> Vec<String> {
+    fn enqueue_sitemap_entries(&mut self, sitemap_url: &str, body: &[u8]) -> Vec<String> {
         let mut nested = Vec::new();
         // Some sites answer any address with a normal page.
         if !body.starts_with(b"<?xml") {
@@ -350,8 +382,7 @@ impl Crawl {
             match entity {
                 SiteMapEntity::Url(entry) => {
                     if let Location::Url(url) = entry.loc {
-                        self.enqueue(vec![CaseInsensitiveString::from(url.as_str())])
-                            .await;
+                        self.enqueue(vec![CaseInsensitiveString::from(url.as_str())]);
                     }
                 }
                 SiteMapEntity::SiteMap(entry) => {
@@ -414,26 +445,19 @@ fn find_sitemap_link(html: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Whether `url` is on the source's site, by the same rule spider follows links with.
-fn is_on_site(url: &str, config: &WebSourceConfig, site_url: Option<&Url>) -> bool {
-    let host = |url: &Url| url.host_str().map(str::to_string);
-    let Some(page_host) = Url::parse(url).ok().as_ref().and_then(host) else {
-        return false;
-    };
-    let root_host = Url::parse(&config.root_url).ok().as_ref().and_then(host);
-    [root_host, site_url.and_then(host)]
-        .into_iter()
-        .flatten()
-        .any(|site_host| {
-            page_host == site_host
-                || (config.include_subdomains && base_domain(&page_host) == base_domain(&site_host))
-        })
+fn host(url: &str) -> Option<String> {
+    Url::parse(url).ok()?.host_str().map(str::to_string)
 }
 
-fn base_domain(host: &str) -> &str {
-    host.rmatch_indices('.')
-        .nth(1)
-        .map_or(host, |(dot, _)| &host[dot + 1..])
+/// Whether the page is a file such as a PDF. Spider doesn't download those, and gives them the
+/// status of a gateway timeout because they have no content.
+fn is_skipped_file(page: &Page) -> bool {
+    let content_type = page
+        .headers
+        .as_ref()
+        .and_then(|headers| headers.get(CONTENT_TYPE))
+        .and_then(|value| value.to_str().ok());
+    page.is_empty() && content_type.is_some_and(|value| !value.contains("html"))
 }
 
 #[cfg(test)]
@@ -443,7 +467,7 @@ mod tests {
     use axum::extract::State;
     use axum::http::{Uri, header};
     use axum::response::{IntoResponse, Response};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     use std::sync::Mutex;
     use tokio::net::TcpListener;
 
@@ -491,6 +515,9 @@ mod tests {
                     return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
                 }
                 match site.bodies.get(path) {
+                    Some(body) if path == "/guide" => {
+                        ([(header::CONTENT_TYPE, "application/pdf")], body.clone()).into_response()
+                    }
                     Some(body) => {
                         ([(header::CONTENT_TYPE, "text/html")], body.clone()).into_response()
                     }
@@ -507,7 +534,7 @@ mod tests {
     struct Crawled {
         /// The paths of the pages that were read, sorted.
         pages: Vec<String>,
-        failed: Vec<String>,
+        unread: Vec<String>,
     }
 
     fn path(url: &str) -> String {
@@ -542,7 +569,7 @@ mod tests {
             .unwrap();
         Crawled {
             pages: receiver.await.unwrap(),
-            failed: result.failed_urls.iter().map(|url| path(url)).collect(),
+            unread: result.unread_urls.iter().map(|url| path(url)).collect(),
         }
     }
 
@@ -556,7 +583,7 @@ mod tests {
 
         let crawled = crawl(&root_url, 0, &[], Duration::from_millis(5)).await;
         assert_eq!(crawled.pages.len(), 151);
-        assert!(crawled.failed.is_empty());
+        assert!(crawled.unread.is_empty());
     }
 
     #[tokio::test]
@@ -580,27 +607,33 @@ mod tests {
             crawled.pages,
             ["/", "/behind-broken", "/fine", "/further-behind"]
         );
-        assert_eq!(crawled.failed, ["/broken"]);
+        assert_eq!(crawled.unread, ["/broken", "/page"]);
         let requests = site.requests.lock().unwrap();
         assert!(requests.contains(&"/long-gone".to_string()));
         assert!(!requests.contains(&"/page".to_string()));
     }
 
     #[tokio::test]
-    async fn a_complete_crawl_leaves_out_unlinked_pages() {
-        let (root_url, site) = Site::new(&[("/", &["/a"]), ("/a", &[]), ("/unlinked", &[])])
-            .serve()
-            .await;
+    async fn a_linked_file_does_not_keep_unlinked_pages() {
+        let (root_url, site) = Site::new(&[
+            ("/", &["/a", "/guide"]),
+            ("/a", &[]),
+            ("/unlinked", &[]),
+            ("/guide", &[]),
+        ])
+        .serve()
+        .await;
         let known = [format!("{root_url}unlinked")];
 
         let crawled = crawl(&root_url, 0, &known, Duration::ZERO).await;
         assert_eq!(crawled.pages, ["/", "/a"]);
+        assert!(crawled.unread.is_empty());
         let requests = site.requests.lock().unwrap();
         assert!(!requests.contains(&"/unlinked".to_string()));
     }
 
     #[tokio::test]
-    async fn the_page_limit_keeps_the_same_pages_every_time() {
+    async fn known_pages_beyond_the_page_limit_may_still_exist() {
         let (root_url, _) = Site::new(&[
             ("/", &["/d", "/b", "/c", "/a"]),
             ("/a", &[]),
@@ -611,8 +644,11 @@ mod tests {
         .serve()
         .await;
 
-        let crawled = crawl(&root_url, 3, &[], Duration::ZERO).await;
+        let known = [format!("{root_url}a"), format!("{root_url}d")];
+
+        let crawled = crawl(&root_url, 3, &known, Duration::ZERO).await;
         assert_eq!(crawled.pages, ["/", "/a", "/b"]);
+        assert_eq!(crawled.unread, ["/d"]);
     }
 
     #[tokio::test]

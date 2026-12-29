@@ -13,15 +13,16 @@ use crate::models::{PageSyncState, WebConnectorState, WebPage};
 /// Result of a crawl operation
 pub struct CrawlResult {
     pub pages_crawled: usize,
-    /// Pages that may still exist but couldn't be read, for example because of a server error.
-    pub failed_urls: Vec<String>,
+    /// Pages that may still exist but weren't read, for example because of a server error or the
+    /// page limit.
+    pub unread_urls: Vec<String>,
 }
 
 /// Trait for abstracting web page crawling
 #[async_trait]
 pub trait PageSource: Send + Sync {
     /// Sends every page it reads to `tx`. An `Ok` result means that a page in `known_urls` that
-    /// was neither sent nor in `failed_urls` is no longer part of the site.
+    /// was neither sent nor in `unread_urls` is no longer part of the site.
     async fn crawl(
         &self,
         config: &WebSourceConfig,
@@ -63,10 +64,11 @@ impl SyncManager {
         // Hydrate prior state (empty on first sync).
         let prior = prior_state.unwrap_or_default();
         let previous_doc_ids: HashSet<String> = prior.pages.keys().cloned().collect();
-        let known_urls = previous_doc_ids
+        let mut known_urls = previous_doc_ids
             .iter()
             .map(|doc_id| WebPage::document_id_to_url(doc_id))
             .collect::<Result<Vec<String>>>()?;
+        known_urls.sort_unstable();
 
         // In-memory state accumulated during this sync run. On completion it
         // replaces `prior` and is persisted via `ctx.save_checkpoint`.
@@ -133,8 +135,8 @@ impl SyncManager {
         let final_updated = *pages_updated.lock().await;
 
         // Deletion detection — any doc_id present in prior state but not seen
-        // in the current crawl is treated as deleted, unless the page only
-        // failed to load. Emit the event and drop it from the state so the
+        // in the current crawl is treated as deleted, unless it may
+        // still exist. Emit the event and drop it from the state so the
         // next sync doesn't re-emit.
         let current = current_doc_ids.lock().await.clone();
         if current.is_empty() && !previous_doc_ids.is_empty() {
@@ -144,14 +146,14 @@ impl SyncManager {
                 config.root_url
             );
         }
-        let failed: HashSet<String> = crawl_result
-            .failed_urls
+        let unread: HashSet<String> = crawl_result
+            .unread_urls
             .iter()
             .map(|url| WebPage::url_to_document_id(&WebPage::normalize_url(url)))
             .collect();
         let deleted_doc_ids: Vec<String> = previous_doc_ids
             .iter()
-            .filter(|doc_id| !current.contains(*doc_id) && !failed.contains(*doc_id))
+            .filter(|doc_id| !current.contains(*doc_id) && !unread.contains(*doc_id))
             .cloned()
             .collect();
         info!(

@@ -14,14 +14,14 @@ use common::WebConnectorTestFixture;
 /// Mock page source that returns predefined pages
 struct MockPageSource {
     pages: Vec<WebPage>,
-    failed_urls: Vec<String>,
+    unread_urls: Vec<String>,
 }
 
 impl MockPageSource {
     fn new(pages: Vec<WebPage>) -> Self {
         Self {
             pages,
-            failed_urls: vec![],
+            unread_urls: vec![],
         }
     }
 
@@ -49,7 +49,7 @@ impl PageSource for MockPageSource {
         }
         Ok(CrawlResult {
             pages_crawled: self.pages.len(),
-            failed_urls: self.failed_urls.clone(),
+            unread_urls: self.unread_urls.clone(),
         })
     }
 }
@@ -596,7 +596,7 @@ async fn test_sync_keeps_pages_that_failed_to_load() -> Result<()> {
         ("https://partly.example.com/removed", &page),
     ]);
     let mut second = MockPageSource::from_html_pages(vec![home]);
-    second.failed_urls = vec!["https://partly.example.com/broken".to_string()];
+    second.unread_urls = vec!["https://partly.example.com/broken".to_string()];
 
     for pages in [first, second] {
         let sync_run_id = fixture.create_sync_run(&source_id).await?;
