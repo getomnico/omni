@@ -16,6 +16,12 @@ const OLD_MEMORY_LIMITS: [(&str, &str); 2] = [
     ("OMNI_CONNECTOR_MANAGER_MEMORY", "3g"),
 ];
 
+const SEARCH_TIMEOUT_KEY: &str = "SEMANTIC_SEARCH_TIMEOUT_MS";
+/// Older releases wrote this into `.env.example`. It is too short for a remote
+/// embedding provider, so search quietly falls back to keyword results. A value
+/// of 1000 that the user picked looks the same and is raised too.
+const OLD_SEARCH_TIMEOUT_MS: &str = "1000";
+
 pub async fn run(args: UpgradeArgs) -> Result<()> {
     let deployment = Deployment::discover(args.install.install_dir.clone())?;
     preflight()?;
@@ -227,6 +233,8 @@ struct EnvPlan {
     /// `None` on a downgrade, or when there is no installed `.env.example` to
     /// tell the variables a release dropped from those the user added.
     dropped: Option<DroppedVariables>,
+    /// The new value, when `.env` still has the old default search timeout.
+    search_timeout: Option<String>,
     memory_warnings: Vec<String>,
 }
 
@@ -362,7 +370,12 @@ fn build_env_plan(
             })
         })
         .collect();
+    let search_timeout = target
+        .value(SEARCH_TIMEOUT_KEY)
+        .filter(|new| new != OLD_SEARCH_TIMEOUT_MS)
+        .filter(|_| local.values(SEARCH_TIMEOUT_KEY) == [OLD_SEARCH_TIMEOUT_MS]);
     Ok(EnvPlan {
+        search_timeout,
         memory_warnings,
         image_tag: image_tag.to_string(),
         missing,
@@ -384,6 +397,11 @@ fn print_env_plan(plan: &EnvPlan) {
                 println!("    {key}={default}");
             }
         }
+    }
+    if let Some(new) = &plan.search_timeout {
+        println!(
+            "  - raise {SEARCH_TIMEOUT_KEY} from the old default {OLD_SEARCH_TIMEOUT_MS} to {new}"
+        );
     }
     match &plan.dropped {
         None => println!("  - no variables are removed (downgrade, or no installed .env.example)"),
@@ -437,6 +455,9 @@ fn apply_env_plan(env_path: &Path, plan: EnvPlan, yes: bool) -> Result<()> {
         }
     }
     env.set("OMNI_VERSION", plan.image_tag);
+    if let Some(new) = plan.search_timeout {
+        env.set(SEARCH_TIMEOUT_KEY, new);
+    }
 
     let mut additions = Vec::new();
     if !plan.missing.is_empty() {
@@ -473,8 +494,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const TEMPLATE: &str =
-        "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n# OPTIONAL=1\n";
+    const TEMPLATE: &str = "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n# OPTIONAL=1\n\
+        SEMANTIC_SEARCH_TIMEOUT_MS=5000 # Time limit\n";
     const INSTALLED: &str = "SECRET=\nDROPPED=off\nCHANGED=off\nOPTIONAL=1\nSTILL_INTERPOLATED=\n\
         COMPOSE_PROFILES=\nPEM=\nPASSED_BY_OVERRIDE=\nTWICE=off\n";
 
@@ -515,6 +536,19 @@ mod tests {
         assert!(written.starts_with("# mine\nSECRET=hunter2 # note\nOMNI_AI_MEMORY=8g\n"));
         assert!(written.contains("ADDED=yes"));
         assert!(written.contains("OMNI_VERSION=9.9.9"));
+    }
+
+    #[test]
+    fn raises_only_the_old_default_search_timeout() {
+        let (_tmp, env_path, plan) = plan_for("SEMANTIC_SEARCH_TIMEOUT_MS=1000 # Time limit\n");
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(written.starts_with("SEMANTIC_SEARCH_TIMEOUT_MS=5000\n"));
+
+        for kept in ["1500", "10000"] {
+            let (_tmp, _, plan) = plan_for(&format!("SEMANTIC_SEARCH_TIMEOUT_MS={kept}\n"));
+            assert_eq!(plan.search_timeout, None, "{kept} was raised");
+        }
     }
 
     #[test]
