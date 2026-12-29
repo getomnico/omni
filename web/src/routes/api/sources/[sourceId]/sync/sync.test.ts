@@ -6,7 +6,10 @@ vi.mock('$lib/server/repositories/sources', () => ({
 vi.mock('$lib/server/config', () => ({
     getConfig: () => ({ services: { connectorManagerUrl: 'http://connector.test' } }),
 }))
-vi.mock('$lib/server/logger', () => ({ logger: { error: vi.fn() } }))
+vi.mock('$lib/server/logger', () => {
+    const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }
+    return { logger, createLogger: () => logger }
+})
 vi.mock('$lib/server/db/connectors', () => ({ getSourceTypeOwner: vi.fn() }))
 
 const { POST } = await import('./+server')
