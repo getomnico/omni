@@ -406,6 +406,8 @@ pub enum CloudError {
 pub struct Device {
     pub device_id: String,
     pub device_token: String,
+    /// The account the device signed in as. Servers from before it was sent leave it out.
+    pub user_id: Option<String>,
 }
 
 pub struct DesktopSession {
@@ -477,6 +479,8 @@ pub struct CloudApi {
 struct TokenBody {
     device_id: String,
     device_token: String,
+    #[serde(default)]
+    user_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -528,6 +532,7 @@ impl CloudApi {
         Ok(Device {
             device_id: body.device_id,
             device_token: body.device_token,
+            user_id: body.user_id.filter(|id| !id.is_empty()),
         })
     }
 

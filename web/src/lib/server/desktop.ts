@@ -59,7 +59,7 @@ interface PendingDesktopCode {
 }
 
 export type DeviceTokenExchange =
-    | { ok: true; deviceId: string; deviceToken: string }
+    | { ok: true; deviceId: string; deviceToken: string; userId: string }
     | { ok: false; error: 'invalid_request' | 'invalid_grant' }
 
 export interface DeviceAuthentication {
@@ -215,7 +215,7 @@ export async function exchangeDesktopCode(
         pending.platform,
         hashSecret(deviceToken),
     )
-    return { ok: true, deviceId: device.id, deviceToken }
+    return { ok: true, deviceId: device.id, deviceToken, userId: pending.userId }
 }
 
 export async function authenticateDeviceToken(token: string): Promise<DeviceAuthentication | null> {

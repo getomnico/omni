@@ -792,6 +792,7 @@ impl Shell {
             slug: workspace.slug,
             device_id: device.device_id,
             device_token: device.device_token,
+            user_id: device.user_id,
         };
         if let Err(err) = self.accounts.save(&account) {
             tracing::error!("The sign-in couldn't be saved: {err:?}");
@@ -1012,6 +1013,7 @@ impl Shell {
         let revoked_account = account.clone();
         self.local.connect(ChannelTarget {
             origin: account.origin.clone(),
+            account_key: account.folders_key(),
             device_token: account.device_token.clone(),
             client: self.client.clone(),
             // Only Cloud workspaces sleep. A server of the user's own that's down is retried.
@@ -1038,7 +1040,7 @@ impl Shell {
     }
 
     fn signed_out(self: &Arc<Self>, notice: Option<&str>) {
-        self.local.disconnect();
+        self.local.sign_out();
         let account = {
             let mut state = self.state();
             let account = state.account.take();
@@ -1065,7 +1067,7 @@ impl Shell {
             return;
         };
         self.bump();
-        self.local.disconnect();
+        self.local.sign_out();
         let revoked = match api
             .revoke_device(&account.origin, &account.device_token)
             .await

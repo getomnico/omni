@@ -213,6 +213,8 @@ describe('desktop sign-in', () => {
         const token = await exchange(code, verifier)
         expect(token.status).toBe(200)
         expect(token.body.device_token).toMatch(/^omnid_/)
+        // The app keeps shared folders per server and account.
+        expect(token.body.user_id).toBe(userId)
 
         const stored = await db.query.devices.findFirst({
             where: (d, { eq }) => eq(d.id, token.body.device_id),

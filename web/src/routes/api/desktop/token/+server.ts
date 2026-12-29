@@ -37,7 +37,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
         return json({ error: result.error }, { status: 400 })
     }
     return json(
-        { device_id: result.deviceId, device_token: result.deviceToken },
+        { device_id: result.deviceId, device_token: result.deviceToken, user_id: result.userId },
         { headers: { 'Cache-Control': 'no-store' } },
     )
 }

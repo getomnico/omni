@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,7 +31,8 @@ pub struct ToolLogEntry {
 }
 
 pub struct ToolLog {
-    file: PathBuf,
+    /// None while no one is signed in.
+    file: Option<PathBuf>,
     entries: VecDeque<ToolLogEntry>,
     dirty: bool,
     changes: watch::Sender<u64>,
@@ -39,21 +40,31 @@ pub struct ToolLog {
 
 impl ToolLog {
     pub fn open(file: PathBuf) -> ToolLog {
-        // A log that can't be read starts over; it is only a record for the user.
-        let entries: Vec<ToolLogEntry> = fs::read(&file)
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<Vec<Value>>(&raw).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|entry| serde_json::from_value(entry).ok())
-            .collect();
-        let skip = entries.len().saturating_sub(MAX_LOG_ENTRIES);
         ToolLog {
-            file,
-            entries: entries.into_iter().skip(skip).collect(),
+            entries: read_entries(&file),
+            file: Some(file),
             dirty: false,
             changes: watch::Sender::new(0),
         }
+    }
+
+    pub fn signed_out() -> ToolLog {
+        ToolLog {
+            file: None,
+            entries: VecDeque::new(),
+            dirty: false,
+            changes: watch::Sender::new(0),
+        }
+    }
+
+    /// Saves this account's log, then loads another's, or none when `file` is None.
+    pub fn switch_to(&mut self, file: Option<PathBuf>) -> io::Result<()> {
+        let saved = self.flush();
+        self.entries = file.as_deref().map(read_entries).unwrap_or_default();
+        self.file = file;
+        self.dirty = false;
+        self.changes.send_modify(|n| *n += 1);
+        saved
     }
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
@@ -79,11 +90,27 @@ impl ToolLog {
         if !self.dirty {
             return Ok(());
         }
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
         let content = serde_json::to_vec(&self.entries).map_err(io::Error::other)?;
-        write_private(&self.file, &content)?;
+        write_private(file, &content)?;
         self.dirty = false;
         Ok(())
     }
+}
+
+// A log that can't be read starts over; it is only a record for the user.
+fn read_entries(file: &Path) -> VecDeque<ToolLogEntry> {
+    let entries: Vec<ToolLogEntry> = fs::read(file)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Vec<Value>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect();
+    let skip = entries.len().saturating_sub(MAX_LOG_ENTRIES);
+    entries.into_iter().skip(skip).collect()
 }
 
 #[cfg(test)]

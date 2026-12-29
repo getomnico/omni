@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::local::grants::write_private;
 
@@ -18,6 +19,22 @@ pub struct Account {
     pub slug: Option<String>,
     pub device_id: String,
     pub device_token: String,
+    /// The account on the server. Sign-ins saved before it was kept, or made with a server that
+    /// doesn't send it, have none.
+    pub user_id: Option<String>,
+}
+
+impl Account {
+    /// Names the server and account whose shared folders these are. Without the account's id,
+    /// the device stands in for it, as it belongs to one account.
+    pub fn folders_key(&self) -> String {
+        let who = match &self.user_id {
+            Some(id) => format!("user:{id}"),
+            None => format!("device:{}", self.device_id),
+        };
+        let digest = Sha256::digest(format!("{}\n{who}", self.origin).as_bytes());
+        digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -27,6 +44,8 @@ struct StoredAccount {
     #[serde(default)]
     slug: Option<String>,
     device_id: String,
+    #[serde(default)]
+    user_id: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +87,7 @@ impl AccountStore {
             slug: stored.slug,
             device_id: stored.device_id,
             device_token: token,
+            user_id: stored.user_id,
         })
     }
 
@@ -84,6 +104,7 @@ impl AccountStore {
             origin: account.origin.clone(),
             slug: account.slug.clone(),
             device_id: account.device_id.clone(),
+            user_id: account.user_id.clone(),
         };
         write_private(
             &self.file,
@@ -121,5 +142,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(server.slug, None);
+        assert_eq!(server.user_id, None);
+    }
+
+    fn account(origin: &str, device: &str, user: Option<&str>) -> Account {
+        Account {
+            origin: origin.into(),
+            slug: None,
+            device_id: device.into(),
+            device_token: "token".into(),
+            user_id: user.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn folders_belong_to_one_server_and_account() {
+        let me = account("https://omni.example.com", "d1", Some("u1"));
+        // Signing in again makes a new device for the same account.
+        let again = account("https://omni.example.com", "d2", Some("u1"));
+        assert_eq!(me.folders_key(), again.folders_key());
+        let colleague = account("https://omni.example.com", "d3", Some("u2"));
+        assert_ne!(me.folders_key(), colleague.folders_key());
+        let other_server = account("https://omni.other.com", "d1", Some("u1"));
+        assert_ne!(me.folders_key(), other_server.folders_key());
+        let unknown = account("https://omni.example.com", "d1", None);
+        assert_ne!(me.folders_key(), unknown.folders_key());
     }
 }

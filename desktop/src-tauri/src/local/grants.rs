@@ -108,7 +108,8 @@ pub struct GrantChange {
 }
 
 pub struct GrantStore {
-    file: PathBuf,
+    /// None while no one is signed in: nothing is shared then.
+    file: Option<PathBuf>,
     state: StoredFile,
     changes: watch::Sender<u64>,
 }
@@ -117,10 +118,30 @@ impl GrantStore {
     pub fn open(file: PathBuf) -> io::Result<GrantStore> {
         let state = load(&file)?;
         Ok(GrantStore {
-            file,
+            file: Some(file),
             state,
             changes: watch::Sender::new(0),
         })
+    }
+
+    pub fn signed_out() -> GrantStore {
+        GrantStore {
+            file: None,
+            state: StoredFile::default(),
+            changes: watch::Sender::new(0),
+        }
+    }
+
+    /// Loads another account's folders, or none when `file` is None.
+    pub fn switch_to(&mut self, file: Option<PathBuf>) -> io::Result<()> {
+        let state = match &file {
+            Some(file) => load(file)?,
+            None => StoredFile::default(),
+        };
+        self.file = file;
+        self.state = state;
+        self.changes.send_modify(|n| *n += 1);
+        Ok(())
     }
 
     /// Ticks after every change to the folders.
@@ -279,6 +300,9 @@ impl GrantStore {
     }
 
     fn changed(&mut self) -> Result<(), GrantError> {
+        if self.file.is_none() {
+            return Err(GrantError("Sign in to Omni to share folders.".into()));
+        }
         self.save()
             .map_err(|err| GrantError(format!("The folder list couldn't be saved: {err}")))?;
         self.changes.send_modify(|n| *n += 1);
@@ -286,8 +310,11 @@ impl GrantStore {
     }
 
     fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
         write_private(
-            &self.file,
+            file,
             &serde_json::to_vec_pretty(&self.state).map_err(io::Error::other)?,
         )
     }
@@ -398,5 +425,27 @@ mod tests {
         let reopened = GrantStore::open(dir.join("folders.json")).unwrap();
         assert_eq!(reopened.list().len(), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_account_has_its_own_folders() {
+        let dir = temp();
+        let shared = dir.join("project");
+        fs::create_dir_all(&shared).unwrap();
+        let mut store = GrantStore::signed_out();
+        assert!(store.add(&shared).is_err());
+
+        store.switch_to(Some(dir.join("a.json"))).unwrap();
+        store.add(&shared).unwrap();
+        assert_eq!(store.list().len(), 1);
+
+        store.switch_to(Some(dir.join("b.json"))).unwrap();
+        assert!(store.list().is_empty());
+
+        store.switch_to(None).unwrap();
+        assert!(store.list().is_empty());
+
+        store.switch_to(Some(dir.join("a.json"))).unwrap();
+        assert_eq!(store.list().len(), 1);
     }
 }

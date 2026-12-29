@@ -50,6 +50,8 @@ fn outcome_note(outcome: CommandOutcome) -> &'static str {
 /// What the app needs to reach the workspace over the channel.
 pub struct ChannelTarget {
     pub origin: String,
+    /// Names the server and account whose folders this is; see `account_key`.
+    pub account_key: String,
     pub device_token: String,
     pub client: reqwest::Client,
     /// Whether the workspace is asleep, checked without waking it.
@@ -107,6 +109,10 @@ struct Channel {
 
 pub struct LocalFiles {
     app: AppHandle,
+    /// The app's data folder; each account's folders are kept under `accounts/` in it.
+    dir: PathBuf,
+    /// The account whose folders are loaded, by `account_key`.
+    account: Mutex<Option<String>>,
     grants: Mutex<GrantStore>,
     edit_allowances: Mutex<EditAllowances>,
     log: Mutex<ToolLog>,
@@ -180,12 +186,14 @@ pub enum ApprovalView {
 
 impl LocalFiles {
     pub fn new(app: AppHandle, dir: PathBuf) -> std::io::Result<Arc<LocalFiles>> {
-        let grants = GrantStore::open(dir.join("folders.json"))?;
-        let log = ToolLog::open(dir.join("tool-log.json"));
+        let grants = GrantStore::signed_out();
+        let log = ToolLog::signed_out();
         let mut grant_changes = grants.subscribe();
         let mut log_changes = log.subscribe();
         let local = Arc::new(LocalFiles {
             app,
+            dir,
+            account: Mutex::new(None),
             grants: Mutex::new(grants),
             edit_allowances: Mutex::new(EditAllowances::default()),
             log: Mutex::new(log),
@@ -243,8 +251,63 @@ impl LocalFiles {
         self.flush_log();
     }
 
+    /// Loads the folders shared by this server and account, so none carry over to another.
+    fn use_account(&self, key: Option<&str>) {
+        let mut current = self.account.lock().expect("account lock");
+        if current.as_deref() == key {
+            return;
+        }
+        for token in self.running.lock().expect("running lock").values() {
+            token.cancel();
+        }
+        *self.edit_allowances.lock().expect("allowances lock") = EditAllowances::default();
+        let dir = match key {
+            Some(key) => match self.account_dir(key) {
+                Ok(dir) => Some(dir),
+                Err(err) => {
+                    tracing::warn!("The folder list couldn't be opened: {err}");
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Err(err) = self
+            .grants
+            .lock()
+            .expect("grants lock")
+            .switch_to(dir.as_ref().map(|d| d.join("folders.json")))
+        {
+            tracing::warn!("The folder list couldn't be read: {err}");
+        }
+        if let Err(err) = self
+            .log
+            .lock()
+            .expect("log lock")
+            .switch_to(dir.as_ref().map(|d| d.join("tool-log.json")))
+        {
+            tracing::warn!("The tool log couldn't be saved: {err}");
+        }
+        *current = key.map(str::to_owned);
+    }
+
+    fn account_dir(&self, key: &str) -> std::io::Result<PathBuf> {
+        let dir = self.dir.join("accounts").join(key);
+        std::fs::create_dir_all(&dir)?;
+        // Before folders were kept per account, there was one list for the whole computer
+        // user. It goes to the first account that signs in after the update.
+        for name in ["folders.json", "tool-log.json"] {
+            let legacy = self.dir.join(name);
+            let moved = dir.join(name);
+            if legacy.exists() && !moved.exists() {
+                std::fs::rename(&legacy, &moved)?;
+            }
+        }
+        Ok(dir)
+    }
+
     /// Opens the channel for a signed-in device, or nudges the open one to reconnect now.
     pub fn connect(self: &Arc<Self>, target: ChannelTarget) {
+        self.use_account(Some(&target.account_key));
         {
             let channel = self.channel.lock().expect("channel lock");
             if let Some(open) = channel.as_ref()
@@ -268,6 +331,12 @@ impl LocalFiles {
             channel,
         });
         self.notify();
+    }
+
+    /// After signing out: closes the channel and puts the account's folders away.
+    pub fn sign_out(&self) {
+        self.disconnect();
+        self.use_account(None);
     }
 
     pub fn disconnect(&self) {
