@@ -29,7 +29,7 @@
     let creating = $state(false)
     let confirmingDelete = $state(false)
     let deleting = $state<ScheduledTaskSummary | null>(null)
-    let browserTimezone = $state('UTC')
+    let browserTimezone = $state<string | null>(null)
     onMount(() => (browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone))
     const timezone = $derived(data.user.configuration.timezone ?? browserTimezone)
 
@@ -125,7 +125,12 @@
                                 {/snippet}
                                 {#snippet status()}
                                     {#if isGoing(task)}
-                                        <StatusBadge tone="info" label="Running" spinning />
+                                        <StatusBadge
+                                            tone="info"
+                                            label={task.latestRun?.error
+                                                ? 'Trying again'
+                                                : 'Running'}
+                                            spinning />
                                     {:else if task.waitingRun}
                                         <StatusBadge tone="warning" label="Needs you" />
                                     {:else if task.latestRun?.status === 'failed'}
@@ -203,7 +208,9 @@
     {/if}
 </PageContainer>
 
-<NewTaskDialog bind:open={creating} {timezone} />
+{#if timezone}
+    <NewTaskDialog bind:open={creating} {timezone} />
+{/if}
 
 <ConfirmDialog
     bind:open={confirmingDelete}

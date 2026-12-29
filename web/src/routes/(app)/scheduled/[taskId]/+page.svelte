@@ -1,6 +1,6 @@
 <script lang="ts">
     import { toast } from 'svelte-sonner'
-    import { MoreHorizontal, Trash2 } from '@lucide/svelte'
+    import { Clock, MoreHorizontal, Pause, Trash2 } from '@lucide/svelte'
     import { goto, invalidate } from '$app/navigation'
     import { resolve } from '$app/paths'
     import {
@@ -96,6 +96,9 @@
         }
     }
 
+    const resume = () => attempt(() => change({ status: 'active' }), 'Task resumed')
+    const pause = () => attempt(() => change({ status: 'paused' }), 'Task paused')
+
     function startEditing() {
         name = task.name
         instructions = task.instructions
@@ -178,16 +181,10 @@
                 disabled={!data.enabled || isGoing}
                 onclick={() => attempt(run, 'Run started')}>Run now</Button>
             {#if task.status === 'paused'}
-                <Button
-                    variant="outline"
-                    class="cursor-pointer"
-                    onclick={() => attempt(() => change({ status: 'active' }), 'Task resumed')}
+                <Button variant="outline" class="cursor-pointer max-sm:hidden" onclick={resume}
                     >Resume</Button>
             {:else if !finished}
-                <Button
-                    variant="outline"
-                    class="cursor-pointer"
-                    onclick={() => attempt(() => change({ status: 'paused' }), 'Task paused')}
+                <Button variant="outline" class="cursor-pointer max-sm:hidden" onclick={pause}
                     >Pause</Button>
             {/if}
             <DropdownMenu.Root>
@@ -204,6 +201,15 @@
                     {/snippet}
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Content align="end">
+                    {#if task.status === 'paused'}
+                        <DropdownMenu.Item class="sm:hidden" onclick={resume}>
+                            <Clock /> Resume
+                        </DropdownMenu.Item>
+                    {:else if !finished}
+                        <DropdownMenu.Item class="sm:hidden" onclick={pause}>
+                            <Pause /> Pause
+                        </DropdownMenu.Item>
+                    {/if}
                     <DropdownMenu.Item
                         variant="destructive"
                         onclick={() => (confirmingDelete = true)}>
@@ -299,7 +305,10 @@
                                 : undefined}>
                             {#snippet status()}
                                 {#if run.status === 'queued' || run.status === 'running'}
-                                    <StatusBadge tone="info" label="Running" spinning />
+                                    <StatusBadge
+                                        tone="info"
+                                        label={run.error ? 'Trying again' : 'Running'}
+                                        spinning />
                                 {:else if run.status === 'waiting'}
                                     <StatusBadge tone="warning" label="Needs you" />
                                 {:else if run.status === 'failed'}
