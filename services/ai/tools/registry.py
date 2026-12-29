@@ -109,7 +109,10 @@ class ToolCallSource:
     source_type: str
     source_name: str
     action_name: str
+    description: str
     is_write: bool
+    # Runs with the source's shared credential rather than the person's own.
+    uses_shared_account: bool
 
 
 class ToolRegistry:
@@ -144,6 +147,12 @@ class ToolRegistry:
         # folder's command tool after the device goes offline.
         return False
 
+    def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                return _describe_source(handler, tool_name)
+        return None
+
     async def check_oauth_required(
         self, tool_name: str, tool_input: dict, context: ToolContext
     ) -> OAuthRequiredPayload | None:
@@ -174,6 +183,11 @@ class ToolRegistry:
         )
 
 
+def _describe_source(handler: ToolHandler, tool_name: str) -> ToolCallSource | None:
+    describe = getattr(handler, "tool_call_source", None)
+    return describe(tool_name) if describe else None
+
+
 async def _execute_and_report(
     handler: ToolHandler,
     tool_name: str,
@@ -181,8 +195,7 @@ async def _execute_and_report(
     context: ToolContext,
     listeners: list[AIExtension],
 ) -> ToolResult:
-    describe = getattr(handler, "tool_call_source", None)
-    source: ToolCallSource | None = describe(tool_name) if describe else None
+    source = _describe_source(handler, tool_name)
     started_at = datetime.now(UTC)
     started = time.monotonic()
 
@@ -201,6 +214,11 @@ async def _execute_and_report(
                 agent_run_id=context.agent_run_id,
                 tool_call_id=context.tool_call_id,
                 approval_id=context.approval.id if context.approval else None,
+                approval_source=(
+                    context.approval.approval_source.value
+                    if context.approval and context.approval.approval_source
+                    else None
+                ),
                 source_id=source.source_id if source else None,
                 source_type=source.source_type if source else None,
                 source_name=source.source_name if source else None,

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from approvals.reviewer import ApprovalReviewer
 from db.model_providers import ModelRecord
 from db.models import Source, UserConfiguration
 from db.tool_approvals import ToolApprovalsRepository
@@ -39,3 +40,4 @@ class DelegateDependencies:
     runs_repo: SubagentRunsRepository
     compactor: ConversationCompactor
     approvals_repo: ToolApprovalsRepository
+    approval_reviewer: ApprovalReviewer

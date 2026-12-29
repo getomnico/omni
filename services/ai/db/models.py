@@ -14,6 +14,23 @@ from routing.tiers import ModelTier
 logger = logging.getLogger(__name__)
 
 
+class ApprovalMode(str, Enum):
+    """What a chat does before it changes something in a connected app."""
+
+    ASK = "ask"
+    AUTO = "auto"
+
+
+@dataclass(frozen=True)
+class AllowedAction:
+    """An action the person always allows, with the call they approved as the
+    example that later calls are compared with."""
+
+    source_id: str
+    action_name: str
+    example: dict[str, Any]
+
+
 class DoclingQualityPreset(str, Enum):
     FAST = "fast"
     BALANCED = "balanced"
@@ -194,12 +211,17 @@ class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
     memory_mode_default: MemoryMode = MemoryMode.ON
+    # Whether people may use auto-approve mode and always-allowed actions.
+    skip_approvals_enabled: bool = True
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
         values = {row["key"]: row.get("value") for row in rows}
 
         docling_enabled = _read_configuration_bool(values.get("docling_enabled"))
+        skip_approvals_enabled = _read_configuration_bool(
+            values.get("skip_approvals_enabled")
+        )
         raw_preset = _read_configuration_string(
             values.get("docling_quality_preset"), "preset"
         )
@@ -228,6 +250,7 @@ class GlobalConfiguration:
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
             memory_mode_default=memory_mode_default or MemoryMode.ON,
+            skip_approvals_enabled=skip_approvals_enabled is not False,
         )
 
 

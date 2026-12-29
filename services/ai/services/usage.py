@@ -29,6 +29,7 @@ class UsagePurpose(StrEnum):
     SUBAGENT = "subagent"
     MODEL_ROUTING = "model_routing"
     MEMORY_REVIEW = "memory_review"
+    APPROVAL_CHECK = "approval_check"
 
 
 @dataclass

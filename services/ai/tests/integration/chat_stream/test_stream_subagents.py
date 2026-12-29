@@ -17,8 +17,9 @@ import routers.chat as chat_module
 from db import MessagesRepository
 from db.models import Source
 from extensions.registry import set_active_extensions
-from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
+from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo, TokenUsage
 from db.tool_approvals import (
+    ApprovalSource,
     ToolApproval,
     ToolApprovalsRepository,
     ToolApprovalStatus,
@@ -39,6 +40,7 @@ from tests.integration.chat_stream.support import (
 from tests.unit.test_tool_call_events import Recorder
 from tools import ToolRegistry, ToolResult
 from tools.omni_tool_result import OAuthRequiredPayload
+from tools.registry import ToolCallSource
 
 pytestmark = pytest.mark.integration
 
@@ -1881,3 +1883,56 @@ class TestToolCallEvents:
         assert by_call["toolu_a1"].agent_run_id == run.id
         for event in recorder.events:
             assert (event.chat_id, event.user_id) == (chat_id, user_id)
+
+
+@pytest.mark.usefixtures("fresh_registries", "redis_keys")
+async def test_auto_approve_covers_sub_agents(
+    seeded_chat, redis_client, db_pool, action_handler, monkeypatch
+):
+    chat_id, _user_id, model_id = seeded_chat
+    await db_pool.execute(
+        "UPDATE chats SET approval_mode = 'auto' WHERE id = $1", chat_id
+    )
+    source = ToolCallSource(
+        source_id="source-1",
+        source_type="gmail",
+        source_name="Gmail",
+        action_name="send_email",
+        description="Send an email",
+        is_write=True,
+        uses_shared_account=False,
+    )
+    monkeypatch.setattr(
+        action_handler, "tool_call_source", lambda _name: source, raising=False
+    )
+    llm = ScriptedLLM(model_id, send_and_look_up([text("Sent.")]))
+    prompts: list[str] = []
+
+    async def generate_response(prompt, max_tokens=None, **_kwargs):
+        prompts.append(prompt)
+        reply = {
+            "only_reads": False,
+            "asked_for": True,
+            "goes_further": False,
+            "deletes_or_overwrites": False,
+            "contacts_people": False,
+            "changes_access": False,
+            "sensitive": False,
+            "many_things": False,
+            "unclear": False,
+            "reason": "Fine.",
+        }
+        return json.dumps(reply), TokenUsage(input_tokens=1, output_tokens=1)
+
+    llm.generate_response = generate_response
+
+    events = await run_chat(llm, redis_client, model_id, chat_id)
+
+    assert end_reason(events) == "completed"
+    assert action_handler.executions == [{"to": "pat@example.com"}]
+    # The check judges against what the person typed, not the main agent's
+    # instructions to the sub-agent.
+    assert "Send the email" not in prompts[0]
+    assert '"Hello"' in prompts[0]
+    [approval] = await run_approvals((await runs_by_title(chat_id))["Send"])
+    assert approval.approval_source is ApprovalSource.MODEL_CHECK

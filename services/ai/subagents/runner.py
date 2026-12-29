@@ -22,6 +22,7 @@ from anthropic.types import (
     ToolUseBlockParam,
 )
 
+from approvals.reviewer import ApprovalReviewer
 from config import (
     SUBAGENT_MAX_ITERATIONS,
     SUBAGENT_MAX_MESSAGE_CHARS,
@@ -59,6 +60,7 @@ from tools import (
 )
 from tools.ask_user_handler import TOOL_NAME as ASK_USER_TOOL_NAME
 from tools.meta_handler import LOADER_TOOL_NAMES
+from tools.registry import ToolCallSource
 from tools.toolsets import Toolset
 from tools.turn_builder import build_turn_tools
 
@@ -169,6 +171,11 @@ class _SubagentToolRegistry(ToolRegistry):
             tool_name
         )
 
+    def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
+        if not self._available(tool_name):
+            return None
+        return self._toolset.registry.tool_call_source(tool_name)
+
     async def check_oauth_required(self, tool_name, tool_input, context):
         if not self._available(tool_name):
             return None
@@ -230,6 +237,7 @@ class SubagentRunner:
         redis_client: object | None,
         channel: MainAgentChannel,
         pending_interventions: list[ToolApproval] | None = None,
+        approval_reviewer: ApprovalReviewer,
     ) -> None:
         self.run = run
         self.model = model
@@ -245,6 +253,7 @@ class SubagentRunner:
         self.redis_client = redis_client
         self.channel = channel
         self.pending_interventions = pending_interventions
+        self.approval_reviewer = approval_reviewer
 
     async def execute(self) -> SubagentOutcome:
         """Run the sub-agent, or continue a paused one from its stored
@@ -389,6 +398,7 @@ class SubagentRunner:
             usage_purpose=UsagePurpose.SUBAGENT,
             agent_run_id=self.run.id,
             inbox=self.channel.inbox_messages,
+            approval_reviewer=self.approval_reviewer,
         )
         try:
             async for frame in frames:

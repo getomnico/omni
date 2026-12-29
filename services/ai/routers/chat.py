@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from agents.executor import _build_source_filter
 from agents.models import Agent
 from agents.repository import AgentRepository, AgentRunRepository
+from approvals.reviewer import ApprovalReviewer
 from attachments import expand_mentions, expand_uploads
 from config import (
     AGENT_MAX_ITERATIONS,
@@ -527,6 +528,7 @@ async def _build_delegate_handler(
     compactor: ConversationCompactor,
     approvals_repo: ToolApprovalsRepository,
     local_folder: LocalFolder | None,
+    approval_reviewer: ApprovalReviewer,
 ) -> DelegateToolHandler:
     # Every sub-agent of the chat shares one fetch of sources, connector
     # catalog, skills and operator values. Only the meta handler, which tracks
@@ -595,6 +597,7 @@ async def _build_delegate_handler(
             runs_repo=SubagentRunsRepository(),
             compactor=compactor,
             approvals_repo=approvals_repo,
+            approval_reviewer=approval_reviewer,
         )
     )
 
@@ -1451,7 +1454,13 @@ class StreamChatHandler:
             before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
         )
         subagents: SubagentSupervisor | None = None
+        approval_reviewer: ApprovalReviewer | None = None
         if not chat.agent_id:
+            approval_reviewer = ApprovalReviewer(
+                chat_id=chat_id,
+                user_id=chat.user_id,
+                resolve_model=request.app.state.provider_cache.resolve_secondary_or_default,
+            )
             delegate_handler = await _build_delegate_handler(
                 request,
                 chat,
@@ -1464,6 +1473,7 @@ class StreamChatHandler:
                 compactor=compactor,
                 approvals_repo=approvals_repo,
                 local_folder=self.local_folder,
+                approval_reviewer=approval_reviewer,
             )
             registry.register(delegate_handler)
             build_result.always_on_handlers.append(delegate_handler)
@@ -1505,6 +1515,7 @@ class StreamChatHandler:
             transform_steering_message=transform_steering_message,
             subagents=subagents,
             agent_id=chat.agent_id,
+            approval_reviewer=approval_reviewer,
         )
         if routed:
             gen = _with_leading_event(await _model_selected_event(chat), gen)
