@@ -1,8 +1,18 @@
 <script lang="ts">
     import { Button } from '$lib/components/ui/button'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import * as Popover from '$lib/components/ui/popover'
     import * as Select from '$lib/components/ui/select'
-    import { ArrowRight, ArrowUp, Loader2, Square, Search, FileText, Plus } from '@lucide/svelte'
+    import {
+        ArrowRight,
+        ArrowUp,
+        Loader2,
+        Square,
+        Search,
+        FileText,
+        Paperclip,
+        Plus,
+    } from '@lucide/svelte'
     import { onDestroy, tick } from 'svelte'
     import { MediaQuery } from 'svelte/reactivity'
     import { cn } from '$lib/utils'
@@ -56,6 +66,8 @@
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
         attachments?: Snippet
+        /** More items for the + menu. Without them, + opens the file picker. */
+        addMenuItems?: Snippet<[{ close: () => void }]>
         mentionedDocs?: MentionedDocument[]
         canSubmit?: boolean
         ariaLabel?: string
@@ -93,11 +105,14 @@
         onAttachClick,
         onFilesDropped,
         attachments,
+        addMenuItems,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
         ariaLabel = undefined,
         fixedModelLabel = null,
     }: UserInputProps = $props()
+
+    let addMenuOpen = $state(false)
 
     let isDragging = $state(false)
 
@@ -774,7 +789,40 @@
                 showStop && showSend ? 'pr-19 pointer-coarse:pr-21' : 'pr-10 pointer-coarse:pr-11',
                 inputMode === 'search' ? 'invisible opacity-0' : 'delay-100',
             )}>
-            {#if onAttachClick}
+            {#if onAttachClick && addMenuItems}
+                <DropdownMenu.Root bind:open={addMenuOpen}>
+                    <DropdownMenu.Trigger>
+                        {#snippet child({ props })}
+                            <Button
+                                {...props}
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                class={cn(
+                                    'text-muted-foreground cursor-pointer pointer-coarse:size-9',
+                                    addMenuOpen && 'bg-accent text-foreground',
+                                )}
+                                onclick={(e) => {
+                                    e.stopPropagation()
+                                    ;(props.onclick as ((e: MouseEvent) => void) | undefined)?.(e)
+                                }}
+                                aria-label="Add files or a folder">
+                                <Plus class="size-4" />
+                            </Button>
+                        {/snippet}
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content
+                        align="start"
+                        class="w-72 data-[state=closed]:animate-none data-[state=open]:animate-none">
+                        <DropdownMenu.Item onclick={() => onAttachClick()}>
+                            <Paperclip />
+                            Attach files
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Separator />
+                        {@render addMenuItems({ close: () => (addMenuOpen = false) })}
+                    </DropdownMenu.Content>
+                </DropdownMenu.Root>
+            {:else if onAttachClick}
                 <Tooltip.Provider delayDuration={300}>
                     <Tooltip.Root>
                         <Tooltip.Trigger>
