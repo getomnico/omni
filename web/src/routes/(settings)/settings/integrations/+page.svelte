@@ -355,7 +355,7 @@
                                             <DropdownMenu.Separator />
                                         {/if}
                                         <DropdownMenu.Item
-                                            class="text-danger-foreground"
+                                            variant="destructive"
                                             onSelect={() => (sourceToDisconnect = source)}>
                                             Disconnect
                                         </DropdownMenu.Item>
