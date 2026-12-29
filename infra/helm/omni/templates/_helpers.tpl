@@ -164,6 +164,26 @@ DATABASE_PASSWORD
 {{- end }}
 {{- end }}
 
+{{/* ---- Secrets for calls between services ---- */}}
+{{- define "omni.serviceSecrets.secretName" -}}
+{{- /* `helm upgrade --reuse-values` leaves serviceSecrets unset on older releases. */ -}}
+{{- default (printf "%s-service-secrets" (include "omni.fullname" .)) ((.Values.serviceSecrets).existingSecret) -}}
+{{- end }}
+
+{{/* Call with a dict: root, services (list of names such as WEB). */}}
+{{- define "omni.env.serviceSecrets" -}}
+{{- $name := include "omni.serviceSecrets.secretName" .root -}}
+{{- range $i, $service := .services }}
+{{- if $i }}
+{{ end -}}
+- name: {{ $service }}_SERVICE_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ $name }}
+      key: {{ $service }}_SERVICE_SECRET
+{{- end }}
+{{- end }}
+
 {{/* ---- Encryption ---- */}}
 {{- define "omni.encryption.secretName" -}}
 {{- default (include "omni.secretName" .) .Values.encryption.existingSecret -}}

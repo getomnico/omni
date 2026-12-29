@@ -30,35 +30,6 @@ impl std::fmt::Display for TriggerType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SyncProgress {
-    pub sync_run_id: String,
-    pub source_id: String,
-    pub status: String,
-    pub documents_scanned: i32,
-    pub documents_processed: i32,
-    pub documents_updated: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScheduleInfo {
-    pub source_id: String,
-    pub source_name: String,
-    pub source_type: String,
-    pub sync_interval_seconds: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_sync_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_sync_at: Option<String>,
-    pub sync_status: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifestSourceContext {
     pub id: String,
     pub source_type: String,

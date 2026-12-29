@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, isHttpError, isRedirect, redirect, type RequestEvent } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
@@ -145,7 +146,7 @@ async function completeLinkedCallback(
 }
 
 async function completeCallback(event: RequestEvent, user: CallbackUser): Promise<never> {
-    const { url, fetch } = event
+    const { url } = event
     const code = url.searchParams.get('code')
     const stateToken = url.searchParams.get('state')
     const oauthError = url.searchParams.get('error')
@@ -307,7 +308,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     ): Promise<Record<string, unknown> | null> => {
         try {
             const cmUrl = getConfig().services.connectorManagerUrl
-            const resp = await fetch(`${cmUrl}/oauth/credential-ready`, {
+            const resp = await serviceFetch(`${cmUrl}/oauth/credential-ready`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
@@ -435,7 +436,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             !isSyncDisabledConfig(source.config)
         ) {
             try {
-                const syncResponse = await fetch(
+                const syncResponse = await serviceFetch(
                     `${getConfig().services.connectorManagerUrl}/sync`,
                     {
                         method: 'POST',
@@ -841,12 +842,12 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
         }
         try {
             const syncResponse = incrementalSyncSourceIds.has(sourceId)
-                ? await fetch(`${connectorManagerUrl}/sync`, {
+                ? await serviceFetch(`${connectorManagerUrl}/sync`, {
                       method: 'POST',
                       headers: { 'content-type': 'application/json' },
                       body: JSON.stringify({ source_id: sourceId, sync_mode: 'incremental' }),
                   })
-                : await fetch(`${connectorManagerUrl}/sync/${sourceId}`, {
+                : await serviceFetch(`${connectorManagerUrl}/sync/${sourceId}`, {
                       method: 'POST',
                   })
             if (!syncResponse.ok && syncResponse.status !== 409) {

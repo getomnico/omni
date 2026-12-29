@@ -13,6 +13,7 @@ use shared::db::repositories::service_credentials::ServiceCredentialsRepo;
 use shared::models::{AuthType, ConnectorManifest, IntegrationType, ServiceCredential, SyncType};
 use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
+use shared::test_utils::{TEST_CALLER_SECRET, test_callers};
 use sqlx::PgPool;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -122,7 +123,11 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
     let app_state = AppState {
         db_pool: test_env.db_pool.clone(),
         redis_client: redis_client.clone(),
-        ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
+        ai_client: AIClient::new(
+            test_env.mock_ai_server.base_url.clone(),
+            TEST_CALLER_SECRET.to_string(),
+        ),
+        callers: test_callers(),
         extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(config.extraction_concurrency)),
         config,
         sync_manager,

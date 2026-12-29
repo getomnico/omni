@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 import redis.asyncio as aioredis
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from anthropic.types import (
     TextBlockParam,
     CitationsConfigParam,
@@ -47,8 +46,9 @@ TYPE_VALID_VALUES = [
 ]
 
 _MAX_DISPLAYED_VALUES = 20
-_OPERATOR_VALUES_CACHE_KEY = "search:operator_values"
+_OPERATOR_VALUES_CACHE_PREFIX = "search:operator_values"
 _OPERATOR_VALUES_CACHE_TTL = 300  # 5 minutes
+_OPERATOR_VALUES = TypeAdapter(dict[str, list[str]])
 
 # Text from the results that one search may add to the conversation. Every later
 # model call reads it again, so it is bounded however long the passages are. It
@@ -59,62 +59,51 @@ _RESULT_TEXT_BUDGET = 10_000
 _SHORT_EXCERPT_CHARS = 200
 
 
-# In-memory cache so the hot path (every LLM call) is a timestamp check, not a Redis round-trip.
-_operator_values_mem: dict[str, list[str]] = {}
-_operator_values_mem_ts: float = 0
-
-
 async def fetch_operator_values(
     searcher_client: SearcherClient,
     search_operators: list[SearchOperator],
+    *,
+    user_id: str | None,
+    admin_access: bool,
     redis_client: aioredis.Redis | None = None,
 ) -> dict[str, list[str]]:
-    """Fetch and cache distinct values for dynamic search operators.
+    """Fetch distinct values for dynamic search operators.
 
-    Cache hierarchy: in-memory (instant) → Redis (network) → searcher API (DB query).
+    The values come from documents, so they are looked up and cached per user.
+    With admin_access, they come from all documents.
     """
-    global _operator_values_mem, _operator_values_mem_ts
-
-    now = time.monotonic()
-    if (
-        _operator_values_mem
-        and (now - _operator_values_mem_ts) < _OPERATOR_VALUES_CACHE_TTL
-    ):
-        return _operator_values_mem
-
-    if redis_client:
-        try:
-            cached = await redis_client.get(_OPERATOR_VALUES_CACHE_KEY)
-            if cached:
-                _operator_values_mem = json.loads(cached)
-                _operator_values_mem_ts = now
-                return _operator_values_mem
-        except Exception as e:
-            logger.warning(f"Failed to read operator values cache: {e}")
-
-    attribute_keys = [
-        op.attribute_key
-        for op in search_operators
-        if op.operator not in _UNIVERSAL_OPERATORS and op.attribute_key
-    ]
+    attribute_keys = sorted(
+        {
+            op.attribute_key
+            for op in search_operators
+            if op.operator not in _UNIVERSAL_OPERATORS and op.attribute_key
+        }
+    )
     if not attribute_keys:
         return {}
 
+    owner = "admin" if admin_access else f"user:{user_id}"
+    cache_key = f"{_OPERATOR_VALUES_CACHE_PREFIX}:{owner}:{','.join(attribute_keys)}"
+    if redis_client:
+        try:
+            cached = await redis_client.get(cache_key)
+            if cached:
+                return _OPERATOR_VALUES.validate_json(cached)
+        except Exception as e:
+            logger.warning(f"Failed to read operator values cache: {e}")
+
     try:
-        values = await searcher_client.get_attribute_values(attribute_keys)
+        values = await searcher_client.get_attribute_values(
+            attribute_keys, user_id=user_id, admin_access=admin_access
+        )
     except Exception as e:
         logger.warning(f"Failed to fetch operator values from searcher: {e}")
         return {}
 
-    _operator_values_mem = values
-    _operator_values_mem_ts = now
-
-    if redis_client and values:
+    if redis_client:
         try:
             await redis_client.set(
-                _OPERATOR_VALUES_CACHE_KEY,
-                json.dumps(values),
-                ex=_OPERATOR_VALUES_CACHE_TTL,
+                cache_key, json.dumps(values), ex=_OPERATOR_VALUES_CACHE_TTL
             )
         except Exception as e:
             logger.warning(f"Failed to cache operator values: {e}")

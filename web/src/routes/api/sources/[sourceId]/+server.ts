@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
@@ -106,7 +107,7 @@ export const DELETE: RequestHandler = async (event) => {
 
     for (const sync of runningSyncs) {
         try {
-            await fetch(`${connectorManagerUrl}/sync/${sync.id}/cancel`, {
+            await serviceFetch(`${connectorManagerUrl}/sync/${sync.id}/cancel`, {
                 method: 'POST',
             })
         } catch (err) {

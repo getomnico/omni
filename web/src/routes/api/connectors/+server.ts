@@ -1,9 +1,10 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { getConfig } from '$lib/server/config'
 import { logger } from '$lib/server/logger'
 
-export const GET: RequestHandler = async ({ locals, fetch: serverFetch }) => {
+export const GET: RequestHandler = async ({ locals }) => {
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -15,7 +16,7 @@ export const GET: RequestHandler = async ({ locals, fetch: serverFetch }) => {
     }
 
     try {
-        const response = await serverFetch(`${cmUrl}/connectors`)
+        const response = await serviceFetch(`${cmUrl}/connectors`)
         if (!response.ok) {
             throw error(response.status as 502, 'Failed to fetch connectors from manager')
         }

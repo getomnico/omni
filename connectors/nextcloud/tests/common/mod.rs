@@ -1,3 +1,4 @@
+use shared::test_utils::{TEST_CALLER_SECRET, test_callers};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -85,7 +86,11 @@ impl Fixture {
         let app = create_app(AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
-            ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
+            ai_client: AIClient::new(
+                test_env.mock_ai_server.base_url.clone(),
+                TEST_CALLER_SECRET.to_string(),
+            ),
+            callers: test_callers(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 config.extraction_concurrency,
             )),

@@ -250,7 +250,7 @@ export const PUT: RequestHandler = async (event) => {
         await pruneRemoteMcpCapabilities(updated.id, fetch)
     }
     if (updated.isActive) {
-        await refreshRemoteMcpCatalog(updated.id, fetch)
+        await refreshRemoteMcpCatalog(updated.id)
     }
 
     const credential = await getOrgRemoteMcpCredential(updated.id)

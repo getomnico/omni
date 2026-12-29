@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
@@ -30,7 +31,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 
     let resp: Response
     try {
-        resp = await fetch(`${env.AI_SERVICE_URL}/uploads/${upstreamId}`)
+        resp = await serviceFetch(`${env.AI_SERVICE_URL}/uploads/${upstreamId}`)
     } catch (err) {
         logger.error('Upload fetch failed', err as Error, {
             aiServiceUrl: env.AI_SERVICE_URL,

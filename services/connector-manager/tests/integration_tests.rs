@@ -3,10 +3,12 @@ mod common;
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
+use omni_connector_manager::create_app;
 use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
 use serde_json::json;
+use shared::callers::CALLER_SECRET_HEADER;
 use shared::db::repositories::{
     ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
     ServiceCredentialsRepo, SourceTypeRegistration, SyncRunRepository,
@@ -17,6 +19,7 @@ use shared::models::{
     ServiceCredential, SyncStatus, SyncType,
 };
 use shared::queue::EventQueue;
+use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
 use time::OffsetDateTime;
 
 struct DummyConnectorEmitter<'a> {
@@ -2865,4 +2868,78 @@ async fn pushed_source_is_never_synced_and_its_person_events_land_in_people() {
     assert!(!person_has_source_entry(pool, "grace@example.com", &source_id).await);
 
     processor_handle.abort();
+}
+
+#[tokio::test]
+async fn test_routes_only_accept_their_own_callers() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    // The app without the secrets that the fixture adds.
+    let server = TestServer::new(create_app(fixture.state.clone())).unwrap();
+    let status = async |path: &str, secret: Option<&str>| {
+        let mut request = server.get(path);
+        if let Some(secret) = secret {
+            request = request.add_header(CALLER_SECRET_HEADER, secret);
+        }
+        request.await.status_code()
+    };
+
+    assert_eq!(status("/health", None).await, StatusCode::OK);
+    for (path, web, ai) in [
+        ("/sources", StatusCode::OK, StatusCode::FORBIDDEN),
+        ("/connectors/catalog", StatusCode::OK, StatusCode::FORBIDDEN),
+        ("/sources/active", StatusCode::FORBIDDEN, StatusCode::OK),
+        ("/skills", StatusCode::FORBIDDEN, StatusCode::OK),
+        ("/connectors", StatusCode::OK, StatusCode::OK),
+    ] {
+        assert_eq!(status(path, None).await, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(
+            status(path, Some("not-a-secret")).await,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+        assert_eq!(status(path, Some(TEST_WEB_SECRET)).await, web, "{path}");
+        assert_eq!(status(path, Some(TEST_AI_SECRET)).await, ai, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn test_web_app_can_only_run_read_actions() {
+    for (mode, expected) in [
+        (ActionMode::Read, StatusCode::OK),
+        (ActionMode::Write, StatusCode::FORBIDDEN),
+    ] {
+        let fixture = common::setup_test_fixture().await.unwrap();
+        let server = test_server_no_expect(&fixture);
+        let pool = fixture.state.db_pool.pool();
+        register_action_manifest(
+            &fixture,
+            "darwinbox",
+            "darwinbox",
+            None,
+            ActionCredentialScope::User,
+            false,
+            mode,
+            true,
+        )
+        .await;
+        let source_id = seed_source(pool, "darwinbox", true).await;
+        seed_org_credential(pool, &source_id).await;
+
+        let status = server
+            .post("/action")
+            .add_header(CALLER_SECRET_HEADER, TEST_WEB_SECRET)
+            .json(&json!({
+                "source_id": source_id,
+                "user_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N6",
+                "action": "test_action",
+                "params": {},
+            }))
+            .await
+            .status_code();
+        assert_eq!(status, expected);
+        assert_eq!(
+            fixture.mock_connector.get_action_requests().len(),
+            usize::from(expected == StatusCode::OK)
+        );
+    }
 }

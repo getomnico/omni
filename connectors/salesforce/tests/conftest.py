@@ -22,6 +22,7 @@ import pytest
 import pytest_asyncio
 import uvicorn
 from omni_connector import SyncContext, SyncMode
+from omni_connector.testing.harness import WEB_CALLER_HEADERS
 from omni_connector.testing import OmniTestHarness, SeedHelper
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -46,7 +47,9 @@ def _parse_ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-async def set_source_config(harness: Any, source_id: str, config: Mapping[str, object]) -> None:
+async def set_source_config(
+    harness: Any, source_id: str, config: Mapping[str, object]
+) -> None:
     """Replace a source's config (used to exercise visibility settings)."""
     await harness.db_pool.execute(
         "UPDATE sources SET config = $2::jsonb WHERE id = $1::char(26)",
@@ -141,9 +144,7 @@ class FakeSdkClient:
         ]
 
 
-def salesforce_config(
-    mock_server: str, **overrides: object
-) -> dict[str, object]:
+def salesforce_config(mock_server: str, **overrides: object) -> dict[str, object]:
     config: dict[str, object] = {"instance_url": mock_server}
     config.update(overrides)
     return config
@@ -650,7 +651,9 @@ def _parse_soql(soql: str) -> ParsedSoql:
     if not object_match:
         raise ValueError(f"Invalid SOQL: {soql}")
     object_type = object_match.group(1)
-    where_match = re.search(r"\bWHERE\s+(.+?)(?:\s+ORDER BY|\s+LIMIT|$)", soql, re.IGNORECASE)
+    where_match = re.search(
+        r"\bWHERE\s+(.+?)(?:\s+ORDER BY|\s+LIMIT|$)", soql, re.IGNORECASE
+    )
     where = where_match.group(1).strip() if where_match else None
     order_match = re.search(r"ORDER BY\s+(.+?)(?:\s+LIMIT|$)", soql, re.IGNORECASE)
     order_by = (
@@ -718,7 +721,9 @@ def _split_top_level_and(where: str) -> list[str]:
 
 def _matches_clause(record: Mapping[str, object], clause: str) -> bool:
     clause = clause.strip()
-    if re.match(r"ParentId\s+IN\s*\(SELECT\s+Id\s+FROM\s+Case\s+WHERE\s+", clause, re.IGNORECASE):
+    if re.match(
+        r"ParentId\s+IN\s*\(SELECT\s+Id\s+FROM\s+Case\s+WHERE\s+", clause, re.IGNORECASE
+    ):
         return True
     # Keyset delta clause: (SystemModstamp > X OR (SystemModstamp = X AND Id > 'Y'))
     keyset = re.search(
@@ -745,7 +750,8 @@ def _matches_clause(record: Mapping[str, object], clause: str) -> bool:
     if id_keyset:
         value = str(record.get(id_keyset.group(1), ""))
         return value > id_keyset.group(2) or (
-            value == id_keyset.group(3) and str(record.get("Id", "")) > id_keyset.group(4)
+            value == id_keyset.group(3)
+            and str(record.get("Id", "")) > id_keyset.group(4)
         )
 
     queue_keyset = re.search(
@@ -774,7 +780,8 @@ def _matches_clause(record: Mapping[str, object], clause: str) -> bool:
             return False
         parsed_value = _parse_ts(str(value))
         return parsed_value > threshold or (
-            parsed_value == threshold and str(record.get("Id", "")) > generic_keyset.group(4)
+            parsed_value == threshold
+            and str(record.get("Id", "")) > generic_keyset.group(4)
         )
 
     mod_ge = re.search(r"SystemModstamp\s*>=\s*([^ )]+)", clause)
@@ -853,7 +860,10 @@ def _matches_clause(record: Mapping[str, object], clause: str) -> bool:
 
 def _matches_where(record: Mapping[str, object], where: str) -> bool:
     """Evaluate every top-level AND constraint, including upper bounds."""
-    return all(_matches_clause(record, clause) for clause in _split_top_level_and(where))
+    return all(
+        _matches_clause(record, clause) for clause in _split_top_level_and(where)
+    )
+
 
 # ---------------------------------------------------------------------------
 # Mock Salesforce API
@@ -960,7 +970,9 @@ class MockSalesforceAPI:
     def add_contact(self, record_id: str = "003000000000001", **kwargs: Any) -> None:
         self.add_record("Contact", _contact_payload(record_id, **kwargs))
 
-    def add_opportunity(self, record_id: str = "006000000000001", **kwargs: Any) -> None:
+    def add_opportunity(
+        self, record_id: str = "006000000000001", **kwargs: Any
+    ) -> None:
         self.add_record("Opportunity", _opportunity_payload(record_id, **kwargs))
 
     def add_lead(self, record_id: str = "00Q000000000001", **kwargs: Any) -> None:
@@ -981,10 +993,16 @@ class MockSalesforceAPI:
         related_id: str | None = None,
         **kwargs: Any,
     ) -> None:
-        self.add_record("Group", _group_payload(group_id, related_id=related_id, **kwargs))
+        self.add_record(
+            "Group", _group_payload(group_id, related_id=related_id, **kwargs)
+        )
 
-    def add_group_member(self, member_id: str, group_id: str, user_or_group_id: str) -> None:
-        self.add_record("GroupMember", _group_member_payload(member_id, group_id, user_or_group_id))
+    def add_group_member(
+        self, member_id: str, group_id: str, user_or_group_id: str
+    ) -> None:
+        self.add_record(
+            "GroupMember", _group_member_payload(member_id, group_id, user_or_group_id)
+        )
 
     def add_role(self, role_id: str = "00E000000000001", **kwargs: Any) -> None:
         self.add_record("UserRole", _role_payload(role_id, **kwargs))
@@ -994,7 +1012,10 @@ class MockSalesforceAPI:
         self.add_record(
             object_type,
             _share_payload(
-                object_type, f"{object_type}-{self.next_record_id}", parent_field, **kwargs
+                object_type,
+                f"{object_type}-{self.next_record_id}",
+                parent_field,
+                **kwargs,
             ),
         )
         self.next_record_id += 1
@@ -1026,8 +1047,12 @@ class MockSalesforceAPI:
             role_id="00E000000000001",
         )
         self.add_role("00E000000000001", name="Sales Manager")
-        self.add_role("00E000000000002", name="Support Rep", parent_role_id="00E000000000003")
-        self.add_role("00E000000000003", name="Support Manager", parent_role_id="00E000000000001")
+        self.add_role(
+            "00E000000000002", name="Support Rep", parent_role_id="00E000000000003"
+        )
+        self.add_role(
+            "00E000000000003", name="Support Manager", parent_role_id="00E000000000001"
+        )
         self.add_group("00G000000000001", name="Support Queue", group_type="Queue")
         self.add_group_member("00M000000000001", "00G000000000001", "005000000000002")
         self.add_group("00G000000000002", name="Execs", group_type="Public")
@@ -1074,7 +1099,9 @@ class MockSalesforceAPI:
                 for record in self.objects.get("Case", [])
                 if _matches_where(record, semi_join.group(1).strip())
             }
-            records = [record for record in records if record.get("ParentId") in case_ids]
+            records = [
+                record for record in records if record.get("ParentId") in case_ids
+            ]
         if parsed.order_by:
 
             def sort_key(record: Mapping[str, object]) -> tuple[object, ...]:
@@ -1116,7 +1143,9 @@ class MockSalesforceAPI:
                 if match and match.group(1) in group_fields:
                     raise ValueError("mock rejects aliases on grouped fields")
                 if "COUNT" in stripped.upper():
-                    alias_match = re.search(r"COUNT\([^)]*\)\s+(\w+)", part, re.IGNORECASE)
+                    alias_match = re.search(
+                        r"COUNT\([^)]*\)\s+(\w+)", part, re.IGNORECASE
+                    )
                     if alias_match:
                         aliases["__count__"] = alias_match.group(1)
         result: list[dict[str, object]] = []
@@ -1162,7 +1191,9 @@ class MockSalesforceAPI:
             form = await request.form()
             grant_type = form.get("grant_type", "")
             if grant_type != "urn:ietf:params:oauth:grant-type:jwt-bearer":
-                return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
+                return JSONResponse(
+                    {"error": "unsupported_grant_type"}, status_code=400
+                )
             mock.last_assertion = str(form.get("assertion", ""))
             mock.token_issuances += 1
             return JSONResponse(
@@ -1179,7 +1210,9 @@ class MockSalesforceAPI:
             denied = auth_guard()
             if denied:
                 return denied
-            return JSONResponse({"DailyApiRequests": {"Max": 15000, "Remaining": 15000}})
+            return JSONResponse(
+                {"DailyApiRequests": {"Max": 15000, "Remaining": 15000}}
+            )
 
         async def handle_describe(request: Request) -> JSONResponse:
             denied = auth_guard()
@@ -1208,7 +1241,9 @@ class MockSalesforceAPI:
             }
             object_names.update(mock.objects)
             object_names.difference_update(mock.hidden_objects)
-            return JSONResponse({"sobjects": [{"name": name} for name in sorted(object_names)]})
+            return JSONResponse(
+                {"sobjects": [{"name": name} for name in sorted(object_names)]}
+            )
 
         async def handle_picklist(request: Request) -> JSONResponse:
             denied = auth_guard()
@@ -1223,7 +1258,9 @@ class MockSalesforceAPI:
                 if field == "Status"
                 else ["Low", "Medium", "High"]
             )
-            return JSONResponse({"values": [{"value": value, "active": True} for value in values]})
+            return JSONResponse(
+                {"values": [{"value": value, "active": True} for value in values]}
+            )
 
         async def handle_standard_action(request: Request) -> JSONResponse:
             denied = auth_guard()
@@ -1235,7 +1272,9 @@ class MockSalesforceAPI:
             mock.standard_action_requests.append(dict(body))
             if mock.standard_action_5xx_remaining > 0:
                 mock.standard_action_5xx_remaining -= 1
-                return JSONResponse({"message": "ambiguous action failure"}, status_code=500)
+                return JSONResponse(
+                    {"message": "ambiguous action failure"}, status_code=500
+                )
             if mock.standard_action_failure:
                 return JSONResponse(
                     [
@@ -1306,14 +1345,20 @@ class MockSalesforceAPI:
                 mock.rate_limit_remaining -= 1
                 mock.rate_limit_hits += 1
                 return JSONResponse(
-                    [{"message": "rate limited", "errorCode": "REQUEST_LIMIT_EXCEEDED"}],
+                    [
+                        {
+                            "message": "rate limited",
+                            "errorCode": "REQUEST_LIMIT_EXCEEDED",
+                        }
+                    ],
                     status_code=429,
                 )
             if "GROUP BY" in soql.upper():
                 records = mock._aggregate_records(soql)
             else:
                 records = [
-                    _project_record(record, soql) for record in mock._query_records(soql)
+                    _project_record(record, soql)
+                    for record in mock._query_records(soql)
                 ]
                 semi_join = re.search(
                     r"ParentId\s+IN\s*\(SELECT\s+Id\s+FROM\s+Case\s+WHERE\s+(.+?)\)",
@@ -1327,9 +1372,13 @@ class MockSalesforceAPI:
                         if _matches_where(record, semi_join.group(1).strip())
                     }
                     records = [
-                        record for record in records if record.get("ParentId") in case_ids
+                        record
+                        for record in records
+                        if record.get("ParentId") in case_ids
                     ]
-            return JSONResponse({"totalSize": len(records), "done": True, "records": records})
+            return JSONResponse(
+                {"totalSize": len(records), "done": True, "records": records}
+            )
 
         async def handle_deleted(request: Request) -> JSONResponse:
             denied = auth_guard()
@@ -1428,7 +1477,9 @@ class MockSalesforceAPI:
             mock.create_calls += 1
             if mock.create_5xx_remaining > 0:
                 mock.create_5xx_remaining -= 1
-                return JSONResponse({"message": "ambiguous create failure"}, status_code=500)
+                return JSONResponse(
+                    {"message": "ambiguous create failure"}, status_code=500
+                )
             object_type = request.path_params["object_type"]
             body = await request.json()
             if not isinstance(body, Mapping):
@@ -1451,7 +1502,9 @@ class MockSalesforceAPI:
             mock.update_calls += 1
             if mock.update_5xx_remaining > 0:
                 mock.update_5xx_remaining -= 1
-                return JSONResponse({"message": "ambiguous update failure"}, status_code=500)
+                return JSONResponse(
+                    {"message": "ambiguous update failure"}, status_code=500
+                )
             object_type = request.path_params["object_type"]
             record_id = request.path_params["record_id"]
             body = await request.json()
@@ -1627,7 +1680,9 @@ def connector_server(connector_port: int) -> str:
     from salesforce_connector import SalesforceConnector
 
     app = create_app(SalesforceConnector())
-    config = uvicorn.Config(app, host="0.0.0.0", port=connector_port, log_level="warning")
+    config = uvicorn.Config(
+        app, host="0.0.0.0", port=connector_port, log_level="warning"
+    )
     server = uvicorn.Server(config)
 
     thread = threading.Thread(target=server.run, daemon=True)
@@ -1692,5 +1747,7 @@ async def source_id(
 @pytest_asyncio.fixture
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
-    async with httpx.AsyncClient(base_url=harness.connector_manager_url, timeout=30) as client:
+    async with httpx.AsyncClient(
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
+    ) as client:
         yield client

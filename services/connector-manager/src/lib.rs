@@ -24,6 +24,7 @@ use redis::Client as RedisClient;
 use remote_mcp::{gateway::RemoteMcpGateway, registry};
 use shared::{
     AIClient, DatabasePool, ObjectStorage,
+    callers::{AllowedCallers, Callers, Service, require_caller},
     telemetry::{self, TelemetryConfig},
 };
 use std::net::SocketAddr;
@@ -43,43 +44,56 @@ pub struct AppState {
     pub remote_mcp_gateway: Arc<RemoteMcpGateway>,
     pub content_storage: Arc<dyn ObjectStorage>,
     pub ai_client: AIClient,
+    pub callers: Callers,
     pub extraction_semaphore: Arc<Semaphore>,
 }
 
 pub fn create_app(state: AppState) -> Router {
-    Router::new()
-        // Health and management endpoints
-        .route("/health", get(handlers::health_check))
+    let allow = |allowed| {
+        middleware::from_fn_with_state(
+            AllowedCallers {
+                callers: state.callers.clone(),
+                allowed,
+            },
+            require_caller,
+        )
+    };
+    let web_routes = Router::new()
         .route("/sync", post(handlers::trigger_sync))
         .route("/sync/:source_id", post(handlers::trigger_sync_by_id))
         .route("/sync/:id/cancel", post(handlers::cancel_sync))
-        .route("/sync/:id/progress", get(handlers::get_sync_progress))
-        .route("/schedules", get(handlers::list_schedules))
         .route("/sources", get(handlers::list_sources))
-        .route(
-            "/sources/active",
-            get(handlers::list_active_sources_for_capabilities),
-        )
         .route("/sources/:source_id", get(handlers::get_source))
-        .route("/connectors", get(handlers::list_connectors))
         .route("/connectors/catalog", get(handlers::list_connector_catalog))
         .route(
             "/remote-mcp/:source_id/refresh",
             post(handlers::refresh_remote_mcp_catalog),
         )
-        .route("/action", post(handlers::execute_action))
-        .route("/actions", get(handlers::list_actions))
-        .route("/resource", post(handlers::read_resource))
-        .route("/resources", get(handlers::list_resources))
-        .route("/prompt", post(handlers::get_prompt))
-        .route("/prompts", get(handlers::list_prompts))
         .route("/oauth/validate", post(handlers::validate_oauth_credential))
         .route(
             "/oauth/credential-ready",
             post(handlers::oauth_credential_ready),
         )
+        .route_layer(allow(&[Service::Web]));
+    let ai_routes = Router::new()
+        .route(
+            "/sources/active",
+            get(handlers::list_active_sources_for_capabilities),
+        )
+        .route("/resource", post(handlers::read_resource))
+        .route("/prompt", post(handlers::get_prompt))
         .route("/skill", post(handlers::get_skill))
         .route("/skills", get(handlers::list_skills))
+        .route_layer(allow(&[Service::Ai]));
+    let shared_routes = Router::new()
+        .route("/connectors", get(handlers::list_connectors))
+        .route("/action", post(handlers::execute_action))
+        .route_layer(allow(&[Service::Web, Service::Ai]));
+    Router::new()
+        .route("/health", get(handlers::health_check))
+        .merge(web_routes)
+        .merge(ai_routes)
+        .merge(shared_routes)
         // SDK endpoints - called by connectors
         .route("/sdk/register", post(handlers::sdk_register))
         .route("/sdk/events", post(handlers::sdk_emit_event))
@@ -188,7 +202,11 @@ pub async fn run_server() -> AnyhowResult<()> {
         sync_manager: sync_manager.clone(),
         remote_mcp_gateway: remote_mcp_gateway.clone(),
         content_storage,
-        ai_client: AIClient::new(config.ai_service_url.clone()),
+        ai_client: AIClient::new(
+            config.ai_service_url.clone(),
+            Service::ConnectorManager.secret_from_env()?,
+        ),
+        callers: Callers::from_env(&[Service::Web, Service::Ai])?,
         extraction_semaphore: Arc::new(Semaphore::new(config.extraction_concurrency)),
     };
 

@@ -216,7 +216,7 @@ class _DummySearcherClient:
     async def search_capabilities(self, request):
         return SimpleNamespace(results=[])
 
-    async def get_attribute_values(self, attribute_keys):
+    async def get_attribute_values(self, attribute_keys, *, user_id, admin_access):
         return {}
 
 

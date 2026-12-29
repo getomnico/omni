@@ -6,6 +6,7 @@ import logging
 from urllib.parse import unquote
 
 import httpx
+from callers import caller_headers
 from anthropic.types import CitationsConfigParam, PlainTextSourceParam, ToolParam
 
 from db.documents import Document, DocumentsRepository
@@ -286,6 +287,7 @@ class DocumentToolHandler:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
                 f"{self._connector_manager_url}/action",
+                headers=caller_headers(),
                 json={
                     "source_id": doc.source_id,
                     "user_id": context.user_id,

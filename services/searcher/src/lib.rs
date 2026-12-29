@@ -15,6 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use redis::Client as RedisClient;
+use shared::callers::Service;
 use shared::{
     AIClient, DatabasePool, ObjectStorage, SearcherConfig, StorageFactory,
     telemetry::{self, TelemetryConfig},
@@ -130,7 +131,10 @@ pub async fn run_server() -> AnyhowResult<()> {
     let redis_client = RedisClient::open(config.redis.redis_url.clone())?;
     info!("Redis client initialized");
 
-    let ai_client = AIClient::new(config.ai_service_url.clone());
+    let ai_client = AIClient::new(
+        config.ai_service_url.clone(),
+        Service::Searcher.secret_from_env()?,
+    );
     info!("AI client initialized");
 
     let content_storage = StorageFactory::from_env(db_pool.pool().clone()).await?;

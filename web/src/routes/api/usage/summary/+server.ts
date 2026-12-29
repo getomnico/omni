@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { getConfig } from '$lib/server/config'
 import { usageSummarySchema } from '$lib/usage'
@@ -7,7 +8,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/
 const DAYS = /^\d{1,3}$/
 
 // Returns only the signed-in user's own usage.
-export const GET: RequestHandler = async ({ url, locals, fetch }) => {
+export const GET: RequestHandler = async ({ url, locals }) => {
     if (!locals.user) {
         return json({ error: 'Sign in to see usage' }, { status: 401 })
     }
@@ -34,7 +35,7 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
     }
 
     const { services } = getConfig()
-    const response = await fetch(`${services.aiServiceUrl}/usage/summary?${params}`)
+    const response = await serviceFetch(`${services.aiServiceUrl}/usage/summary?${params}`)
     if (response.status === 400) {
         const body = (await response.json()) as { detail: string }
         return json({ error: body.detail }, { status: 400 })

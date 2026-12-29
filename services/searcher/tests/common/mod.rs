@@ -11,6 +11,7 @@ use omni_searcher::{
 use serde_json::{Value, json};
 use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
+use shared::test_utils::TEST_CALLER_SECRET;
 use shared::test_utils::create_test_documents_with_embeddings;
 use shared::{AIClient, ObjectStorage, SearcherConfig, models::DocumentPermissions};
 use std::sync::Arc;
@@ -34,7 +35,10 @@ impl SearcherTestFixture {
         let test_env = TestEnvironment::new().await?;
 
         // Create test AI client and config
-        let ai_client = AIClient::new(test_env.mock_ai_server.base_url.clone());
+        let ai_client = AIClient::new(
+            test_env.mock_ai_server.base_url.clone(),
+            TEST_CALLER_SECRET.to_string(),
+        );
         let config = SearcherConfig {
             port: 8002,
             database: test_env.database_config(),

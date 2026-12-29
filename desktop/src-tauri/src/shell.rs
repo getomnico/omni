@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(not(target_os = "linux"))]
+use tauri::webview::DownloadEvent;
 use tauri::webview::{
-    Cookie, DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
+    Cookie, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
 };
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use url::Url;
@@ -216,7 +218,7 @@ fn js_string(value: &str) -> String {
 }
 
 /// A path in the Downloads folder that doesn't exist yet: "report.pdf", then "report (2).pdf".
-fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
+pub(crate) fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
     let name = std::path::Path::new(name)
         .file_name()
         .map_or_else(|| "download".into(), |n| n.to_string_lossy().into_owned());
@@ -493,32 +495,39 @@ impl Shell {
             NewWindowResponse::Deny
         });
 
-        let downloads = self.app.path().download_dir().ok();
-        builder = builder.on_download(move |_webview, event| match event {
-            DownloadEvent::Requested { url, destination } => {
-                let Some(dir) = downloads.as_ref() else {
-                    return false;
-                };
-                let name = destination
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .or_else(|| {
-                        url.path_segments()
-                            .and_then(|mut s| s.next_back())
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_else(|| "download".into());
-                *destination = unique_download_path(dir, &name);
-                true
-            }
-            DownloadEvent::Finished { path, success, .. } => {
-                if success && let Some(path) = path {
-                    let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+        // WebKitGTK windows share one web context, and every window's download hook stays on it
+        // after the window closes. A closed window's hook cancels each download, so Linux
+        // handles downloads once on the context instead (linux_downloads.rs).
+        #[cfg(not(target_os = "linux"))]
+        {
+            let downloads = self.app.path().download_dir().ok();
+            builder = builder.on_download(move |_webview, event| match event {
+                DownloadEvent::Requested { url, destination } => {
+                    let Some(dir) = downloads.as_ref() else {
+                        tracing::warn!("There's no Downloads folder, so a download was refused");
+                        return false;
+                    };
+                    let name = destination
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .or_else(|| {
+                            url.path_segments()
+                                .and_then(|mut s| s.next_back())
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "download".into());
+                    *destination = unique_download_path(dir, &name);
+                    true
                 }
-                true
-            }
-            _ => true,
-        });
+                DownloadEvent::Finished { path, success, .. } => {
+                    if success && let Some(path) = path {
+                        let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
 
         let permission_origin = origin.clone();
         builder = builder.on_permission_request(move |webview, kind| {
@@ -552,6 +561,8 @@ impl Shell {
         });
 
         let window = builder.build()?;
+        #[cfg(target_os = "linux")]
+        crate::linux_downloads::install(&window, self.app.path().download_dir().ok());
         self.window_state.restore(&window);
         let weak = Arc::downgrade(self);
         let saved = window.clone();

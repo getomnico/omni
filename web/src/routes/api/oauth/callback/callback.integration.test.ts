@@ -7,12 +7,16 @@ import * as schema from '$lib/server/db/schema'
 
 process.env.ENCRYPTION_KEY = 'test-encryption-key-that-is-at-least-32-chars'
 process.env.ENCRYPTION_SALT = 'test-salt-16-chars-min'
+const WEB_SECRET = 'web-secret-0123456789abcdef0123456789'
+process.env.WEB_SERVICE_SECRET = WEB_SECRET
 
 const { oauth, states } = vi.hoisted(() => ({
     oauth: { exchange: vi.fn() },
     states: new Map<string, unknown>(),
 }))
 
+vi.unmock('$lib/server/service-secret')
+vi.mock('$env/dynamic/private', () => ({ env: process.env }))
 vi.mock('$lib/server/db', () => ({
     get db() {
         return getTestDb()
@@ -46,11 +50,15 @@ vi.mock('$lib/server/oauth/state', () => ({
 }))
 
 const admin = { id: ulid(), email: 'admin@example.com', role: 'admin', isActive: true }
-const calls: { url: string; body: unknown }[] = []
+const calls: { url: string; body: unknown; secret: string | null }[] = []
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = String(input)
-    calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null })
+    calls.push({
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        secret: new Headers(init?.headers).get('omni-caller-secret'),
+    })
     return Response.json({})
 }
 
@@ -169,7 +177,11 @@ describe('an admin connecting an org source', () => {
         expect(creds).toHaveLength(1)
         expect(creds[0].userId).toBeNull()
         expect(syncCalls()).toEqual([
-            { url: 'http://cm.test/sync', body: { source_id: source.id, sync_mode: 'full' } },
+            {
+                url: 'http://cm.test/sync',
+                body: { source_id: source.id, sync_mode: 'full' },
+                secret: WEB_SECRET,
+            },
         ])
     })
 
@@ -191,6 +203,24 @@ describe('an admin connecting an org source', () => {
 
         expect(await run(callback('?code=c&state=s', member))).toBe(403)
         expect(syncCalls()).toEqual([])
+    })
+})
+
+describe('a person connecting their own account', () => {
+    it('creates a personal source and starts its first sync', async () => {
+        exchangeFor({ type: 'connect_source', sourceTypes: ['pullfiles'] })
+
+        expect(await run(callback('?code=c&state=s'))).toBe(
+            '/settings/integrations?success=connected',
+        )
+        const [source] = await getTestDb()
+            .select()
+            .from(schema.sources)
+            .where(and(eq(schema.sources.scope, 'user'), eq(schema.sources.createdBy, admin.id)))
+        expect(source.isActive).toBe(true)
+        expect(calls.filter((c) => c.url.startsWith('http://cm.test/sync'))).toEqual([
+            { url: `http://cm.test/sync/${source.id}`, body: null, secret: WEB_SECRET },
+        ])
     })
 })
 

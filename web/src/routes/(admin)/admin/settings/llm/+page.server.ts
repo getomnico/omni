@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { fail } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -44,7 +45,7 @@ const VISION_MODES = ['auto', 'on', 'off']
 
 async function reloadAIProviders() {
     try {
-        await fetch(`${env.AI_SERVICE_URL}/admin/reload-providers`, { method: 'POST' })
+        await serviceFetch(`${env.AI_SERVICE_URL}/admin/reload-providers`, { method: 'POST' })
     } catch (err) {
         console.error('Failed to reload AI providers:', err)
     }
@@ -61,7 +62,7 @@ export interface TokenAllowanceUsage {
 /** This month's usage of each provider that has a monthly token allowance, keyed by provider id. */
 async function fetchTokenAllowances(): Promise<Record<string, TokenAllowanceUsage>> {
     try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/admin/token-allowances`, {
+        const resp = await serviceFetch(`${env.AI_SERVICE_URL}/admin/token-allowances`, {
             signal: AbortSignal.timeout(5000),
         })
         if (!resp.ok) throw new Error(`AI service returned ${resp.status}`)
@@ -86,7 +87,7 @@ async function requestProviderTest(
     providerId: string,
     init?: RequestInit,
 ): Promise<TestModelResponse> {
-    const resp = await fetch(`${env.AI_SERVICE_URL}/admin/providers/${providerId}/test`, {
+    const resp = await serviceFetch(`${env.AI_SERVICE_URL}/admin/providers/${providerId}/test`, {
         method: 'POST',
         ...init,
     })
@@ -159,7 +160,7 @@ async function fetchProviderModels(
     // picker; the default endpoint returns the ranked shortlist.
     const path = `admin/providers/${providerId}/models${opts.catalog ? '/catalog' : ''}`
     try {
-        const resp = await fetch(`${env.AI_SERVICE_URL}/${path}`, { method: 'POST' })
+        const resp = await serviceFetch(`${env.AI_SERVICE_URL}/${path}`, { method: 'POST' })
         if (!resp.ok) return []
 
         const body = (await resp.json()) as ListProviderModelsResponse

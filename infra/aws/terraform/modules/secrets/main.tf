@@ -83,3 +83,28 @@ resource "aws_secretsmanager_secret_version" "encryption_salt" {
   })
 }
 
+# Secrets that Omni's services use to prove who they are to each other.
+resource "random_password" "service" {
+  for_each = toset(["WEB", "AI", "SEARCHER", "CONNECTOR_MANAGER"])
+
+  length  = 48
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "service" {
+  for_each = random_password.service
+
+  name        = "omni/${var.customer_name}/service-secret/${lower(each.key)}"
+  description = "Secret that identifies this Omni service to the others"
+
+  tags = merge(local.common_tags, {
+    Name = "omni-${var.customer_name}-service-secret-${lower(each.key)}"
+  })
+}
+
+resource "aws_secretsmanager_secret_version" "service" {
+  for_each = random_password.service
+
+  secret_id     = aws_secretsmanager_secret.service[each.key].id
+  secret_string = each.value.result
+}

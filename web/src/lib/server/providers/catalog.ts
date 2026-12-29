@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { fail, type ActionFailure } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import { withDraftProvider } from '$lib/server/db/embedding-providers'
@@ -16,7 +17,7 @@ export type CatalogResult = { specs: ProviderSpec[]; error: null } | { specs: nu
 
 export async function fetchProviderCatalog(kind: ProviderKind): Promise<CatalogResult> {
     try {
-        const response = await fetch(`${env.AI_SERVICE_URL}/provider-catalog/${kind}`)
+        const response = await serviceFetch(`${env.AI_SERVICE_URL}/provider-catalog/${kind}`)
         if (!response.ok) {
             return { specs: null, error: `AI service returned ${response.status}` }
         }
@@ -40,7 +41,7 @@ async function validateWithAIService(
 ): Promise<{ config: ProviderConfigValues } | { error: string }> {
     let response: Response
     try {
-        response = await fetch(
+        response = await serviceFetch(
             `${env.AI_SERVICE_URL}/provider-catalog/${kind}/${encodeURIComponent(providerType)}/validate`,
             {
                 method: 'POST',
@@ -70,7 +71,7 @@ export async function testEmbeddingConnection(
 ): Promise<string | null> {
     return withDraftProvider({ name: 'Connection test', providerType, config }, async (id) => {
         try {
-            const response = await fetch(
+            const response = await serviceFetch(
                 `${env.AI_SERVICE_URL}/provider-catalog/embedding/saved/${id}/test`,
                 { method: 'POST' },
             )

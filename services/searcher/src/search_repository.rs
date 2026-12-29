@@ -18,6 +18,11 @@ const CANDIDATE_PADDING: i64 = 200;
 /// the Tantivy index scan, avoiding full result-set materialisation.
 pub const LEXICAL_WINDOW: i64 = 10_000;
 
+/// Attribute values are examples for the search tool, so they come from the most
+/// recently updated documents. This keeps the query fast for people who can read
+/// a very large number of documents.
+const ATTRIBUTE_VALUES_WINDOW: i64 = 50_000;
+
 /// Drop weak fulltext matches relative to the strongest recency-adjusted score.
 /// Keep this in SQL so `total_count` and pagination use the same row universe
 /// as displayed fulltext hits.
@@ -800,13 +805,28 @@ impl SearchDocumentRepository {
         &self,
         keys: &[String],
         limit: i64,
+        source_ids: &[String],
+        user_email: Option<&str>,
+        user_groups: &[String],
     ) -> Result<HashMap<String, Vec<String>>, DatabaseError> {
-        if keys.is_empty() {
+        if keys.is_empty() || source_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let rows: Vec<(String, String)> = sqlx::query_as(
+        let mut filters = vec!["source_id = ANY($3)".to_string()];
+        if let Some(email) = user_email {
+            filters.push(generate_permission_filter(email, user_groups));
+        }
+
+        let query = format!(
             r#"
+            WITH recent AS (
+                SELECT attributes
+                FROM documents
+                WHERE {}
+                ORDER BY updated_at DESC
+                LIMIT {ATTRIBUTE_VALUES_WINDOW}
+            )
             SELECT key, val FROM (
                 SELECT
                     key,
@@ -814,18 +834,21 @@ impl SearchDocumentRepository {
                     ROW_NUMBER() OVER (PARTITION BY key ORDER BY val) AS rn
                 FROM (
                     SELECT DISTINCT k AS key, attributes->>k AS val
-                    FROM documents, UNNEST($1::text[]) AS k
+                    FROM recent, UNNEST($1::text[]) AS k
                     WHERE attributes ? k AND attributes->>k IS NOT NULL
                 ) distinct_vals
             ) ranked
             WHERE rn <= $2
             ORDER BY key, val
             "#,
-        )
-        .bind(keys)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?;
+            filters.join(" AND ")
+        );
+        let rows: Vec<(String, String)> = sqlx::query_as(&query)
+            .bind(keys)
+            .bind(limit)
+            .bind(source_ids)
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut result: HashMap<String, Vec<String>> = HashMap::new();
         for (key, val) in rows {

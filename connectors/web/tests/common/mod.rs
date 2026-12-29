@@ -1,4 +1,5 @@
 use anyhow::Result;
+use shared::test_utils::{TEST_CALLER_SECRET, test_callers};
 use std::future::Future;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -95,7 +96,11 @@ impl WebConnectorTestFixture {
         let cm_state = CMAppState {
             db_pool: test_env.db_pool.clone(),
             redis_client: redis_client.clone(),
-            ai_client: AIClient::new(test_env.mock_ai_server.base_url.clone()),
+            ai_client: AIClient::new(
+                test_env.mock_ai_server.base_url.clone(),
+                TEST_CALLER_SECRET.to_string(),
+            ),
+            callers: test_callers(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 cm_config.extraction_concurrency,
             )),

@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { redirect, fail } from '@sveltejs/kit'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
 import { db } from '$lib/server/db'
@@ -289,11 +290,14 @@ export const actions: Actions = {
         await emitSourceUpdated(event, source)
 
         try {
-            const response = await fetch(`${getConfig().services.connectorManagerUrl}/sync`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ source_id: source.id, sync_mode: 'full' }),
-            })
+            const response = await serviceFetch(
+                `${getConfig().services.connectorManagerUrl}/sync`,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ source_id: source.id, sync_mode: 'full' }),
+                },
+            )
             if (!response.ok && response.status !== 409) {
                 return fail(502, {
                     error: 'Drive scope saved, but the full sync could not start',

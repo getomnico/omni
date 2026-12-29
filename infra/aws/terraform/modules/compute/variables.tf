@@ -133,6 +133,11 @@ variable "encryption_key_arn" {
   type        = string
 }
 
+variable "service_secret_arns" {
+  description = "ARNs of the secrets that identify each service, by service name"
+  type        = map(string)
+}
+
 variable "encryption_salt_arn" {
   description = "ARN of encryption salt secret"
   type        = string

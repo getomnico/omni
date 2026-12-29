@@ -102,6 +102,11 @@ variable "encryption_key_secret_id" {
   type        = string
 }
 
+variable "service_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each service, by service name"
+  type        = map(string)
+}
+
 variable "encryption_salt_secret_id" {
   description = "Secret Manager secret ID for encryption salt"
   type        = string
