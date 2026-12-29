@@ -14,11 +14,15 @@ use common::WebConnectorTestFixture;
 /// Mock page source that returns predefined pages
 struct MockPageSource {
     pages: Vec<WebPage>,
+    failed_urls: Vec<String>,
 }
 
 impl MockPageSource {
     fn new(pages: Vec<WebPage>) -> Self {
-        Self { pages }
+        Self {
+            pages,
+            failed_urls: vec![],
+        }
     }
 
     fn from_html_pages(pages: Vec<(&str, &str)>) -> Self {
@@ -35,6 +39,7 @@ impl PageSource for MockPageSource {
     async fn crawl(
         &self,
         _config: &WebSourceConfig,
+        _known_urls: &[String],
         tx: mpsc::Sender<WebPage>,
     ) -> Result<CrawlResult> {
         for page in &self.pages {
@@ -44,6 +49,7 @@ impl PageSource for MockPageSource {
         }
         Ok(CrawlResult {
             pages_crawled: self.pages.len(),
+            failed_urls: self.failed_urls.clone(),
         })
     }
 }
@@ -571,5 +577,44 @@ async fn test_sync_keeps_pages_when_nothing_could_be_read() -> Result<()> {
 
     assert!(result.unwrap_err().to_string().contains("were kept"));
     assert_eq!(fixture.get_queued_events(&source_id).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_sync_keeps_pages_that_failed_to_load() -> Result<()> {
+    let fixture = WebConnectorTestFixture::new().await?;
+    let user_id = fixture.create_test_user("failed_page@example.com").await?;
+    let source_id = fixture
+        .create_test_source("Failed page", &user_id, "https://partly.example.com")
+        .await?;
+
+    let page = create_test_html("Page", "Content");
+    let home = ("https://partly.example.com/", page.as_str());
+    let first = MockPageSource::from_html_pages(vec![
+        home,
+        ("https://partly.example.com/broken", &page),
+        ("https://partly.example.com/removed", &page),
+    ]);
+    let mut second = MockPageSource::from_html_pages(vec![home]);
+    second.failed_urls = vec!["https://partly.example.com/broken".to_string()];
+
+    for pages in [first, second] {
+        let sync_run_id = fixture.create_sync_run(&source_id).await?;
+        let (config, prior_state, ctx) =
+            fixture.build_sync_context(&sync_run_id, &source_id).await?;
+        fixture
+            .create_sync_manager(Arc::new(pages))
+            .run_sync(config, prior_state, ctx)
+            .await?;
+    }
+
+    let events = fixture.get_queued_events(&source_id).await?;
+    let deleted: Vec<&str> = events
+        .iter()
+        .filter(|event| event["type"] == "document_deleted")
+        .filter_map(|event| event["document_id"].as_str())
+        .collect();
+    let removed = WebPage::url_to_document_id("https://partly.example.com/removed");
+    assert_eq!(deleted, [removed.as_str()]);
     Ok(())
 }
