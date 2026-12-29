@@ -51,6 +51,7 @@ from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
 from db.models import (
     Chat,
+    ChatMessage,
     ProjectAttachmentType,
     Source,
     UserConfiguration,
@@ -75,6 +76,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from scheduled_tasks.repository import ScheduledTaskRunsRepository
+from scheduled_tasks.service import ScheduledTaskService
 from schemas.api import SteeringMessageRequest
 from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
@@ -169,7 +171,12 @@ from tools.search_handler import fetch_operator_values
 from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
-from tools.toolsets import Toolset, build_builtin_toolsets, memory_toolset
+from tools.toolsets import (
+    Toolset,
+    build_builtin_toolsets,
+    memory_toolset,
+    scheduled_tasks_toolset,
+)
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -325,6 +332,16 @@ async def _noop_on_load(_: set[str]) -> None:
     return None
 
 
+def _is_unattended(chat: Chat, messages: list[ChatMessage]) -> bool:
+    """Whether this is a scheduled run its owner hasn't replied to yet."""
+    return chat.scheduled_task_id is not None and not any(
+        message.message["role"] == "user"
+        and message.parent_id is not None
+        and message.content_text
+        for message in messages
+    )
+
+
 async def _build_registry(
     state: AppState,
     chat: Chat,
@@ -332,6 +349,7 @@ async def _build_registry(
     loaded_toolsets: set[str],
     memory_enabled: bool,
     local_folder: LocalFolder | None,
+    can_schedule: bool = False,
     for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
@@ -372,6 +390,12 @@ async def _build_registry(
             save_memory_handler = MemoryToolHandler(memory_provider, [SAVE_MEMORY])
             registry.register(save_memory_handler)
             always_on_handlers.append(save_memory_handler)
+    if can_schedule:
+        builtin_toolsets.append(
+            scheduled_tasks_toolset(
+                ScheduledTaskService(state.provider_cache, state.redis_client)
+            )
+        )
 
     meta_handler = MetaToolHandler(
         connector_handler=connector_handler,
@@ -1108,6 +1132,12 @@ async def prepare_run(
             memory_on=memory is not None,
         )
 
+        # A run nobody is watching could be talked into scheduling more of them by
+        # something it reads.
+        can_schedule = (
+            global_configuration.scheduled_tasks_enabled
+            and not _is_unattended(chat, chat_messages)
+        )
         loaded_toolsets = set()
 
         build_result = await _build_registry(
@@ -1117,6 +1147,7 @@ async def prepare_run(
             loaded_toolsets=loaded_toolsets,
             memory_enabled=memory is not None,
             local_folder=local_folder,
+            can_schedule=can_schedule,
         )
         if build_result.connector_handler is not None:
             loaded_toolsets.update(
@@ -1212,6 +1243,7 @@ async def prepare_run(
             ),
             project_id=chat.project_id,
             scheduled=chat.scheduled_task_id is not None,
+            can_schedule=can_schedule,
         )
 
     # ---- Common setup (repair, compaction, etc.) ----

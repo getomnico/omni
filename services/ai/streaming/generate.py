@@ -1800,6 +1800,19 @@ async def stream_generator(
                 approval = approval_interventions_by_tool_call_id.get(tool_call["id"])
                 if approval is None:
                     tool_input = tool_call["input"]
+                    problem = await registry.input_problem(
+                        tool_call["name"], tool_input, context
+                    )
+                    if problem is not None:
+                        parse_errors_by_tool_call_id[tool_call["id"]] = (
+                            ToolResultBlockParam(
+                                type="tool_result",
+                                tool_use_id=tool_call["id"],
+                                content=[{"type": "text", "text": problem}],
+                                is_error=True,
+                            )
+                        )
+                        continue
                     approval = await approvals_repo.create_pending(
                         chat_id=chat_id,
                         user_id=chat_user_id,

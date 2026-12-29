@@ -1,0 +1,213 @@
+"""The tools Omni manages the user's scheduled tasks with."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from db import ToolApprovalsRepository
+from db.tool_approvals import ToolApprovalStatus
+from scheduled_tasks.models import EmailWhen, Recurring, ScheduledTask, TaskStatus
+from scheduled_tasks.repository import ScheduledTasksRepository
+from scheduled_tasks.worker import ScheduledTaskWorker
+from streaming.run import get_producer_task
+from tests.helpers import GatedRecordingLLM, collect_sse_events
+from tests.integration.chat_stream.support import _build_chat_app, _client
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+LOAD = (
+    "tool_call",
+    {"name": "load_tool_set", "input": {"toolset": "scheduled_tasks"}, "id": "toolu_0"},
+)
+BRIEF = {
+    "name": "Morning brief",
+    "instructions": "Go through my calendar.",
+    "cron": "0 8 * * 1-5",
+    "timezone": "Europe/Berlin",
+}
+
+
+def call(name: str, tool_input: dict, call_id: str = "toolu_1"):
+    return ("tool_call", {"name": name, "input": tool_input, "id": call_id})
+
+
+@pytest.fixture
+async def chat(seeded_chat, db_pool, redis_keys):
+    yield seeded_chat
+    _chat_id, user_id, _model_id = seeded_chat
+    await db_pool.execute("DELETE FROM tasks WHERE task_type = 'scheduled_task_run'")
+    await db_pool.execute("DELETE FROM scheduled_tasks WHERE user_id = $1", user_id)
+
+
+async def add_task(user_id: str, **values) -> ScheduledTask:
+    return await ScheduledTasksRepository().create(
+        user_id,
+        "Morning brief",
+        "Go through my calendar.",
+        Recurring(cron="0 8 * * *", timezone="Europe/Berlin"),
+        now=datetime.now(UTC),
+        **values,
+    )
+
+
+async def stream(app, chat_id: str) -> list:
+    async with _client(app) as client:
+        events = await collect_sse_events(client, chat_id)
+    producer = get_producer_task(chat_id)
+    if producer is not None:
+        await producer
+    return events
+
+
+async def pending(chat_id: str):
+    return await ToolApprovalsRepository().list_for_chat(
+        chat_id=chat_id, statuses={ToolApprovalStatus.PENDING}
+    )
+
+
+def tool_results(llm: GatedRecordingLLM) -> list[str]:
+    """What the tools answered, as the model saw it in its last call."""
+    return [
+        block["content"][0]["text"]
+        for message in llm.calls[-1]["messages"]
+        if message["role"] == "user" and isinstance(message["content"], list)
+        for block in message["content"]
+        if block["type"] == "tool_result"
+    ]
+
+
+async def test_a_task_is_created_once_the_user_approves(chat, redis_client):
+    chat_id, user_id, model_id = chat
+    llm = GatedRecordingLLM(
+        [LOAD, call("create_scheduled_task", BRIEF), ("text", "Done.")], model_id
+    )
+    app = _build_chat_app(llm, redis_client, model_id)
+
+    await stream(app, chat_id)
+
+    assert "# Scheduled tasks" in llm.calls[0]["system_prompt"]
+    [approval] = await pending(chat_id)
+    assert approval.tool_input == BRIEF
+    assert await ScheduledTasksRepository().list_for_user(user_id) == []
+
+    await ToolApprovalsRepository().update_status(
+        approval.id, ToolApprovalStatus.APPROVED, user_id
+    )
+    await stream(app, chat_id)
+
+    [task] = await ScheduledTasksRepository().list_for_user(user_id)
+    assert (task.name, task.instructions) == (BRIEF["name"], BRIEF["instructions"])
+    assert task.schedule == Recurring(cron="0 8 * * 1-5", timezone="Europe/Berlin")
+    assert json.loads(tool_results(llm)[-1])["status"] == "created"
+
+
+@pytest.mark.parametrize(
+    ("name", "tool_input", "problem"),
+    [
+        (
+            "create_scheduled_task",
+            {**BRIEF, "cron": "*/5 * * * *"},
+            "once an hour at most",
+        ),
+        ("create_scheduled_task", {"name": "Brief"}, "instructions: Field required"),
+        ("delete_scheduled_task", {"id": "nope"}, "doesn't exist"),
+        ("update_scheduled_task", {"id": "nope", "name": "x"}, "doesn't exist"),
+    ],
+)
+async def test_nobody_is_asked_to_approve_a_call_that_cant_work(
+    chat, redis_client, name, tool_input, problem
+):
+    chat_id, _user_id, model_id = chat
+    llm = GatedRecordingLLM(
+        [LOAD, call(name, tool_input), ("text", "Sorry.")], model_id
+    )
+
+    await stream(_build_chat_app(llm, redis_client, model_id), chat_id)
+
+    assert await pending(chat_id) == []
+    assert problem in tool_results(llm)[-1]
+
+
+async def test_listing_and_pausing_dont_ask(chat, redis_client):
+    chat_id, user_id, model_id = chat
+    task = await add_task(user_id)
+    llm = GatedRecordingLLM(
+        [
+            LOAD,
+            call("list_scheduled_tasks", {}),
+            call("pause_scheduled_task", {"id": task.id}, "toolu_2"),
+            ("text", "Paused."),
+        ],
+        model_id,
+    )
+
+    await stream(_build_chat_app(llm, redis_client, model_id), chat_id)
+
+    listed, paused = (json.loads(text) for text in tool_results(llm)[-2:])
+    assert [entry["id"] for entry in listed["tasks"]] == [task.id]
+    assert paused["status"] == "paused"
+    assert (await ScheduledTasksRepository().get(task.id)).status is TaskStatus.PAUSED
+
+
+async def test_a_new_time_keeps_the_tasks_time_zone(chat, redis_client):
+    chat_id, user_id, model_id = chat
+    task = await add_task(user_id)
+    change = {"id": task.id, "cron": "30 7 * * *", "email_when": "every_run"}
+    llm = GatedRecordingLLM(
+        [LOAD, call("update_scheduled_task", change), ("text", "Moved.")], model_id
+    )
+    app = _build_chat_app(llm, redis_client, model_id)
+    await stream(app, chat_id)
+    [approval] = await pending(chat_id)
+    await ToolApprovalsRepository().update_status(
+        approval.id, ToolApprovalStatus.APPROVED, user_id
+    )
+    await stream(app, chat_id)
+
+    changed = await ScheduledTasksRepository().get(task.id)
+    assert changed.schedule == Recurring(cron="30 7 * * *", timezone="Europe/Berlin")
+    assert changed.email_when is EmailWhen.EVERY_RUN
+    assert changed.instructions == task.instructions
+
+
+async def test_a_scheduled_run_has_no_tools_for_tasks(chat, redis_client, db_pool):
+    _chat_id, user_id, model_id = chat
+    due = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    task = await ScheduledTasksRepository().create(
+        user_id,
+        "Morning brief",
+        "Go through my calendar.",
+        Recurring(cron="0 * * * *", timezone="UTC"),
+        now=due - timedelta(seconds=1),
+        model_id=model_id,
+    )
+    llm = GatedRecordingLLM(
+        [LOAD, call("create_scheduled_task", BRIEF), ("text", "I can't.")], model_id
+    )
+    app = _build_chat_app(llm, redis_client, model_id)
+    worker = ScheduledTaskWorker(app.state, redis_client)
+
+    await worker.tick(datetime.now(UTC))
+    await asyncio.gather(*worker.active)
+
+    assert "# Scheduled tasks" not in llm.calls[0]["system_prompt"]
+    assert "Unknown tool" in tool_results(llm)[-1]
+    assert [t.id for t in await ScheduledTasksRepository().list_for_user(user_id)] == [
+        task.id
+    ]
+    for _ in range(50):
+        if await db_pool.fetchval(
+            "SELECT count(*) FROM token_usage_events WHERE user_id = $1", user_id
+        ):
+            break
+        await asyncio.sleep(0.1)
+    await db_pool.execute("DELETE FROM token_usage_events WHERE user_id = $1", user_id)
+    await db_pool.execute(
+        "DELETE FROM chats WHERE user_id = $1 AND scheduled_task_id = $2",
+        user_id,
+        task.id,
+    )

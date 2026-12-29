@@ -14,9 +14,11 @@ from anthropic.types import ToolParam
 
 from extensions import PEOPLE_TOOLSET, extension_toolset_handlers
 from memory import MemoryProvider
+from scheduled_tasks.service import ScheduledTaskService
 from tools.memory_handler import DELETE_MEMORY, SEARCH_MEMORY, MemoryToolHandler
 from tools.people_handler import PeopleSearchHandler
 from tools.registry import ToolContext, ToolHandler, ToolResult
+from tools.scheduled_task_handler import ScheduledTaskToolHandler
 
 if TYPE_CHECKING:
     from state import AppState
@@ -56,6 +58,12 @@ class Toolset:
 
     def requires_approval(self, tool_name: str) -> bool:
         return self._handler_for(tool_name).requires_approval(tool_name)
+
+    async def input_problem(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> str | None:
+        check = getattr(self._handler_for(tool_name), "input_problem", None)
+        return await check(tool_name, tool_input, context) if check else None
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -120,6 +128,33 @@ def memory_toolset(provider: MemoryProvider, *, read_only: bool = False) -> Tool
                 [SEARCH_MEMORY] if read_only else [SEARCH_MEMORY, DELETE_MEMORY],
             )
         ],
+    )
+
+
+SCHEDULED_TASKS_TOOLSET = "scheduled_tasks"
+
+
+def scheduled_tasks_toolset(service: ScheduledTaskService) -> Toolset:
+    return Toolset(
+        name=SCHEDULED_TASKS_TOOLSET,
+        summary=(
+            "tasks you do for the user at set times: list, create, change, pause, "
+            "resume, run or delete them"
+        ),
+        keywords=frozenset(
+            {
+                "schedule",
+                "scheduled",
+                "recurring",
+                "remind",
+                "reminder",
+                "daily",
+                "weekly",
+                "monthly",
+                "cron",
+            }
+        ),
+        handlers=[ScheduledTaskToolHandler(service)],
     )
 
 

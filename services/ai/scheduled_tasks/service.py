@@ -109,15 +109,22 @@ class ScheduledTaskService:
             raise ScheduledTaskNotFoundError("This task doesn't exist any more.")
         return task
 
-    async def create(self, user_id: str, new: NewTask) -> ScheduledTask:
+    async def check_create(self, user_id: str, new: NewTask, now: datetime) -> Schedule:
+        """Raise if the task can't be created. Returns its schedule."""
         await self._require_enabled()
-        now = datetime.now(UTC)
+        _name(new.name)
+        _instructions(new.instructions)
         schedule = await self._schedule(user_id, new.schedule, now)
         await self._check_model(new.model_id)
         if new.project_id is not None:
             project = await ProjectsRepository().get(new.project_id)
             if project is None or project.user_id != user_id:
                 raise ScheduledTaskError("The project doesn't exist any more.")
+        return schedule
+
+    async def create(self, user_id: str, new: NewTask) -> ScheduledTask:
+        now = datetime.now(UTC)
+        schedule = await self.check_create(user_id, new, now)
         task = await self.tasks.create(
             user_id,
             _name(new.name),
@@ -133,11 +140,10 @@ class ScheduledTaskService:
         await self._changed(user_id)
         return task
 
-    async def update(
-        self, user_id: str, task_id: str, changes: TaskChanges
-    ) -> ScheduledTask:
-        task = await self.get(user_id, task_id)
-        now = datetime.now(UTC)
+    async def check_update(
+        self, task: ScheduledTask, changes: TaskChanges, now: datetime
+    ) -> dict[str, ColumnValue]:
+        """Raise if the task can't be changed like this. Returns the new values."""
         columns: dict[str, ColumnValue] = {}
         if changes.name is not None:
             columns["name"] = _name(changes.name)
@@ -152,7 +158,7 @@ class ScheduledTaskService:
             columns["status"] = changes.status.value
         schedule = task.schedule
         if changes.schedule is not None:
-            schedule = await self._schedule(user_id, changes.schedule, now)
+            schedule = await self._schedule(task.user_id, changes.schedule, now)
             columns |= schedule_columns(schedule)
 
         resumed = (
@@ -167,6 +173,13 @@ class ScheduledTaskService:
             columns["next_run_at"] = next_run_at
         if resumed:
             columns["consecutive_failures"] = 0
+        return columns
+
+    async def update(
+        self, user_id: str, task_id: str, changes: TaskChanges
+    ) -> ScheduledTask:
+        task = await self.get(user_id, task_id)
+        columns = await self.check_update(task, changes, datetime.now(UTC))
         if not columns:
             return task
 
