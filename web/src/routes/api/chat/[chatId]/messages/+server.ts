@@ -159,7 +159,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     return json(messages, { status: 200 })
 }
 
-export const POST: RequestHandler = async ({ params, request, locals }) => {
+export const POST: RequestHandler = async ({ params, request, fetch, locals }) => {
     const logger = locals.logger.child('chat')
     const chatId = params.chatId
     if (!chatId) {
