@@ -117,6 +117,17 @@ impl EnvFile {
         })
     }
 
+    /// Every value given to the variable; Compose uses the last one.
+    pub fn values(&self, key: &str) -> Vec<String> {
+        self.lines
+            .iter()
+            .filter_map(|line| match &line.kind {
+                EnvLineKind::KeyValue { key: k, value } if k == key => Some(normalize_value(value)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether the value opens a quote that only closes on a later line.
     pub fn is_multiline(&self, key: &str) -> bool {
         self.lines.iter().any(|line| match &line.kind {

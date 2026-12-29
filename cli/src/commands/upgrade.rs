@@ -54,16 +54,20 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     )
     .await?;
     let target_env_example = extract_dir.join(".env.example");
-    let mut compose_files = vec![
+    let release_compose = [
         extract_dir.join("docker/docker-compose.yml"),
         extract_dir.join("docker/docker-compose.local-inference.yml"),
     ];
-    compose_files.extend(deployment.overrides.iter().cloned());
+    // On a downgrade the installed .env.example is the newer one, so what it has
+    // and the target lacks was not dropped.
+    let downgrade = releases::is_semver_tag(&current_version)
+        && releases::compare_versions(&current_version, &release.tag_name).is_gt();
     let env_plan = build_env_plan(
         &deployment.env_file,
-        &deployment.env_example,
+        (!downgrade).then_some(deployment.env_example.as_path()),
         &target_env_example,
-        &compose_files,
+        &release_compose,
+        &deployment.overrides,
         &image_tag,
     )?;
 
@@ -220,8 +224,8 @@ async fn apply_first_upgrade_local_edit_detection(
 struct EnvPlan {
     image_tag: String,
     missing: Vec<(String, String)>,
-    /// `None` when there is no installed `.env.example` to tell which
-    /// variables a release dropped from those the user added.
+    /// `None` on a downgrade, or when there is no installed `.env.example` to
+    /// tell the variables a release dropped from those the user added.
     dropped: Option<DroppedVariables>,
     memory_warnings: Vec<String>,
 }
@@ -247,7 +251,8 @@ fn dropped_variables(
     local: &EnvFile,
     installed: &EnvFile,
     target: &EnvFile,
-    compose: &str,
+    release_compose: &str,
+    overrides: &str,
 ) -> DroppedVariables {
     let local_keys = local.keys();
     let target_keys = target.keys();
@@ -258,13 +263,20 @@ fn dropped_variables(
             || target.has_commented_key(&key)
             || key.starts_with("COMPOSE_")
             || key == "OMNI_VERSION"
-            || compose_reads(compose, &key)
+            || compose_reads(release_compose, &key)
+            // Overrides are the user's and can pass a variable through in many
+            // forms, so any mention of it keeps it.
+            || mentions(overrides, &key)
         {
             continue;
         }
         if local.is_multiline(&key) {
             dropped.multiline.push(key);
-        } else if local.value(&key) == installed.value(&key) {
+        } else if local
+            .values(&key)
+            .iter()
+            .all(|value| installed.value(&key).as_ref() == Some(value))
+        {
             dropped.remove.push(key);
         } else {
             dropped.comment_out.push(key);
@@ -273,24 +285,45 @@ fn dropped_variables(
     dropped
 }
 
-/// Whether a Compose file interpolates the variable or passes it through by name.
+fn is_name_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn mentions(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        !text[..at].ends_with(is_name_char) && !text[at + name.len()..].starts_with(is_name_char)
+    })
+}
+
+/// Whether a release Compose file interpolates the variable or passes it through.
 fn compose_reads(compose: &str, key: &str) -> bool {
-    let ends_name =
-        |rest: &str| !rest.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
     [format!("${key}"), format!("${{{key}"), format!("- {key}")]
         .iter()
         .any(|reference| {
             compose
                 .match_indices(reference.as_str())
-                .any(|(at, _)| ends_name(&compose[at + reference.len()..]))
+                .any(|(at, _)| !compose[at + reference.len()..].starts_with(is_name_char))
         })
+}
+
+fn read_all(files: &[PathBuf]) -> Result<String> {
+    let mut text = String::new();
+    for file in files.iter().filter(|file| file.exists()) {
+        text.push_str(
+            &std::fs::read_to_string(file)
+                .with_context(|| format!("failed to read {}", file.display()))?,
+        );
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 fn build_env_plan(
     env_path: &Path,
-    installed_env_example: &Path,
+    installed_env_example: Option<&Path>,
     target_env_example: &Path,
-    compose_files: &[PathBuf],
+    release_compose: &[PathBuf],
+    overrides: &[PathBuf],
     image_tag: &str,
 ) -> Result<EnvPlan> {
     let local = EnvFile::load(env_path)?;
@@ -309,18 +342,15 @@ fn build_env_plan(
             (key, default)
         })
         .collect();
-    let dropped = if installed_env_example.exists() {
-        let installed = EnvFile::load(installed_env_example)?;
-        let mut compose = String::new();
-        for file in compose_files.iter().filter(|file| file.exists()) {
-            compose.push_str(
-                &std::fs::read_to_string(file)
-                    .with_context(|| format!("failed to read {}", file.display()))?,
-            );
-        }
-        Some(dropped_variables(&local, &installed, &target, &compose))
-    } else {
-        None
+    let dropped = match installed_env_example.filter(|path| path.exists()) {
+        Some(path) => Some(dropped_variables(
+            &local,
+            &EnvFile::load(path)?,
+            &target,
+            &read_all(release_compose)?,
+            &read_all(overrides)?,
+        )),
+        None => None,
     };
     let memory_warnings = OLD_MEMORY_LIMITS
         .iter()
@@ -356,7 +386,7 @@ fn print_env_plan(plan: &EnvPlan) {
         }
     }
     match &plan.dropped {
-        None => println!("  - no installed .env.example, so no variables are removed"),
+        None => println!("  - no variables are removed (downgrade, or no installed .env.example)"),
         Some(dropped) => {
             for (heading, keys) in [
                 (
@@ -446,7 +476,7 @@ mod tests {
     const TEMPLATE: &str =
         "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n# OPTIONAL=1\n";
     const INSTALLED: &str = "SECRET=\nDROPPED=off\nCHANGED=off\nOPTIONAL=1\nSTILL_INTERPOLATED=\n\
-        COMPOSE_PROFILES=\nPEM=\n";
+        COMPOSE_PROFILES=\nPEM=\nPASSED_BY_OVERRIDE=\nTWICE=off\n";
 
     fn plan_for(env: &str) -> (tempfile::TempDir, PathBuf, EnvPlan) {
         let tmp = tempfile::tempdir().unwrap();
@@ -458,11 +488,14 @@ mod tests {
         fs::write(&installed_path, INSTALLED).unwrap();
         let compose_path = tmp.path().join("docker-compose.yml");
         fs::write(&compose_path, "X: ${STILL_INTERPOLATED:-}\n").unwrap();
+        let override_path = tmp.path().join("docker-compose.override.yml");
+        fs::write(&override_path, "environment:\n  PASSED_BY_OVERRIDE:").unwrap();
         let plan = build_env_plan(
             &env_path,
-            &installed_path,
+            Some(&installed_path),
             &template_path,
             &[compose_path],
+            &[override_path],
             "9.9.9",
         )
         .unwrap();
@@ -496,7 +529,8 @@ mod tests {
     fn takes_out_only_variables_the_release_dropped() {
         let (_tmp, env_path, plan) = plan_for(
             "DROPPED=off\nCHANGED=hunter2\nOPTIONAL=1\nSTILL_INTERPOLATED=a\n\
-             COMPOSE_PROFILES=web\nMINE=keep\nPEM=\"first\nsecond\"\n",
+             COMPOSE_PROFILES=web\nMINE=keep\nPEM=\"first\nsecond\"\nPASSED_BY_OVERRIDE=a\n\
+             TWICE=off\nTWICE=on\n",
         );
         assert!(!format!("{plan:?}").contains("hunter2"));
 
@@ -504,10 +538,12 @@ mod tests {
         let written = fs::read_to_string(&env_path).unwrap();
         assert!(!written.contains("DROPPED="));
         assert!(written.contains("\n# CHANGED=hunter2\n"));
+        assert!(written.contains("\n# TWICE=on\n"));
         for kept in [
             "OPTIONAL=1",
             "STILL_INTERPOLATED=a",
             "COMPOSE_PROFILES=web",
+            "PASSED_BY_OVERRIDE=a",
             "MINE=keep",
             "PEM=\"first\nsecond\"",
         ] {
@@ -524,8 +560,9 @@ mod tests {
         fs::write(&template_path, TEMPLATE).unwrap();
         let plan = build_env_plan(
             &env_path,
-            &tmp.path().join(".env.example"),
+            Some(&tmp.path().join(".env.example")),
             &template_path,
+            &[],
             &[],
             "9.9.9",
         )
