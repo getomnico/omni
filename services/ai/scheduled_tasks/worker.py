@@ -29,6 +29,7 @@ from db import (
     ToolApprovalStatus,
     UsersRepository,
 )
+from db.messages import owner_replied
 from extensions import UsageDeniedError
 from routers.chat import prepare_run, route_if_needed, start_run
 from scheduled_tasks.models import (
@@ -190,7 +191,7 @@ class ScheduledTaskWorker:
         await self._close_waiting_runs(task)
 
         chats = ChatsRepository()
-        if run.chat_id is not None:
+        if run.chat_id is not None and not await self._owner_took_over(run.chat_id):
             await chats.delete(run.chat_id)
         chat = await chats.create(
             user_id=task.user_id,
@@ -226,6 +227,12 @@ class ScheduledTaskWorker:
         if producer.cancelled():
             return RunResult(RunOutcome.STOPPED)
         return producer.result()
+
+    async def _owner_took_over(self, chat_id: str) -> bool:
+        """Whether the owner went on in the chat of a failed attempt."""
+        if await self.redis_client.exists(run_lock_key(chat_id)):
+            return True
+        return owner_replied(await MessagesRepository().get_active_path(chat_id))
 
     async def _usable_model(self, task: ScheduledTask) -> str | None:
         if task.model_id is None:

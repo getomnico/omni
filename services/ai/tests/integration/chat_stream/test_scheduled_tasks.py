@@ -205,6 +205,29 @@ async def test_a_failed_attempt_is_tried_again_in_a_new_chat(
     assert await ChatsRepository().get(failed.chat_id) is None
 
 
+async def test_a_retry_keeps_a_chat_the_owner_replied_in(owner, redis_client, db_pool):
+    task = await add_task(owner, due=this_hour())
+    llm = GatedRecordingLLM([("text", "Done.")], owner.model_id, fail_on_call=0)
+    worker, _ = make_worker(llm, redis_client, owner)
+    await run_due(worker)
+    [failed] = await runs_of(task)
+    messages = MessagesRepository()
+    path = await messages.get_active_path(failed.chat_id)
+    await messages.create(
+        failed.chat_id,
+        {"role": "user", "content": "What went wrong?"},
+        parent_id=path[-1].id,
+    )
+
+    await make_retry_due(db_pool)
+    await run_due(worker)
+
+    [run] = await runs_of(task)
+    assert run.status is RunStatus.COMPLETED
+    assert run.chat_id != failed.chat_id
+    assert await ChatsRepository().get(failed.chat_id) is not None
+
+
 async def test_a_task_pauses_after_five_failed_runs(owner, redis_client, db_pool):
     task = await add_task(owner, due=this_hour())
     await db_pool.execute(
