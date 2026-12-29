@@ -45,6 +45,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'fireflies',
                     authType: AuthType.API_KEY,
                     credentials: { api_key: apiKey },
@@ -55,7 +56,7 @@
                 throw new Error('Failed to create Fireflies service credentials')
             }
 
-            toast.success('Fireflies connected successfully!')
+            toast.success('Fireflies added')
 
             apiKey = ''
 

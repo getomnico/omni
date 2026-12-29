@@ -98,7 +98,7 @@
                 console.warn('Failed to start initial sync, but source was created')
             }
 
-            toast.success('Web source connected successfully!')
+            toast.success('Web added')
             onSuccess?.()
         } catch (error: any) {
             console.error('Error setting up web connector:', error)

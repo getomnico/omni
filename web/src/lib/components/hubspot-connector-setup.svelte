@@ -49,6 +49,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     sourceId: source.id,
+                    activate: true,
                     provider: 'hubspot',
                     authType: AuthType.BEARER_TOKEN,
                     credentials: { access_token: accessToken },
@@ -59,7 +60,7 @@
                 throw new Error('Failed to create HubSpot service credentials')
             }
 
-            toast.success('HubSpot connected successfully!')
+            toast.success('HubSpot added')
 
             accessToken = ''
 

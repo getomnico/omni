@@ -1,3 +1,4 @@
+import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { ConnectorSetupInfo } from '$lib/connector-setup'
 import type { LlmProviderType } from '$lib/llm-providers'
 import type { PersonalConnectorOffer } from '$lib/personal-connections'
@@ -35,8 +36,9 @@ export interface ConnectedApp {
 }
 
 export interface AppsStepData {
+    deployment: ConnectorDeployment
     connectors: ConnectorSetupInfo[]
-    connected: ConnectedApp[]
+    connected: (ConnectedApp & { canStart: boolean })[]
     googleDwdEnabled: boolean
     googleAdsOAuthConfigured: boolean
     oauthRedirectUri: string
@@ -59,6 +61,8 @@ export interface PersonalApp {
 }
 
 export interface AccountsStepData {
+    deployment: ConnectorDeployment
+    isAdmin: boolean
     connected: PersonalApp[]
     available: PersonalConnectorOffer[]
 }

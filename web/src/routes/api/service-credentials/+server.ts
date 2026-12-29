@@ -5,7 +5,7 @@ import { ulid } from 'ulid'
 import { db } from '$lib/server/db'
 import { encryptConfig } from '$lib/server/crypto/encryption'
 import { serviceCredentials, sources } from '$lib/server/db/schema'
-import { getSourceById } from '$lib/server/db/sources'
+import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { isRegisteredProviderName } from '$lib/server/db/connectors'
 import {
     getOAuthManifestForSourceType,
@@ -16,7 +16,12 @@ import {
 import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { ServiceProvider, AuthType, IntegrationType, supportsDataSync } from '$lib/types'
-import { emitAdminEvent, emitCredentialsSaved } from '$lib/server/extensions/admin-events'
+import { canTurnOnSync } from '$lib/server/sources/can-sync'
+import {
+    emitAdminEvent,
+    emitCredentialsSaved,
+    emitSourceUpdated,
+} from '$lib/server/extensions/admin-events'
 
 /**
  * Validate an org credential and derive its admin-owned source binding for
@@ -56,6 +61,8 @@ export const POST: RequestHandler = async (event) => {
         credentials,
         config,
         triggerSync = true,
+        // Turns a new source on, now that it has what it needs to sync.
+        activate = false,
     } = await request.json()
 
     if (!sourceId || !provider || !authType || !credentials) {
@@ -165,6 +172,11 @@ export const POST: RequestHandler = async (event) => {
             config: created.config,
             secretReplaced: true,
         })
+
+        if (activate === true && (await canTurnOnSync(source))) {
+            await updateSourceById(sourceId, { isActive: true })
+            await emitSourceUpdated(event, source)
+        }
 
         if (triggerSync && supportsDataSync(source.integrationType)) {
             try {

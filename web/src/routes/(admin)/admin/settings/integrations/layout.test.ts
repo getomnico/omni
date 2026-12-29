@@ -4,6 +4,7 @@ vi.mock('$lib/server/config', () => ({
     getConfig: () => ({ services: { connectorManagerUrl: 'http://connector-manager.test' } }),
 }))
 vi.mock('$lib/server/connector-catalog', () => ({ fetchConnectorRunState: vi.fn() }))
+vi.mock('$lib/server/connector-setup', () => ({ loadConnectorSetupForSourceType: vi.fn() }))
 vi.mock('$lib/server/repositories/sources', () => ({ sourcesRepository: {} }))
 
 import { load } from './+layout.server.js'
