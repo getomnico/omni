@@ -285,7 +285,7 @@
                                         {/if}
                                     </DropdownMenu.Item>
                                     <DropdownMenu.Item
-                                        class="text-danger-foreground"
+                                        variant="destructive"
                                         onclick={() => {
                                             deletingProject = project
                                             showDeleteConfirm = true

@@ -23,7 +23,7 @@
                 <CircleAlert class="text-foreground size-4" aria-hidden="true" />
                 <span class="sr-only">Waiting for you</span>
             {:else}
-                <span class="bg-foreground size-2 rounded-full" aria-hidden="true"></span>
+                <span class="bg-faint-foreground size-2 rounded-full" aria-hidden="true"></span>
                 <span class="sr-only">New reply</span>
             {/if}
         </span>
