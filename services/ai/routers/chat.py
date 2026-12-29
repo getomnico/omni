@@ -103,7 +103,11 @@ from streaming.persist import (
     persist_and_transform,
     sse_event,
 )
-from streaming.activity import RunOutcome, list_running_chats
+from streaming.activity import (
+    RunOutcome,
+    list_running_chats,
+    publish_scheduled_tasks_changed,
+)
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -1492,6 +1496,7 @@ async def _produce(redis_client: Redis, run: PreparedRun) -> RunResult:
             await ScheduledTaskRunsRepository().settle_waiting(
                 chat.id, outcome, error["message"] if error is not None else None
             )
+            await publish_scheduled_tasks_changed(redis_client, chat.user_id)
 
 
 class StreamChatHandler:

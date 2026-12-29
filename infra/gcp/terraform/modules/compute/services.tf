@@ -419,6 +419,7 @@ resource "google_cloud_run_v2_service" "ai" {
           EMBEDDING_BATCH_ACCUMULATION_TIMEOUT_SECONDS = var.embedding_batch_accumulation_timeout_seconds
           EMBEDDING_BATCH_ACCUMULATION_POLL_INTERVAL   = var.embedding_batch_accumulation_poll_interval
           EMBEDDING_BATCH_MONITOR_POLL_INTERVAL        = var.embedding_batch_monitor_poll_interval
+          APP_URL                                      = local.app_url
           AGENT_MAX_ITERATIONS                         = var.agent_max_iterations
           DEFAULT_MAX_TOKENS                           = var.default_max_tokens
           APPROVAL_TIMEOUT_SECONDS                     = var.approval_timeout_seconds
