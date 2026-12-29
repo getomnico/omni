@@ -23,6 +23,12 @@ import { getUserConfiguration } from '$lib/server/db/userConfiguration'
 import type { UserConfiguration, UserMemoryMode } from '$lib/types/configuration'
 
 export const DEVICE_TOKEN_PREFIX = 'omnid_'
+
+/**
+ * What the desktop app may use on this server, reported by /api/desktop/info. Raise it when the
+ * app gets something new from the server, so an app that needs it can ask for an upgrade.
+ */
+export const DESKTOP_API_VERSION = 1
 export const DESKTOP_CODE_TTL_SECONDS = 60
 const DEVICE_AUTH_FAILURE_LIMIT = 30
 const LAST_SEEN_INTERVAL_MS = 60 * 60 * 1000

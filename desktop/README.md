@@ -4,11 +4,11 @@ A Tauri 2 app that opens one Omni workspace in its own window. It's a thin shell
 
 ## Signing in
 
-The app signs in the same way to any Omni server: through the browser, ending with a device token. The sign-in page offers Omni Cloud, or the address of your own server.
+The app signs in the same way to any Omni server: through the browser, ending with a device token. The sign-in page asks for the address of your own server. Builds with the `cloud` feature also offer Omni Cloud (see [Omni Cloud](#omni-cloud)).
 
 1. The app listens on `127.0.0.1` on a random port for the answer, for up to 5 minutes, and opens the system browser. The request carries a PKCE (S256) challenge and a random `state`.
    - Omni Cloud: the browser opens Omni Cloud's `/desktop` page. The user picks a workspace, and Omni Cloud wakes it if it's asleep and sends the browser on to the workspace's `/desktop/authorize`.
-   - Your own server: the app first checks that `<server>/desktop/authorize` exists: without the sign-in parameters it must answer 400, or a redirect for a server behind a sign-in proxy. A server on a version of Omni without the desktop sign-in gets a message saying so. Then the browser opens that page directly.
+   - Your own server: the app first asks `<server>/api/desktop/info` for the server's desktop API version (see [Server versions](#server-versions)). Then the browser opens `<server>/desktop/authorize` directly.
 2. The workspace asks the user to allow the device, then sends the browser back to the app with a one-time code, the `state` and `iss`, the workspace's address (its `APP_URL`).
 3. The app checks `iss`. For Omni Cloud it must be `https://<slug>.<base domain>`. For your own server it must be exactly the address you chose. If the server says it lives at another address, the app shows that address so you can sign in with it.
 4. The app trades the code for a device token at `<workspace>/api/desktop/token`. The token is stored in the system keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service). The workspace address, and its slug for an Omni Cloud workspace, go in `account.json` in the app's data folder.
@@ -19,7 +19,21 @@ A server address must use https. Plain http is allowed only for `localhost`, `12
 
 On Linux the app needs a secret store such as GNOME Keyring or KWallet to keep the token. Without one, sign-in stops with a message.
 
-For development, `OMNI_CLOUD_URL` sets the Cloud address (default `https://cloud.getomni.co`) and `OMNI_CLOUD_BASE_DOMAIN` the workspaces' domain (default `cloud.getomni.co`). With the base domain `localhost`, `iss` may use http and a port, such as `http://acme.localhost:3000`.
+### Server versions
+
+The app needs Omni 0.2.5 or later. Each server reports its desktop API version at `/api/desktop/info`, without signing in, and the app compares it with the version it needs (`DESKTOP_API` in `cloud.rs`) when you sign in and on every launch. If the server has no `/api/desktop/info` but answers Omni's `/api/v1/health`, it's an older Omni, and the app asks for an upgrade to Omni 0.2.5 or later. Otherwise it says the address isn't an Omni server. A redirect, from a sign-in proxy in front of the server, lets sign-in go ahead in the browser.
+
+When the app starts using something new from the server, raise `DESKTOP_API_VERSION` in `web/src/lib/server/desktop.ts`, and `DESKTOP_API` and `MIN_OMNI_VERSION` in the app, together.
+
+### Omni Cloud
+
+Signing in through Omni Cloud is behind the Cargo feature `cloud`, which is off by default until Omni Cloud is open to everyone. Without it, the sign-in page has no Omni Cloud button, the app never contacts Omni Cloud, and a Cloud workspace typed by address opens like any other server. To build with it:
+
+```bash
+npm run build -- --features cloud
+```
+
+In a `cloud` build, `OMNI_CLOUD_URL` sets the Cloud address (default `https://cloud.getomni.co`) and `OMNI_CLOUD_BASE_DOMAIN` the workspaces' domain (default `cloud.getomni.co`). With the base domain `localhost`, `iss` may use http and a port, such as `http://acme.localhost:3000`.
 
 ### Setting the server address ahead of time
 
@@ -61,7 +75,7 @@ These cover PKCE, server addresses, the `iss` checks, the loopback listener, the
 npm run build
 ```
 
-This builds the installers for the platform you're on: AppImage and deb on Linux, an NSIS installer on Windows, and a DMG and app bundle on macOS. They land in `target/release/bundle/` and are unsigned. Each platform has to be built on that platform, which is what the release workflow does.
+Add `-- --features cloud` to include Omni Cloud sign-in. This builds the installers for the platform you're on: AppImage and deb on Linux, an NSIS installer on Windows, and a DMG and app bundle on macOS. They land in `target/release/bundle/` and are unsigned. Each platform has to be built on that platform, which is what the release workflow does.
 
 ## How the window behaves
 

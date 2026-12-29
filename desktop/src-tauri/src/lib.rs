@@ -42,8 +42,19 @@ fn mode(env: &HashMap<String, String>, settings: &std::path::Path, api: CloudApi
         Ok(server) => server,
         Err(message) => return config_error(message),
     };
+    if !cfg!(feature = "cloud") {
+        return Mode::Ready {
+            cloud: None,
+            api,
+            server,
+        };
+    }
     match CloudConfig::from_env(env) {
-        Ok(cloud) => Mode::Ready { cloud, api, server },
+        Ok(cloud) => Mode::Ready {
+            cloud: Some(cloud),
+            api,
+            server,
+        },
         Err(message) => config_error(message),
     }
 }

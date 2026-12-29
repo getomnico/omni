@@ -13,12 +13,14 @@ Code signing will be added once the signing accounts are chosen. Update signing 
 1. Tag the commit you want to ship and push the tag. The version comes from the tag, so there's nothing to bump.
 
    ```bash
-   git tag desktop-tauri-v0.2.0
-   git push origin desktop-tauri-v0.2.0
+   git tag desktop-v0.2.0
+   git push origin desktop-v0.2.0
    ```
 
-2. The `Desktop release (Tauri)` workflow builds macOS (a universal DMG and app bundle), Windows (NSIS installer) and Linux (AppImage and deb). It creates a **draft** GitHub release with the installers and, if the update key is set up, the `.sig` files and `latest.json`.
-3. Install a build and check that it starts. Then edit the draft's notes and publish it.
+2. The `Desktop release` workflow builds macOS (a universal DMG and app bundle), Windows (NSIS installer) and Linux (AppImage and deb). It creates a **draft** GitHub release with the installers and, if the update key is set up, the `.sig` files and `latest.json`.
+3. Install a build and check that it starts. Then edit the draft's notes and publish it. Untick "Set as the latest release" when you publish: `install-cli.sh` downloads from the repo's latest release, which must stay a server release.
+
+Release builds leave out the `cloud` feature, so they only sign in to a server by its address. To turn on Omni Cloud for everyone, add `--features cloud` to the workflow's `args` and cut a new release. Apps that update to it get the Omni Cloud button.
 
 Installed apps only see a release once it's published. They check on launch and every 6 hours, download in the background, and show "Restart to update" in the File menu. They never restart on their own. A downloaded update is also installed when the user quits.
 
@@ -45,7 +47,7 @@ The app rejects an update whose signed version doesn't match the version in `lat
 
 ## Updates
 
-- The updater finds the newest published release whose tag starts with `desktop-tauri-v` and reads its `latest.json`. Server releases and the Electron app's `desktop-v` releases in the same repo are ignored.
+- The updater finds the newest published release whose tag starts with `desktop-v` and reads its `latest.json`. Server releases in the same repo are ignored.
 - AppImage, Windows and macOS update themselves. A deb install can't, so the app shows a "New version available" menu item that opens the release page.
 - Update checks and downloads go through the same proxy support as the rest of the app.
 - To test against another feed, set `OMNI_UPDATE_FEED_URL` to a `latest.json` (https, or http on localhost). Debug builds only check for updates when this is set.
