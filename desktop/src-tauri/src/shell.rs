@@ -545,9 +545,8 @@ impl Shell {
                 return;
             };
             // The workspace sends a signed-out visitor to its login page. With a device token, open a new session instead.
-            if payload.event() == PageLoadEvent::Started
-                && let Some(next) = login_redirect(payload.url(), origin)
-            {
+            // A server redirect reports the address it started from, so the finished load is checked too.
+            if let Some(next) = login_redirect(payload.url(), origin) {
                 shell.renew_session(next);
             }
         });

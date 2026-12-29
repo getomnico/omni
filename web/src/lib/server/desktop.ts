@@ -221,6 +221,8 @@ export async function exchangeDesktopCode(
 export async function authenticateDeviceToken(token: string): Promise<DeviceAuthentication | null> {
     const owner = await deviceRepository.findOwnerByTokenHash(hashSecret(token))
     if (!owner || !owner.user.isActive) return null
+    // An app that stays open keeps one session for days, so its channel and results count too.
+    await deviceRepository.recordSeen(owner.deviceId, new Date(), LAST_SEEN_INTERVAL_MS)
 
     const configuration = await getUserConfiguration(owner.user.id)
     return {

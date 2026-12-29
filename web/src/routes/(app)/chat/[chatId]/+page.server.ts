@@ -10,7 +10,7 @@ import { serverExtensions } from '$lib/server/extensions/registry.js'
 import { loadChatPageExtensionData } from '$lib/server/extensions/chat-page.js'
 import { chatDisplayTitle } from '$lib/utils/chat-title.js'
 import { getUnreadAfter } from '$lib/server/chat-events.js'
-import { error } from '@sveltejs/kit'
+import { error, redirect } from '@sveltejs/kit'
 import type { ChatMessage } from '$lib/server/db/schema.js'
 
 function collectActiveUnansweredToolCallIds(messages: ChatMessage[]): Set<string> {
@@ -81,9 +81,10 @@ async function resolveUploads(
     return { filenames, contentTypes }
 }
 
-export const load = async ({ params, locals, fetch, depends }) => {
+export const load = async ({ params, locals, fetch, depends, url }) => {
+    // The layout's own redirect doesn't run again on a client-side navigation between chats.
     if (!locals.user?.id) {
-        error(401, 'Authentication required')
+        redirect(302, `/login?redirect_to=${encodeURIComponent(url.pathname)}`)
     }
 
     const chat = await chatRepository.get(params.chatId)
