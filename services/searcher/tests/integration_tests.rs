@@ -2762,6 +2762,95 @@ async fn test_search_respects_group_permissions() -> Result<()> {
     Ok(())
 }
 
+async fn attribute_values(
+    fixture: &SearcherTestFixture,
+    identity: &str,
+) -> Result<(StatusCode, Value)> {
+    let request = Request::builder()
+        .uri(format!("/attributes/values?keys=status,team{identity}"))
+        .body(Body::empty())?;
+    let response = fixture.app.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+#[tokio::test]
+async fn test_attribute_values_respect_document_permissions() -> Result<()> {
+    let fixture = SearcherTestFixture::new().await?;
+    let pool = fixture.test_env.db_pool.pool();
+    let alice = fixture.ensure_user("alice@example.com").await?;
+    let bob = fixture.ensure_user("bob@example.com").await?;
+
+    let group_repo = GroupRepository::new(pool);
+    let group = group_repo
+        .upsert_group(TEST_SOURCE_ID, "engineering@groups.test", None, None)
+        .await?;
+    group_repo
+        .sync_group_members(&group.id, &["alice@example.com".into()])
+        .await?;
+
+    let permissions = |public: bool, users: &[&str], groups: &[&str]| DocumentPermissions {
+        public,
+        users: users.iter().map(|user| user.to_string()).collect(),
+        groups: groups.iter().map(|group| group.to_string()).collect(),
+    };
+    for (name, permissions, attributes) in [
+        (
+            "public",
+            permissions(true, &[], &[]),
+            json!({"status": "public"}),
+        ),
+        (
+            "group",
+            permissions(false, &[], &["engineering@groups.test"]),
+            json!({"status": "group", "team": "platform"}),
+        ),
+        (
+            "bob",
+            permissions(false, &["bob@example.com"], &[]),
+            json!({"status": "bob"}),
+        ),
+    ] {
+        let id = insert_group_test_document(pool, name, name, name, permissions).await;
+        sqlx::query("UPDATE documents SET attributes = $1 WHERE id = $2")
+            .bind(attributes)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+
+    let (status, body) = attribute_values(&fixture, &format!("&user_id={alice}")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["attributes"],
+        json!({"status": ["group", "public"], "team": ["platform"]})
+    );
+
+    let (_, body) = attribute_values(&fixture, &format!("&user_id={bob}")).await?;
+    assert_eq!(body["attributes"], json!({"status": ["bob", "public"]}));
+
+    let (_, body) = attribute_values(&fixture, "&admin_access=true").await?;
+    assert_eq!(
+        body["attributes"],
+        json!({"status": ["bob", "group", "public"], "team": ["platform"]})
+    );
+
+    let (status, _) = attribute_values(&fixture, "").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = attribute_values(&fixture, "&user_id=missing-user").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    sqlx::query("UPDATE sources SET is_deleted = TRUE WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .execute(pool)
+        .await?;
+    let (_, body) = attribute_values(&fixture, "&admin_access=true").await?;
+    assert_eq!(body["attributes"], json!({}));
+
+    Ok(())
+}
+
 async fn read_document_status(
     fixture: &SearcherTestFixture,
     body: Value,

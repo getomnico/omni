@@ -12,6 +12,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
         logger.warn('Missing chatId parameter in chat details request')
         return json({ error: 'chatId parameter is required' }, { status: 400 })
     }
+    if (!locals.user?.id) {
+        return json({ error: 'User not authenticated' }, { status: 401 })
+    }
 
     logger.debug('Fetching chat details', { chatId })
 
@@ -21,6 +24,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
         if (!chat) {
             logger.warn('Chat not found', { chatId })
             return json({ error: 'Chat not found' }, { status: 404 })
+        }
+        if (chat.userId !== locals.user.id) {
+            return json({ error: 'Forbidden' }, { status: 403 })
         }
 
         logger.info('Chat details retrieved successfully', { chatId })
