@@ -1610,8 +1610,9 @@
      * re-parse its markdown) once per token.
      *
      * A row's inputs are its source messages and its branch position. Tool
-     * results can update a row other than their own, and OAuth state feeds every
-     * row, so any change to those starts all rows afresh; neither happens per token.
+     * results can update a row other than their own, and OAuth and approval state
+     * feed every row, so any change to those starts all rows afresh; none of them
+     * happens per token.
      */
     function processMessagesStable(messages: ChatMessage[]): ProcessedMessage[] {
         const fresh = processMessages(messages)
@@ -1622,6 +1623,9 @@
             data.chat.id,
             data.automaticApprovals,
             liveAutomaticApprovals,
+            data.deniedApprovals,
+            ...actionApprovals(),
+            ...deniedThisVisit.values(),
             ...messages.filter(hasToolResult),
         ]
         const contextUnchanged = sameItems(context, processedRowContext)
