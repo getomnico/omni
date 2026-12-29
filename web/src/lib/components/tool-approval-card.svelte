@@ -1,7 +1,13 @@
+<script lang="ts" module>
+    export type ApprovalDecision = 'approved' | 'always_allowed' | 'denied'
+</script>
+
 <script lang="ts">
     import { SvelteSet } from 'svelte/reactivity'
-    import { ChevronRight, CornerDownRight, LoaderCircle, Plug } from '@lucide/svelte'
+    import { ChevronDown, ChevronRight, CornerDownRight, LoaderCircle, Plug } from '@lucide/svelte'
     import { Button } from '$lib/components/ui/button'
+    import { ButtonGroup } from '$lib/components/ui/button-group'
+    import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import type { ApprovalRequiredItem } from '$lib/types/message'
     import {
         approvalActionLabel,
@@ -12,15 +18,19 @@
     } from '$lib/utils/approval-display'
     import { getSourceIconPath } from '$lib/utils/icons'
 
-    type Decision = 'approved' | 'denied'
     type Props = {
         approvals: ApprovalRequiredItem[]
-        onDecide: (decision: Decision) => Promise<void> | void
+        /** Whether the workspace lets people always allow actions. */
+        canAlwaysAllow: boolean
+        onDecide: (decision: ApprovalDecision) => Promise<void> | void
     }
 
-    let { approvals, onDecide }: Props = $props()
+    let { approvals, canAlwaysAllow, onDecide }: Props = $props()
 
-    let sending = $state<Decision | null>(null)
+    let sending = $state<ApprovalDecision | null>(null)
+    const offersAlwaysAllow = $derived(
+        canAlwaysAllow && approvals.every((approval) => approval.can_always_allow),
+    )
 
     const items = $derived(
         approvals.map((approval) => {
@@ -61,7 +71,7 @@
         else expandedRows.add(key)
     }
 
-    async function decide(decision: Decision) {
+    async function decide(decision: ApprovalDecision) {
         if (sending) return
         sending = decision
         try {
@@ -102,14 +112,50 @@
             {#if sending === 'denied'}<LoaderCircle class="size-3 animate-spin" />{/if}
             {denyLabel}
         </Button>
-        <Button
-            size="sm"
-            class="h-7 cursor-pointer px-2.5 text-[12.5px]"
-            disabled={sending !== null}
-            onclick={() => decide('approved')}>
-            {#if sending === 'approved'}<LoaderCircle class="size-3 animate-spin" />{/if}
-            {approveLabel}
-        </Button>
+        <ButtonGroup>
+            <Button
+                size="sm"
+                class="h-7 cursor-pointer px-2.5 text-[12.5px]"
+                disabled={sending !== null}
+                onclick={() => decide('approved')}>
+                {#if sending === 'approved' || sending === 'always_allowed'}
+                    <LoaderCircle class="size-3 animate-spin" />
+                {/if}
+                {approveLabel}
+            </Button>
+            {#if offersAlwaysAllow}
+                <DropdownMenu.Root>
+                    <DropdownMenu.Trigger>
+                        {#snippet child({ props })}
+                            <Button
+                                {...props}
+                                size="sm"
+                                class="border-primary-foreground/25 h-7 w-6 cursor-pointer !border-l px-0"
+                                disabled={sending !== null}
+                                aria-label="More ways to approve">
+                                <ChevronDown class="size-3" />
+                            </Button>
+                        {/snippet}
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content align="end" class="w-72">
+                        <DropdownMenu.Item
+                            class="h-auto py-1.5"
+                            onSelect={() => decide('always_allowed')}>
+                            <span class="flex flex-col gap-0.5">
+                                <span
+                                    >{approvals.length === 1
+                                        ? 'Always allow actions like this'
+                                        : 'Always allow actions like these'}</span>
+                                <span class="text-muted-foreground text-xs">
+                                    Omni won't ask before the same kind of action in your chats or
+                                    scheduled tasks
+                                </span>
+                            </span>
+                        </DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                </DropdownMenu.Root>
+            {/if}
+        </ButtonGroup>
     </div>
 {/snippet}
 
@@ -120,6 +166,14 @@
                 >{field.label} <span class="text-foreground/80">{field.value}</span></span>
         {/each}
     </div>
+{/snippet}
+
+{#snippet askReason(approval: ApprovalRequiredItem)}
+    {#if approval.review_reason}
+        <div class="text-muted-foreground text-xs">
+            Asking because {approval.review_reason}
+        </div>
+    {/if}
 {/snippet}
 
 {#snippet peek(key: string, field: ApprovalInputDisplayField)}
@@ -166,6 +220,7 @@
                 {#each item.details.long as field (field.label)}
                     {@render peek(`0:${field.label}`, field)}
                 {/each}
+                {@render askReason(item.approval)}
             </div>
             <div class="mt-[5px]">{@render buttons('Approve', 'Deny')}</div>
         </div>
@@ -207,6 +262,7 @@
                             {@render peek(`${index}:${field.label}`, field)}
                             {@render fullText(`${index}:${field.label}`, field, '')}
                         {/each}
+                        {@render askReason(item.approval)}
                     </div>
                 {/if}
             {/each}

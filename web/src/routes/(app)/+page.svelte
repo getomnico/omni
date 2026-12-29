@@ -17,6 +17,7 @@
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
+    import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
     import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
     import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
@@ -185,7 +186,10 @@
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(newChatModelFields(selectedModelId)),
+                body: JSON.stringify({
+                    approvalMode: userPreferences.get('approvalMode'),
+                    ...newChatModelFields(selectedModelId),
+                }),
             })
 
             if (!response.ok) {
@@ -344,13 +348,21 @@
                     onChoose={(folder) => (pendingFolder = folder)}
                     {close} />
             {/snippet}
-            {#if canUseFolders && inputMode === 'chat' && pendingFolder}
-                <div class="mt-2 flex">
-                    <ChatFolderMenu
-                        class="max-w-full"
-                        folder={pendingFolder}
-                        emptyLabel="Work in a folder"
-                        onChoose={(folder) => (pendingFolder = folder)} />
+            {#if inputMode === 'chat'}
+                <div class="mt-1 flex items-center gap-2">
+                    {#if canUseFolders && pendingFolder}
+                        <ChatFolderMenu
+                            class="min-w-0"
+                            folder={pendingFolder}
+                            emptyLabel="Work in a folder"
+                            onChoose={(folder) => (pendingFolder = folder)} />
+                    {/if}
+                    <ApprovalModeMenu
+                        class="ml-auto"
+                        mode={userPreferences.get('approvalMode')}
+                        autoAllowed={data.skipApprovalsEnabled}
+                        hasLocalFolder={pendingFolder !== null}
+                        onChange={(mode) => userPreferences.set('approvalMode', mode)} />
                 </div>
             {/if}
         </div>

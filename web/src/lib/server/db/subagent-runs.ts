@@ -6,6 +6,7 @@ import * as schema from './schema'
 import { parseSubagentStatus, type SubagentRunView } from '$lib/types/subagent'
 import { ToolApprovalStatus } from '$lib/types/message'
 import { readSubagentTranscript } from '$lib/utils/subagents'
+import { ToolApprovalRepository } from './tool-approvals'
 
 export class SubagentRunRepository {
     private db: PostgresJsDatabase<typeof schema>
@@ -34,6 +35,13 @@ export class SubagentRunRepository {
             )
             .orderBy(asc(agentRunLogs.messageSeqNum))
 
+        const automaticApprovals = new Map(
+            (await new ToolApprovalRepository(this.db).getAutomaticForChat(chatId)).flatMap(
+                ({ toolCallId, agentRunId, approval }) =>
+                    agentRunId === null ? [] : [[`${agentRunId}:${toolCallId}`, approval]],
+            ),
+        )
+
         return rows.map(({ run, modelDisplayName }) => {
             const { toolCallId, taskIndex, title, startedAt } = run
             if (toolCallId === null || taskIndex === null || title === null || !startedAt) {
@@ -41,7 +49,11 @@ export class SubagentRunRepository {
             }
             const status = parseSubagentStatus(run.status)
             const runLogs = logs.filter((log) => log.runId === run.id)
-            const { steps, sourceCount } = readSubagentTranscript(runLogs.map((log) => log.message))
+            const transcript = readSubagentTranscript(runLogs.map((log) => log.message))
+            const steps = transcript.steps.map((step) => ({
+                ...step,
+                automaticApproval: automaticApprovals.get(`${run.id}:${step.toolUse.id}`),
+            }))
             // A paused run has no end time; it stopped when it saved its last message.
             const pausedAt =
                 status === 'waiting_for_approval' ? (runLogs.at(-1)?.createdAt ?? startedAt) : null
@@ -56,7 +68,7 @@ export class SubagentRunRepository {
                 error: run.errorMessage,
                 report: run.summary,
                 tokens: run.inputTokens + run.outputTokens,
-                sourceCount,
+                sourceCount: transcript.sourceCount,
                 startedAt: startedAt.toISOString(),
                 endedAt: (run.completedAt ?? pausedAt)?.toISOString() ?? null,
                 // While paused, the calls without a result are the ones the
@@ -64,7 +76,7 @@ export class SubagentRunRepository {
                 steps:
                     status === 'waiting_for_approval'
                         ? steps.map((step) =>
-                              step.status === 'running'
+                              step.status === 'running' && !step.automaticApproval
                                   ? {
                                         ...step,
                                         approval: {

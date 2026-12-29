@@ -11,6 +11,7 @@ import {
     index,
 } from 'drizzle-orm/pg-core'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
+import type { ApprovalMode } from '$lib/types/approvals.js'
 import type { ChatStreamError } from '$lib/types/message.js'
 
 export const user = pgTable('users', {
@@ -276,6 +277,7 @@ export const chats = pgTable('chats', {
     agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
     isDeleted: boolean('is_deleted').notNull().default(false),
+    approvalMode: text('approval_mode').$type<ApprovalMode>().notNull().default('ask'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
@@ -355,6 +357,11 @@ export const toolApprovals = pgTable('tool_approvals', {
     agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
     // The user's reply to an `ask_user_question` call.
     answer: jsonb('answer'),
+    // Null when only a person may approve the call.
+    actionName: text('action_name'),
+    approvalSource: text('approval_source'),
+    // Why the call was approved without asking, or why the user was asked.
+    reviewReason: text('review_reason'),
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),

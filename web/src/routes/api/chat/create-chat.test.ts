@@ -10,10 +10,12 @@ vi.mock('$lib/server/ai-models', async (importOriginal) => ({
 vi.mock('$lib/server/db/chats', () => ({
     chatRepository: { create: vi.fn(async () => ({ id: 'chat-1' })) },
 }))
+vi.mock('$lib/server/db/configuration', () => ({ skipApprovalsEnabled: vi.fn(async () => true) }))
 vi.mock('$lib/server/db/projects.js', () => ({ ProjectRepository: vi.fn() }))
 
 const { POST } = await import('./+server')
 const { chatRepository } = await import('$lib/server/db/chats')
+const { skipApprovalsEnabled } = await import('$lib/server/db/configuration')
 
 function model(id: string, routingTier: AIModel['routingTier']): AIModel {
     return { id, supportsVision: true, routingTier, tierListVersion: 1 }
@@ -56,6 +58,7 @@ describe('POST /api/chat', () => {
             undefined,
             undefined,
             undefined,
+            'ask',
         )
     })
 
@@ -96,6 +99,18 @@ describe('POST /api/chat', () => {
             'm1',
             undefined,
             undefined,
+            'ask',
         )
+    })
+
+    it('starts in auto-approve only where the workspace allows it', async () => {
+        await createChat({ approvalMode: 'auto' })
+        expect(vi.mocked(chatRepository.create).mock.lastCall?.[5]).toBe('auto')
+
+        vi.mocked(skipApprovalsEnabled).mockResolvedValueOnce(false)
+        await createChat({ approvalMode: 'auto' })
+        expect(vi.mocked(chatRepository.create).mock.lastCall?.[5]).toBe('ask')
+
+        expect((await createChat({ approvalMode: 'everything' })).status).toBe(400)
     })
 })

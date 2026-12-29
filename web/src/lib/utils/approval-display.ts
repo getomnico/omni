@@ -91,6 +91,14 @@ export function compactApproval(input: ApprovalRequiredItem['tool_input']): Comp
     return { inline, long }
 }
 
+/** One line that tells an always-allowed action's example apart from others of the same tool. */
+export function exampleText(input: Record<string, unknown>): string {
+    const { inline, long } = compactApproval(input)
+    return [...inline, ...long]
+        .map((field) => `${field.label}: ${field.value.replace(/\s+/g, ' ')}`)
+        .join(' · ')
+}
+
 const SHORT_TEXT_MAX_LINES = 4
 const SHORT_TEXT_MAX_CHARS = 320
 

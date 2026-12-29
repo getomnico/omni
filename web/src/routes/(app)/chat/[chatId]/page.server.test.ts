@@ -21,7 +21,11 @@ vi.mock('$lib/server/db/tool-approvals.js', () => ({
     toolApprovalRepository: {
         getPendingForChatAll: vi.fn(async () => []),
         getForChatAll: vi.fn(async () => []),
+        getAutomaticForChat: vi.fn(async () => []),
     },
+}))
+vi.mock('$lib/server/db/configuration.js', () => ({
+    skipApprovalsEnabled: vi.fn(async () => true),
 }))
 vi.mock('$lib/server/db/projects.js', () => ({
     ProjectRepository: class {

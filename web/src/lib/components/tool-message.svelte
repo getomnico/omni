@@ -22,6 +22,7 @@
     import type { ToolMessageContent, ToolName } from '$lib/types/message'
     import { ToolApprovalStatus } from '$lib/types/message'
     import OAuthRequiredCard from '$lib/components/oauth-integrations/oauth-required-card.svelte'
+    import { AUTOMATIC_APPROVAL_LABELS } from '$lib/types/approvals'
     import { cn } from '$lib/utils'
     import { connectorActionTitle } from '$lib/utils/approval-display'
     import {
@@ -125,6 +126,18 @@
                     message.approval?.status === ToolApprovalStatus.Denied,
             ),
     )
+    // Named only when it covers the whole row, so a mixed group doesn't claim too much.
+    let automaticLabel = $derived.by(() => {
+        const labels = new Set(
+            messages.map((message) =>
+                message.automaticApproval
+                    ? AUTOMATIC_APPROVAL_LABELS[message.automaticApproval.source]
+                    : null,
+            ),
+        )
+        const [only] = labels
+        return labels.size === 1 ? only : null
+    })
     let needsAuth = $derived(messages.some((message) => Boolean(message.oauthRequired)))
     let needsApproval = $derived(
         !isComplete &&
@@ -446,6 +459,9 @@
                             {resultCount === 1 ? 'result' : 'results'}
                         </span>
                     {/if}
+                    {#if automaticLabel}
+                        <span class="text-muted-foreground shrink-0 text-xs">{automaticLabel}</span>
+                    {/if}
                 </div>
             </Accordion.Trigger>
             <Accordion.Content class={cn('border-0 px-0', isSearch && 'pt-2')}>
@@ -590,6 +606,15 @@
                                                 ? 'bg-danger text-danger-foreground'
                                                 : 'bg-muted',
                                         )}>{message.actionResult.text}</pre>
+                                {/if}
+                                {#if message.automaticApproval}
+                                    <div class="text-muted-foreground text-xs">
+                                        {AUTOMATIC_APPROVAL_LABELS[
+                                            message.automaticApproval.source
+                                        ]}{message.automaticApproval.reason
+                                            ? `: ${message.automaticApproval.reason}`
+                                            : ''}
+                                    </div>
                                 {/if}
                                 {#if message.approval}
                                     <div

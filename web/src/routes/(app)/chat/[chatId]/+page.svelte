@@ -57,7 +57,16 @@
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
-    import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import ToolApprovalCard, {
+        type ApprovalDecision,
+    } from '$lib/components/tool-approval-card.svelte'
+    import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
+    import {
+        parseAutomaticApprovalSource,
+        type ApprovalMode,
+        type AutomaticApproval,
+        type ToolApprovedEvent,
+    } from '$lib/types/approvals'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import { folderStreamParams } from '$lib/desktop/folders'
     import QuestionCard from '$lib/components/question-card.svelte'
@@ -98,6 +107,7 @@
     } from '$lib/attachments/images'
     import { InlineAlert } from '$lib/components/app'
     import { apiErrorMessage } from '$lib/api-error'
+    import { userPreferences } from '$lib/preferences'
     import { describeChatError, TOKEN_ALLOWANCE_SCOPE } from '$lib/utils/chat-provider-error'
     import { copyTextToClipboard } from '$lib/utils'
     import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
@@ -627,6 +637,8 @@
             source_type: approval.sourceType,
             agent_run_id: approval.agentRunId,
             subagent_title: approval.subagentTitle,
+            review_reason: approval.reviewReason,
+            can_always_allow: approval.actionName !== null,
         }))
 
         return {
@@ -641,6 +653,8 @@
     // source display name; the persisted envelope on its own can render the
     // card in degraded mode (provider treated as "configured" optimistically).
     let oauthEventByToolCallId = $state<Record<string, OAuthRequiredEvent>>({})
+    // Calls that ran without asking since the page loaded, by tool call id.
+    let liveAutomaticApprovals = $state.raw<Record<string, AutomaticApproval>>({})
     let oauthBlockerActive = $state(data.pendingOAuth !== null)
 
     function oauthRequiredFromEvent(event: OAuthRequiredEvent): OAuthRequired {
@@ -1557,6 +1571,15 @@
             updateApprovalRequired(approval.tool_call_id, approval.approval_id)
         }
 
+        for (const [toolCallId, automaticApproval] of [
+            ...data.automaticApprovals.map(
+                ({ toolCallId, approval }) => [toolCallId, approval] as const,
+            ),
+            ...Object.entries(liveAutomaticApprovals),
+        ]) {
+            updateToolBlock(toolCallId, (block) => ({ ...block, automaticApproval }))
+        }
+
         // A denied call's result is an error, so without this its row reads as failed.
         for (const { toolCallId, approvalId } of [
             ...data.deniedApprovals,
@@ -1597,6 +1620,8 @@
             oauthEventByToolCallId,
             data.pendingOAuth,
             data.chat.id,
+            data.automaticApprovals,
+            liveAutomaticApprovals,
             ...messages.filter(hasToolResult),
         ]
         const contextUnchanged = sameItems(context, processedRowContext)
@@ -2315,6 +2340,22 @@
                 }
             })
 
+            eventSource.addEventListener('tool_approved', (event) => {
+                if (!isCurrentStream()) return
+                try {
+                    const approved: ToolApprovedEvent = JSON.parse(event.data)
+                    liveAutomaticApprovals = {
+                        ...liveAutomaticApprovals,
+                        [approved.tool_call_id]: {
+                            source: parseAutomaticApprovalSource(approved.approval_source),
+                            reason: approved.review_reason,
+                        },
+                    }
+                } catch (err) {
+                    console.error('Failed to parse tool_approved event:', err)
+                }
+            })
+
             eventSource.addEventListener('approval_required', (event) => {
                 if (!isCurrentStream()) return
                 pauseEventReceived = true
@@ -2534,8 +2575,34 @@
         )
     }
 
-    function handleApproval(decision: 'approved' | 'denied') {
-        return submitApprovals(actionApprovals(), decision)
+    function handleApproval(decision: ApprovalDecision) {
+        return submitApprovals(
+            actionApprovals(),
+            decision === 'denied' ? 'denied' : 'approved',
+            undefined,
+            decision === 'always_allowed',
+        )
+    }
+
+    let approvalMode = $derived<ApprovalMode>(data.chat.approvalMode)
+
+    async function changeApprovalMode(mode: ApprovalMode) {
+        const chatId = data.chat.id
+        const previous = approvalMode
+        approvalMode = mode
+        userPreferences.set('approvalMode', mode)
+        try {
+            const response = await fetch(`/api/chat/${chatId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ approvalMode: mode }),
+            })
+            if (!response.ok) throw new Error(await apiErrorMessage(response))
+        } catch (err) {
+            console.error('Failed to change the approval mode', err)
+            if (data.chat.id === chatId) approvalMode = previous
+            toast.error("Couldn't change the approval mode. Try again.")
+        }
     }
 
     function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
@@ -2550,6 +2617,7 @@
         items: ApprovalRequiredItem[],
         decision: 'approved' | 'denied',
         answer?: QuestionAnswer,
+        alwaysAllow = false,
     ) {
         if (!pendingApproval || items.length === 0) {
             console.warn('Tool approval decision ignored because nothing is pending', { decision })
@@ -2568,6 +2636,7 @@
                     approvalIds,
                     decision,
                     answer,
+                    alwaysAllow,
                 }),
             })
 
@@ -2999,7 +3068,10 @@
             onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
             onSkip={() => handleQuestionSkip(asked)} />
     {:else if actions.length > 0}
-        <ToolApprovalCard approvals={actions} onDecide={handleApproval} />
+        <ToolApprovalCard
+            approvals={actions}
+            canAlwaysAllow={data.skipApprovalsEnabled}
+            onDecide={handleApproval} />
     {/if}
 {/snippet}
 
@@ -3643,6 +3715,15 @@
                             onStop={handleStop}
                             fixedModelLabel={modelLabel}
                             maxWidth="max-w-none" />
+                        {#if !data.agent}
+                            <div class="mt-1 flex justify-end">
+                                <ApprovalModeMenu
+                                    mode={approvalMode}
+                                    autoAllowed={data.skipApprovalsEnabled}
+                                    hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
+                                    onChange={changeApprovalMode} />
+                            </div>
+                        {/if}
                     </div>
                 </div>
             </div>

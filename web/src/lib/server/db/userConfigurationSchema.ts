@@ -7,6 +7,7 @@ export const DEFAULT_TIMEZONE = 'UTC'
 export const USER_CONFIGURATION_KEYS = {
     MEMORY_MODE: 'memory_mode',
     TIMEZONE: 'timezone',
+    ALWAYS_ALLOWED_ACTIONS: 'always_allowed_actions',
 } as const
 
 export type UserConfigurationKey =

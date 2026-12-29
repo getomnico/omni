@@ -27,7 +27,14 @@ import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
 import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
-import type { PageServerLoad } from './$types'
+import { fail } from '@sveltejs/kit'
+import {
+    GLOBAL_CONFIGURATION_KEYS,
+    setTypedGlobal,
+    skipApprovalsEnabled,
+} from '$lib/server/db/configuration'
+import { emitSettingsChanged } from '$lib/server/extensions/admin-events'
+import type { Actions, PageServerLoad } from './$types'
 
 interface LiveConnectorInfo {
     source_type: string
@@ -335,9 +342,39 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),
         mcpTab,
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
         windshiftConfig,
         // Effective URL when the connector is serving via env-var fallback
         // (deployments that predate the UI setting).
         windshiftEffectiveBaseUrl: windshiftConfig.base_url ?? windshiftManifestBaseUrl,
     }
+}
+
+export const actions: Actions = {
+    setSkipApprovals: async (event) => {
+        const { request, locals } = event
+        requireAdmin(locals)
+
+        const value = (await request.formData()).get('enabled')
+        if (value !== 'true' && value !== 'false') {
+            return fail(400, { error: 'Invalid setting' })
+        }
+        const enabled = value === 'true'
+
+        try {
+            const before = await skipApprovalsEnabled()
+            await setTypedGlobal(GLOBAL_CONFIGURATION_KEYS.SKIP_APPROVALS_ENABLED, { enabled })
+            await emitSettingsChanged(event, {
+                area: 'workspace',
+                setting: GLOBAL_CONFIGURATION_KEYS.SKIP_APPROVALS_ENABLED,
+                before: { enabled: before },
+                after: { enabled },
+                safe: ['enabled'],
+            })
+            return { success: true }
+        } catch (error) {
+            locals.logger.error('Failed to save the skip approvals setting', error)
+            return fail(500, { error: "Couldn't save the setting" })
+        }
+    },
 }

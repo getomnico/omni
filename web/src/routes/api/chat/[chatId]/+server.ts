@@ -1,8 +1,13 @@
 import { json } from '@sveltejs/kit'
+import { z } from 'zod'
 import type { RequestHandler } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats'
 import { ProjectRepository } from '$lib/server/db/projects.js'
 import { emitRequestEvent } from '$lib/server/extensions/events'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
+import { APPROVAL_MODES } from '$lib/types/approvals'
+
+const approvalModeSchema = z.enum(APPROVAL_MODES)
 
 export const GET: RequestHandler = async ({ params, locals }) => {
     const logger = locals.logger.child('chat')
@@ -83,6 +88,18 @@ export const PATCH: RequestHandler = async ({ params, locals, request }) => {
 
         if (typeof body.isStarred === 'boolean') {
             const result = await chatRepository.toggleStar(chatId, body.isStarred)
+            if (result) updatedChat = result
+        }
+
+        if (body.approvalMode !== undefined) {
+            const mode = approvalModeSchema.safeParse(body.approvalMode)
+            if (!mode.success) {
+                return json({ error: 'Invalid approvalMode' }, { status: 400 })
+            }
+            if (mode.data === 'auto' && !(await skipApprovalsEnabled())) {
+                return json({ error: 'Your admin has turned off auto-approve' }, { status: 403 })
+            }
+            const result = await chatRepository.setApprovalMode(chatId, mode.data)
             if (result) updatedChat = result
         }
 

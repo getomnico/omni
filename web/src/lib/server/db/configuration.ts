@@ -16,6 +16,7 @@ export const GLOBAL_CONFIGURATION_KEYS = {
     DOCLING_QUALITY_PRESET: 'docling_quality_preset',
     MEMORY_MODE_DEFAULT: 'memory_mode_default',
     REQUIRE_TWO_FACTOR: 'require_two_factor',
+    SKIP_APPROVALS_ENABLED: 'skip_approvals_enabled',
 } as const
 
 interface GlobalConfigurationValueByKey {
@@ -23,6 +24,7 @@ interface GlobalConfigurationValueByKey {
     docling_quality_preset: { preset: GlobalConfiguration['doclingQualityPreset'] }
     memory_mode_default: { value: GlobalConfiguration['memoryModeDefault'] }
     require_two_factor: { enabled: boolean }
+    skip_approvals_enabled: { enabled: boolean }
 }
 
 export type GlobalConfigurationKey = keyof GlobalConfigurationValueByKey
@@ -33,6 +35,7 @@ const SAFE_FIELDS: { [K in GlobalConfigurationKey]: (keyof GlobalConfigurationVa
     docling_quality_preset: ['preset'],
     memory_mode_default: ['value'],
     require_two_factor: ['enabled'],
+    skip_approvals_enabled: ['enabled'],
 }
 
 export function safeConfigurationFields(key: string): readonly string[] {
@@ -109,6 +112,7 @@ function parseGlobalConfigurationValue<K extends GlobalConfigurationKey>(
                 value: expectMemoryMode('global', key, record.value),
             } as GlobalConfigurationValueByKey[K]
         case GLOBAL_CONFIGURATION_KEYS.REQUIRE_TWO_FACTOR:
+        case GLOBAL_CONFIGURATION_KEYS.SKIP_APPROVALS_ENABLED:
             return {
                 enabled: expectBoolean('global', key, record.enabled),
             } as GlobalConfigurationValueByKey[K]
@@ -139,6 +143,12 @@ export async function getTypedGlobal<K extends GlobalConfigurationKey>(
 ): Promise<GlobalConfigurationValueByKey[K] | null> {
     const value = await getGlobal(key)
     return value === null ? null : parseGlobalConfigurationValue(key, value)
+}
+
+/** Whether people can use auto-approve mode and always allow actions. On unless an admin turned it off. */
+export async function skipApprovalsEnabled(): Promise<boolean> {
+    const setting = await getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.SKIP_APPROVALS_ENABLED)
+    return setting?.enabled ?? true
 }
 
 /**

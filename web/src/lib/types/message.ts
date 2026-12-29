@@ -1,3 +1,4 @@
+import type { AutomaticApproval } from './approvals'
 import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
 
 // Custom source variant embedded in Anthropic document/image blocks. Resolved to real
@@ -85,6 +86,8 @@ export type ToolMessageContent = {
     actionResult?: ToolActionResult
     // Approval state for write actions
     approval?: ToolApproval
+    // Set when the call ran without asking the user.
+    automaticApproval?: AutomaticApproval
     // OAuth-required state when a connector tool surfaces needs_user_auth
     oauthRequired?: OAuthRequired
 }
@@ -99,6 +102,9 @@ export type ApprovalRequiredItem = {
     // Set when a sub-agent asked; tool_call_id is then its `delegate` call.
     agent_run_id?: string | null
     subagent_title?: string | null
+    // Why Omni asks although this chat can skip some approvals.
+    review_reason: string | null
+    can_always_allow: boolean
 }
 
 export type ApprovalRequiredEvent = ApprovalRequiredItem & {

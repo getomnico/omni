@@ -274,6 +274,8 @@ export interface ToolApprovalDecidedEvent extends EventContext {
     decision: 'approved' | 'denied'
     /** The sub-agent that asked, or null when the chat's own agent did. */
     subagentRunId: string | null
+    /** The user also chose to always allow actions like this one. */
+    alwaysAllow: boolean
 }
 
 export interface OmniEvents {

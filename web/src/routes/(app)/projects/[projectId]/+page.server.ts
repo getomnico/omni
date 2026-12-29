@@ -1,3 +1,4 @@
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
 import type { PageServerLoad } from './$types.js'
 import { requireActiveUser } from '$lib/server/authHelpers.js'
 import { error } from '@sveltejs/kit'
@@ -54,6 +55,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
         chats,
         models,
         autoAvailable: isAutoAvailable(aiModels),
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
         attachments: attachments.map((attachment) => ({
             id: attachment.id,
             attachmentType: attachment.attachmentType,
