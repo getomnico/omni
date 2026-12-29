@@ -127,8 +127,8 @@ async def test_insert_stores_cost_when_given(db_pool):
 
 
 @pytest.mark.asyncio
-async def test_backfill_copies_model_usage_rows_unrolled(db_session):
-    conn = db_session
+async def test_backfill_copies_model_usage_rows_unrolled(admin_transaction):
+    conn = admin_transaction
     # model_usage is dropped by the same migration; recreate it from its own
     # migration inside this rolled-back transaction to seed the copy.
     await conn.execute(_migration_sql("080_create_model_usage_table.sql"))
