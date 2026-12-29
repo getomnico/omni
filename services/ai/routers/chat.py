@@ -49,9 +49,9 @@ from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
+from db.messages import owner_replied
 from db.models import (
     Chat,
-    ChatMessage,
     ProjectAttachmentType,
     Source,
     UserConfiguration,
@@ -330,16 +330,6 @@ async def _fetch_sources_from_connector_manager() -> list[Source] | None:
 
 async def _noop_on_load(_: set[str]) -> None:
     return None
-
-
-def _is_unattended(chat: Chat, messages: list[ChatMessage]) -> bool:
-    """Whether this is a scheduled run its owner hasn't replied to yet."""
-    return chat.scheduled_task_id is not None and not any(
-        message.message["role"] == "user"
-        and message.parent_id is not None
-        and message.content_text
-        for message in messages
-    )
 
 
 async def _build_registry(
@@ -1134,9 +1124,8 @@ async def prepare_run(
 
         # A run nobody is watching could be talked into scheduling more of them by
         # something it reads.
-        can_schedule = (
-            global_configuration.scheduled_tasks_enabled
-            and not _is_unattended(chat, chat_messages)
+        can_schedule = global_configuration.scheduled_tasks_enabled and (
+            chat.scheduled_task_id is None or owner_replied(chat_messages)
         )
         loaded_toolsets = set()
 

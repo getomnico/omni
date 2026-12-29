@@ -6,6 +6,7 @@ both. The messages of the errors are shown to the person.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -274,6 +275,9 @@ def parse_schedule(given: ScheduleInput, now: datetime) -> Schedule:
     # More fields would add seconds or years, and names like @daily hide the minute.
     if len(cron.split(" ")) != 5:
         raise ScheduledTaskError("The cron expression needs five fields.")
+    # croniter reads R as a random value, picked anew for every run.
+    if re.search(r"\bR\b", cron, re.IGNORECASE):
+        raise ScheduledTaskError("The cron expression isn't valid.")
     schedule = Recurring(cron=cron, timezone=given.timezone)
     try:
         minutes = croniter.expand(cron)[0][0]

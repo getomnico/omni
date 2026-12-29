@@ -8,10 +8,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from db import ToolApprovalsRepository
+from db import MessagesRepository, ToolApprovalsRepository
 from db.tool_approvals import ToolApprovalStatus
 from scheduled_tasks.models import EmailWhen, Recurring, ScheduledTask, TaskStatus
-from scheduled_tasks.repository import ScheduledTasksRepository
+from scheduled_tasks.repository import (
+    ScheduledTaskRunsRepository,
+    ScheduledTasksRepository,
+)
 from scheduled_tasks.worker import ScheduledTaskWorker
 from streaming.run import get_producer_task
 from tests.helpers import GatedRecordingLLM, collect_sse_events
@@ -113,6 +116,7 @@ async def test_a_task_is_created_once_the_user_approves(chat, redis_client):
             {**BRIEF, "cron": "*/5 * * * *"},
             "once an hour at most",
         ),
+        ("create_scheduled_task", {**BRIEF, "cron": "R * * * *"}, "isn't valid"),
         ("create_scheduled_task", {"name": "Brief"}, "instructions: Field required"),
         ("delete_scheduled_task", {"id": "nope"}, "doesn't exist"),
         ("update_scheduled_task", {"id": "nope", "name": "x"}, "doesn't exist"),
@@ -196,6 +200,19 @@ async def test_a_scheduled_run_has_no_tools_for_tasks(chat, redis_client, db_poo
 
     assert "# Scheduled tasks" not in llm.calls[0]["system_prompt"]
     assert "Unknown tool" in tool_results(llm)[-1]
+
+    # Once the owner writes in the chat, it is a chat like any other.
+    [scheduled] = await ScheduledTaskRunsRepository().list_for_task(task.id, 1)
+    messages = MessagesRepository()
+    path = await messages.get_active_path(scheduled.chat_id)
+    await messages.create(
+        scheduled.chat_id,
+        {"role": "user", "content": "Do it at 9 instead."},
+        parent_id=path[-1].id,
+    )
+    replied = GatedRecordingLLM([("text", "Sure.")], model_id)
+    await stream(_build_chat_app(replied, redis_client, model_id), scheduled.chat_id)
+    assert "# Scheduled tasks" in replied.calls[0]["system_prompt"]
     assert [t.id for t in await ScheduledTasksRepository().list_for_user(user_id)] == [
         task.id
     ]
