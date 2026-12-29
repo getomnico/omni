@@ -1,0 +1,32 @@
+[package]
+name = "omni-desktop-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+boa_engine = "0.22"
+libloading = "0.8"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sspi = { version = "0.24", default-features = false }
+httparse = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+url = "2"
+futures-util = "0.3"
+rand = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp", "Win32_Foundation", "Win32_System_Memory", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.8"
+core-foundation = "0.10"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

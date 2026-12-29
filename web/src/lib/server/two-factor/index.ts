@@ -5,6 +5,7 @@ import {
     invalidateOtherUserSessions,
     invalidateUserSessions,
     isLocalSignInMethod,
+    sessionSignInMethod,
     type Session,
 } from '$lib/server/auth'
 import { matchTotpCode, isTotpCodeFormat } from './totp'
@@ -44,7 +45,7 @@ export async function hasSecondFactor(userId: string): Promise<boolean> {
  * have passed one (or enrolled the first); SSO sessions are vouched for by the identity provider.
  */
 export function sessionCanManageFactors(user: { authMethod: string }, session: Session): boolean {
-    return session.secondFactor || !isLocalSignInMethod(session.method ?? user.authMethod)
+    return session.secondFactor || !isLocalSignInMethod(sessionSignInMethod(user, session))
 }
 
 /**

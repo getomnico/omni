@@ -1,5 +1,6 @@
 <script lang="ts">
     import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { goto, invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import {
@@ -119,7 +120,10 @@
 
     async function startOAuth() {
         const returnTo = encodeURIComponent(page.url.pathname)
-        window.location.href = `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`
+        void openConnectorOAuth(
+            `/api/oauth/start?source_id=${source.id}&flow=org_source&return_to=${returnTo}`,
+            (url) => (window.location.href = url),
+        )
     }
 
     async function deleteSource() {

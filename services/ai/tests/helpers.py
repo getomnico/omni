@@ -443,6 +443,7 @@ async def stream_sse(
     client,
     chat_id: str,
     headers: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
 ):
     """Async generator yielding (event_type, data, sse_id) triples from the
     chat SSE endpoint using httpx streaming, so the caller can react to events
@@ -461,6 +462,7 @@ async def stream_sse(
             test app).
         chat_id: The chat ID.
         headers: Optional request headers (e.g. ``{"Last-Event-ID": "1234-0"}``).
+        params: Optional query parameters, such as the desktop folder for a run.
 
     Yields:
         ``(event_type: str | None, data: str, sse_id: str | None)``. The
@@ -468,7 +470,7 @@ async def stream_sse(
         entry (``None`` for heartbeats and synthetic events).
     """
     url = f"/chat/{chat_id}/stream"
-    async with client.stream("GET", url, headers=headers) as response:
+    async with client.stream("GET", url, headers=headers, params=params) as response:
         assert response.status_code == 200, f"Expected 200, got {response.status_code}"
         lines: list[str] = []
         sse_id: str | None = None
@@ -498,6 +500,7 @@ async def collect_sse_events(
     chat_id: str,
     headers: dict[str, str] | None = None,
     timeout: float = 30,
+    params: dict[str, str] | None = None,
 ) -> list[tuple[str | None, str, str | None]]:
     """Convenience helper: read all SSE events from the stream until a
     terminal event (``end_of_stream``, ``stream_error``, ``not_resumable``) is
@@ -507,7 +510,9 @@ async def collect_sse_events(
     other actions (like ``POST /cancel``) while the stream is active.
     """
     events: list[tuple[str | None, str, str | None]] = []
-    async for event_type, data, sse_id in stream_sse(client, chat_id, headers=headers):
+    async for event_type, data, sse_id in stream_sse(
+        client, chat_id, headers=headers, params=params
+    ):
         events.append((event_type, data, sse_id))
         if event_type in ("end_of_stream", "stream_error", "not_resumable"):
             break
@@ -539,10 +544,9 @@ def assert_sse_wire(events: list[tuple[str | None, str, str | None]]) -> None:
         seen_ids.append(sse_id)
     # Verify monotonic ordering
     for i in range(1, len(seen_ids)):
-        assert seen_ids[i] > seen_ids[i - 1], (
-            f"sse_id not strictly increasing at position {i}: "
-            f"{seen_ids[i - 1]} -> {seen_ids[i]}"
-        )
+        assert (
+            seen_ids[i] > seen_ids[i - 1]
+        ), f"sse_id not strictly increasing at position {i}: {seen_ids[i - 1]} -> {seen_ids[i]}"
 
 
 # =============================================================================

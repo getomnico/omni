@@ -37,6 +37,7 @@
         okta: 'Okta',
         entra: 'Microsoft',
         sign_in_token: 'sign-in link',
+        desktop: 'desktop app',
     }
 
     // Authenticator setup

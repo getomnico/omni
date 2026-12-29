@@ -223,6 +223,7 @@ function request(options: EventOptions = {}): any {
             requestId: 'req-1',
         },
         getClientAddress: () => '10.0.0.1',
+        cookies: { get: () => undefined, set: () => {}, delete: () => {} },
         fetch: fakeFetch,
     }
 }

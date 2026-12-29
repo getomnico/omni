@@ -7,6 +7,7 @@
     import type { OAuthRequired } from '$lib/types/message.js'
     import { approvalActionLabel } from '$lib/utils/approval-display.js'
     import { OAUTH_RETURN_KEY } from '$lib/utils/oauth-return.js'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
 
     type Props = {
         oauthRequired: OAuthRequired
@@ -88,19 +89,32 @@
         }
     })
 
-    function startConnect() {
+    async function startConnect() {
         const url = new URL(oauthRequired.oauthStartUrl, window.location.origin)
         url.searchParams.set('approval_id', oauthRequired.approvalId)
         url.searchParams.set('chat_id', oauthRequired.chatId)
-        const popup = window.open(url.toString(), 'omni_oauth', 'width=560,height=720')
-        if (!popup) {
-            // Popup blocked: go through the flow in this tab, and have the
-            // done page bring the user back to this chat.
-            sessionStorage.setItem(OAUTH_RETURN_KEY, window.location.href)
-            window.location.href = url.toString()
-            return
+        const inDesktop = Boolean(window.omniDesktop)
+        if (inDesktop) phase = { kind: 'waiting' }
+        const result = await openConnectorOAuth(url.toString(), (startUrl) => {
+            const popup = window.open(startUrl, 'omni_oauth', 'width=560,height=720')
+            if (!popup) {
+                // Popup blocked: go through the flow in this tab, and have the
+                // done page bring the user back to this chat.
+                sessionStorage.setItem(OAUTH_RETURN_KEY, window.location.href)
+                window.location.href = startUrl
+                return
+            }
+            phase = { kind: 'waiting' }
+        })
+        if (!inDesktop) return
+        if (result?.ok) {
+            phase = { kind: 'connected' }
+            onComplete()
+        } else if (result) {
+            phase = { kind: 'failed', message: result.message }
+        } else {
+            phase = { kind: 'idle' }
         }
-        phase = { kind: 'waiting' }
     }
 </script>
 

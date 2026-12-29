@@ -1,0 +1,15 @@
+{
+  "name": "omni-desktop",
+  "version": "0.1.0",
+  "description": "Omni desktop app",
+  "license": "Apache-2.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "start": "tauri dev --no-watch",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

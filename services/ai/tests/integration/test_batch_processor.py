@@ -442,18 +442,18 @@ async def test_online_stores_clean_char_chunks_for_large_document(
     assert spans[0][0] == 0
     assert spans[-1][1] == len(content)
     for i in range(len(spans) - 1):
-        assert spans[i][1] == spans[i + 1][0], (
-            f"chunks overlap or gap: {spans[i]} then {spans[i + 1]}"
-        )
+        assert (
+            spans[i][1] == spans[i + 1][0]
+        ), f"chunks overlap or gap: {spans[i]} then {spans[i + 1]}"
         assert spans[i][0] < spans[i][1]
 
     chunk_texts = [content[start:end] for start, end in spans]
     assert "".join(chunk_texts) == content
 
     for text in chunk_texts:
-        assert text.rstrip().endswith((".", "!", "?", "。")), (
-            f"stored chunk does not end at a sentence boundary: {text[-60:]!r}"
-        )
+        assert text.rstrip().endswith(
+            (".", "!", "?", "。")
+        ), f"stored chunk does not end at a sentence boundary: {text[-60:]!r}"
         assert len(text) <= 250
 
     for emb in embeddings:
