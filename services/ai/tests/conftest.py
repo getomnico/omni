@@ -71,15 +71,15 @@ def event_loop():
 def migrator_image():
     """Build the migrator image used by integration tests."""
     repo_root = Path(__file__).resolve().parents[3]
-    image_tag = "omni-migrator:test"
     result = subprocess.run(
         [
             "docker",
             "build",
+            "--quiet",
             "-f",
             "services/migrations/Dockerfile",
             "-t",
-            image_tag,
+            "omni-migrator:test",
             ".",
         ],
         cwd=str(repo_root),
@@ -89,7 +89,8 @@ def migrator_image():
     )
     if result.returncode != 0:
         pytest.skip(f"Failed to build migrator image: {result.stderr[-500:]}")
-    return image_tag
+    # The id, because a test run in another worktree can move the tag to its own image.
+    return result.stdout.strip()
 
 
 @pytest.fixture(scope="session")

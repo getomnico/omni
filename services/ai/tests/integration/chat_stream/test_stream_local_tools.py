@@ -8,7 +8,6 @@ import hashlib
 import json
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 
 import pytest
 from ulid import ULID
@@ -565,7 +564,7 @@ class TestLocalTools:
         assert chat is not None
 
         result = await chat_module._build_registry(
-            SimpleNamespace(app=app),
+            app.state,
             chat,
             is_admin=False,
             loaded_toolsets=set(),
