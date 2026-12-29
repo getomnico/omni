@@ -49,7 +49,7 @@ from scheduled_tasks.service import close_waiting_runs
 from state import AppState
 from streaming.activity import RunOutcome, publish_scheduled_tasks_changed
 from streaming.persist import StreamErrorEvent, stream_error_event
-from streaming.run import RunResult
+from streaming.run import RunResult, run_lock_key
 
 logger = logging.getLogger(__name__)
 
