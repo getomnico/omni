@@ -1,0 +1,63 @@
+# Images for testing the desktop app against a full Omni, tagged desktop-tauri (and
+# desktop-tauri-<sha>). Only web, ai and the migrator differ from master on this branch, so the
+# other services and the connectors are master's images under the same tag: Omni Cloud runs every
+# image of a workspace at one tag. Remove this file before the branch merges into master.
+name: Desktop-tauri images
+
+on:
+  push:
+    branches: [desktop-tauri]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image-name: omni-ai
+            docker-context: services/ai
+            dockerfile: services/ai/Dockerfile
+            free-disk-space: true
+          - image-name: omni-web
+            docker-context: web
+            dockerfile: web/Dockerfile
+            free-disk-space: false
+          - image-name: omni-migrator
+            docker-context: .
+            dockerfile: services/migrations/Dockerfile
+            free-disk-space: false
+    uses: ./.github/workflows/build-service.yml
+    with:
+      image-name: ${{ matrix.image-name }}
+      docker-context: ${{ matrix.docker-context }}
+      dockerfile: ${{ matrix.dockerfile }}
+      free-disk-space: ${{ matrix.free-disk-space }}
+    secrets: inherit
+
+  retag-master:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag master's images as desktop-tauri
+        run: |
+          set -euo pipefail
+          images="omni-searcher omni-indexer omni-connector-manager omni-sandbox omni-docling"
+          for c in atlassian clickup darwinbox filesystem fireflies github google google_ads hubspot imap linear microsoft nextcloud notion paperless salesforce slack snowflake web windshift zendesk; do
+            images="$images omni-$c-connector"
+          done
+          for image in $images; do
+            src=ghcr.io/getomnico/omni/$image:master
+            if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+              echo "::warning::$src not found, skipped"
+              continue
+            fi
+            docker buildx imagetools create -t "ghcr.io/getomnico/omni/$image:desktop-tauri" "$src"
+          done
