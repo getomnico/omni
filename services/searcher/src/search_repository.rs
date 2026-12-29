@@ -479,21 +479,25 @@ impl SearchDocumentRepository {
         recency_boost_weight: f32,
         recency_half_life_days: f32,
     ) -> Result<Vec<ChunkResult>, DatabaseError> {
-        let dims = embedding.len() as i16;
+        let dims = embedding.len();
         let vector = Vector::from(embedding);
 
-        let mut where_conditions = Vec::new();
-
-        // Filter to matching dimensions so the partial HNSW index is used
-        where_conditions.push(format!("e.dimensions = ${}", 4));
-
-        // Fixed bind slots: $1=vector, $2=limit, $3=offset, $4=dims,
-        // $5=recency_boost_weight, $6=recency_half_life_days, $7=model_name.
-        // Dynamic filters (document_id, source_types, content_types) start at $8.
-        let mut bind_index = 8;
-
+        // The partial HNSW indexes require both the cast and a dimension predicate
+        // the planner can prove even with a generic prepared plan. A single
+        // document is better served by an exact scan of its own chunks.
+        let indexed = document_id.is_none() && matches!(dims, 512 | 768 | 1024);
+        let distance = if indexed {
+            format!("e.embedding::vector({dims}) <=> $1")
+        } else {
+            "e.embedding <=> $1".to_string()
+        };
         // Only vectors from the model that embedded the query are comparable.
-        where_conditions.push("e.model_name = $7".to_string());
+        let mut where_conditions = vec![
+            format!("e.dimensions = {dims}"),
+            "e.model_name = $4".to_string(),
+        ];
+        // $1=vector, $2=limit, $3=offset, $4=model, $5 and $6 control recency.
+        let mut bind_index = 7;
 
         if document_id.is_some() {
             where_conditions.push(format!("e.document_id = ${}", bind_index));
@@ -541,12 +545,15 @@ impl SearchDocumentRepository {
                 / (86400.0 * $6::double precision)))::real"
         );
 
+        // A generic plan cannot estimate a parameterized LIMIT and may sort
+        // the entire embedding table. Expose the integer bound to the planner.
+        let candidate_limit = limit.saturating_add(offset).saturating_mul(3);
         let query_str = format!(
             r#"
             WITH candidates AS MATERIALIZED (
                 SELECT
                     e.document_id,
-                    e.embedding <=> $1 as distance,
+                    {distance} as distance,
                     e.chunk_start_offset,
                     e.chunk_end_offset,
                     e.chunk_index,
@@ -558,8 +565,8 @@ impl SearchDocumentRepository {
                 JOIN documents d ON e.document_id = d.id
                 JOIN sources s ON s.id = d.source_id AND NOT s.is_deleted
                 {where_clause}
-                ORDER BY e.embedding <=> $1
-                LIMIT ($2 + $3) * 3
+                ORDER BY {distance}
+                LIMIT {candidate_limit}
             ),
             scored_candidates AS (
                 SELECT
@@ -611,10 +618,9 @@ impl SearchDocumentRepository {
             .bind(&vector)
             .bind(limit)
             .bind(offset)
-            .bind(dims)
+            .bind(model_name)
             .bind(recency_boost_weight as f64)
-            .bind(recency_half_life_days as f64)
-            .bind(model_name);
+            .bind(recency_half_life_days as f64);
 
         if let Some(doc_id) = document_id {
             query = query.bind(doc_id);
@@ -632,7 +638,19 @@ impl SearchDocumentRepository {
             }
         }
 
-        let results = query.fetch_all(&self.pool).await?;
+        let results = if indexed {
+            // pgvector filters after scanning the graph. Keep scanning past
+            // rejected candidates without changing settings on pooled connections.
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("SET LOCAL hnsw.iterative_scan = strict_order")
+                .execute(&mut *tx)
+                .await?;
+            let rows = query.fetch_all(&mut *tx).await?;
+            tx.commit().await?;
+            rows
+        } else {
+            query.fetch_all(&self.pool).await?
+        };
         let chunk_results = results
             .into_iter()
             .map(|row| {
