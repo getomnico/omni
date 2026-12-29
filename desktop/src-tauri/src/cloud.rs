@@ -418,7 +418,7 @@ pub struct DesktopSession {
 /// Raise it, and MIN_OMNI_VERSION with it, when the app starts using something older servers lack.
 const DESKTOP_API: u32 = 1;
 /// The first Omni release with DESKTOP_API, named in the message that asks for an upgrade.
-pub const MIN_OMNI_VERSION: &str = "0.2.6";
+pub const MIN_OMNI_VERSION: &str = "0.2.5";
 
 /// Whether a server can be used by this app.
 #[derive(Debug, Clone, PartialEq, Eq)]

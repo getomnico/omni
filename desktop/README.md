@@ -21,7 +21,7 @@ On Linux the app needs a secret store such as GNOME Keyring or KWallet to keep t
 
 ### Server versions
 
-The app needs Omni 0.2.6 or later. Each server reports its desktop API version at `/api/desktop/info`, without signing in, and the app compares it with the version it needs (`DESKTOP_API` in `cloud.rs`) when you sign in and on every launch. If the server has no `/api/desktop/info` but answers Omni's `/api/v1/health`, it's an older Omni, and the app asks for an upgrade to Omni 0.2.6 or later. Otherwise it says the address isn't an Omni server. A redirect, from a sign-in proxy in front of the server, lets sign-in go ahead in the browser.
+The app needs Omni 0.2.5 or later. Each server reports its desktop API version at `/api/desktop/info`, without signing in, and the app compares it with the version it needs (`DESKTOP_API` in `cloud.rs`) when you sign in and on every launch. If the server has no `/api/desktop/info` but answers Omni's `/api/v1/health`, it's an older Omni, and the app asks for an upgrade to Omni 0.2.5 or later. Otherwise it says the address isn't an Omni server. A redirect, from a sign-in proxy in front of the server, lets sign-in go ahead in the browser.
 
 When the app starts using something new from the server, raise `DESKTOP_API_VERSION` in `web/src/lib/server/desktop.ts`, and `DESKTOP_API` and `MIN_OMNI_VERSION` in the app, together.
 
