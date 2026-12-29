@@ -16,6 +16,10 @@ declare global {
             /** Opens an https link on this workspace in the system browser. */
             openExternal(url: string): void | Promise<void>
             notifications?: OmniDesktopNotifications
+            /** Signs the app out of this workspace and revokes its device. */
+            signOut?(): void
+            /** Draws the app's window frame and its own pages in this theme. */
+            setTheme?(preference: import('$lib/preferences/user-preferences').ThemePreference): void
             /** Folders on this computer that the app shares with the workspace. */
             files?: {
                 listFolders(): Promise<LocalFolderRoot[]>

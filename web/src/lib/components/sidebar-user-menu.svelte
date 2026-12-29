@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { signOut } from '$lib/utils/sign-out'
     import { goto } from '$app/navigation'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import * as Avatar from '$lib/components/ui/avatar'
@@ -20,12 +21,7 @@
         { value: 'system', label: 'System', icon: Monitor },
     ]
 
-    async function logout() {
-        await fetch('/logout', {
-            method: 'POST',
-        })
-        window.location.href = '/login'
-    }
+    const logout = signOut
 </script>
 
 <DropdownMenu.Root>
