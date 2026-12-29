@@ -104,8 +104,9 @@ export function storedChatFolder(chatId: string): ChatFolder | null {
         localStorage.removeItem(CHAT_FOLDER_KEY + chatId)
         return null
     }
-    // Saved under another device, such as before the app signed in again.
-    return parsed.data.deviceId === deviceId ? parsed.data : null
+    // Saved before the app signed in again, as a new device. The app keeps each account's folders
+    // apart, so the folder is still this account's if the app shares it; if not, it shows as removed.
+    return { ...parsed.data, deviceId }
 }
 
 export function storeChatFolder(chatId: string, folder: ChatFolder | null): void {
