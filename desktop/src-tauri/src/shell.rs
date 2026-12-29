@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(not(target_os = "linux"))]
+use tauri::webview::DownloadEvent;
 use tauri::webview::{
     Cookie, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
 };
