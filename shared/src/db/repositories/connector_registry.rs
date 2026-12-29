@@ -224,6 +224,34 @@ impl ConnectorRegistryRepository {
         .await?)
     }
 
+    pub async fn find_connector_for_source_type(
+        &self,
+        source_type: &str,
+    ) -> Result<Option<String>, DatabaseError> {
+        Ok(
+            sqlx::query_scalar("SELECT connector_id FROM source_types WHERE slug = $1")
+                .bind(source_type)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    /// The connector that owns a source, and how its data reaches Omni.
+    pub async fn find_owner_of_source(
+        &self,
+        source_id: &str,
+    ) -> Result<Option<(String, DeliveryMode)>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT c.id, c.delivery_mode FROM sources s
+             JOIN source_types st ON st.slug = s.source_type
+             JOIN connectors c ON c.id = st.connector_id
+             WHERE s.id = $1 AND s.integration_type = 'connector'",
+        )
+        .bind(source_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// Delivery mode of every registered source type, keyed by slug.
     pub async fn delivery_modes(&self) -> Result<HashMap<String, DeliveryMode>, DatabaseError> {
         let rows: Vec<(String, DeliveryMode)> = sqlx::query_as(

@@ -21,7 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from omni_connector.testing.harness import WEB_CALLER_HEADERS
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -386,6 +386,7 @@ def connector_server(connector_port: int) -> str:
     import os
 
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
+    os.environ["CONNECTOR_SECRET"] = connector_secret("hubspot")
 
     from hubspot_connector import HubSpotConnector
     from omni_connector.server import create_app

@@ -120,10 +120,10 @@ resource "google_cloud_run_v2_service" "web" {
           APP_URL               = local.app_url
           # Cloud Run's front end connects from a link-local address. Behind the load
           # balancer the header ends "client, load balancer", hence two hops.
-          TRUSTED_PROXIES       = "169.254.0.0/16,${var.load_balancer_ip}"
-          TRUSTED_PROXY_COUNT   = "2"
-          AI_ANSWER_ENABLED     = var.ai_answer_enabled
-          AGENTS_ENABLED        = var.agents_enabled
+          TRUSTED_PROXIES     = "169.254.0.0/16,${var.load_balancer_ip}"
+          TRUSTED_PROXY_COUNT = "2"
+          AI_ANSWER_ENABLED   = var.ai_answer_enabled
+          AGENTS_ENABLED      = var.agents_enabled
         })
         content {
           name  = env.key
@@ -554,6 +554,16 @@ resource "google_cloud_run_v2_service" "connector_manager" {
       }
 
       env {
+        name = "CONNECTOR_SECRETS_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secrets_key_id
+            version = "latest"
+          }
+        }
+      }
+
+      env {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
@@ -637,16 +647,25 @@ resource "google_cloud_run_v2_service" "google_connector" {
 
       dynamic "env" {
         for_each = merge(local.otel_env, {
-          PORT                                   = "4001"
-          CONNECTOR_HOST_NAME                    = "google-connector"
-          CONNECTOR_MANAGER_URL                  = local.service_url["connector-mgr"]
-          GOOGLE_MAX_AGE_DAYS                    = var.google_max_age_days
-          OMNI_DOMAIN                            = var.custom_domain
-          WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS = var.webhook_renewal_check_interval_seconds
+          PORT                  = "4001"
+          CONNECTOR_HOST_NAME   = "google-connector"
+          CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]
+          GOOGLE_MAX_AGE_DAYS   = var.google_max_age_days
+          OMNI_DOMAIN           = var.custom_domain
         })
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids["google"]
+            version = "latest"
+          }
         }
       }
     }
@@ -715,8 +734,22 @@ resource "google_cloud_run_v2_service" "atlassian_connector" {
           value = env.value
         }
       }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids["atlassian"]
+            version = "latest"
+          }
+        }
+      }
     }
   }
+
+  depends_on = [
+    google_secret_manager_secret_iam_member.cloud_run_secret_access,
+  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "atlassian_connector_invoker" {
@@ -777,8 +810,22 @@ resource "google_cloud_run_v2_service" "web_connector" {
           value = env.value
         }
       }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids["web"]
+            version = "latest"
+          }
+        }
+      }
     }
   }
+
+  depends_on = [
+    google_secret_manager_secret_iam_member.cloud_run_secret_access,
+  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "web_connector_invoker" {
@@ -839,8 +886,22 @@ resource "google_cloud_run_v2_service" "connectors" {
           value = env.value
         }
       }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids[each.key]
+            version = "latest"
+          }
+        }
+      }
     }
   }
+
+  depends_on = [
+    google_secret_manager_secret_iam_member.cloud_run_secret_access,
+  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "connector_invoker" {

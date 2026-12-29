@@ -12,9 +12,10 @@ module "networking" {
 module "secrets" {
   source = "./modules/secrets"
 
-  customer_name     = var.customer_name
-  environment       = var.environment
-  database_username = var.database_username
+  customer_name      = var.customer_name
+  environment        = var.environment
+  database_username  = var.database_username
+  enabled_connectors = var.enabled_connectors
 }
 
 module "monitoring" {
@@ -163,6 +164,7 @@ module "compute" {
   encryption_key_arn    = module.secrets.encryption_key_arn
   encryption_salt_arn   = module.secrets.encryption_salt_arn
   service_secret_arns   = module.secrets.service_secret_arns
+  connector_secrets_arn = module.secrets.connector_secrets_arn
 
   # AI service configuration
   embedding_model         = var.embedding_model
@@ -187,8 +189,7 @@ module "compute" {
   stale_sync_timeout_minutes      = var.stale_sync_timeout_minutes
 
   # Google connector configuration
-  google_max_age_days                    = var.google_max_age_days
-  webhook_renewal_check_interval_seconds = var.webhook_renewal_check_interval_seconds
+  google_max_age_days = var.google_max_age_days
 
   # Slack connector configuration
   slack_max_age_days = var.slack_max_age_days

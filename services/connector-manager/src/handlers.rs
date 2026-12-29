@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::catalog::{ConnectorCatalog, catalog_entries};
+use crate::connector_auth::SdkCaller;
 use crate::connector_client::{ClientError, ConnectorClient};
 use crate::models::{
     ActionRequest, ConnectorInfo, ConnectorManifest, ExecuteActionRequest, ExecutePromptRequest,
@@ -2962,9 +2963,11 @@ async fn recover_native_mcp_catalog(
 
 pub async fn sdk_register(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(base_manifest): Json<ConnectorManifest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
     let mut manifest = base_manifest;
+    caller.require_connector(Some(&manifest.connector_id))?;
     if manifest.integration_type != IntegrationType::Connector
         || manifest.connector_id.starts_with("remote_mcp:")
     {
@@ -3341,8 +3344,10 @@ async fn validate_sdk_event_context(
 
 pub async fn sdk_emit_event(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkEmitEventRequest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_source(&state, &request.source_id).await?;
     debug!(
         "SDK: Emitting event for sync_run={}, source={}",
         request.sync_run_id, request.source_id
@@ -3384,8 +3389,10 @@ pub async fn sdk_emit_event(
 
 pub async fn sdk_emit_batch(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkEmitBatchRequest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_source(&state, &request.source_id).await?;
     debug!(
         "SDK: Emitting batch of {} events for sync_run={}, source={}",
         request.events.len(),
@@ -3572,10 +3579,14 @@ async fn do_extract_text(
 
 pub async fn sdk_extract_content(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     multipart: axum::extract::Multipart,
 ) -> Result<Json<SdkExtractContentResponse>, ApiError> {
     let _permit = acquire_extraction_permit(&state)?;
     let fields = parse_extract_multipart(multipart).await?;
+    caller
+        .require_running_sync_run(&state, &fields.sync_run_id)
+        .await?;
 
     debug!(
         "SDK: Extracting content for sync_run={}, mime={}, filename={:?}, size={}",
@@ -3622,10 +3633,14 @@ pub async fn sdk_extract_content(
 
 pub async fn sdk_extract_text(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     multipart: axum::extract::Multipart,
 ) -> Result<Json<SdkExtractTextResponse>, ApiError> {
     let _permit = acquire_extraction_permit(&state)?;
     let fields = parse_extract_multipart(multipart).await?;
+    caller
+        .require_running_sync_run(&state, &fields.sync_run_id)
+        .await?;
 
     debug!(
         "SDK: Extracting text for sync_run={}, mime={}, filename={:?}, size={}",
@@ -3658,8 +3673,12 @@ pub async fn sdk_extract_text(
 
 pub async fn sdk_store_content(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkStoreContentRequest>,
 ) -> Result<Json<SdkStoreContentResponse>, ApiError> {
+    caller
+        .require_running_sync_run(&state, &request.sync_run_id)
+        .await?;
     debug!("SDK: Storing content for sync_run={}", request.sync_run_id);
 
     let content_storage = state.content_storage.clone();
@@ -3702,8 +3721,10 @@ pub async fn sdk_store_content(
 
 pub async fn sdk_heartbeat(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     debug!("SDK: Heartbeat for sync_run={}", sync_run_id);
 
     let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
@@ -3719,8 +3740,10 @@ pub async fn sdk_heartbeat(
 
 pub async fn sdk_complete(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     info!("SDK: Completing sync_run={}", sync_run_id);
 
     let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
@@ -3744,9 +3767,11 @@ pub async fn sdk_complete(
 
 pub async fn sdk_fail(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
     Json(request): Json<SdkFailRequest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     info!("SDK: Failing sync_run={}: {}", sync_run_id, request.error);
 
     let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
@@ -3770,9 +3795,11 @@ pub async fn sdk_fail(
 
 pub async fn sdk_increment_scanned(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
     Json(request): Json<SdkIncrementScannedRequest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     debug!(
         "SDK: Incrementing scanned for sync_run={} by {}",
         sync_run_id, request.count
@@ -3797,9 +3824,11 @@ pub async fn sdk_increment_scanned(
 
 pub async fn sdk_increment_updated(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
     Json(request): Json<SdkIncrementUpdatedRequest>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     debug!(
         "SDK: Incrementing updated for sync_run={} by {}",
         sync_run_id, request.count
@@ -3824,8 +3853,10 @@ pub async fn sdk_increment_updated(
 
 pub async fn sdk_get_source(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_id): Path<String>,
 ) -> Result<Json<shared::models::Source>, ApiError> {
+    caller.require_source(&state, &source_id).await?;
     debug!("SDK: Getting source config for source_id={}", source_id);
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
@@ -3840,8 +3871,10 @@ pub async fn sdk_get_source(
 
 pub async fn sdk_get_credentials(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_id): Path<String>,
 ) -> Result<Json<shared::models::ServiceCredential>, ApiError> {
+    caller.require_syncing_source(&state, &source_id).await?;
     debug!("SDK: Getting credentials for source_id={}", source_id);
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
@@ -3869,8 +3902,10 @@ pub async fn sdk_get_credentials(
 // need for this bundled endpoint — only Python connectors still call it.
 pub async fn sdk_get_source_sync_config(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_id): Path<String>,
 ) -> Result<Json<SdkSourceSyncConfigResponse>, ApiError> {
+    caller.require_syncing_source(&state, &source_id).await?;
     debug!(
         "SDK: Getting source sync config for source_id={}",
         source_id
@@ -3913,8 +3948,10 @@ pub async fn sdk_get_source_sync_config(
 
 pub async fn sdk_create_sync(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkCreateSyncRequest>,
 ) -> Result<Json<SdkCreateSyncResponse>, ApiError> {
+    caller.require_source(&state, &request.source_id).await?;
     info!(
         "SDK: Creating sync run for source={}, type={:?}",
         request.source_id, request.sync_type
@@ -3978,8 +4015,12 @@ pub async fn sdk_create_sync(
 
 pub async fn sdk_cancel_sync(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkCancelSyncRequest>,
 ) -> Result<Json<SdkCancelSyncResponse>, ApiError> {
+    caller
+        .require_sync_run(&state, &request.sync_run_id)
+        .await?;
     info!("SDK: Cancelling sync_run={}", request.sync_run_id);
 
     let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
@@ -3999,8 +4040,10 @@ pub async fn sdk_cancel_sync(
 
 pub async fn sdk_get_user_email(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_id): Path<String>,
 ) -> Result<Json<SdkUserEmailResponse>, ApiError> {
+    caller.require_source(&state, &source_id).await?;
     debug!("SDK: Getting user email for source_id={}", source_id);
 
     let email = sqlx::query_scalar::<_, String>(
@@ -4016,8 +4059,10 @@ pub async fn sdk_get_user_email(
 
 pub async fn sdk_notify_webhook(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Json(request): Json<SdkWebhookNotification>,
 ) -> Result<Json<SdkWebhookResponse>, ApiError> {
+    caller.require_source(&state, &request.source_id).await?;
     info!(
         "SDK: Webhook notification for source={}, event_type={}",
         request.source_id, request.event_type
@@ -4039,9 +4084,11 @@ pub async fn sdk_notify_webhook(
 
 pub async fn sdk_update_checkpoint(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(sync_run_id): Path<String>,
     Json(checkpoint): Json<serde_json::Value>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_sync_run(&state, &sync_run_id).await?;
     debug!("SDK: Updating checkpoint for sync_run={}", sync_run_id);
 
     let sync_run_repo = SyncRunRepository::new(state.db_pool.pool());
@@ -4067,9 +4114,11 @@ pub async fn sdk_update_checkpoint(
 
 pub async fn sdk_update_connector_state(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_id): Path<String>,
     Json(new_state): Json<serde_json::Value>,
 ) -> Result<Json<SdkStatusResponse>, ApiError> {
+    caller.require_source(&state, &source_id).await?;
     debug!("SDK: Updating connector state for source_id={}", source_id);
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
@@ -4089,8 +4138,10 @@ pub async fn sdk_update_connector_state(
 
 pub async fn sdk_get_sources_by_type(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(source_type): Path<String>,
 ) -> Result<Json<Vec<shared::models::Source>>, ApiError> {
+    caller.require_source_type(&state, &source_type).await?;
     debug!("SDK: Getting sources by type={}", source_type);
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
@@ -4099,7 +4150,10 @@ pub async fn sdk_get_sources_by_type(
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to get sources by type: {}", e)))?;
 
-    let active_sources: Vec<_> = sources.into_iter().filter(|s| s.is_active).collect();
+    let active_sources: Vec<_> = sources
+        .into_iter()
+        .filter(|s| s.is_active && s.integration_type == IntegrationType::Connector)
+        .collect();
 
     Ok(Json(active_sources))
 }
@@ -4110,8 +4164,10 @@ pub async fn sdk_get_sources_by_type(
 
 pub async fn sdk_get_connector_config(
     State(state): State<AppState>,
+    Extension(caller): Extension<SdkCaller>,
     Path(provider): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    caller.require_connector(Some(&provider))?;
     debug!("SDK: Getting connector config for provider={}", provider);
 
     let repo = shared::ConnectorConfigRepository::new(state.db_pool.pool().clone());

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import pathlib
@@ -27,6 +28,16 @@ ENCRYPTION_SALT = "test_salt_16_chars"
 WEB_SERVICE_SECRET = "test-web-secret-0123456789abcdef0123"
 # For tests that call the connector manager the way the web app does.
 WEB_CALLER_HEADERS = {"Omni-Caller-Secret": WEB_SERVICE_SECRET}
+CONNECTOR_SECRETS_KEY = "test-connector-secrets-key-0123456789"
+
+
+def connector_secret(connector_id: str) -> str:
+    """The CONNECTOR_SECRET that the harness's connector manager accepts for a connector."""
+
+    def digest(value: str) -> str:
+        return hashlib.sha256(f"{CONNECTOR_SECRETS_KEY}:{value}".encode()).hexdigest()
+
+    return f"{connector_id}.{digest(digest(connector_id))}"
 
 
 def _find_project_root() -> pathlib.Path:
@@ -125,6 +136,7 @@ class OmniTestHarness:
             "WEB_SERVICE_SECRET": WEB_SERVICE_SECRET,
             "AI_SERVICE_SECRET": "test-ai-secret-0123456789abcdef01234",
             "CONNECTOR_MANAGER_SERVICE_SECRET": "test-manager-secret-0123456789abcdef",
+            "CONNECTOR_SECRETS_KEY": CONNECTOR_SECRETS_KEY,
             "ENCRYPTION_KEY": ENCRYPTION_KEY,
             "ENCRYPTION_SALT": ENCRYPTION_SALT,
             "SCHEDULER_INTERVAL_SECONDS": "3600",

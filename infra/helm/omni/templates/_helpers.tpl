@@ -458,7 +458,12 @@ spec:
       targetPort: http
 {{- end }}
 
-{{/* Environment for one connector. Call with a dict: root, component, c. */}}
+{{/* The id that a connector registers with. */}}
+{{- define "omni.connector.id" -}}
+{{- get (dict "google-ads" "google_ads" "paperless" "paperless_ngx") . | default . -}}
+{{- end }}
+
+{{/* Environment for one connector. Call with a dict: root, component, id, c. */}}
 {{- define "omni.connector.env" -}}
 {{- $root := .root -}}
 {{ include "omni.env.otel" $root }}
@@ -468,6 +473,11 @@ spec:
   value: {{ include "omni.url.connectorManager" $root | quote }}
 - name: CONNECTOR_HOST_NAME
   value: {{ include "omni.svc" (dict "root" $root "component" .component) | quote }}
+- name: CONNECTOR_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "omni.serviceSecrets.secretName" $root }}
+      key: CONNECTOR_SECRET_{{ .id }}
 {{- if .c.redis }}
 {{ include "omni.env.redis" $root }}
 {{- end }}

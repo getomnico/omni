@@ -132,11 +132,47 @@ services:
         give web WEB
         give searcher SEARCHER
         give connector-manager CONNECTOR_MANAGER WEB AI
+
+        # Each connector's secret is computed from one key, the same way as in
+        # services/connector-manager/src/connector_auth.rs.
+        key_file=/secrets/connector-manager/CONNECTOR_SECRETS_KEY
+        if [ ! -s "$$key_file" ]; then
+          head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$key_file.tmp"
+          mv "$$key_file.tmp" "$$key_file"
+        fi
+        key="$$(cat "$$key_file")"
+        hash() { printf '%s' "$$key:$$1" | sha256sum | cut -d ' ' -f 1; }
+        for dir in /secrets/connectors/*; do
+          id="$${dir##*/}"
+          printf '%s' "$$id.$$(hash "$$(hash "$$id")")" > "$$dir/CONNECTOR_SECRET.tmp"
+          mv "$$dir/CONNECTOR_SECRET.tmp" "$$dir/CONNECTOR_SECRET"
+        done
     volumes:
       - web_secrets:/secrets/web
       - ai_secrets:/secrets/ai
       - searcher_secrets:/secrets/searcher
       - connector_manager_secrets:/secrets/connector-manager
+      - google_connector_secret:/secrets/connectors/google
+      - slack_connector_secret:/secrets/connectors/slack
+      - atlassian_connector_secret:/secrets/connectors/atlassian
+      - web_connector_secret:/secrets/connectors/web
+      - github_connector_secret:/secrets/connectors/github
+      - notion_connector_secret:/secrets/connectors/notion
+      - hubspot_connector_secret:/secrets/connectors/hubspot
+      - google_ads_connector_secret:/secrets/connectors/google_ads
+      - darwinbox_connector_secret:/secrets/connectors/darwinbox
+      - fireflies_connector_secret:/secrets/connectors/fireflies
+      - imap_connector_secret:/secrets/connectors/imap
+      - nextcloud_connector_secret:/secrets/connectors/nextcloud
+      - paperless_connector_secret:/secrets/connectors/paperless_ngx
+      - linear_connector_secret:/secrets/connectors/linear
+      - windshift_connector_secret:/secrets/connectors/windshift
+      - salesforce_connector_secret:/secrets/connectors/salesforce
+      - snowflake_connector_secret:/secrets/connectors/snowflake
+      - zendesk_connector_secret:/secrets/connectors/zendesk
+      - microsoft_connector_secret:/secrets/connectors/microsoft
+      - clickup_connector_secret:/secrets/connectors/clickup
+      - filesystem_connector_secret:/secrets/connectors/filesystem
     logging: *default-logging
 
   migrator:
@@ -431,7 +467,7 @@ services:
     expose:
       - "${GOOGLE_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${GOOGLE_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -443,7 +479,8 @@ services:
       GOOGLE_DRIVE_PARALLEL_USERS: ${GOOGLE_DRIVE_PARALLEL_USERS:-3}
       GOOGLE_WEBHOOK_DEBOUNCE_SECONDS: ${GOOGLE_WEBHOOK_DEBOUNCE_SECONDS:-14400}
       OMNI_DOMAIN: ${OMNI_DOMAIN}
-      WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS: ${WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS:-3600}
+    volumes:
+      - google_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -463,12 +500,14 @@ services:
     expose:
       - "${SLACK_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${SLACK_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: slack-connector
       SLACK_MAX_AGE_DAYS: ${SLACK_MAX_AGE_DAYS:-730}
+    volumes:
+      - slack_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -488,11 +527,13 @@ services:
     expose:
       - "${ATLASSIAN_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${ATLASSIAN_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: atlassian-connector
+    volumes:
+      - atlassian_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -512,7 +553,7 @@ services:
     expose:
       - "${WEB_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${WEB_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -521,6 +562,8 @@ services:
       WEB_CONNECTOR_FORCE_ROBOTS_TXT: ${WEB_CONNECTOR_FORCE_ROBOTS_TXT:-}
       WEB_CONNECTOR_MAX_PAGES_CAP: ${WEB_CONNECTOR_MAX_PAGES_CAP:-}
       WEB_CONNECTOR_MAX_DEPTH_CAP: ${WEB_CONNECTOR_MAX_DEPTH_CAP:-}
+    volumes:
+      - web_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -540,10 +583,12 @@ services:
     expose:
       - "${GITHUB_CONNECTOR_PORT:-8010}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${GITHUB_CONNECTOR_PORT:-8010}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: github-connector
+    volumes:
+      - github_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -563,10 +608,12 @@ services:
     expose:
       - "${NOTION_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${NOTION_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: notion-connector
+    volumes:
+      - notion_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -586,10 +633,12 @@ services:
     expose:
       - "${HUBSPOT_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${HUBSPOT_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: hubspot-connector
+    volumes:
+      - hubspot_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -609,10 +658,12 @@ services:
     expose:
       - "${GOOGLE_ADS_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${GOOGLE_ADS_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: google-ads-connector
+    volumes:
+      - google_ads_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -632,10 +683,12 @@ services:
     expose:
       - "${DARWINBOX_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${DARWINBOX_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: darwinbox-connector
+    volumes:
+      - darwinbox_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -655,10 +708,12 @@ services:
     expose:
       - "${FIREFLIES_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${FIREFLIES_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: fireflies-connector
+    volumes:
+      - fireflies_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -678,10 +733,12 @@ services:
     expose:
       - "${IMAP_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${IMAP_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: imap-connector
+    volumes:
+      - imap_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -701,10 +758,12 @@ services:
     expose:
       - "${NEXTCLOUD_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${NEXTCLOUD_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: nextcloud-connector
+    volumes:
+      - nextcloud_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -727,10 +786,12 @@ services:
     expose:
       - "${PAPERLESS_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${PAPERLESS_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: paperless-connector
+    volumes:
+      - paperless_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -750,10 +811,12 @@ services:
     expose:
       - "${LINEAR_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${LINEAR_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: linear-connector
+    volumes:
+      - linear_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -773,7 +836,7 @@ services:
     expose:
       - "${WINDSHIFT_CONNECTOR_PORT:-4018}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${WINDSHIFT_CONNECTOR_PORT:-4018}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: windshift-connector
@@ -783,6 +846,8 @@ services:
       # env-only: an optional private route for server-to-server traffic.
       WINDSHIFT_BASE_URL: ${WINDSHIFT_BASE_URL:-}
       WINDSHIFT_INTERNAL_BASE_URL: ${WINDSHIFT_INTERNAL_BASE_URL:-}
+    volumes:
+      - windshift_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -802,10 +867,12 @@ services:
     expose:
       - "${SALESFORCE_CONNECTOR_PORT:-4019}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${SALESFORCE_CONNECTOR_PORT:-4019}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: salesforce-connector
+    volumes:
+      - salesforce_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -825,10 +892,12 @@ services:
     expose:
       - "${SNOWFLAKE_CONNECTOR_PORT:-4020}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${SNOWFLAKE_CONNECTOR_PORT:-4020}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: snowflake-connector
+    volumes:
+      - snowflake_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -848,10 +917,12 @@ services:
     expose:
       - "${ZENDESK_CONNECTOR_PORT:-4021}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${ZENDESK_CONNECTOR_PORT:-4021}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: zendesk-connector
+    volumes:
+      - zendesk_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -871,10 +942,12 @@ services:
     expose:
       - "${MICROSOFT_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${MICROSOFT_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: microsoft-connector
+    volumes:
+      - microsoft_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -894,10 +967,12 @@ services:
     expose:
       - "${CLICKUP_CONNECTOR_PORT:-8011}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${CLICKUP_CONNECTOR_PORT:-8011}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: clickup-connector
+    volumes:
+      - clickup_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -917,10 +992,12 @@ services:
     expose:
       - "${FILESYSTEM_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${FILESYSTEM_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: filesystem-connector
+    volumes:
+      - filesystem_connector_secret:/run/omni-secrets:ro
     networks:
       - connector-net
     depends_on:
@@ -1055,6 +1132,48 @@ volumes:
     name: omni-searcher-secrets
   connector_manager_secrets:
     name: omni-connector-manager-secrets
+  google_connector_secret:
+    name: omni-google-connector-secret
+  slack_connector_secret:
+    name: omni-slack-connector-secret
+  atlassian_connector_secret:
+    name: omni-atlassian-connector-secret
+  web_connector_secret:
+    name: omni-web-connector-secret
+  github_connector_secret:
+    name: omni-github-connector-secret
+  notion_connector_secret:
+    name: omni-notion-connector-secret
+  hubspot_connector_secret:
+    name: omni-hubspot-connector-secret
+  google_ads_connector_secret:
+    name: omni-google-ads-connector-secret
+  darwinbox_connector_secret:
+    name: omni-darwinbox-connector-secret
+  fireflies_connector_secret:
+    name: omni-fireflies-connector-secret
+  imap_connector_secret:
+    name: omni-imap-connector-secret
+  nextcloud_connector_secret:
+    name: omni-nextcloud-connector-secret
+  paperless_connector_secret:
+    name: omni-paperless-connector-secret
+  linear_connector_secret:
+    name: omni-linear-connector-secret
+  windshift_connector_secret:
+    name: omni-windshift-connector-secret
+  salesforce_connector_secret:
+    name: omni-salesforce-connector-secret
+  snowflake_connector_secret:
+    name: omni-snowflake-connector-secret
+  zendesk_connector_secret:
+    name: omni-zendesk-connector-secret
+  microsoft_connector_secret:
+    name: omni-microsoft-connector-secret
+  clickup_connector_secret:
+    name: omni-clickup-connector-secret
+  filesystem_connector_secret:
+    name: omni-filesystem-connector-secret
   ai_models:
     name: omni-ai-models
   tei_models:

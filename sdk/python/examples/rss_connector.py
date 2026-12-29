@@ -7,7 +7,7 @@ a custom connector that syncs RSS feed articles into Omni.
 
 Usage:
     pip install omni-connector feedparser
-    CONNECTOR_MANAGER_URL=http://localhost:8080 python rss_connector.py
+    CONNECTOR_MANAGER_URL=http://localhost:8080 CONNECTOR_SECRET=... python rss_connector.py
 
 The connector expects source config with:
     {

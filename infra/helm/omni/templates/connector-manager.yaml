@@ -3,6 +3,11 @@
 {{ include "omni.env.dbPool" . }}
 {{ include "omni.env.redis" . }}
 {{ include "omni.env.serviceSecrets" (dict "root" . "services" (list "CONNECTOR_MANAGER" "WEB" "AI")) }}
+- name: CONNECTOR_SECRETS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "omni.serviceSecrets.secretName" . }}
+      key: CONNECTOR_SECRETS_KEY
 {{ include "omni.env.otel" . }}
 {{ include "omni.env.encryption" . }}
 - name: AI_SERVICE_URL

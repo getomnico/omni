@@ -51,7 +51,9 @@ def fake_salesforce(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
         "https://acme.my.salesforce.com",
     )
     monkeypatch.setattr(query_actions, "fetch_user_identity", _identity(identity))
-    monkeypatch.setattr(query_actions, "SalesforceClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(
+        query_actions, "SalesforceClient", lambda *args, **kwargs: client
+    )
     return client
 
 
@@ -84,11 +86,16 @@ def _source() -> dict[str, object]:
 
 
 def _credentials() -> dict[str, object]:
-    return {"access_token": "secret-token", "instance_url": "https://acme.my.salesforce.com"}
+    return {
+        "access_token": "secret-token",
+        "instance_url": "https://acme.my.salesforce.com",
+    }
 
 
 @pytest.mark.asyncio
-async def test_soql_action_contract_and_follows_pages(fake_salesforce: FakeClient) -> None:
+async def test_soql_action_contract_and_follows_pages(
+    fake_salesforce: FakeClient,
+) -> None:
     result = await query_actions.execute_query_action(
         "run_soql_query", _params(), _credentials(), SalesforceSourceConfig(), _source()
     )
@@ -97,7 +104,11 @@ async def test_soql_action_contract_and_follows_pages(fake_salesforce: FakeClien
     text = body["result"]["content"]
     assert isinstance(text, str) and text.startswith("SOQL query results:\n\n")
     envelope = json.loads(text.split("\n\n", 1)[1])
-    assert envelope == {"totalSize": 2, "done": True, "records": [{"Id": "one"}, {"Id": "two"}]}
+    assert envelope == {
+        "totalSize": 2,
+        "done": True,
+        "records": [{"Id": "one"}, {"Id": "two"}],
+    }
     assert fake_salesforce.queries == [("SELECT Id FROM Account", False)]
 
 
@@ -209,11 +220,15 @@ def test_rejects_mutating_or_multistatement_soql(query: str) -> None:
 
 
 def test_quoted_mutation_words_are_not_treated_as_executable_tokens() -> None:
-    assert query_actions._validate_read_query("SELECT Id FROM Account WHERE Name = 'delete'")
+    assert query_actions._validate_read_query(
+        "SELECT Id FROM Account WHERE Name = 'delete'"
+    )
 
 
 @pytest.mark.asyncio
-async def test_wrong_source_org_and_wrong_user_fail_closed(fake_salesforce: FakeClient) -> None:
+async def test_wrong_source_org_and_wrong_user_fail_closed(
+    fake_salesforce: FakeClient,
+) -> None:
     wrong_org = {"source_binding": {"organization_id": "00D000000000002"}}
     response = await query_actions.execute_query_action(
         "run_soql_query", _params(), _credentials(), SalesforceSourceConfig(), wrong_org
@@ -254,7 +269,9 @@ async def test_untrusted_login_url_and_unverified_instance_are_rejected_before_q
         "person@example.com",
         "https://attacker.my.salesforce.com",
     )
-    monkeypatch.setattr(query_actions, "fetch_user_identity", _identity(verified_elsewhere))
+    monkeypatch.setattr(
+        query_actions, "fetch_user_identity", _identity(verified_elsewhere)
+    )
     response = await query_actions.execute_query_action(
         "run_soql_query", _params(), _credentials(), SalesforceSourceConfig(), _source()
     )
@@ -282,7 +299,10 @@ async def test_missing_source_binding_and_jwt_never_fall_back_to_org(
 
 
 def test_only_replacement_actions_are_user_read_actions() -> None:
-    defs = {definition.name: definition for definition in query_actions.QUERY_ACTION_DEFINITIONS}
+    defs = {
+        definition.name: definition
+        for definition in query_actions.QUERY_ACTION_DEFINITIONS
+    }
     assert set(defs) == {"run_soql_query", "get_username"}
     assert all(definition.mode == "read" for definition in defs.values())
     assert all(definition.credential_scope == "user" for definition in defs.values())
@@ -299,13 +319,17 @@ def test_action_http_endpoint_rejects_bad_owner_and_returns_reconnect_on_expiry(
     from salesforce_connector.connector import SalesforceConnector
 
     async def no_identity(_: object) -> SalesforceUserIdentity:
-        raise AssertionError("identity must not be fetched for an invalid credential envelope")
+        raise AssertionError(
+            "identity must not be fetched for an invalid credential envelope"
+        )
 
     monkeypatch.setattr(query_actions, "fetch_user_identity", no_identity)
     app = create_app(
         SalesforceConnector(),
         config=SdkConfig(
-            connector_manager_url="http://localhost:9000", connector_host_name="localhost"
+            connector_manager_url="http://localhost:9000",
+            connector_secret="test.connector-secret-0123456789abcdef",
+            connector_host_name="localhost",
         ),
     )
     source = {

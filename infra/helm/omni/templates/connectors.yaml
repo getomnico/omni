@@ -1,7 +1,7 @@
 {{- range $name, $c := .Values.connectors }}
 {{- if $c.enabled }}
 {{- $component := printf "%s-connector" ($name | replace "_" "-") }}
-{{- $env := include "omni.connector.env" (dict "root" $ "component" $component "c" $c) }}
+{{- $env := include "omni.connector.env" (dict "root" $ "component" $component "id" (include "omni.connector.id" $name) "c" $c) }}
 {{- $repo := default (printf "omni-%s" $component) $c.image }}
 {{- $volumes := "" }}
 {{- with $c.volumes }}{{ $volumes = toYaml . }}{{ end }}

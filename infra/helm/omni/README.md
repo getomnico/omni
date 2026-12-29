@@ -65,12 +65,24 @@ If you also set `serviceSecrets.existingSecret` (see below), the chart renders n
 Omni's services use secrets to prove who they are to each other. The chart creates them on install and keeps them on every `helm upgrade`. When you only render the chart, it can't see the ones already in your cluster, so it would make new ones each time. Create them yourself instead, and set `serviceSecrets.existingSecret=omni-service-secrets`:
 
 ```bash
+key="$(openssl rand -hex 32)"
+hash() { printf '%s' "$key:$1" | sha256sum | cut -d ' ' -f 1; }
+connector_secrets=()
+# List the connectors you use. Two have other names here: google_ads and paperless_ngx.
+for id in web google slack; do
+  connector_secrets+=("--from-literal=CONNECTOR_SECRET_$id=$id.$(hash "$(hash "$id")")")
+done
+
 kubectl create secret generic omni-service-secrets \
   --from-literal=WEB_SERVICE_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AI_SERVICE_SECRET="$(openssl rand -hex 32)" \
   --from-literal=SEARCHER_SERVICE_SECRET="$(openssl rand -hex 32)" \
-  --from-literal=CONNECTOR_MANAGER_SERVICE_SECRET="$(openssl rand -hex 32)"
+  --from-literal=CONNECTOR_MANAGER_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=CONNECTOR_SECRETS_KEY="$key" \
+  "${connector_secrets[@]}"
 ```
+
+Each connector's secret is computed from `CONNECTOR_SECRETS_KEY`. If you turn on another connector later, read that key from the Secret, compute the new value the same way and add it.
 
 ## External Postgres
 

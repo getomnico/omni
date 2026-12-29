@@ -57,21 +57,14 @@ export function createServer(connector: Connector): Express {
 
   // Realtime watchers and scheduled scans occupy independent slots per source.
   const activeSyncs = new Map<string, Map<SyncSlotClass, SyncContext>>();
-  let sdkClient: SdkClient | null = null;
-
-  function getSdkClient(): SdkClient {
-    if (sdkClient === null) {
-      sdkClient = SdkClient.fromEnv();
-    }
-    return sdkClient;
-  }
+  const sdkClient = SdkClient.fromEnv();
 
   // Start registration loop
   const connectorUrl = buildConnectorUrl();
   const registerOnce = async () => {
     try {
       const manifest = await connector.getManifest(connectorUrl);
-      await getSdkClient().register(manifest);
+      await sdkClient.register(manifest);
       logger.info("Registered with connector manager");
     } catch (err) {
       logger.warn({ err }, "Registration failed");
@@ -125,7 +118,7 @@ export function createServer(connector: Connector): Express {
 
     const manifest = await connector.getManifest(connectorUrl);
     try {
-      await getSdkClient().register(manifest);
+      await sdkClient.register(manifest);
     } catch (err) {
       logger.warn({ err }, "OAuth credential-ready manifest registration failed");
     }
@@ -192,7 +185,7 @@ export function createServer(connector: Connector): Express {
 
     let sourceData: SdkSourceSyncData;
     try {
-      sourceData = await getSdkClient().fetchSourceConfig(sourceId);
+      sourceData = await sdkClient.fetchSourceConfig(sourceId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("404")) {
@@ -211,7 +204,7 @@ export function createServer(connector: Connector): Express {
     }
 
     const ctx = new SyncContext(
-      getSdkClient(),
+      sdkClient,
       syncRunId,
       sourceId,
       requestCheckpoint ?? sourceData.checkpoint ?? undefined,

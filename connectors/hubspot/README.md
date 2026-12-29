@@ -48,6 +48,7 @@ The connector requires a HubSpot access token (OAuth or Private App):
 
 ```bash
 export CONNECTOR_MANAGER_URL=http://localhost:8080
+export CONNECTOR_SECRET="$(docker exec omni-connector-manager omni-connector-manager connector-secret hubspot)"
 python main.py
 ```
 

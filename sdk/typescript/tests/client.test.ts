@@ -10,6 +10,7 @@ const server = setupServer();
 
 beforeAll(() => {
   vi.stubEnv('CONNECTOR_MANAGER_URL', BASE_URL);
+  vi.stubEnv('CONNECTOR_SECRET', 'test.connector-secret-0123456789abcdef');
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => server.resetHandlers());
@@ -19,6 +20,22 @@ afterAll(() => {
 });
 
 describe('SdkClient', () => {
+  it('sends the connector secret with every kind of request', async () => {
+    const secrets: (string | null)[] = [];
+    server.use(
+      http.all(`${BASE_URL}/sdk/*`, ({ request }) => {
+        secrets.push(request.headers.get('omni-caller-secret'));
+        return HttpResponse.json({ text: 'x', email: 'someone@example.com' });
+      })
+    );
+    const client = SdkClient.fromEnv();
+    await client.heartbeat('sync-1');
+    await client.updateCheckpoint('sync-1', {});
+    await client.getUserEmailForSource('source-1');
+    await client.extractText('sync-1', Buffer.from('x'), 'text/plain');
+    expect(secrets).toEqual(Array(4).fill('test.connector-secret-0123456789abcdef'));
+  });
+
   describe('emitEvent', () => {
     it('sends correct payload for document_created event', async () => {
       let capturedBody: unknown;
