@@ -6,10 +6,6 @@ import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resou
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
 import { emitRequestEvent } from '$lib/server/extensions/events'
 import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
-import { chatLocalFolderRepository } from '$lib/server/db/chatLocalFolders'
-
-// Local tools that change files on the user's device.
-const LOCAL_EDIT_TOOLS = new Set(['local_edit_file', 'local_write_file'])
 
 type ActiveToolCallContext = {
     toolCallIds: Set<string>
@@ -57,11 +53,10 @@ export const POST: RequestHandler = async (event) => {
 
     try {
         const body = await request.json()
-        const { approvalId, approvalIds, decision, allowEditsForChat, answer } = body as {
+        const { approvalId, approvalIds, decision, answer } = body as {
             approvalId?: string
             approvalIds?: string[]
             decision: 'approved' | 'denied'
-            allowEditsForChat?: boolean
             answer?: unknown
         }
         const ids = approvalIds ?? (approvalId ? [approvalId] : [])
@@ -75,12 +70,6 @@ export const POST: RequestHandler = async (event) => {
 
         if (decision !== 'approved' && decision !== 'denied') {
             return json({ error: 'decision must be "approved" or "denied"' }, { status: 400 })
-        }
-        if (allowEditsForChat !== undefined && typeof allowEditsForChat !== 'boolean') {
-            return json({ error: 'allowEditsForChat must be a boolean' }, { status: 400 })
-        }
-        if (allowEditsForChat && decision !== 'approved') {
-            return json({ error: 'allowEditsForChat needs an approval' }, { status: 400 })
         }
 
         const approvals = []
@@ -115,16 +104,6 @@ export const POST: RequestHandler = async (event) => {
             return json(
                 { error: 'Approval is no longer on the active chat branch' },
                 { status: 409 },
-            )
-        }
-
-        const localEditApproval = allowEditsForChat
-            ? approvals.find((approval) => LOCAL_EDIT_TOOLS.has(approval.toolName))
-            : undefined
-        if (allowEditsForChat && !localEditApproval) {
-            return json(
-                { error: 'allowEditsForChat applies only to local file edits' },
-                { status: 400 },
             )
         }
 
@@ -183,17 +162,12 @@ export const POST: RequestHandler = async (event) => {
             decision === 'approved' && questionAnswer ? questionAnswer : undefined,
         )
 
-        if (localEditApproval) {
-            await chatLocalFolderRepository.allowEdits(chatId, localEditApproval.id)
-        }
-
         logger.info('Tool approval resolved', {
             chatId,
             approvalIds: ids,
             decision,
             toolNames: approvals.map((approval) => approval.toolName),
             denialMessageId,
-            allowEditsForChat: localEditApproval !== undefined,
         })
 
         // Only where the stored decision changed, so a resubmitted request emits nothing.

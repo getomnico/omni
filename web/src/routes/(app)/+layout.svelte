@@ -53,6 +53,9 @@
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
     import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
     import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderBridge } from '$lib/desktop/folders'
     import {
         ResizablePaneGroup,
         ResizablePane,
@@ -123,6 +126,12 @@
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
     let paletteOpen = $state(false)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+        if (canUseFolders) void chatFolders.refresh()
+    })
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
     let copiedLink = $state(false)
@@ -316,6 +325,7 @@
 
         const response = await fetch(`/api/chat/${chatId}`, { method: 'DELETE' })
         if (!response.ok) return
+        chatFolders.setFolder(chatId, null)
 
         if (page.params.chatId === chatId) {
             await goto('/', { invalidateAll: true })
@@ -611,7 +621,7 @@
                                                 onblur={() => saveHeaderTitle()} />
                                         {:else}
                                             <button
-                                                class="text-foreground min-w-0 flex-1 cursor-pointer touch-manipulation truncate text-left transition-opacity hover:opacity-70"
+                                                class="text-foreground min-w-0 cursor-pointer touch-manipulation truncate text-left transition-opacity hover:opacity-70"
                                                 title={coarsePointer.current
                                                     ? 'Double-tap to rename'
                                                     : 'Rename chat'}
@@ -625,6 +635,18 @@
                                                 }}>
                                                 {headerLabel}
                                             </button>
+                                        {/if}
+                                        {#if currentChat && canUseFolders}
+                                            {@const chatId = currentChat.id}
+                                            <span
+                                                class="bg-border mx-1 h-4 w-px shrink-0"
+                                                aria-hidden="true"></span>
+                                            <ChatFolderMenu
+                                                class="max-w-64 shrink"
+                                                folder={chatFolders.folderOf(chatId)}
+                                                emptyLabel="Add folder"
+                                                onChoose={(folder) =>
+                                                    chatFolders.setFolder(chatId, folder)} />
                                         {/if}
                                     {/if}
                                 </div>

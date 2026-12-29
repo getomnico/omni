@@ -1,43 +1,45 @@
-import { toast } from 'svelte-sonner'
 import {
-    attachChatFolder,
-    chatFolderStatus,
-    detachChatFolder,
-    fetchChatFolder,
-    type AttachableFolder,
+    fetchAppFolders,
+    folderStatus,
+    storeChatFolder,
+    storedChatFolder,
+    type AppFolders,
     type ChatFolder,
     type ChatFolderStatus,
 } from '$lib/desktop/folders'
 
-/** The folder attached to one chat, and whether this app can use it right now. */
-export class ChatFolderState {
-    folder = $state<ChatFolder | null>(null)
-    status = $state<ChatFolderStatus>('ready')
+/**
+ * Which folder each chat works in, as this computer's app remembers it, and the folders the app
+ * shares right now. Shared by the chat header and the chat page.
+ */
+class ChatFolders {
+    /** Bumped on every change, so reads of the stored folders re-run. */
+    #version = $state(0)
+    /** Undefined until the first refresh finishes. */
+    appFolders = $state<AppFolders | undefined>(undefined)
 
-    async load(chatId: string): Promise<void> {
-        try {
-            this.folder = await fetchChatFolder(chatId)
-            this.status = this.folder ? await chatFolderStatus(this.folder) : 'ready'
-        } catch (error) {
-            console.error('Failed to load the chat folder', error)
-        }
+    folderOf(chatId: string): ChatFolder | null {
+        void this.#version
+        return storedChatFolder(chatId)
     }
 
-    async attach(chatId: string, folder: AttachableFolder): Promise<void> {
-        try {
-            await attachChatFolder(chatId, folder)
-            await this.load(chatId)
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : 'Could not attach the folder')
-        }
+    /** Until the app's folders are known, a stored folder counts as ready. */
+    statusOf(folder: ChatFolder): ChatFolderStatus {
+        return this.appFolders === undefined ? 'ready' : folderStatus(folder, this.appFolders)
     }
 
-    async detach(chatId: string): Promise<void> {
+    setFolder(chatId: string, folder: ChatFolder | null): void {
+        storeChatFolder(chatId, folder)
+        this.#version++
+    }
+
+    async refresh(): Promise<void> {
         try {
-            await detachChatFolder(chatId)
-            this.folder = null
+            this.appFolders = await fetchAppFolders()
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : 'Could not detach the folder')
+            console.error('Failed to load the folders this app shares', error)
         }
     }
 }
+
+export const chatFolders = new ChatFolders()

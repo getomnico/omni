@@ -35,3 +35,40 @@ label {
     gap: 0.5rem;
     justify-content: flex-end;
 }
+main[hidden] {
+    display: none;
+}
+.diff {
+    /* Short diffs stay short; the buttons sit at the bottom of the window either way. */
+    flex: 0 1 auto;
+    --added: #e3f4e6;
+    --added-foreground: #1a6b2e;
+    white-space: pre;
+    overflow-wrap: normal;
+    padding: 0.5rem 0;
+}
+@media (prefers-color-scheme: dark) {
+    .diff {
+        --added: #24352a;
+        --added-foreground: #8ddb9c;
+    }
+}
+.diff span {
+    display: block;
+    padding: 0 0.75rem;
+}
+.diff .removed {
+    background: var(--danger);
+    color: var(--danger-foreground);
+}
+.diff .added {
+    background: var(--added);
+    color: var(--added-foreground);
+}
+#edit-question label {
+    margin-top: auto;
+}
+h1 code {
+    font-size: 0.95em;
+    overflow-wrap: anywhere;
+}

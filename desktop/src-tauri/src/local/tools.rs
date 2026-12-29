@@ -466,7 +466,7 @@ fn write_file(
     ))
 }
 
-fn run(request: &ToolRequest, grants: &dyn GrantLookup) -> Outcome {
+fn run(request: &ToolRequest, grants: &dyn GrantLookup, edit_approved: bool) -> Outcome {
     let grant = lookup(grants, &request.root_id)?;
     let recheck = || lookup(grants, &request.root_id).map(|_| ());
     if request.call.is_write() {
@@ -476,8 +476,8 @@ fn run(request: &ToolRequest, grants: &dyn GrantLookup) -> Outcome {
                 grant.label
             ));
         }
-        if request.approval_id.is_none() {
-            return refuse("Edits need your approval, and this one has none");
+        if !edit_approved {
+            return refuse("The user didn't approve this change");
         }
     }
     match &request.call {
@@ -512,9 +512,11 @@ fn system_error(err: &io::Error) -> String {
     }
 }
 
-/// Runs a file tool request. Refusals and failures come back as an error result, never as a panic.
-pub fn execute(request: &ToolRequest, grants: &dyn GrantLookup) -> ToolResult {
-    let outcome = run(request, grants).and_then(|content| {
+/// Runs a file tool request. A change to a file runs only with `edit_approved`, which the caller
+/// sets after the user approved it in the app. Refusals and failures come back as an error result,
+/// never as a panic.
+pub fn execute(request: &ToolRequest, grants: &dyn GrantLookup, edit_approved: bool) -> ToolResult {
+    let outcome = run(request, grants, edit_approved).and_then(|content| {
         // The folder may have been removed while the tool ran; don't send what it read.
         lookup(grants, &request.root_id)?;
         Ok(cap_content(content))
@@ -553,16 +555,18 @@ mod tests {
     }
 
     impl Fixture {
-        fn run(&self, tool: &str, input: Value, approval_id: Option<&str>) -> ToolResult {
+        fn run(&self, tool: &str, input: Value, edit_approved: bool) -> ToolResult {
             self.n.set(self.n.get() + 1);
             let request = parse_tool_request(&json!({
                 "id": format!("req-{}", self.n.get()), "chat_id": "chat", "root_id": self.grant.root_id,
-                "tool": tool, "input": input, "approval_id": approval_id,
+                "tool": tool, "input": input,
             }))
             .unwrap();
-            execute(&request, &|id: &str| {
-                self.grants.lock().unwrap().get(id).cloned()
-            })
+            execute(
+                &request,
+                &|id: &str| self.grants.lock().unwrap().get(id).cloned(),
+                edit_approved,
+            )
         }
     }
 
@@ -640,7 +644,7 @@ mod tests {
     #[test]
     fn list_dir_lists_entries_and_hides_denied_ones() {
         let f = fixture();
-        let out = lines(&f.run("local_list_dir", json!({}), None));
+        let out = lines(&f.run("local_list_dir", json!({}), false));
         assert!(out.contains(&"src/".to_owned()));
         assert!(out.iter().any(|l| l.starts_with("README.md  ")));
         assert!(
@@ -648,11 +652,11 @@ mod tests {
                 .any(|l| l.starts_with(".ssh") || l.starts_with(".env"))
         );
         assert!(out.iter().any(|l| l.contains("2 entries aren't shared")));
-        let sub = lines(&f.run("local_list_dir", json!({ "path": "src/nested" }), None));
+        let sub = lines(&f.run("local_list_dir", json!({ "path": "src/nested" }), false));
         let names: Vec<&str> = sub.iter().map(|l| l.split(' ').next().unwrap()).collect();
         assert_eq!(names, [".gitignore", "deep.ts", "generated.ts"]);
         assert!(
-            error(&f.run("local_list_dir", json!({ "path": "README.md" }), None))
+            error(&f.run("local_list_dir", json!({ "path": "README.md" }), false))
                 .contains("not a folder")
         );
     }
@@ -661,7 +665,7 @@ mod tests {
     fn glob_respects_gitignore_and_skips_node_modules_git_and_denied_files() {
         let f = fixture();
         assert_eq!(
-            lines(&f.run("local_glob", json!({ "pattern": "**/*" }), None)),
+            lines(&f.run("local_glob", json!({ "pattern": "**/*" }), false)),
             [
                 ".gitignore",
                 "README.md",
@@ -673,19 +677,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            lines(&f.run("local_glob", json!({ "pattern": "*.ts" }), None)),
+            lines(&f.run("local_glob", json!({ "pattern": "*.ts" }), false)),
             ["src/main.ts", "src/util.ts", "src/nested/deep.ts"]
         );
         assert_eq!(
             lines(&f.run(
                 "local_glob",
                 json!({ "pattern": "*.ts", "path": "src/nested" }),
-                None
+                false
             )),
             ["src/nested/deep.ts"]
         );
         assert!(
-            lines(&f.run("local_glob", json!({ "pattern": "*.rs" }), None))[0]
+            lines(&f.run("local_glob", json!({ "pattern": "*.rs" }), false))[0]
                 .contains("No files match")
         );
     }
@@ -694,7 +698,7 @@ mod tests {
     fn grep_finds_lines_skips_ignored_and_binary_files_and_handles_hostile_patterns() {
         let f = fixture();
         assert_eq!(
-            lines(&f.run("local_grep", json!({ "pattern": "42" }), None)),
+            lines(&f.run("local_grep", json!({ "pattern": "42" }), false)),
             [
                 "src/main.ts:2:     return 42;",
                 "src/util.ts:1: export const answer = 42;"
@@ -704,16 +708,19 @@ mod tests {
             lines(&f.run(
                 "local_grep",
                 json!({ "pattern": "EXPORT", "case_insensitive": true, "glob": "src/nested/*" }),
-                None
+                false
             )),
             ["src/nested/deep.ts:1: export const deep = true;"]
         );
         fs::write(f.root.join("src").join("aaa.txt"), "a".repeat(5000)).unwrap();
         let started = Instant::now();
-        assert!(f.run("local_grep", json!({ "pattern": "(a+)+b" }), None).ok);
+        assert!(
+            f.run("local_grep", json!({ "pattern": "(a+)+b" }), false)
+                .ok
+        );
         assert!(started.elapsed().as_secs() < 5);
         assert!(
-            error(&f.run("local_grep", json!({ "pattern": "(" }), None))
+            error(&f.run("local_grep", json!({ "pattern": "(" }), false))
                 .contains("Invalid pattern")
         );
     }
@@ -722,14 +729,14 @@ mod tests {
     fn read_file_numbers_lines_pages_and_refuses_big_files() {
         let f = fixture();
         assert_eq!(
-            lines(&f.run("local_read_file", json!({ "path": "src/main.ts" }), None)),
+            lines(&f.run("local_read_file", json!({ "path": "src/main.ts" }), false)),
             ["1\texport function main() {", "2\t    return 42;", "3\t}"]
         );
         assert_eq!(
             lines(&f.run(
                 "local_read_file",
                 json!({ "path": "src/main.ts", "offset": 2, "limit": 1 }),
-                None
+                false
             )),
             [
                 "2\t    return 42;",
@@ -737,27 +744,29 @@ mod tests {
             ]
         );
         assert!(
-            lines(&f.run("local_read_file", json!({ "path": "image.png" }), None))[0]
+            lines(&f.run("local_read_file", json!({ "path": "image.png" }), false))[0]
                 .contains("binary file")
         );
         assert!(
-            error(&f.run("local_read_file", json!({ "path": "src" }), None))
+            error(&f.run("local_read_file", json!({ "path": "src" }), false))
                 .contains("is a folder")
         );
         let escape = f.run(
             "local_read_file",
             json!({ "path": "../project/.ssh/id_rsa" }),
-            None,
+            false,
         );
         assert!(error(&escape).contains("outside") || error(&escape).contains("never shared"));
-        assert!(error(&f.run("local_read_file", json!({ "path": ".env" }), None)).contains(".env"));
+        assert!(
+            error(&f.run("local_read_file", json!({ "path": ".env" }), false)).contains(".env")
+        );
         fs::write(
             f.root.join("big.txt"),
             vec![b'a'; MAX_FILE_BYTES as usize + 1],
         )
         .unwrap();
         assert!(
-            error(&f.run("local_read_file", json!({ "path": "big.txt" }), None)).contains("10 MB")
+            error(&f.run("local_read_file", json!({ "path": "big.txt" }), false)).contains("10 MB")
         );
     }
 
@@ -769,20 +778,20 @@ mod tests {
         let ok = f.run(
             "local_edit_file",
             json!({ "path": "src/util.ts", "old_text": "\"util\"", "new_text": "\"tools\"" }),
-            Some("appr-1"),
+            true,
         );
         assert!(ok.ok, "{:?}", ok.error);
         assert_eq!(fs::read_to_string(&file).unwrap(), after);
         let missing = f.run(
             "local_edit_file",
             json!({ "path": "src/util.ts", "old_text": "nope", "new_text": "x" }),
-            Some("appr-2"),
+            true,
         );
         assert!(error(&missing).contains("wasn't found"));
         let twice = f.run(
             "local_edit_file",
             json!({ "path": "src/util.ts", "old_text": "export", "new_text": "x" }),
-            Some("appr-3"),
+            true,
         );
         assert!(error(&twice).contains("occurs 2 times"));
         assert_eq!(fs::read_to_string(&file).unwrap(), after);
@@ -795,14 +804,14 @@ mod tests {
     }
 
     #[test]
-    fn edits_need_an_approval_id_and_a_root_that_is_not_read_only() {
+    fn edits_need_the_users_approval_and_a_root_that_is_not_read_only() {
         let f = fixture();
         let no_approval = f.run(
             "local_edit_file",
             json!({ "path": "src/util.ts", "old_text": "42", "new_text": "43" }),
-            None,
+            false,
         );
-        assert!(error(&no_approval).contains("approval"));
+        assert!(error(&no_approval).contains("didn't approve"));
         f.grants
             .lock()
             .unwrap()
@@ -812,7 +821,7 @@ mod tests {
         let read_only = f.run(
             "local_write_file",
             json!({ "path": "new.txt", "content": "x" }),
-            Some("appr-1"),
+            true,
         );
         assert!(error(&read_only).contains("read-only"));
         assert!(!f.root.join("new.txt").exists());
@@ -824,7 +833,7 @@ mod tests {
         let created = f.run(
             "local_write_file",
             json!({ "path": "docs/new/notes.md", "content": "hi\n" }),
-            Some("appr-1"),
+            true,
         );
         assert!(lines(&created)[0].contains("Created docs/new/notes.md"));
         assert_eq!(
@@ -840,7 +849,7 @@ mod tests {
             let replaced = f.run(
                 "local_write_file",
                 json!({ "path": "run.sh", "content": "echo 2\n" }),
-                Some("appr-2"),
+                true,
             );
             assert!(lines(&replaced)[0].contains("Replaced run.sh"));
             assert_eq!(
@@ -858,7 +867,7 @@ mod tests {
             error(&f.run(
                 "local_write_file",
                 json!({ "path": "src", "content": "x" }),
-                Some("appr-3")
+                true
             ))
             .contains("is a folder")
         );
@@ -866,7 +875,7 @@ mod tests {
             error(&f.run(
                 "local_write_file",
                 json!({ "path": "/tmp/x", "content": "x" }),
-                Some("appr-4")
+                true
             ))
             .contains("absolute")
         );
@@ -880,14 +889,18 @@ mod tests {
             "id": "x", "chat_id": "c", "root_id": f.grant.root_id, "tool": "local_read_file", "input": { "path": "README.md" }
         }))
         .unwrap();
-        let result = execute(&request, &|_: &str| {
-            calls.set(calls.get() + 1);
-            (calls.get() == 1).then(|| f.grant.clone())
-        });
+        let result = execute(
+            &request,
+            &|_: &str| {
+                calls.set(calls.get() + 1);
+                (calls.get() == 1).then(|| f.grant.clone())
+            },
+            false,
+        );
         assert_eq!(result.content, None);
         assert!(error(&result).contains("no longer shared"));
         let unknown = parse_tool_request(&json!({ "id": "y", "chat_id": "c", "root_id": "gone", "tool": "local_list_dir", "input": {} })).unwrap();
-        assert!(error(&execute(&unknown, &|_: &str| None)).contains("no longer shared"));
+        assert!(error(&execute(&unknown, &|_: &str| None, false)).contains("no longer shared"));
     }
 
     #[test]

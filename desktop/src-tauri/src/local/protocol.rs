@@ -92,7 +92,6 @@ pub struct ToolRequest {
     pub id: String,
     pub chat_id: String,
     pub root_id: String,
-    pub approval_id: Option<String>,
     pub call: ToolCall,
 }
 
@@ -324,7 +323,6 @@ pub fn parse_tool_request(raw: &Value) -> Result<ToolRequest, BadRequest> {
     let chat_id = r.string("chat_id")?;
     let root_id = r.string("root_id")?;
     let tool = r.string("tool")?;
-    let approval_id = r.optional_string("approval_id")?.filter(|a| !a.is_empty());
     let input = as_object(
         fields.get("input").unwrap_or(&Value::Null),
         "input",
@@ -335,7 +333,6 @@ pub fn parse_tool_request(raw: &Value) -> Result<ToolRequest, BadRequest> {
         id: id.to_owned(),
         chat_id,
         root_id,
-        approval_id,
         call,
     })
 }
@@ -386,10 +383,9 @@ mod tests {
     fn parses_requests_with_defaults() {
         let request = parse_tool_request(&json!({
             "id": "r1", "chat_id": "c", "root_id": "root", "tool": "local_read_file",
-            "approval_id": "", "input": { "path": "a.txt" }
+            "input": { "path": "a.txt" }
         }))
         .unwrap();
-        assert_eq!(request.approval_id, None);
         assert_eq!(
             request.call,
             ToolCall::ReadFile {
@@ -399,7 +395,7 @@ mod tests {
             }
         );
         let grep = parse_tool_request(&json!({
-            "id": "r2", "chat_id": "c", "root_id": "root", "tool": "local_grep", "approval_id": null,
+            "id": "r2", "chat_id": "c", "root_id": "root", "tool": "local_grep",
             "input": { "pattern": "x" }
         }))
         .unwrap();

@@ -18,14 +18,17 @@ use super::commands::{
     CommandHost, CommandOutcome, ConfirmAnswer, ConfirmRequest, execute_command, now_iso,
 };
 use super::dialogs;
+use super::edit_allowances::EditAllowances;
+use super::edits::EditQuestion;
 use super::grants::{GrantChange, GrantStore, announce};
 use super::log::{ToolLog, ToolLogEntry};
-use super::paths::Grant;
+use super::paths::{self, Grant};
 use super::protocol::{RootAnnouncement, ToolCall, ToolRequest, ToolResult};
 use super::tools;
 use crate::theme::window_theme;
 
-/// How long the app's own question about a command stays up. The workspace waits a little longer.
+/// How long the app's own question about a command or an edit stays up. The workspace waits a
+/// little longer.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const LOG_SAVE_INTERVAL: Duration = Duration::from_secs(2);
 pub const FOLDERS_WINDOW: &str = "folders";
@@ -54,8 +57,46 @@ pub struct ChannelTarget {
     pub on_revoked: Box<dyn Fn() + Send + Sync>,
 }
 
+/// A question the app asks the user in an approval window.
+enum Question {
+    Command(ConfirmRequest),
+    Edit(EditQuestion),
+}
+
+impl Question {
+    fn title(&self) -> &'static str {
+        match self {
+            Question::Command(_) => "Run a command?",
+            Question::Edit(_) => "Change a file?",
+        }
+    }
+
+    fn window_size(&self) -> (f64, f64) {
+        match self {
+            Question::Command(_) => (560.0, 440.0),
+            Question::Edit(_) => (640.0, 560.0),
+        }
+    }
+}
+
+/// How the user answered a question about an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditDecision {
+    AllowedForChat,
+    Approved,
+    Declined,
+}
+
+fn edit_note(decision: EditDecision) -> &'static str {
+    match decision {
+        EditDecision::AllowedForChat => "Allowed for this chat",
+        EditDecision::Approved => "Approved in the app",
+        EditDecision::Declined => "Not made",
+    }
+}
+
 struct Pending {
-    request: ConfirmRequest,
+    question: Question,
     answer: oneshot::Sender<ConfirmAnswer>,
 }
 
@@ -67,13 +108,14 @@ struct Channel {
 pub struct LocalFiles {
     app: AppHandle,
     grants: Mutex<GrantStore>,
+    edit_allowances: Mutex<EditAllowances>,
     log: Mutex<ToolLog>,
     channel: Mutex<Option<Channel>>,
     /// The target the open channel calls back into; separate so callbacks never wait on `channel`.
     target: Mutex<Option<Arc<ChannelTarget>>>,
     /// Requests still running, so the workspace can stop them.
     running: Mutex<HashMap<String, CancellationToken>>,
-    /// Questions about commands, by approval window label.
+    /// Questions about commands and edits, by approval window label.
     approvals: Mutex<HashMap<String, Pending>>,
     next_window: AtomicU64,
     /// Ticks when anything the Local folders window shows changes.
@@ -121,12 +163,19 @@ pub enum FoldersAction {
 
 /// What the approval window shows.
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovalView {
-    command: String,
-    folder_label: String,
-    offered_prefix: Option<String>,
-    no_prefix_reason: Option<&'static str>,
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ApprovalView {
+    Command {
+        command: String,
+        folder_label: String,
+        offered_prefix: Option<String>,
+        no_prefix_reason: Option<&'static str>,
+    },
+    Edit(EditQuestion),
 }
 
 impl LocalFiles {
@@ -138,6 +187,7 @@ impl LocalFiles {
         let local = Arc::new(LocalFiles {
             app,
             grants: Mutex::new(grants),
+            edit_allowances: Mutex::new(EditAllowances::default()),
             log: Mutex::new(log),
             channel: Mutex::new(None),
             target: Mutex::new(None),
@@ -384,7 +434,14 @@ impl LocalFiles {
                 Ok(())
             }
             FoldersAction::Remove { root_id } => {
-                self.grants.lock().expect("grants lock").remove(&root_id)
+                let removed = self.grants.lock().expect("grants lock").remove(&root_id);
+                if removed.is_ok() {
+                    self.edit_allowances
+                        .lock()
+                        .expect("edit allowances lock")
+                        .forget_root(&root_id);
+                }
+                removed
             }
             FoldersAction::Set {
                 root_id,
@@ -427,11 +484,14 @@ impl LocalFiles {
     pub fn approval_view(&self, label: &str) -> Option<ApprovalView> {
         let approvals = self.approvals.lock().expect("approvals lock");
         let pending = approvals.get(label)?;
-        Some(ApprovalView {
-            command: pending.request.command.clone(),
-            folder_label: pending.request.folder_label.clone(),
-            offered_prefix: pending.request.offered_prefix.clone(),
-            no_prefix_reason: pending.request.no_prefix_reason,
+        Some(match &pending.question {
+            Question::Command(request) => ApprovalView::Command {
+                command: request.command.clone(),
+                folder_label: request.folder_label.clone(),
+                offered_prefix: request.offered_prefix.clone(),
+                no_prefix_reason: request.no_prefix_reason,
+            },
+            Question::Edit(question) => ApprovalView::Edit(question.clone()),
         })
     }
 
@@ -444,12 +504,17 @@ impl LocalFiles {
         }
     }
 
-    fn open_approval_window(&self, label: &str) -> tauri::Result<WebviewWindow> {
+    fn open_approval_window(
+        &self,
+        label: &str,
+        title: &str,
+        (width, height): (f64, f64),
+    ) -> tauri::Result<WebviewWindow> {
         let window =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App("approve.html".into()))
-                .title("Run a command?")
+                .title(title)
                 .theme(window_theme(&self.app))
-                .inner_size(560.0, 440.0)
+                .inner_size(width, height)
                 .min_inner_size(420.0, 320.0)
                 .always_on_top(true)
                 .center()
@@ -491,55 +556,110 @@ impl LocalFiles {
         run.result
     }
 
+    /// Asks the user about a change to a file, unless they allowed edits for this chat. Nothing
+    /// the workspace sends can answer for them.
+    async fn decide_edit(&self, request: &ToolRequest, grant: &Grant) -> EditDecision {
+        let allowed = self
+            .edit_allowances
+            .lock()
+            .expect("edit allowances lock")
+            .allows(&request.chat_id, &request.root_id);
+        if allowed {
+            return EditDecision::AllowedForChat;
+        }
+        // Only for the wording: the write itself resolves the path again when it runs.
+        let replaces = match &request.call {
+            ToolCall::WriteFile { path, .. } => {
+                matches!(paths::resolve_for_write(grant, path), Ok((_, true)))
+            }
+            _ => false,
+        };
+        let Some(question) = EditQuestion::for_call(&request.call, &grant.label, replaces) else {
+            return EditDecision::Declined;
+        };
+        let stop = CancellationToken::new();
+        self.running
+            .lock()
+            .expect("running lock")
+            .insert(request.id.clone(), stop.clone());
+        let answer = self.ask(Question::Edit(question), stop.clone()).await;
+        self.running
+            .lock()
+            .expect("running lock")
+            .remove(&request.id);
+        // The workspace stopped waiting while the user decided: it already told the model the
+        // edit didn't happen, so it mustn't happen now.
+        if stop.is_cancelled() {
+            return EditDecision::Declined;
+        }
+        match answer {
+            ConfirmAnswer::Decline => EditDecision::Declined,
+            ConfirmAnswer::Run {
+                always_allow: false,
+            } => EditDecision::Approved,
+            ConfirmAnswer::Run { always_allow: true } => {
+                self.edit_allowances
+                    .lock()
+                    .expect("edit allowances lock")
+                    .allow(&request.chat_id, &request.root_id);
+                EditDecision::AllowedForChat
+            }
+        }
+    }
+
     async fn handle_file_tool(self: &Arc<Self>, request: ToolRequest) -> ToolResult {
         let folder = self.label_of(&request.root_id);
+        // A missing or read-only folder is refused by the tool itself, without asking.
+        let writable = self
+            .grant(&request.root_id)
+            .filter(|grant| !grant.read_only);
+        let decision = match (&writable, request.call.is_write()) {
+            (Some(grant), true) => Some(self.decide_edit(&request, grant).await),
+            _ => None,
+        };
+        if decision == Some(EditDecision::Declined) {
+            let result =
+                ToolResult::failure(&request.id, "The user chose not to make this change", None);
+            self.record(
+                &request,
+                folder,
+                &result,
+                Some(edit_note(EditDecision::Declined).into()),
+            );
+            return result;
+        }
+        let edit_approved = decision.is_some();
         let local = self.clone();
         let req = request.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            tools::execute(&req, &|id: &str| local.grant(id))
+            tools::execute(&req, &|id: &str| local.grant(id), edit_approved)
         })
         .await
         .unwrap_or_else(|_| ToolResult::failure(&request.id, "The file operation failed", None));
-        self.record(&request, folder, &result, None);
+        self.record(
+            &request,
+            folder,
+            &result,
+            decision.map(|d| edit_note(d).to_owned()),
+        );
         result
     }
-}
 
-/// An approval window that's still up. Dropping it forgets the question and closes the window.
-struct OpenApproval<'a> {
-    local: &'a LocalFiles,
-    label: String,
-    window: WebviewWindow,
-}
-
-impl Drop for OpenApproval<'_> {
-    fn drop(&mut self) {
-        self.local
-            .approvals
-            .lock()
-            .expect("approvals lock")
-            .remove(&self.label);
-        let _ = self.window.destroy();
-    }
-}
-
-impl CommandHost for LocalFiles {
-    fn grant(&self, root_id: &str) -> Option<Grant> {
-        LocalFiles::grant(self, root_id)
-    }
-
-    /// Asks in a window of the app's own, with the full command and the folder.
-    async fn confirm(&self, request: ConfirmRequest, stop: CancellationToken) -> ConfirmAnswer {
+    /// Asks in a window of the app's own. Closing it, a stop from the workspace or no answer in
+    /// time all count as no.
+    async fn ask(&self, question: Question, stop: CancellationToken) -> ConfirmAnswer {
         let label = format!(
             "{APPROVAL_WINDOW_PREFIX}{}",
             self.next_window.fetch_add(1, Ordering::SeqCst)
         );
         let (answer, answered) = oneshot::channel();
+        let (title, size) = (question.title(), question.window_size());
+        // The window asks for its question as soon as it loads, so it's stored first.
         self.approvals
             .lock()
             .expect("approvals lock")
-            .insert(label.clone(), Pending { request, answer });
-        let window = match self.open_approval_window(&label) {
+            .insert(label.clone(), Pending { question, answer });
+        let window = match self.open_approval_window(&label, title, size) {
             Ok(window) => window,
             Err(err) => {
                 tracing::warn!("The approval window couldn't be opened: {err}");
@@ -577,6 +697,35 @@ impl CommandHost for LocalFiles {
             () = stop.cancelled() => ConfirmAnswer::Decline,
             () = tokio::time::sleep(CONFIRM_TIMEOUT) => ConfirmAnswer::Decline,
         }
+    }
+}
+
+/// An approval window that's still up. Dropping it forgets the question and closes the window.
+struct OpenApproval<'a> {
+    local: &'a LocalFiles,
+    label: String,
+    window: WebviewWindow,
+}
+
+impl Drop for OpenApproval<'_> {
+    fn drop(&mut self) {
+        self.local
+            .approvals
+            .lock()
+            .expect("approvals lock")
+            .remove(&self.label);
+        let _ = self.window.destroy();
+    }
+}
+
+impl CommandHost for LocalFiles {
+    fn grant(&self, root_id: &str) -> Option<Grant> {
+        LocalFiles::grant(self, root_id)
+    }
+
+    /// Asks in a window of the app's own, with the full command and the folder.
+    async fn confirm(&self, request: ConfirmRequest, stop: CancellationToken) -> ConfirmAnswer {
+        self.ask(Question::Command(request), stop).await
     }
 
     fn allow_prefix(&self, root_id: &str, prefix: &str) {

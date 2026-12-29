@@ -36,7 +36,6 @@ export interface ToolRequest {
     tool: string
     root_id: string
     input: Record<string, unknown>
-    approval_id: string | null
 }
 
 export type CommandDecisionKind = 'approved' | 'declined' | 'allowed_by_prefix'
@@ -109,8 +108,7 @@ function parseChannelMessage(raw: string): ChannelMessage {
             typeof r.chat_id !== 'string' ||
             typeof r.tool !== 'string' ||
             typeof r.root_id !== 'string' ||
-            !isRecord(r.input) ||
-            !(r.approval_id === null || typeof r.approval_id === 'string')
+            !isRecord(r.input)
         ) {
             throw new Error('Malformed tool request')
         }
@@ -122,7 +120,6 @@ function parseChannelMessage(raw: string): ChannelMessage {
                 tool: r.tool,
                 root_id: r.root_id,
                 input: r.input,
-                approval_id: r.approval_id,
             },
         }
     }

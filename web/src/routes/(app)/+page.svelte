@@ -17,9 +17,9 @@
     import UserInput, { type InputMode } from '$lib/components/user-input.svelte'
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
-    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
-    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
-    import { attachChatFolder, type AttachableFolder } from '$lib/desktop/folders'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderBridge, type ChatFolder } from '$lib/desktop/folders'
     import { themeStore } from '$lib/themes/store.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import { Chip, SourceLogo } from '$lib/components/app'
@@ -52,10 +52,17 @@
         size_bytes: number
         created_at: string
     }
-    let pendingFolder = $state<AttachableFolder | null>(null)
+    let pendingFolder = $state<ChatFolder | null>(null)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
     let uploadInputEl: HTMLInputElement | undefined = $state()
 
     const hasUnsubmittedUploads = $derived(homeUploads.items.length > 0 && !isSearching)
+
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+        if (canUseFolders) void chatFolders.refresh()
+    })
 
     onMount(() => {
         greeting = greetingFor(new Date().getHours())
@@ -189,13 +196,7 @@
 
             const { chatId } = await response.json()
 
-            if (pendingFolder) {
-                try {
-                    await attachChatFolder(chatId, pendingFolder)
-                } catch (err) {
-                    toast.error(err instanceof Error ? err.message : 'Could not attach the folder')
-                }
-            }
+            if (pendingFolder) chatFolders.setFolder(chatId, pendingFolder)
 
             const msgResponse = await fetch(`/api/chat/${chatId}/messages`, {
                 method: 'POST',
@@ -258,9 +259,6 @@
 
 <div class="flex min-h-full flex-col items-center justify-center pb-14">
     {#snippet uploadChips()}
-        {#if pendingFolder && inputMode === 'chat'}
-            <LocalFolderChip label={pendingFolder.label} onDetach={() => (pendingFolder = null)} />
-        {/if}
         {#if homeUploads.items.length > 0}
             <div class="flex flex-wrap items-center gap-2">
                 {#each homeUploads.items as up (up.id)}
@@ -292,14 +290,6 @@
         {greeting ?? 'Welcome'}{firstName ? `, ${firstName}` : ''}
     </h1>
 
-    {#snippet folderControl()}
-        <LocalFolderPicker
-            selectedRootId={pendingFolder?.rootId ?? null}
-            onSelect={(folder) => {
-                pendingFolder = folder
-            }} />
-    {/snippet}
-
     <div class="w-full max-w-3xl px-6">
         <InputModeSwitch
             value={inputMode}
@@ -323,7 +313,6 @@
                 onAttachClick={() => uploadInputEl?.click()}
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
-                {folderControl}
                 placeholders={{
                     search: 'Search for anything',
                     chat: 'Ask anything',
@@ -347,6 +336,15 @@
                     selectedModelId = id
                     setPreferredModelId(id)
                 }} />
+            {#if canUseFolders && inputMode === 'chat'}
+                <div class="mt-2 flex">
+                    <ChatFolderMenu
+                        class="max-w-full"
+                        folder={pendingFolder}
+                        emptyLabel="Work in a folder"
+                        onChoose={(folder) => (pendingFolder = folder)} />
+                </div>
+            {/if}
         </div>
     </div>
 

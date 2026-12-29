@@ -58,9 +58,8 @@
     import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
     import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
-    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
-    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
-    import { ChatFolderState } from '$lib/desktop/chat-folder.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderStreamParams } from '$lib/desktop/folders'
     import QuestionCard from '$lib/components/question-card.svelte'
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
@@ -337,11 +336,6 @@
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
     let chatAreaRef: HTMLDivElement | undefined = $state()
     let userInputRef: ReturnType<typeof UserInput>
-
-    const chatFolder = new ChatFolderState()
-    $effect(() => {
-        void chatFolder.load(data.chat.id)
-    })
 
     const coarsePointer = new MediaQuery('pointer: coarse')
 
@@ -2035,9 +2029,20 @@
                 eventSource.close()
                 eventSource = null
             }
-            const base = `/api/chat/${chatId}/stream`
+            // The app sends its folder for the chat with every connection; the workspace uses it
+            // only when this connection starts a run. A folder the app no longer shares is left
+            // out, so the chat still answers; the folder button shows the warning.
+            const query = new URLSearchParams()
+            const folder = chatFolders.folderOf(chatId)
+            if (folder && chatFolders.statusOf(folder) === 'ready') {
+                for (const [key, value] of Object.entries(folderStreamParams(folder))) {
+                    query.set(key, value)
+                }
+            }
+            if (resumeFromId) query.set('last_event_id', resumeFromId)
+            const search = query.toString()
             eventSource = new EventSource(
-                resumeFromId ? `${base}?last_event_id=${encodeURIComponent(resumeFromId)}` : base,
+                `/api/chat/${chatId}/stream${search ? `?${search}` : ''}`,
                 { withCredentials: true },
             )
 
@@ -2529,8 +2534,8 @@
         )
     }
 
-    function handleApproval(decision: 'approved' | 'denied', allowEditsForChat = false) {
-        return submitApprovals(actionApprovals(), decision, undefined, allowEditsForChat)
+    function handleApproval(decision: 'approved' | 'denied') {
+        return submitApprovals(actionApprovals(), decision)
     }
 
     function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
@@ -2545,7 +2550,6 @@
         items: ApprovalRequiredItem[],
         decision: 'approved' | 'denied',
         answer?: QuestionAnswer,
-        allowEditsForChat = false,
     ) {
         if (!pendingApproval || items.length === 0) {
             console.warn('Tool approval decision ignored because nothing is pending', { decision })
@@ -2563,7 +2567,6 @@
                     approvalId,
                     approvalIds,
                     decision,
-                    ...(allowEditsForChat ? { allowEditsForChat } : {}),
                     answer,
                 }),
             })
@@ -3372,20 +3375,6 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
-                {#if chatFolder.folder}
-                    <div
-                        class="bg-muted/50 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2 text-sm">
-                        <span class="text-muted-foreground shrink-0">Folder:</span>
-                        <LocalFolderChip
-                            label={chatFolder.folder.label}
-                            status={chatFolder.status} />
-                        {#if chatFolder.status === 'browser'}
-                            <span class="text-muted-foreground text-xs">
-                                Only available in the Omni desktop app on that computer.
-                            </span>
-                        {/if}
-                    </div>
-                {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
                     {#if i === firstNewMessageIndex}
@@ -3579,19 +3568,7 @@
                     }} />
             </div>
 
-            {#snippet folderControl()}
-                <LocalFolderPicker
-                    selectedRootId={chatFolder.folder?.rootId ?? null}
-                    onSelect={(folder) => chatFolder.attach(data.chat.id, folder)} />
-            {/snippet}
-
             {#snippet uploadChips()}
-                {#if chatFolder.folder && chatFolder.status !== 'browser'}
-                    <LocalFolderChip
-                        label={chatFolder.folder.label}
-                        status={chatFolder.status}
-                        onDetach={() => chatFolder.detach(data.chat.id)} />
-                {/if}
                 {#if pendingUploads.length > 0}
                     <div class="flex flex-wrap items-center gap-2">
                         {#each pendingUploads as up (up.id)}
@@ -3650,7 +3627,6 @@
                             onAttachClick={() => uploadInputEl?.click()}
                             onFilesDropped={(files) => handleFilesSelected(files)}
                             attachments={uploadChips}
-                            {folderControl}
                             placeholders={{
                                 chat: questionPending ? 'Or reply directly…' : 'Reply...',
                                 search: 'Search for something else...',

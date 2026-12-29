@@ -19,8 +19,6 @@ import redis.asyncio as aioredis
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from db.chat_local_folders import ChatLocalFolder
-from db.tool_approvals import ToolApprovalStatus
 from tools.registry import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -118,13 +116,24 @@ class DeviceToolResult(BaseModel):
 
 
 @dataclass(frozen=True)
+class LocalFolder:
+    """The folder the desktop app asked this run to work in. The app keeps the choice, not us."""
+
+    device_id: str
+    root_id: str
+
+
+class LocalFolderUnavailable(Exception):
+    """The device isn't announcing the folder, so the run can't use it."""
+
+
+@dataclass(frozen=True)
 class DeviceToolRequest:
     id: str
     chat_id: str
     tool: str
     root_id: str
     input: dict
-    approval_id: str | None
 
     def channel_message(self) -> str:
         return json.dumps(
@@ -136,7 +145,6 @@ class DeviceToolRequest:
                     "tool": self.tool,
                     "root_id": self.root_id,
                     "input": self.input,
-                    "approval_id": self.approval_id,
                 },
             }
         )
@@ -231,7 +239,7 @@ _TOOL_DEFINITIONS: dict[str, ToolParam] = {
             "Edit a file in the user's local folder by replacing old_text with "
             "new_text. old_text must occur exactly once in the file, so include "
             "enough surrounding text to make it unique. Read the file first. "
-            "The user may have to approve the edit."
+            "The user may have to approve the edit in the desktop app."
         ),
         "input_schema": {
             "type": "object",
@@ -249,7 +257,7 @@ _TOOL_DEFINITIONS: dict[str, ToolParam] = {
             "Create a file in the user's local folder, or replace all of an "
             "existing file's content. Creates missing parent folders. Prefer "
             f"{EDIT_FILE} for changes to an existing file. The user may have to "
-            "approve the write."
+            "approve the write in the desktop app."
         ),
         "input_schema": {
             "type": "object",
@@ -324,56 +332,54 @@ async def read_device_root(
 
 
 class LocalToolHandler:
-    """Runs file tools in the chat's attached folder, on the user's device."""
+    """Runs file tools in the folder the desktop app chose for this run, on the user's device."""
 
     def __init__(
         self,
         *,
-        folder: ChatLocalFolder,
+        folder: LocalFolder,
+        root: DeviceRoot,
         redis_client: aioredis.Redis,
-        read_only: bool,
-        allow_commands: bool,
         timeout_seconds: float = RESULT_TIMEOUT_SECONDS,
     ) -> None:
         self._folder = folder
+        self._root = root
         self._redis = redis_client
-        self._read_only = read_only
-        self._allow_commands = allow_commands
         self._timeout_seconds = timeout_seconds
 
     @classmethod
     async def for_folder(
-        cls, folder: ChatLocalFolder, redis_client: aioredis.Redis
+        cls, folder: LocalFolder, redis_client: aioredis.Redis
     ) -> LocalToolHandler:
+        """Raises LocalFolderUnavailable unless the device announces the folder right now."""
         root = await read_device_root(redis_client, folder.device_id, folder.root_id)
-        # An offline device still gets the edit tools; each call then says it's offline.
-        read_only = root is not None and root.read_only
-        # Commands need the device's current word that the folder allows them.
-        allow_commands = root is not None and root.allow_commands
+        if root is None:
+            raise LocalFolderUnavailable(
+                "The desktop app isn't sharing this folder right now"
+            )
         return cls(
             folder=folder,
+            root=root,
             redis_client=redis_client,
-            read_only=read_only,
-            allow_commands=allow_commands,
             timeout_seconds=RESULT_TIMEOUT_SECONDS,
         )
 
     @property
     def folder_label(self) -> str:
-        return self._folder.root_label
+        return self._root.label
 
     @property
     def read_only(self) -> bool:
-        return self._read_only
+        return self._root.read_only
 
     @property
     def allow_commands(self) -> bool:
-        return self._allow_commands
+        return self._root.allow_commands
 
     def _tool_names(self) -> frozenset[str]:
-        if self._read_only:
+        if self.read_only:
             return READ_TOOLS
-        if self._allow_commands:
+        if self.allow_commands:
             return READ_TOOLS | EDIT_TOOLS | {RUN_COMMAND}
         return READ_TOOLS | EDIT_TOOLS
 
@@ -388,9 +394,9 @@ class LocalToolHandler:
         return tool_name in self._tool_names()
 
     def requires_approval(self, tool_name: str) -> bool:
-        # Commands are approved in the desktop app, where a compromised workspace can't answer
-        # for the user; the workspace only records the app's decision.
-        return tool_name in EDIT_TOOLS and self._folder.edits_approval_id is None
+        # Edits and commands are approved in the desktop app, where a compromised workspace
+        # can't answer for the user.
+        return False
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -398,18 +404,11 @@ class LocalToolHandler:
         if not self.can_handle(tool_name):
             return _error(f"Unknown local tool: {tool_name}")
 
-        approval = context.approval
-        approved_id = (
-            approval.id
-            if approval is not None and approval.status == ToolApprovalStatus.APPROVED
-            else None
-        )
-        approval_id: str | None = None
         timeout_seconds = self._timeout_seconds
+        asks_user = tool_name in EDIT_TOOLS or tool_name == RUN_COMMAND
         if tool_name in EDIT_TOOLS:
-            approval_id = approved_id or self._folder.edits_approval_id
-            if approval_id is None:
-                return _error("This change to a local file was not approved.")
+            # The device may ask the user first.
+            timeout_seconds = DEVICE_CONFIRM_SECONDS + self._timeout_seconds
         elif tool_name == RUN_COMMAND:
             try:
                 command_timeout = _command_timeout(tool_input)
@@ -426,7 +425,6 @@ class LocalToolHandler:
             tool=tool_name,
             root_id=self._folder.root_id,
             input=tool_input,
-            approval_id=approval_id,
         )
         device_id = self._folder.device_id
         request_key = request_device_key(request.id)
@@ -453,7 +451,7 @@ class LocalToolHandler:
         finally:
             # A result that arrives after this is turned away as unknown.
             await self._redis.delete(request_key)
-            if not answered and tool_name == RUN_COMMAND:
+            if not answered and asks_user:
                 # Stopped or timed out: the device ends the command and closes its question.
                 await asyncio.shield(
                     self._redis.publish(

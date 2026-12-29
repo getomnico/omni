@@ -1,20 +1,19 @@
 <script lang="ts">
-    import { onDestroy } from 'svelte'
+    import { onDestroy, onMount } from 'svelte'
     import { goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { z } from 'zod'
     import { toast } from 'svelte-sonner'
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import LocalFolderChip from '$lib/components/local-folder-chip.svelte'
-    import LocalFolderPicker from '$lib/components/local-folder-picker.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import {
-        attachChatFolder,
+        fetchAppFolders,
         folderBridge,
-        listAttachableFolders,
         projectDefaultRootId,
         setProjectDefaultRootId,
-        type AttachableFolder,
+        type ChatFolder,
     } from '$lib/desktop/folders'
     import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
     import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
@@ -58,7 +57,12 @@
     let mentionedDocs = $state<MentionedDocument[]>([])
     let uploads = $state<PendingUpload[]>([])
     let uploadInput = $state<HTMLInputElement>()
-    let pendingFolder = $state<AttachableFolder | null>(null)
+    let pendingFolder = $state<ChatFolder | null>(null)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+    })
     let submitting = $state(false)
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
@@ -73,16 +77,16 @@
     )
 
     $effect(() => {
-        const defaultRootId = folderBridge() ? projectDefaultRootId(projectId) : null
+        const defaultRootId = canUseFolders ? projectDefaultRootId(projectId) : null
         if (defaultRootId === null) return
-        listAttachableFolders()
+        fetchAppFolders()
             .then((folders) => {
-                pendingFolder ??= folders.find((f) => f.rootId === defaultRootId) ?? null
+                pendingFolder ??= folders?.find((f) => f.rootId === defaultRootId) ?? null
             })
             .catch((error) => console.error('Failed to load the default folder', error))
     })
 
-    function chooseFolder(folder: AttachableFolder | null) {
+    function chooseFolder(folder: ChatFolder | null) {
         pendingFolder = folder
         setProjectDefaultRootId(projectId, folder?.rootId ?? null)
     }
@@ -149,15 +153,7 @@
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
-                if (pendingFolder) {
-                    try {
-                        await attachChatFolder(createdChatId, pendingFolder)
-                    } catch (error) {
-                        toast.error(
-                            error instanceof Error ? error.message : 'Could not attach the folder',
-                        )
-                    }
-                }
+                if (pendingFolder) chatFolders.setFolder(createdChatId, pendingFolder)
             }
             if (!messageSent) {
                 const response = await fetch(`/api/chat/${createdChatId}/messages`, {
@@ -196,14 +192,7 @@
     aria-label="Attach files"
     onchange={(event) => attachFiles(event.currentTarget.files)} />
 
-{#snippet folderControl()}
-    <LocalFolderPicker selectedRootId={pendingFolder?.rootId ?? null} onSelect={chooseFolder} />
-{/snippet}
-
 {#snippet attachments()}
-    {#if pendingFolder}
-        <LocalFolderChip label={pendingFolder.label} onDetach={() => chooseFolder(null)} />
-    {/if}
     {#if uploads.length > 0}
         <div class="flex flex-wrap items-center gap-2">
             {#each uploads as upload (upload.id)}
@@ -231,7 +220,6 @@
         onAttachClick={() => uploadInput?.click()}
         onFilesDropped={attachFiles}
         {attachments}
-        {folderControl}
         {models}
         {autoAvailable}
         {selectedModelId}
@@ -244,6 +232,15 @@
             selectedModelId = id
             setPreferredModelId(id)
         }} />
+    {#if canUseFolders}
+        <div class="mt-2 flex">
+            <ChatFolderMenu
+                class="max-w-full"
+                folder={pendingFolder}
+                emptyLabel="Work in a folder"
+                onChoose={chooseFolder} />
+        </div>
+    {/if}
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"

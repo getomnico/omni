@@ -6,7 +6,7 @@ import { sha256 } from '@oslojs/crypto/sha2'
 import { encodeHexLowerCase } from '@oslojs/encoding'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { ulid } from 'ulid'
-import { startTestDb, stopTestDb, getTestDb, createTestUser, createTestChat } from './db/test-setup'
+import { startTestDb, stopTestDb, getTestDb, createTestUser } from './db/test-setup'
 import * as schema from './db/schema'
 
 let redis: ReturnType<typeof createClient>
@@ -19,13 +19,11 @@ vi.mock('$lib/server/redis', () => ({ getRedisClient: async () => redis }))
 
 const { handleDesktopDeviceAuth, revokeDesktopDevice } = await import('./desktop')
 const { deviceRepository } = await import('./db/devices')
-const { chatLocalFolderRepository } = await import('./db/chatLocalFolders')
+const { runFolderFromQuery } = await import('./runFolder')
 const channelRoute = await import('../../routes/api/desktop/channel/+server')
 const resultsRoute = await import('../../routes/api/desktop/channel/results/+server')
 const rootsRoute = await import('../../routes/api/desktop/channel/roots/+server')
-const folderRoute = await import('../../routes/api/chat/[chatId]/local-folder/+server')
 const foldersRoute = await import('../../routes/api/local-folders/+server')
-const approveRoute = await import('../../routes/api/chat/[chatId]/approve/+server')
 const pickRoute = await import('../../routes/api/desktop/folders/pick/+server')
 const keys = await import('./desktopChannel')
 
@@ -186,7 +184,6 @@ async function sendRequest(deviceId: string, tool = 'local_read_file') {
         tool,
         root_id: 'root-1',
         input: { path: 'todo.md' },
-        approval_id: null,
     }
     await redis.setEx(keys.requestDeviceKey(request.id), 75, deviceId)
     const receivers = await redis.publish(
@@ -433,8 +430,7 @@ describe('device channel', () => {
 })
 
 describe('chat folders', () => {
-    it('attaches a folder the device shares and lists it', async () => {
-        const chatId = await createTestChat(db, userId)
+    it('lists the folders a connected device shares', async () => {
         const device = await createDevice()
         const channel = await openChannel(device)
         await putRoots(device, [
@@ -452,110 +448,24 @@ describe('chat folders', () => {
         expect(await listed.json()).toMatchObject({
             devices: [{ deviceId: device.id, roots: [{ rootId: 'root-1', label: 'notes' }] }],
         })
-
-        const path = `/api/chat/${chatId}/local-folder`
-        const missing = await folderRoute.PUT(
-            sessionEvent(
-                path,
-                'PUT',
-                { chatId },
-                { deviceId: device.id, rootId: 'other' },
-            ) as never,
-        )
-        expect(missing.status).toBe(404)
-
-        const attached = await folderRoute.PUT(
-            sessionEvent(
-                path,
-                'PUT',
-                { chatId },
-                { deviceId: device.id, rootId: 'root-1' },
-            ) as never,
-        )
-        expect(await attached.json()).toEqual({
-            folder: { deviceId: device.id, rootId: 'root-1', label: 'notes', editsAllowed: false },
-        })
-        const read = await folderRoute.GET(sessionEvent(path, 'GET', { chatId }) as never)
-        expect((await read.json()).folder.label).toBe('notes')
-
-        const detached = await folderRoute.DELETE(sessionEvent(path, 'DELETE', { chatId }) as never)
-        expect(detached.status).toBe(204)
-        expect(await chatLocalFolderRepository.get(chatId)).toBeNull()
         await channel.cancel()
     })
 
-    it('refuses folders on offline or foreign devices', async () => {
-        const chatId = await createTestChat(db, userId)
-        const offline = await createDevice()
-        const foreign = await createDevice(await createTestUser(db))
-        const path = `/api/chat/${chatId}/local-folder`
+    it("takes a run's folder only from the app's own session", () => {
+        const query = (entries: Record<string, string>) => new URLSearchParams(entries)
 
-        const offlineResponse = await folderRoute.PUT(
-            sessionEvent(
-                path,
-                'PUT',
-                { chatId },
-                { deviceId: offline.id, rootId: 'root-1' },
-            ) as never,
+        expect(runFolderFromQuery(query({}), null)).toEqual({ ok: true, folder: null })
+        expect(runFolderFromQuery(query({ deviceId: 'dev-1', rootId: 'root-1' }), 'dev-1')).toEqual(
+            { ok: true, folder: { deviceId: 'dev-1', rootId: 'root-1' } },
         )
-        expect(offlineResponse.status).toBe(409)
-        const foreignResponse = await folderRoute.PUT(
-            sessionEvent(
-                path,
-                'PUT',
-                { chatId },
-                { deviceId: foreign.id, rootId: 'root-1' },
-            ) as never,
+        // A browser session, or the app on another device, can't name this device's folders.
+        expect(runFolderFromQuery(query({ deviceId: 'dev-1', rootId: 'root-1' }), null).ok).toBe(
+            false,
         )
-        expect(foreignResponse.status).toBe(404)
-    })
-
-    it('records "allow edits for this chat" with the approval', async () => {
-        const chatId = await createTestChat(db, userId)
-        const device = await createDevice()
-        await chatLocalFolderRepository.attach(chatId, device.id, 'root-1', 'notes')
-        const toolCallId = 'toolu_edit'
-        await db.insert(schema.chatMessages).values({
-            id: ulid(),
-            chatId,
-            messageSeqNum: 1,
-            message: {
-                role: 'assistant',
-                content: [
-                    {
-                        type: 'tool_use',
-                        id: toolCallId,
-                        name: 'local_edit_file',
-                        input: { path: 'a.md', old_text: 'a', new_text: 'b' },
-                    },
-                ],
-            },
-        })
-        const approvalId = ulid()
-        await db.insert(schema.toolApprovals).values({
-            id: approvalId,
-            chatId,
-            userId,
-            toolName: 'local_edit_file',
-            toolInput: { path: 'a.md', old_text: 'a', new_text: 'b' },
-            toolCallId,
-        })
-
-        const path = `/api/chat/${chatId}/approve`
-        const response = await approveRoute.POST(
-            sessionEvent(
-                path,
-                'POST',
-                { chatId },
-                {
-                    approvalId,
-                    decision: 'approved',
-                    allowEditsForChat: true,
-                },
-            ) as never,
+        expect(runFolderFromQuery(query({ deviceId: 'dev-1', rootId: 'root-1' }), 'dev-2').ok).toBe(
+            false,
         )
-        expect(response.status).toBe(200)
-        expect((await chatLocalFolderRepository.get(chatId))?.editsApprovalId).toBe(approvalId)
+        expect(runFolderFromQuery(query({ rootId: 'root-1' }), 'dev-1').ok).toBe(false)
     })
 })
 

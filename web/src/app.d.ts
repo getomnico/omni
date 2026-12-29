@@ -20,6 +20,8 @@ declare global {
             signOut?(): void
             /** Draws the app's window frame and its own pages in this theme. */
             setTheme?(preference: import('$lib/preferences/user-preferences').ThemePreference): void
+            /** The device this app signed in as. Present together with `files`. */
+            deviceId?: string
             /** Folders on this computer that the app shares with the workspace. */
             files?: {
                 listFolders(): Promise<LocalFolderRoot[]>
