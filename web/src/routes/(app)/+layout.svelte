@@ -737,7 +737,7 @@
                     class={cn(
                         props.class as string,
                         activity && 'no-hover:group-has-data-[sidebar=menu-action]/menu-item:pr-16',
-                        activity === 'unread' && 'text-foreground font-semibold',
+                        activity === 'unread' && 'text-foreground font-medium',
                     )}
                     title={chatLabel(chat)}
                     aria-current={page.params.chatId === chat.id ? 'page' : undefined}>
@@ -783,7 +783,7 @@
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
                 <DropdownMenu.Item
-                    class="text-destructive focus:text-destructive cursor-pointer"
+                    variant="destructive"
                     onSelect={() => {
                         pendingChatAction = { type: 'delete', chat }
                     }}>
