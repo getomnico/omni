@@ -1,7 +1,40 @@
 import { LinearClient, type Issue, type Project, type Document as LinearDocument, type ProjectUpdate, type Team, type Comment } from '@linear/sdk';
 
+import type { DocumentAccess } from './types.js';
+
 const PAGE_SIZE = 50;
 const MAX_COMMENTS_PER_ISSUE = 50;
+
+// The SDK version we use doesn't know most of these fields yet.
+const DOCUMENT_ACCESS_QUERY = `
+  query documentAccess($id: String!) {
+    document(id: $id) {
+      isWorkspaceLevel
+      personalUser { email }
+      sharedWith { user { email } }
+      team { id }
+      project { teams(first: 250) { nodes { id } } }
+      issue { team { id } sharedAccess { sharedWithUsers { email } } }
+      cycle { team { id } }
+      initiative { leadTeam { id } }
+      release { pipeline { teams(first: 250) { nodes { id } } } }
+    }
+  }`;
+
+const WORKSPACE_MEMBERS_QUERY = `
+  query workspaceMembers($after: String) {
+    users(first: 250, after: $after) {
+      nodes { email active canAccessAnyPublicTeam }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`;
+
+type WorkspaceMembersPage = {
+  users: {
+    nodes: { email: string; active: boolean; canAccessAnyPublicTeam: boolean }[];
+    pageInfo: { hasNextPage: boolean; endCursor: string | null };
+  };
+};
 
 export class LinearApiClient {
   private client: LinearClient;
@@ -40,6 +73,33 @@ export class LinearApiClient {
       page = await page.fetchNext();
     }
     return members;
+  }
+
+  /** Everyone who can see what isn't limited to a private team. That excludes guests. */
+  async fetchWorkspaceMembers(): Promise<string[]> {
+    const members: string[] = [];
+    let after: string | null = null;
+    do {
+      const { users }: WorkspaceMembersPage = await this.query(WORKSPACE_MEMBERS_QUERY, { after });
+      members.push(
+        ...users.nodes.filter(u => u.active && u.canAccessAnyPublicTeam).map(u => u.email.toLowerCase()),
+      );
+      after = users.pageInfo.hasNextPage ? users.pageInfo.endCursor : null;
+    } while (after !== null);
+    return members;
+  }
+
+  async fetchDocumentAccess(documentId: string): Promise<DocumentAccess> {
+    const { document } = await this.query<{ document: DocumentAccess }>(DOCUMENT_ACCESS_QUERY, { id: documentId });
+    return document;
+  }
+
+  private async query<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    const { data } = await this.client.client.rawRequest<T, Record<string, unknown>>(query, variables);
+    if (!data) {
+      throw new Error('Linear returned no data');
+    }
+    return data;
   }
 
   async *fetchIssues(teamId: string, updatedAfter?: string): AsyncGenerator<Issue> {
