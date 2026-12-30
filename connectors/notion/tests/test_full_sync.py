@@ -94,7 +94,7 @@ async def test_full_sync_indexes_pages_and_data_sources(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -169,7 +169,7 @@ async def test_full_sync_honors_requested_mode_when_state_exists(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]

@@ -133,6 +133,13 @@ class SeedHelper:
             json.dumps(checkpoint),
             source_id,
         )
+        # Without a completed run, the manager turns an incremental sync into a full one.
+        await self._pool.execute(
+            "INSERT INTO sync_runs (id, source_id, sync_type, status, completed_at) "
+            "VALUES ($1, $2, 'full', 'completed', NOW())",
+            _new_ulid(),
+            source_id,
+        )
 
     async def get_sync_run(self, sync_run_id: str) -> asyncpg.Record | None:
         return await self._pool.fetchrow(
