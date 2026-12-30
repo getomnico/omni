@@ -10,23 +10,23 @@ import pytest
 from ulid import ULID
 
 from db.documents import DocumentsRepository
-from tests.helpers import create_test_document, create_test_source, create_test_user
+from tests.helpers import (
+    add_group_member,
+    create_test_document,
+    create_test_source,
+    create_test_user,
+)
 from tools.document_handler import DocumentToolHandler
 from tools.registry import ToolContext
 
 pytestmark = pytest.mark.integration
 
 
-def _ctx(
-    user_email: str | None,
-    skip: bool = False,
-    user_groups: list[str] | None = None,
-) -> ToolContext:
+def _ctx(user_email: str | None, skip: bool = False) -> ToolContext:
     return ToolContext(
         chat_id="test-chat",
         user_id="test-user",
         user_email=user_email,
-        user_groups=user_groups,
         skip_permission_check=skip,
     )
 
@@ -129,6 +129,7 @@ class TestDocumentHandlerPermissions:
     @pytest.mark.asyncio
     async def test_group_access_works(self, db_pool, doc_handler, test_user_id):
         source_id = await create_test_source(db_pool, test_user_id, "google_drive")
+        await add_group_member(db_pool, source_id, "eng@co.com", "member@co.com")
         doc_id = await create_test_document(
             db_pool,
             source_id,
@@ -140,7 +141,7 @@ class TestDocumentHandlerPermissions:
         result = await doc_handler.execute(
             "read_document",
             {"id": doc_id, "name": "eng-only.txt"},
-            _ctx("alice@co.com", user_groups=["eng@co.com"]),
+            _ctx("member@co.com"),
         )
         assert "not found" not in result.content[0]["text"].lower()
 
