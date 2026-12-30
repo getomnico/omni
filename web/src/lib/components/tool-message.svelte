@@ -13,6 +13,7 @@
         Image,
         Users,
         BookOpen,
+        Clock,
         Mail,
         PackageSearch,
         ToolCase,
@@ -84,6 +85,31 @@
         skill_search: { loading: 'Searching skills', loaded: 'Searched skills' },
         load_skill: { loading: 'Loading skill', loaded: 'Loaded skill' },
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
+        list_scheduled_tasks: {
+            loading: 'Checking scheduled tasks',
+            loaded: 'Checked scheduled tasks',
+        },
+        create_scheduled_task: { loading: 'Scheduling task', loaded: 'Scheduled task' },
+        update_scheduled_task: {
+            loading: 'Changing scheduled task',
+            loaded: 'Changed scheduled task',
+        },
+        pause_scheduled_task: {
+            loading: 'Pausing scheduled task',
+            loaded: 'Paused scheduled task',
+        },
+        resume_scheduled_task: {
+            loading: 'Resuming scheduled task',
+            loaded: 'Resumed scheduled task',
+        },
+        run_scheduled_task: {
+            loading: 'Starting scheduled task',
+            loaded: 'Started scheduled task',
+        },
+        delete_scheduled_task: {
+            loading: 'Deleting scheduled task',
+            loaded: 'Deleted scheduled task',
+        },
         local_read_file: { loading: 'Reading', loaded: 'Read' },
         local_list_dir: { loading: 'Listing', loaded: 'Listed' },
         local_glob: { loading: 'Finding files', loaded: 'Found files' },
@@ -421,6 +447,8 @@
                         <Image class="size-4 shrink-0" />
                     {:else if isSkillTool}
                         <BookOpen class="size-4 shrink-0" />
+                    {:else if toolName.endsWith('_scheduled_task') || toolName === 'list_scheduled_tasks'}
+                        <Clock class="size-4 shrink-0" />
                     {:else if toolName === 'send_email'}
                         <Mail class="size-4 shrink-0" />
                     {:else if toolName === 'tool_search'}

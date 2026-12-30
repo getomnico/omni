@@ -139,7 +139,7 @@ def _agent(agent_type: str) -> Agent:
 async def test_chat_uses_the_chat_owner(lookups):
     state = AppState(searcher_tool=SimpleNamespace(client=AsyncMock()))
     await chat_module._build_registry(
-        SimpleNamespace(app=SimpleNamespace(state=state)),
+        state,
         Chat(
             id="c",
             user_id="owner",
@@ -170,7 +170,7 @@ async def test_agents_use_the_same_access_as_their_searches(
 
     await executor_module._build_agent_registry(state, agent, [], set())
     await chat_module._build_agent_chat_registry(
-        SimpleNamespace(app=SimpleNamespace(state=state)),
+        state,
         agent,
         is_admin=False,
         user_id="owner",

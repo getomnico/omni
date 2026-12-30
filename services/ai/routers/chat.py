@@ -25,6 +25,7 @@ from anthropic.types import (
 )
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from redis.asyncio import Redis
 
 from agents.executor import _build_source_filter
 from agents.models import Agent
@@ -47,6 +48,7 @@ from db import (
 from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.model_providers import ModelsRepository
+from db.messages import owner_replied
 from db.models import (
     Chat,
     ProjectAttachmentType,
@@ -62,6 +64,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
+from email_service.repository import can_send_email
 from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import MemoryMode, resolve_memory_mode
 from prompts import (
@@ -72,6 +75,8 @@ from prompts import (
 )
 from provider_cache import ResolvedModel
 from providers import LLMProvider
+from scheduled_tasks.repository import ScheduledTaskRunsRepository
+from scheduled_tasks.service import ScheduledTaskService
 from schemas.api import SteeringMessageRequest
 from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
@@ -95,16 +100,22 @@ from streaming.generate import (
 )
 from streaming.persist import (
     EndOfStreamReason,
+    StreamErrorEvent,
     end_of_stream,
     persist_and_transform,
     sse_event,
 )
-from streaming.activity import list_running_chats
+from streaming.activity import (
+    RunOutcome,
+    list_running_chats,
+    publish_scheduled_tasks_changed,
+)
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
     SSE_HEADERS,
     SteeringQueueEntry,
+    RunResult,
     _run_tasks_by_chat,
     cancel_key,
     clear_producer_task,
@@ -160,7 +171,12 @@ from tools.search_handler import fetch_operator_values
 from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
-from tools.toolsets import Toolset, build_builtin_toolsets, memory_toolset
+from tools.toolsets import (
+    Toolset,
+    build_builtin_toolsets,
+    memory_toolset,
+    scheduled_tasks_toolset,
+)
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -317,12 +333,13 @@ async def _noop_on_load(_: set[str]) -> None:
 
 
 async def _build_registry(
-    request: Request,
+    state: AppState,
     chat: Chat,
     is_admin: bool,
     loaded_toolsets: set[str],
     memory_enabled: bool,
     local_folder: LocalFolder | None,
+    can_schedule: bool = False,
     for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
@@ -354,21 +371,28 @@ async def _build_registry(
     if connector_handler.search_operators:
         search_operators = connector_handler.search_operators
 
-    builtin_toolsets = await build_builtin_toolsets(request.app.state)
+    builtin_toolsets = await build_builtin_toolsets(state)
     if memory_enabled:
-        memory_provider = request.app.state.memory_provider
+        memory_provider = state.memory_provider
         # Sub-agents can look things up but not change what is remembered.
         builtin_toolsets.append(memory_toolset(memory_provider, read_only=for_subagent))
         if not for_subagent:
             save_memory_handler = MemoryToolHandler(memory_provider, [SAVE_MEMORY])
             registry.register(save_memory_handler)
             always_on_handlers.append(save_memory_handler)
+    if can_schedule:
+        builtin_toolsets.append(
+            scheduled_tasks_toolset(
+                ScheduledTaskService(state.provider_cache, state.redis_client),
+                can_email=await can_send_email(),
+            )
+        )
 
     meta_handler = MetaToolHandler(
         connector_handler=connector_handler,
         loaded=loaded_toolsets,
         on_load=on_load or _noop_on_load,
-        searcher_client=request.app.state.searcher_tool.client,
+        searcher_client=state.searcher_tool.client,
         toolsets=builtin_toolsets,
     )
     await meta_handler.publish_tool_capabilities()
@@ -377,7 +401,7 @@ async def _build_registry(
 
     mcp_handler = McpCapabilityHandler(
         connector_manager_url=CONNECTOR_MANAGER_URL,
-        searcher_client=request.app.state.searcher_tool.client,
+        searcher_client=state.searcher_tool.client,
         prefetched_sources=sources,
         prefetched_connectors=connector_handler.connector_catalog,
         user_id=chat.user_id,
@@ -393,15 +417,15 @@ async def _build_registry(
     operator_values: dict[str, list[str]] = {}
     if search_operators:
         operator_values = await fetch_operator_values(
-            request.app.state.searcher_tool.client,
+            state.searcher_tool.client,
             search_operators,
             user_id=chat.user_id,
             admin_access=False,
-            redis_client=request.app.state.redis_client,
+            redis_client=state.redis_client,
         )
 
     search_handler = SearchToolHandler(
-        searcher_tool=request.app.state.searcher_tool,
+        searcher_tool=state.searcher_tool,
         search_operators=search_operators,
         connected_source_types=connected_source_types,
         operator_values=operator_values,
@@ -409,11 +433,11 @@ async def _build_registry(
     registry.register(search_handler)
     always_on_handlers.append(search_handler)
 
-    web_search_provider = getattr(request.app.state, "web_search_provider", None)
+    web_search_provider = getattr(state, "web_search_provider", None)
     if web_search_provider is not None:
         web_handler = WebToolHandler(
             search_provider=web_search_provider,
-            fetch_provider=getattr(request.app.state, "web_fetch_provider", None),
+            fetch_provider=getattr(state, "web_fetch_provider", None),
         )
         registry.register(web_handler)
         always_on_handlers.append(web_handler)
@@ -422,12 +446,12 @@ async def _build_registry(
         registry.register(toolset)
         always_on_handlers.append(toolset)
 
-    for extension_handler in await extension_tool_handlers(request.app.state):
+    for extension_handler in await extension_tool_handlers(state):
         registry.register(extension_handler)
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
-        searcher=request.app.state.searcher_tool.client,
+        searcher=state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
@@ -438,7 +462,7 @@ async def _build_registry(
     registry.register(ask_user_handler)
     always_on_handlers.append(ask_user_handler)
 
-    content_storage = getattr(request.app.state, "content_storage", None)
+    content_storage = getattr(state, "content_storage", None)
     document_handler = DocumentToolHandler(
         content_storage=content_storage,
         documents_repo=DocumentsRepository(),
@@ -460,7 +484,7 @@ async def _build_registry(
     skills_dir = pathlib.Path(__file__).resolve().parent.parent / "skills"
     skill_handler = SkillHandler(
         skills_dir=skills_dir,
-        searcher_client=request.app.state.searcher_tool.client,
+        searcher_client=state.searcher_tool.client,
         connector_manager_url=CONNECTOR_MANAGER_URL,
         skills_repository=SkillsRepository(),
         skill_user_id=chat.user_id,
@@ -477,7 +501,7 @@ async def _build_registry(
         registry.register(skill_handler)
         always_on_handlers.append(skill_handler)
 
-    local_tool_handler = await _build_local_tool_handler(request, chat, local_folder)
+    local_tool_handler = await _build_local_tool_handler(state, chat, local_folder)
     if local_tool_handler is not None:
         registry.register(local_tool_handler)
         always_on_handlers.append(local_tool_handler)
@@ -498,13 +522,13 @@ async def _build_registry(
 
 
 async def _build_local_tool_handler(
-    request: Request, chat: Chat, folder: LocalFolder | None
+    state: AppState, chat: Chat, folder: LocalFolder | None
 ) -> LocalToolHandler | None:
     """Local file tools, only for a run the desktop app started in one of its folders.
 
     Agent chats never get them: their registry is built elsewhere.
     """
-    redis_client = request.app.state.redis_client
+    redis_client = state.redis_client
     if folder is None or chat.agent_id is not None or redis_client is None:
         return None
     try:
@@ -514,7 +538,7 @@ async def _build_local_tool_handler(
 
 
 async def _build_delegate_handler(
-    request: Request,
+    state: AppState,
     chat: Chat,
     *,
     chat_model: ResolvedModel,
@@ -538,7 +562,7 @@ async def _build_delegate_handler(
         async with shared_lock:
             if shared is None:
                 shared = await _build_registry(
-                    request,
+                    state,
                     chat,
                     is_admin=is_admin,
                     loaded_toolsets=set(),
@@ -557,7 +581,7 @@ async def _build_delegate_handler(
                 connector_handler=result.connector_handler,
                 loaded=loaded,
                 on_load=_noop_on_load,
-                searcher_client=request.app.state.searcher_tool.client,
+                searcher_client=state.searcher_tool.client,
                 toolsets=result.builtin_toolsets,
             )
             registry = registry.with_handler_replaced(shared_meta, own_meta)
@@ -575,7 +599,6 @@ async def _build_delegate_handler(
             toolsets=result.toolsets,
         )
 
-    state = request.app.state
     return DelegateToolHandler(
         DelegateDependencies(
             chat_id=chat.id,
@@ -636,7 +659,7 @@ async def _load_project_context(
 
 
 async def _build_agent_chat_registry(
-    request: Request, agent: Agent, is_admin: bool, user_id: str
+    state: AppState, agent: Agent, is_admin: bool, user_id: str
 ) -> RegistryResult:
     registry = ToolRegistry()
     always_on_handlers: list[ToolHandler] = []
@@ -662,7 +685,7 @@ async def _build_agent_chat_registry(
 
     mcp_handler = McpCapabilityHandler(
         connector_manager_url=CONNECTOR_MANAGER_URL,
-        searcher_client=request.app.state.searcher_tool.client,
+        searcher_client=state.searcher_tool.client,
         prefetched_sources=sources,
         prefetched_connectors=connector_handler.connector_catalog,
         source_filter=source_filter,
@@ -679,15 +702,15 @@ async def _build_agent_chat_registry(
     operator_values: dict[str, list[str]] = {}
     if search_operators:
         operator_values = await fetch_operator_values(
-            request.app.state.searcher_tool.client,
+            state.searcher_tool.client,
             search_operators,
             user_id=user_id,
             admin_access=agent.agent_type == "org",
-            redis_client=request.app.state.redis_client,
+            redis_client=state.redis_client,
         )
 
     search_handler = SearchToolHandler(
-        searcher_tool=request.app.state.searcher_tool,
+        searcher_tool=state.searcher_tool,
         search_operators=search_operators,
         connected_source_types=connected_source_types,
         operator_values=operator_values,
@@ -695,34 +718,34 @@ async def _build_agent_chat_registry(
     registry.register(search_handler)
     always_on_handlers.append(search_handler)
 
-    web_search_provider = getattr(request.app.state, "web_search_provider", None)
+    web_search_provider = getattr(state, "web_search_provider", None)
     if web_search_provider is not None:
         web_handler = WebToolHandler(
             search_provider=web_search_provider,
-            fetch_provider=getattr(request.app.state, "web_fetch_provider", None),
+            fetch_provider=getattr(state, "web_fetch_provider", None),
         )
         registry.register(web_handler)
         always_on_handlers.append(web_handler)
 
     # Agent chats have no meta-tools to load toolsets with, so their tools are always on.
-    for toolset in await build_builtin_toolsets(request.app.state):
+    for toolset in await build_builtin_toolsets(state):
         for toolset_handler in toolset.handlers:
             registry.register(toolset_handler)
             always_on_handlers.append(toolset_handler)
 
-    for extension_handler in await extension_tool_handlers(request.app.state):
+    for extension_handler in await extension_tool_handlers(state):
         registry.register(extension_handler)
         always_on_handlers.append(extension_handler)
 
     chat_history_handler = ChatHistoryToolHandler(
-        searcher=request.app.state.searcher_tool.client,
+        searcher=state.searcher_tool.client,
         chats_repo=ChatsRepository(),
         messages_repo=MessagesRepository(),
     )
     registry.register(chat_history_handler)
     always_on_handlers.append(chat_history_handler)
 
-    content_storage = getattr(request.app.state, "content_storage", None)
+    content_storage = getattr(state, "content_storage", None)
     document_handler = DocumentToolHandler(
         content_storage=content_storage,
         documents_repo=DocumentsRepository(),
@@ -740,7 +763,7 @@ async def _build_agent_chat_registry(
     skills_dir = pathlib.Path(__file__).resolve().parent.parent / "skills"
     skill_handler = SkillHandler(
         skills_dir=skills_dir,
-        searcher_client=request.app.state.searcher_tool.client,
+        searcher_client=state.searcher_tool.client,
         connector_manager_url=CONNECTOR_MANAGER_URL,
         skills_repository=SkillsRepository(),
         skill_user_id=agent.user_id,
@@ -914,6 +937,571 @@ async def enqueue_chat_steering(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class PreparedRun:
+    """A chat turn that is ready to be generated."""
+
+    chat: Chat
+    events: AsyncGenerator[str, None]
+    parent_id: str | None
+
+
+async def route_if_needed(state: AppState, chat: Chat) -> tuple[Chat, bool]:
+    """The chat with its model, and whether it was picked just now."""
+    if not chat.needs_routing:
+        return chat, False
+    return await _route_auto_chat(state, chat), True
+
+
+async def prepare_run(
+    state: AppState,
+    chat: Chat,
+    llm_provider: ResolvedModel,
+    *,
+    routed: bool,
+    auto_start: bool = False,
+    local_folder: LocalFolder | None = None,
+) -> PreparedRun | None:
+    """Set up the chat's next turn. None if nothing is waiting for a reply."""
+    chat_id = chat.id
+    redis_client = state.redis_client
+    messages_repo = MessagesRepository()
+    approvals_repo = ToolApprovalsRepository()
+    chat_messages = await messages_repo.get_active_path(chat_id)
+
+    # Shared state scoped to this request
+    memory: ChatMemory | None = None
+    pending_interventions: list[ToolApproval] = []
+
+    if chat.agent_id:
+        # ---- Agent chat setup ----
+        agent_repo = AgentRepository()
+        agent = await agent_repo.get_agent(chat.agent_id)
+        if not agent:
+            raise HTTPException(status_code=404, detail="Agent not found")
+
+        users_repo = UsersRepository()
+        chat_user = await users_repo.find_by_id(chat.user_id)
+        if not chat_user:
+            raise HTTPException(status_code=404, detail="Chat user not found")
+
+        if agent.agent_type == "org":
+            if chat_user.role != "admin":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Admin access required for org agent chats",
+                )
+        elif agent.user_id != chat.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the agent owner can chat with this agent",
+            )
+
+        is_org_agent = agent.agent_type == "org"
+        tool_user_id = None if is_org_agent else agent.user_id
+        tool_skip_perm = is_org_agent
+
+        user_email = chat_user.email
+        user_name = chat_user.full_name
+        user_configuration = chat_user.configuration
+
+        if not chat_messages:
+            if auto_start:
+                chat_messages = []
+            else:
+                raise HTTPException(
+                    status_code=404, detail="No messages found for chat"
+                )
+
+        is_admin = chat_user.role == "admin"
+        build_result = await _build_agent_chat_registry(
+            state,
+            agent,
+            is_admin=is_admin,
+            user_id=chat.user_id,
+        )
+        registry = build_result.registry
+        loaded_toolsets: set[str] = set()
+        pending_interventions = []
+
+        run_repo = AgentRunRepository()
+        runs = await run_repo.list_runs(agent.id, limit=20)
+        active_sources = [
+            s for s in build_result.sources if s.is_active and not s.is_deleted
+        ]
+
+        system_prompt = build_agent_chat_system_prompt(
+            agent,
+            runs,
+            active_sources,
+            user_name=user_name,
+            user_email=user_email,
+            user_configuration=user_configuration,
+            include_web_search=getattr(state, "web_search_provider", None) is not None,
+            include_fetch_web_page=getattr(state, "web_fetch_provider", None)
+            is not None,
+        )
+
+        messages: list[MessageParam] = [
+            stamp_sent_at(
+                cast(MessageParam, dict(msg.message)),
+                msg.created_at,
+                user_configuration,
+            )
+            for msg in chat_messages
+        ]
+        needs_start = not messages or messages[-1].get("role") != "user"
+        if auto_start and needs_start:
+            # "Go." is never stored, so the next turn's history doesn't
+            # contain it and can't match it anyway. Its time only tells
+            # the agent when the chat started.
+            messages.append(
+                stamp_sent_at(
+                    {"role": "user", "content": "Go."},
+                    datetime.now(UTC),
+                    user_configuration,
+                )
+            )
+
+    else:
+        # ---- Regular chat setup ----
+        tool_user_id = chat.user_id
+        tool_skip_perm = False
+        user_email: str | None = None
+        user_name: str | None = None
+        user_configuration: UserConfiguration | None = None
+        is_admin = False
+        if chat.user_id:
+            users_repo = UsersRepository()
+            user = await users_repo.find_by_id(chat.user_id)
+            if user:
+                user_email = user.email
+                user_name = user.full_name
+                user_configuration = user.configuration
+                is_admin = user.role == "admin"
+
+        if not chat_messages:
+            raise HTTPException(status_code=404, detail="No messages found for chat")
+
+        # Refused before the turn touches memory, so a folder the app stopped sharing
+        # leaves nothing behind.
+        await _build_local_tool_handler(state, chat, local_folder)
+
+        if MODEL_ROUTING_SHADOW_MODE and not routed and len(chat_messages) == 1:
+            start_shadow_routing(state.provider_cache, chat, chat_messages[0])
+
+        messages = [
+            stamp_sent_at(
+                cast(MessageParam, dict(msg.message)),
+                msg.created_at,
+                user_configuration,
+            )
+            for msg in chat_messages
+        ]
+
+        global_configuration = (
+            await ConfigurationRepository().get_global_configuration()
+        )
+        if (
+            resolve_memory_mode(
+                user_configuration.memory_mode if user_configuration else None,
+                global_configuration.memory_mode_default,
+            )
+            == MemoryMode.ON
+        ):
+            memory = await open_chat_memory(
+                state.memory_provider,
+                chat_id,
+                chat.user_id,
+                chat.project_id,
+            )
+        await notify_turn_started(
+            state.memory_provider,
+            chat,
+            chat_messages,
+            memory_on=memory is not None,
+        )
+
+        # A run nobody is watching could be talked into scheduling more of them by
+        # something it reads.
+        can_schedule = global_configuration.scheduled_tasks_enabled and (
+            chat.scheduled_run_id is None or owner_replied(chat_messages)
+        )
+        loaded_toolsets = set()
+
+        build_result = await _build_registry(
+            state,
+            chat,
+            is_admin=is_admin,
+            loaded_toolsets=loaded_toolsets,
+            memory_enabled=memory is not None,
+            local_folder=local_folder,
+            can_schedule=can_schedule,
+        )
+        if build_result.connector_handler is not None:
+            loaded_toolsets.update(
+                loaded_tools_from_history(
+                    messages,
+                    build_result.connector_handler,
+                    build_result.builtin_toolsets,
+                )
+            )
+        registry = build_result.registry
+
+        active_tool_call_ids_set = {
+            tool_use["id"] for tool_use in unanswered_tool_calls(messages)
+        }
+        pending_interventions = await approvals_repo.list_for_chat(
+            chat_id=chat_id,
+            statuses={
+                ToolApprovalStatus.PENDING,
+                ToolApprovalStatus.APPROVED,
+                ToolApprovalStatus.DENIED,
+            },
+            active_tool_call_ids=active_tool_call_ids_set,
+        )
+        oauth_intervention_statuses = {
+            ToolApprovalStatus.PENDING,
+            ToolApprovalStatus.APPROVED,
+        }
+        pending_interventions = [
+            intervention
+            for intervention in pending_interventions
+            if intervention.approval_type == ToolApprovalType.APPROVAL
+            or (
+                intervention.approval_type == ToolApprovalType.OAUTH
+                and intervention.status in oauth_intervention_statuses
+            )
+        ]
+
+        visible_source_ids = {
+            source.id
+            for source in build_result.sources
+            if source.is_active and not source.is_deleted
+        }
+        inaccessible_intervention_ids = _inaccessible_intervention_ids(
+            pending_interventions,
+            visible_source_ids,
+            sources_fetch_succeeded=build_result.sources_fetch_succeeded,
+        )
+        for intervention_id in _intervention_ids_to_expire(
+            pending_interventions,
+            visible_source_ids,
+            sources_fetch_succeeded=build_result.sources_fetch_succeeded,
+        ):
+            await approvals_repo.update_status(
+                intervention_id, ToolApprovalStatus.EXPIRED, chat.user_id
+            )
+        pending_interventions = [
+            intervention
+            for intervention in pending_interventions
+            if intervention.id not in inaccessible_intervention_ids
+        ]
+
+        active_sources = [
+            s for s in build_result.sources if s.is_active and not s.is_deleted
+        ]
+
+        loaded_source_ids = _loaded_source_ids(
+            loaded_toolsets, build_result.connector_handler
+        )
+        project_instructions, project_context_lines = await _load_project_context(
+            chat, user_email
+        )
+        system_prompt = build_chat_system_prompt(
+            active_sources,
+            toolsets=build_result.toolsets,
+            loaded_source_ids=loaded_source_ids,
+            user_name=user_name,
+            user_email=user_email,
+            memory_enabled=memory is not None,
+            user_configuration=user_configuration,
+            include_web_search=getattr(state, "web_search_provider", None) is not None,
+            include_fetch_web_page=getattr(state, "web_fetch_provider", None)
+            is not None,
+            project_instructions=project_instructions,
+            project_context_lines=project_context_lines,
+            local_folder=(
+                local_folder_section(
+                    build_result.local_tool_handler.folder_label,
+                    build_result.local_tool_handler.read_only,
+                    build_result.local_tool_handler.allow_commands,
+                )
+                if build_result.local_tool_handler is not None
+                else None
+            ),
+            project_id=chat.project_id,
+            scheduled=chat.scheduled_run_id is not None,
+            can_schedule=can_schedule,
+        )
+
+    # ---- Common setup (repair, compaction, etc.) ----
+    intervention_tool_call_ids = {
+        approval.chat_tool_call_id
+        for approval in pending_interventions
+        if approval.chat_tool_call_id is not None
+    }
+    preserved_batch_ids = resumable_batch_ids_for_interventions(
+        messages, intervention_tool_call_ids
+    )
+    if intervention_tool_call_ids:
+        # Only the newest terminal intervention batch can ever be resumed;
+        # expire every other intervention so stale records stop bypassing the
+        # no-new-message guard and stop showing up in stream status.
+        kept_interventions = [
+            approval
+            for approval in pending_interventions
+            if approval.chat_tool_call_id in preserved_batch_ids
+        ]
+        for approval in pending_interventions:
+            if approval.chat_tool_call_id not in preserved_batch_ids:
+                await approvals_repo.update_status(
+                    approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
+                )
+        pending_interventions = kept_interventions
+    delegate_results = await interrupted_subagent_results(
+        messages,
+        chat_id=chat_id,
+        skip_tool_call_ids=preserved_batch_ids,
+        resolved_by=chat.user_id,
+    )
+    # Sub-agents still waiting on a tool call the chat has moved
+    # past will never be resumed, so end them now.
+    for tool_call_id in (
+        await SubagentRunsRepository().waiting_calls(chat_id) - preserved_batch_ids
+    ):
+        await end_interrupted_call(chat_id, tool_call_id, resolved_by=chat.user_id)
+
+    messages, repaired_tool_calls = repair_interrupted_tool_calls(
+        messages,
+        preserve_tool_call_ids=preserved_batch_ids,
+        known_results=delegate_results,
+    )
+    if repaired_tool_calls:
+        logger.warning(
+            f"Inserted {repaired_tool_calls} failed tool_result placeholder(s) for interrupted tool calls in chat {chat_id}"
+        )
+    before = len(messages)
+    messages = drop_empty_assistant_messages(messages)
+    dropped = before - len(messages)
+    if dropped:
+        logger.warning(
+            f"Dropped {dropped} empty assistant message(s) from history for chat {chat_id}"
+        )
+
+    # Check for no-new-user or pending intervention BEFORE expanding uploads
+    # and mentions, so completed-stream reconnects do not refetch. A queued
+    # steering message is also a valid reason to start a recovery run.
+    last_message_role = messages[-1].get("role") if messages else None
+    # A turn that stopped at a limit leaves an assistant row that can be
+    # empty, and empty rows are dropped from ``messages`` above. Check the
+    # stored leaf so a reconnect does not rerun the turn; only Continue does.
+    leaf_error = chat_messages[-1].error if chat_messages else None
+    leaf_awaits_continue = leaf_error is not None and "kind" in leaf_error
+    pending_steering = redis_client is not None and await steering_queue_has_pending(
+        redis_client, chat_id
+    )
+    if (
+        not pending_interventions
+        and not pending_steering
+        and (last_message_role != "user" or leaf_awaits_continue)
+    ):
+        logger.info(
+            f"Last message is not from user, no processing needed. Chat ID: {chat_id}"
+        )
+
+        return None
+
+    storage = state.content_storage
+    if storage is not None:
+        messages = await expand_uploads(
+            messages,
+            chat_id=chat_id,
+            storage=storage,
+            uploads_repo=UploadsRepository(),
+            sandbox_url=SANDBOX_URL,
+            user_id=chat.user_id,
+            supports_vision=llm_provider.supports_vision,
+        )
+
+    document_handler = DocumentToolHandler(
+        content_storage=state.content_storage,
+        documents_repo=DocumentsRepository(),
+        sandbox_url=SANDBOX_URL,
+        connector_manager_url=CONNECTOR_MANAGER_URL,
+    )
+    messages = await expand_mentions(
+        messages,
+        chat_id=chat_id,
+        doc_handler=document_handler,
+        user_id=tool_user_id,
+        user_email=user_email,
+        skip_permission_check=tool_skip_perm,
+    )
+
+    async def transform_steering_message(
+        entry: SteeringQueueEntry,
+    ) -> MessageParam:
+        transformed = [cast(MessageParam, entry.message)]
+        if storage is not None:
+            transformed = await expand_uploads(
+                transformed,
+                chat_id=chat_id,
+                storage=storage,
+                uploads_repo=UploadsRepository(),
+                sandbox_url=SANDBOX_URL,
+                user_id=chat.user_id,
+            )
+        transformed = await expand_mentions(
+            transformed,
+            chat_id=chat_id,
+            doc_handler=document_handler,
+            user_id=tool_user_id,
+            user_email=user_email,
+            skip_permission_check=tool_skip_perm,
+        )
+        if len(transformed) != 1:
+            raise ValueError("Steering message expansion returned an invalid message")
+        # The run persists a steering message before injecting it, and the
+        # next turn stamps it with that row's created_at. Using the same
+        # time here keeps the message identical across turns. Without Redis
+        # nothing is persisted, so the injection time is all there is.
+        stored = await messages_repo.get_by_id_in_chat(chat_id, entry.client_message_id)
+        sent_at = stored.created_at if stored is not None else datetime.now(UTC)
+        return stamp_sent_at(transformed[0], sent_at, user_configuration)
+
+    # Compaction
+    secondary_provider = await _resolve_secondary_provider(state)
+
+    compaction_usage_ctx = UsageContext(
+        user_id=chat.user_id,
+        model_id=secondary_provider.model_record_id,
+        model_name=secondary_provider.model_name,
+        provider_type=secondary_provider.provider.provider_type,
+        purpose=UsagePurpose.COMPACTION,
+        chat_id=chat_id,
+    )
+
+    def _on_compaction_usage(usage):
+        track_usage(
+            compaction_usage_ctx,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=usage.cache_read_tokens,
+            cache_creation_tokens=usage.cache_creation_tokens,
+        )
+
+    compactor = ConversationCompactor(
+        llm_provider=secondary_provider.provider,
+        model_name=secondary_provider.model_name,
+        on_usage=_on_compaction_usage,
+        before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
+    )
+    subagents: SubagentSupervisor | None = None
+    if not chat.agent_id:
+        delegate_handler = await _build_delegate_handler(
+            state,
+            chat,
+            chat_model=llm_provider,
+            is_admin=is_admin,
+            memory_enabled=memory is not None,
+            user_name=user_name,
+            user_email=user_email,
+            user_configuration=user_configuration,
+            compactor=compactor,
+            approvals_repo=approvals_repo,
+            local_folder=local_folder,
+        )
+        registry.register(delegate_handler)
+        build_result.always_on_handlers.append(delegate_handler)
+        subagents = delegate_handler.supervisor
+    initial_tools = build_turn_tools(
+        build_result.always_on_handlers,
+        build_result.connector_handler,
+        loaded_toolsets,
+    )
+
+    parent_id = chat_messages[-1].id if chat_messages else None
+    gen = prepare_and_stream_chat(
+        chat_id=chat_id,
+        redis_client=redis_client,
+        chat_messages=chat_messages,
+        messages=messages,
+        compactor=compactor,
+        compactions_repo=CompactionsRepository(),
+        target_provider=llm_provider.provider,
+        initial_tools=initial_tools,
+        llm_provider=llm_provider.provider,
+        model_record_id=llm_provider.model_record_id,
+        model_name=llm_provider.model_name,
+        chat_user_id=chat.user_id,
+        tool_user_id=tool_user_id,
+        user_email=user_email,
+        user_configuration=user_configuration,
+        tool_skip_perm=tool_skip_perm,
+        system_prompt=system_prompt,
+        registry=registry,
+        always_on_handlers=build_result.always_on_handlers,
+        connector_handler=build_result.connector_handler,
+        loaded_toolsets=loaded_toolsets,
+        memory=memory,
+        project_id=chat.project_id,
+        approvals_repo=approvals_repo,
+        pending_interventions=pending_interventions,
+        transform_steering_message=transform_steering_message,
+        subagents=subagents,
+        agent_id=chat.agent_id,
+    )
+    if routed:
+        gen = _with_leading_event(await _model_selected_event(chat), gen)
+
+    return PreparedRun(chat=chat, events=gen, parent_id=parent_id)
+
+
+async def start_run(
+    redis_client: Redis, run: PreparedRun
+) -> asyncio.Task[RunResult] | None:
+    """Generate the turn in the background. None if the chat already has a run."""
+    chat_id = run.chat.id
+    # Single producer per chat
+    got_lock = await redis_client.set(
+        run_lock_key(chat_id), "open", nx=True, ex=_RUN_LOCK_TTL
+    )
+    if not got_lock:
+        return None
+
+    await redis_client.delete(stream_key(chat_id))
+    await redis_client.delete(cancel_key(chat_id))
+    task = asyncio.create_task(_produce(redis_client, run))
+    set_producer_task(chat_id, task)
+    task.add_done_callback(lambda done: clear_producer_task(chat_id, done))
+    return task
+
+
+async def _produce(redis_client: Redis, run: PreparedRun) -> RunResult:
+    chat = run.chat
+    # What a cancelled run leaves behind.
+    outcome = RunOutcome.STOPPED
+    error: StreamErrorEvent | None = None
+    try:
+        result = await run_producer(
+            redis_client,
+            chat.id,
+            chat.user_id,
+            run.events,
+            MessagesRepository(),
+            run.parent_id,
+        )
+        outcome, error = result.outcome, result.error
+        return result
+    finally:
+        if chat.scheduled_run_id is not None:
+            await ScheduledTaskRunsRepository().settle_waiting(
+                chat.id, outcome, error["message"] if error is not None else None
+            )
+            await publish_scheduled_tasks_changed(redis_client, chat.user_id)
+
+
 class StreamChatHandler:
     def __init__(
         self,
@@ -931,9 +1519,9 @@ class StreamChatHandler:
         """Stream AI response for a chat thread using Server-Sent Events"""
         request = self.request
         chat_id = self.chat_id
-        auto_start = self.auto_start
+        state: AppState = request.app.state
 
-        if not request.app.state.searcher_tool:
+        if not state.searcher_tool:
             raise HTTPException(status_code=500, detail="Searcher tool not initialized")
 
         chats_repo = ChatsRepository()
@@ -941,12 +1529,9 @@ class StreamChatHandler:
         if not chat:
             raise HTTPException(status_code=404, detail="Chat thread not found")
 
-        routed = chat.needs_routing
-        if routed:
-            chat = await _route_auto_chat(request.app.state, chat)
-
-        llm_provider = await _resolve_llm_provider(request.app.state, chat)
-        redis_client = request.app.state.redis_client
+        chat, routed = await route_if_needed(state, chat)
+        llm_provider = await _resolve_llm_provider(state, chat)
+        redis_client = state.redis_client
 
         # Reconnect/resume fast path
         last_event_id = request.headers.get(
@@ -978,357 +1563,15 @@ class StreamChatHandler:
                     headers=SSE_HEADERS,
                 )
 
-        messages_repo = MessagesRepository()
-        approvals_repo = ToolApprovalsRepository()
-        chat_messages = await messages_repo.get_active_path(chat_id)
-
-        # Shared state scoped to this request
-        memory: ChatMemory | None = None
-        pending_interventions: list[ToolApproval] = []
-
-        if chat.agent_id:
-            # ---- Agent chat setup ----
-            agent_repo = AgentRepository()
-            agent = await agent_repo.get_agent(chat.agent_id)
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found")
-
-            users_repo = UsersRepository()
-            chat_user = await users_repo.find_by_id(chat.user_id)
-            if not chat_user:
-                raise HTTPException(status_code=404, detail="Chat user not found")
-
-            if agent.agent_type == "org":
-                if chat_user.role != "admin":
-                    raise HTTPException(
-                        status_code=403,
-                        detail="Admin access required for org agent chats",
-                    )
-            elif agent.user_id != chat.user_id:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Only the agent owner can chat with this agent",
-                )
-
-            is_org_agent = agent.agent_type == "org"
-            tool_user_id = None if is_org_agent else agent.user_id
-            tool_skip_perm = is_org_agent
-
-            user_email = chat_user.email
-            user_name = chat_user.full_name
-            user_configuration = chat_user.configuration
-
-            if not chat_messages:
-                if auto_start:
-                    chat_messages = []
-                else:
-                    raise HTTPException(
-                        status_code=404, detail="No messages found for chat"
-                    )
-
-            is_admin = chat_user.role == "admin"
-            build_result = await _build_agent_chat_registry(
-                request,
-                agent,
-                is_admin=is_admin,
-                user_id=chat.user_id,
-            )
-            registry = build_result.registry
-            loaded_toolsets: set[str] = set()
-            pending_interventions = []
-
-            run_repo = AgentRunRepository()
-            runs = await run_repo.list_runs(agent.id, limit=20)
-            active_sources = [
-                s for s in build_result.sources if s.is_active and not s.is_deleted
-            ]
-
-            system_prompt = build_agent_chat_system_prompt(
-                agent,
-                runs,
-                active_sources,
-                user_name=user_name,
-                user_email=user_email,
-                user_configuration=user_configuration,
-                include_web_search=getattr(
-                    request.app.state, "web_search_provider", None
-                )
-                is not None,
-                include_fetch_web_page=getattr(
-                    request.app.state, "web_fetch_provider", None
-                )
-                is not None,
-            )
-
-            messages: list[MessageParam] = [
-                stamp_sent_at(
-                    cast(MessageParam, dict(msg.message)),
-                    msg.created_at,
-                    user_configuration,
-                )
-                for msg in chat_messages
-            ]
-            needs_start = not messages or messages[-1].get("role") != "user"
-            if auto_start and needs_start:
-                # "Go." is never stored, so the next turn's history doesn't
-                # contain it and can't match it anyway. Its time only tells
-                # the agent when the chat started.
-                messages.append(
-                    stamp_sent_at(
-                        {"role": "user", "content": "Go."},
-                        datetime.now(UTC),
-                        user_configuration,
-                    )
-                )
-
-        else:
-            # ---- Regular chat setup ----
-            tool_user_id = chat.user_id
-            tool_skip_perm = False
-            user_email: str | None = None
-            user_name: str | None = None
-            user_configuration: UserConfiguration | None = None
-            is_admin = False
-            if chat.user_id:
-                users_repo = UsersRepository()
-                user = await users_repo.find_by_id(chat.user_id)
-                if user:
-                    user_email = user.email
-                    user_name = user.full_name
-                    user_configuration = user.configuration
-                    is_admin = user.role == "admin"
-
-            if not chat_messages:
-                raise HTTPException(
-                    status_code=404, detail="No messages found for chat"
-                )
-
-            # Refused before the turn touches memory, so a folder the app stopped sharing
-            # leaves nothing behind.
-            await _build_local_tool_handler(request, chat, self.local_folder)
-
-            if MODEL_ROUTING_SHADOW_MODE and not routed and len(chat_messages) == 1:
-                start_shadow_routing(
-                    request.app.state.provider_cache, chat, chat_messages[0]
-                )
-
-            messages = [
-                stamp_sent_at(
-                    cast(MessageParam, dict(msg.message)),
-                    msg.created_at,
-                    user_configuration,
-                )
-                for msg in chat_messages
-            ]
-
-            global_configuration = (
-                await ConfigurationRepository().get_global_configuration()
-            )
-            if (
-                resolve_memory_mode(
-                    user_configuration.memory_mode if user_configuration else None,
-                    global_configuration.memory_mode_default,
-                )
-                == MemoryMode.ON
-            ):
-                memory = await open_chat_memory(
-                    request.app.state.memory_provider,
-                    chat_id,
-                    chat.user_id,
-                    chat.project_id,
-                )
-            await notify_turn_started(
-                request.app.state.memory_provider,
-                chat,
-                chat_messages,
-                memory_on=memory is not None,
-            )
-
-            loaded_toolsets = set()
-
-            build_result = await _build_registry(
-                request,
-                chat,
-                is_admin=is_admin,
-                loaded_toolsets=loaded_toolsets,
-                memory_enabled=memory is not None,
-                local_folder=self.local_folder,
-            )
-            if build_result.connector_handler is not None:
-                loaded_toolsets.update(
-                    loaded_tools_from_history(
-                        messages,
-                        build_result.connector_handler,
-                        build_result.builtin_toolsets,
-                    )
-                )
-            registry = build_result.registry
-
-            active_tool_call_ids_set = {
-                tool_use["id"] for tool_use in unanswered_tool_calls(messages)
-            }
-            pending_interventions = await approvals_repo.list_for_chat(
-                chat_id=chat_id,
-                statuses={
-                    ToolApprovalStatus.PENDING,
-                    ToolApprovalStatus.APPROVED,
-                    ToolApprovalStatus.DENIED,
-                },
-                active_tool_call_ids=active_tool_call_ids_set,
-            )
-            oauth_intervention_statuses = {
-                ToolApprovalStatus.PENDING,
-                ToolApprovalStatus.APPROVED,
-            }
-            pending_interventions = [
-                intervention
-                for intervention in pending_interventions
-                if intervention.approval_type == ToolApprovalType.APPROVAL
-                or (
-                    intervention.approval_type == ToolApprovalType.OAUTH
-                    and intervention.status in oauth_intervention_statuses
-                )
-            ]
-
-            visible_source_ids = {
-                source.id
-                for source in build_result.sources
-                if source.is_active and not source.is_deleted
-            }
-            inaccessible_intervention_ids = _inaccessible_intervention_ids(
-                pending_interventions,
-                visible_source_ids,
-                sources_fetch_succeeded=build_result.sources_fetch_succeeded,
-            )
-            for intervention_id in _intervention_ids_to_expire(
-                pending_interventions,
-                visible_source_ids,
-                sources_fetch_succeeded=build_result.sources_fetch_succeeded,
-            ):
-                await approvals_repo.update_status(
-                    intervention_id, ToolApprovalStatus.EXPIRED, chat.user_id
-                )
-            pending_interventions = [
-                intervention
-                for intervention in pending_interventions
-                if intervention.id not in inaccessible_intervention_ids
-            ]
-
-            active_sources = [
-                s for s in build_result.sources if s.is_active and not s.is_deleted
-            ]
-
-            loaded_source_ids = _loaded_source_ids(
-                loaded_toolsets, build_result.connector_handler
-            )
-            project_instructions, project_context_lines = await _load_project_context(
-                chat, user_email
-            )
-            system_prompt = build_chat_system_prompt(
-                active_sources,
-                toolsets=build_result.toolsets,
-                loaded_source_ids=loaded_source_ids,
-                user_name=user_name,
-                user_email=user_email,
-                memory_enabled=memory is not None,
-                user_configuration=user_configuration,
-                include_web_search=getattr(
-                    request.app.state, "web_search_provider", None
-                )
-                is not None,
-                include_fetch_web_page=getattr(
-                    request.app.state, "web_fetch_provider", None
-                )
-                is not None,
-                project_instructions=project_instructions,
-                project_context_lines=project_context_lines,
-                local_folder=(
-                    local_folder_section(
-                        build_result.local_tool_handler.folder_label,
-                        build_result.local_tool_handler.read_only,
-                        build_result.local_tool_handler.allow_commands,
-                    )
-                    if build_result.local_tool_handler is not None
-                    else None
-                ),
-                project_id=chat.project_id,
-            )
-
-        # ---- Common setup (repair, compaction, etc.) ----
-        intervention_tool_call_ids = {
-            approval.chat_tool_call_id
-            for approval in pending_interventions
-            if approval.chat_tool_call_id is not None
-        }
-        preserved_batch_ids = resumable_batch_ids_for_interventions(
-            messages, intervention_tool_call_ids
+        run = await prepare_run(
+            state,
+            chat,
+            llm_provider,
+            routed=routed,
+            auto_start=self.auto_start,
+            local_folder=self.local_folder,
         )
-        if intervention_tool_call_ids:
-            # Only the newest terminal intervention batch can ever be resumed;
-            # expire every other intervention so stale records stop bypassing the
-            # no-new-message guard and stop showing up in stream status.
-            kept_interventions = [
-                approval
-                for approval in pending_interventions
-                if approval.chat_tool_call_id in preserved_batch_ids
-            ]
-            for approval in pending_interventions:
-                if approval.chat_tool_call_id not in preserved_batch_ids:
-                    await approvals_repo.update_status(
-                        approval.id, ToolApprovalStatus.EXPIRED, chat.user_id
-                    )
-            pending_interventions = kept_interventions
-        delegate_results = await interrupted_subagent_results(
-            messages,
-            chat_id=chat_id,
-            skip_tool_call_ids=preserved_batch_ids,
-            resolved_by=chat.user_id,
-        )
-        # Sub-agents still waiting on a tool call the chat has moved
-        # past will never be resumed, so end them now.
-        for tool_call_id in (
-            await SubagentRunsRepository().waiting_calls(chat_id) - preserved_batch_ids
-        ):
-            await end_interrupted_call(chat_id, tool_call_id, resolved_by=chat.user_id)
-
-        messages, repaired_tool_calls = repair_interrupted_tool_calls(
-            messages,
-            preserve_tool_call_ids=preserved_batch_ids,
-            known_results=delegate_results,
-        )
-        if repaired_tool_calls:
-            logger.warning(
-                f"Inserted {repaired_tool_calls} failed tool_result placeholder(s) for interrupted tool calls in chat {chat_id}"
-            )
-        before = len(messages)
-        messages = drop_empty_assistant_messages(messages)
-        dropped = before - len(messages)
-        if dropped:
-            logger.warning(
-                f"Dropped {dropped} empty assistant message(s) from history for chat {chat_id}"
-            )
-
-        # Check for no-new-user or pending intervention BEFORE expanding uploads
-        # and mentions, so completed-stream reconnects do not refetch. A queued
-        # steering message is also a valid reason to start a recovery run.
-        last_message_role = messages[-1].get("role") if messages else None
-        # A turn that stopped at a limit leaves an assistant row that can be
-        # empty, and empty rows are dropped from ``messages`` above. Check the
-        # stored leaf so a reconnect does not rerun the turn; only Continue does.
-        leaf_error = chat_messages[-1].error if chat_messages else None
-        leaf_awaits_continue = leaf_error is not None and "kind" in leaf_error
-        pending_steering = (
-            redis_client is not None
-            and await steering_queue_has_pending(redis_client, chat_id)
-        )
-        if (
-            not pending_interventions
-            and not pending_steering
-            and (last_message_role != "user" or leaf_awaits_continue)
-        ):
-            logger.info(
-                f"Last message is not from user, no processing needed. Chat ID: {chat_id}"
-            )
+        if run is None:
 
             async def empty_generator():
                 yield end_of_stream(
@@ -1342,191 +1585,22 @@ class StreamChatHandler:
                 headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
             )
 
-        storage = request.app.state.content_storage
-        if storage is not None:
-            messages = await expand_uploads(
-                messages,
-                chat_id=chat_id,
-                storage=storage,
-                uploads_repo=UploadsRepository(),
-                sandbox_url=SANDBOX_URL,
-                user_id=chat.user_id,
-                supports_vision=llm_provider.supports_vision,
-            )
-
-        document_handler = DocumentToolHandler(
-            content_storage=request.app.state.content_storage,
-            documents_repo=DocumentsRepository(),
-            sandbox_url=SANDBOX_URL,
-            connector_manager_url=CONNECTOR_MANAGER_URL,
-        )
-        messages = await expand_mentions(
-            messages,
-            chat_id=chat_id,
-            doc_handler=document_handler,
-            user_id=tool_user_id,
-            user_email=user_email,
-            skip_permission_check=tool_skip_perm,
-        )
-
-        async def transform_steering_message(
-            entry: SteeringQueueEntry,
-        ) -> MessageParam:
-            transformed = [cast(MessageParam, entry.message)]
-            if storage is not None:
-                transformed = await expand_uploads(
-                    transformed,
-                    chat_id=chat_id,
-                    storage=storage,
-                    uploads_repo=UploadsRepository(),
-                    sandbox_url=SANDBOX_URL,
-                    user_id=chat.user_id,
-                )
-            transformed = await expand_mentions(
-                transformed,
-                chat_id=chat_id,
-                doc_handler=document_handler,
-                user_id=tool_user_id,
-                user_email=user_email,
-                skip_permission_check=tool_skip_perm,
-            )
-            if len(transformed) != 1:
-                raise ValueError(
-                    "Steering message expansion returned an invalid message"
-                )
-            # The run persists a steering message before injecting it, and the
-            # next turn stamps it with that row's created_at. Using the same
-            # time here keeps the message identical across turns. Without Redis
-            # nothing is persisted, so the injection time is all there is.
-            stored = await messages_repo.get_by_id_in_chat(
-                chat_id, entry.client_message_id
-            )
-            sent_at = stored.created_at if stored is not None else datetime.now(UTC)
-            return stamp_sent_at(transformed[0], sent_at, user_configuration)
-
-        # Compaction
-        secondary_provider = await _resolve_secondary_provider(request.app.state)
-
-        compaction_usage_ctx = UsageContext(
-            user_id=chat.user_id,
-            model_id=secondary_provider.model_record_id,
-            model_name=secondary_provider.model_name,
-            provider_type=secondary_provider.provider.provider_type,
-            purpose=UsagePurpose.COMPACTION,
-            chat_id=chat_id,
-        )
-
-        def _on_compaction_usage(usage):
-            track_usage(
-                compaction_usage_ctx,
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cache_read_tokens=usage.cache_read_tokens,
-                cache_creation_tokens=usage.cache_creation_tokens,
-            )
-
-        compactor = ConversationCompactor(
-            llm_provider=secondary_provider.provider,
-            model_name=secondary_provider.model_name,
-            on_usage=_on_compaction_usage,
-            before_call=lambda: enforce_usage_gates(compaction_usage_ctx),
-        )
-        subagents: SubagentSupervisor | None = None
-        if not chat.agent_id:
-            delegate_handler = await _build_delegate_handler(
-                request,
-                chat,
-                chat_model=llm_provider,
-                is_admin=is_admin,
-                memory_enabled=memory is not None,
-                user_name=user_name,
-                user_email=user_email,
-                user_configuration=user_configuration,
-                compactor=compactor,
-                approvals_repo=approvals_repo,
-                local_folder=self.local_folder,
-            )
-            registry.register(delegate_handler)
-            build_result.always_on_handlers.append(delegate_handler)
-            subagents = delegate_handler.supervisor
-        initial_tools = build_turn_tools(
-            build_result.always_on_handlers,
-            build_result.connector_handler,
-            loaded_toolsets,
-        )
-
-        parent_id = chat_messages[-1].id if chat_messages else None
-        gen = prepare_and_stream_chat(
-            chat_id=chat_id,
-            redis_client=redis_client,
-            chat_messages=chat_messages,
-            messages=messages,
-            compactor=compactor,
-            compactions_repo=CompactionsRepository(),
-            target_provider=llm_provider.provider,
-            initial_tools=initial_tools,
-            llm_provider=llm_provider.provider,
-            model_record_id=llm_provider.model_record_id,
-            model_name=llm_provider.model_name,
-            chat_user_id=chat.user_id,
-            tool_user_id=tool_user_id,
-            user_email=user_email,
-            user_configuration=user_configuration,
-            tool_skip_perm=tool_skip_perm,
-            system_prompt=system_prompt,
-            registry=registry,
-            always_on_handlers=build_result.always_on_handlers,
-            connector_handler=build_result.connector_handler,
-            loaded_toolsets=loaded_toolsets,
-            memory=memory,
-            project_id=chat.project_id,
-            approvals_repo=approvals_repo,
-            pending_interventions=pending_interventions,
-            transform_steering_message=transform_steering_message,
-            subagents=subagents,
-            agent_id=chat.agent_id,
-        )
-        if routed:
-            gen = _with_leading_event(await _model_selected_event(chat), gen)
-
         if redis_client is None:
             return StreamingResponse(
-                persist_and_transform(gen, chat_id, messages_repo, parent_id),
+                persist_and_transform(
+                    run.events, chat_id, MessagesRepository(), run.parent_id
+                ),
                 media_type="text/event-stream",
                 headers=SSE_HEADERS,
             )
 
-        # Single producer per chat
-        got_lock = await redis_client.set(
-            run_lock_key(chat_id), "open", nx=True, ex=_RUN_LOCK_TTL
-        )
-        if not got_lock:
-            return StreamingResponse(
-                consume_run(redis_client, chat_id, last_event_id or "0"),
-                media_type="text/event-stream",
-                headers=SSE_HEADERS,
-            )
-
-        await redis_client.delete(stream_key(chat_id))
-        await redis_client.delete(cancel_key(chat_id))
-        task = asyncio.create_task(
-            run_producer(
-                redis_client, chat_id, chat.user_id, gen, messages_repo, parent_id
-            )
-        )
-        set_producer_task(chat_id, task)
-
-        def _cleanup_run_task(
-            t: asyncio.Task,
-            cid: str = chat_id,  # type: ignore[assignment]
-        ) -> None:
-            if _run_tasks_by_chat.get(cid) is t:
-                clear_producer_task(cid, t)
-
-        task.add_done_callback(_cleanup_run_task)
-
+        started = await start_run(redis_client, run)
         return StreamingResponse(
-            consume_run(redis_client, chat_id, "0"),
+            consume_run(
+                redis_client,
+                chat_id,
+                "0" if started is not None else last_event_id or "0",
+            ),
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )

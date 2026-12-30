@@ -25,9 +25,11 @@ from routers import (
     model_providers_router,
     prompts_router,
     provider_catalog_router,
+    scheduled_tasks_router,
     uploads_router,
     usage_router,
 )
+from scheduled_tasks.worker import run_scheduled_tasks
 from services import (
     EmbeddingQueueService,
     initialize_providers,
@@ -69,6 +71,7 @@ app.include_router(usage_router)
 app.include_router(internal_router)
 app.include_router(memory_router)
 app.include_router(provider_catalog_router)
+app.include_router(scheduled_tasks_router)
 
 
 @app.on_event("startup")
@@ -88,6 +91,8 @@ async def startup_event():
         asyncio.create_task(
             run_memory_reviews(app.state.memory_provider, app.state.provider_cache)
         )
+
+        asyncio.create_task(run_scheduled_tasks(app.state))
 
         if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
             from agents.queue_worker import run_agent_queue_worker

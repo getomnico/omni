@@ -44,7 +44,7 @@ async def build(app_state: AppState, loaded: set[str], **options):
         id="c", user_id="u", title=None, model_id="m", created_at=None, updated_at=None
     )
     return await chat_module._build_registry(
-        SimpleNamespace(app=SimpleNamespace(state=app_state)),
+        app_state,
         chat,
         is_admin=False,
         loaded_toolsets=loaded,
