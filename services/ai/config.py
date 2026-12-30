@@ -1,5 +1,6 @@
 import os
 import sys
+from pathlib import Path
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -15,6 +16,19 @@ def get_required_env(key: str) -> str:
             "Please set this variable in your .env file or environment", file=sys.stderr
         )
         sys.exit(1)
+    return value
+
+
+def get_database_login(key: str) -> str:
+    """Get a part of the database login from its environment variable, or else from the file
+    with the same name in DATABASE_LOGIN_DIR, where the migrator saves the login for the
+    services."""
+    directory = os.getenv("DATABASE_LOGIN_DIR")
+    if os.getenv(key, "").strip() or not directory:
+        return get_required_env(key)
+    value = (Path(directory) / key).read_text().strip()
+    if not value:
+        raise RuntimeError(f"{key} in {directory} is empty")
     return value
 
 
@@ -81,9 +95,9 @@ REDIS_CONNECT_TIMEOUT_SECONDS = float(
 # Database connection settings (exported so consumers like the memory
 # bootstrap don't have to re-read os.environ).
 DATABASE_HOST = get_required_env("DATABASE_HOST")
-DATABASE_USERNAME = get_required_env("DATABASE_USERNAME")
+DATABASE_USERNAME = get_database_login("DATABASE_USERNAME")
 DATABASE_NAME = get_required_env("DATABASE_NAME")
-DATABASE_PASSWORD = get_required_env("DATABASE_PASSWORD")
+DATABASE_PASSWORD = get_database_login("DATABASE_PASSWORD")
 DATABASE_PORT = validate_port(get_optional_env("DATABASE_PORT", "5432"))
 DATABASE_URL = (
     f"postgresql://{quote_plus(DATABASE_USERNAME)}:{quote_plus(DATABASE_PASSWORD)}"

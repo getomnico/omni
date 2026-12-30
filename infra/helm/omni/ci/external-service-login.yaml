@@ -1,0 +1,12 @@
+# External Postgres where the services use a login that the database admin created.
+postgresql:
+  enabled: false
+externalDatabase:
+  host: db.example.com
+  existingSecret: omni-db
+databaseServiceLogin:
+  enabled: true
+  username: omni_app
+  existingSecret: omni-db-service
+encryption:
+  existingSecret: omni-encryption
