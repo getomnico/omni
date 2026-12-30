@@ -1020,7 +1020,7 @@ async fn matches_more_than(
     documents: i64,
 ) -> Result<bool, DatabaseError> {
     let query = format!(
-        "SELECT count(*) > {documents} FROM (SELECT 1 FROM documents d WHERE {} LIMIT {documents} + 1) d",
+        "SELECT count(*) > {documents} FROM documents d WHERE {}",
         vector_document_conditions(request, 1, "TRUE")
     );
     let mut query = sqlx::query_scalar(&query);
