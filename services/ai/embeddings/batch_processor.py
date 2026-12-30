@@ -143,9 +143,7 @@ class EmbeddingBatchProcessor:
         lease_lost = asyncio.Event()
         active_task_ids = {item.id for item in items}
         heartbeat_task = asyncio.create_task(
-            self._heartbeat_claim(
-                items, claim.claim_token, lease_lost, active_task_ids
-            )
+            self._heartbeat_claim(items, claim.claim_token, lease_lost, active_task_ids)
         )
         try:
             documents_by_id = await self.documents_repo.get_by_ids(
@@ -288,7 +286,9 @@ class EmbeddingBatchProcessor:
         # Use semaphore to limit concurrent embedding operations and yield more frequently
         async with self._embedding_semaphore:
             if doc is None:
-                doc = await self.documents_repo.get_by_id(item.document_id)
+                doc = await self.documents_repo.get_by_id(
+                    item.document_id, user_email=None
+                )
 
             if not doc or not doc.content_id:
                 logger.warning(

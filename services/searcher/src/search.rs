@@ -7,6 +7,7 @@ use crate::search_repository::{LEXICAL_WINDOW, SearchDocumentRepository, SearchH
 use anyhow::Result;
 use redis::{AsyncCommands, Client as RedisClient};
 use shared::clients::ai::TextEmbedding;
+use shared::db::DocumentAccess;
 use shared::db::repositories::{
     DocumentRepository, EmbeddingProviderRepository, EmbeddingRepository, GroupRepository,
     PersonRepository, SourceRepository,
@@ -315,7 +316,7 @@ impl SearchEngine {
         request.document_id = request.document_id.filter(|s| !s.trim().is_empty());
         self.validate_request_identity(&mut request).await?;
 
-        // Resolve user's group memberships for permission filtering
+        // Results depend on the user's groups, so they're part of the cache key.
         let user_groups = if let Some(email) = request.user_email() {
             let group_repo = GroupRepository::new(self.db_pool.pool());
             group_repo.find_groups_for_user(email.as_str()).await?
@@ -326,9 +327,7 @@ impl SearchEngine {
         // Handle document_id filter for read_document tool
         if let Some(document_id) = &request.document_id {
             info!("Document ID filter detected: {}", document_id);
-            return self
-                .read_document_by_id(document_id, &request, &user_groups)
-                .await;
+            return self.read_document_by_id(document_id, &request).await;
         }
 
         // Parse query for structured operators (from:, in:, before:, etc.)
@@ -447,7 +446,6 @@ impl SearchEngine {
             &search_repo,
             &request,
             &filtered_source_ids,
-            &user_groups,
             tantivy_query.as_deref(),
             expand_context,
         );
@@ -463,8 +461,7 @@ impl SearchEngine {
                         &all_source_ids,
                         None,
                         None,
-                        request.user_email().map(|e| e.as_str()),
-                        &user_groups,
+                        request.document_access(),
                         None,
                         None,
                     )
@@ -537,10 +534,10 @@ impl SearchEngine {
     async fn populate_fulltext_highlights(
         &self,
         repo: &SearchDocumentRepository,
-        query: &str,
+        request: &SearchRequest,
         results: &mut [SearchResult],
     ) -> Result<()> {
-        if query.trim().is_empty() {
+        if request.query.trim().is_empty() {
             return Ok(());
         }
 
@@ -554,7 +551,9 @@ impl SearchEngine {
             return Ok(());
         }
 
-        let highlights = repo.fetch_highlights(&document_ids, query).await?;
+        let highlights = repo
+            .fetch_highlights(&document_ids, &request.query, request.document_access())
+            .await?;
         for result in results.iter_mut() {
             if let Some(snippets) = highlights.get(&result.document.id) {
                 for snippet in snippets {
@@ -573,7 +572,6 @@ impl SearchEngine {
         repo: &SearchDocumentRepository,
         request: &SearchRequest,
         source_ids: &[String],
-        user_groups: &[String],
         tantivy_query: Option<&str>,
         expand_context: bool,
     ) -> Result<SearchPage> {
@@ -594,8 +592,7 @@ impl SearchEngine {
                 request.attribute_filters.as_ref(),
                 count,
                 start,
-                request.user_email().map(String::as_str),
-                user_groups,
+                request.document_access(),
                 request.document_id.as_deref(),
                 request.date_filter.as_ref(),
                 request.person_filters.as_deref(),
@@ -627,7 +624,7 @@ impl SearchEngine {
                 (ranked, total, None)
             }
             SearchMode::Semantic => {
-                let (hits, context) = self.semantic_candidates(repo, request, user_groups).await?;
+                let (hits, context) = self.semantic_candidates(repo, request).await?;
                 let total = hits.len() as i64;
                 let ranked = hits
                     .into_iter()
@@ -645,9 +642,7 @@ impl SearchEngine {
                     if !providers.has_active_provider().await? {
                         return Ok(None);
                     }
-                    self.semantic_candidates(repo, request, user_groups)
-                        .await
-                        .map(Some)
+                    self.semantic_candidates(repo, request).await.map(Some)
                 };
                 let timeout = Duration::from_millis(self.config.semantic_search_timeout_ms);
                 let (lexical, vectors) = tokio::join!(
@@ -689,8 +684,10 @@ impl SearchEngine {
             .skip(skip as usize)
             .take(limit as usize)
             .collect();
-        let mut results = self.load_page(page, context, expand_context).await?;
-        self.populate_fulltext_highlights(repo, &request.query, &mut results)
+        let mut results = self
+            .load_page(page, context, request.document_access(), expand_context)
+            .await?;
+        self.populate_fulltext_highlights(repo, request, &mut results)
             .await?;
         Ok(SearchPage {
             results,
@@ -703,7 +700,6 @@ impl SearchEngine {
         &self,
         repo: &SearchDocumentRepository,
         request: &SearchRequest,
-        user_groups: &[String],
     ) -> Result<(Vec<SearchHit>, SemanticContext)> {
         let query = self.generate_query_embedding(&request.query).await?;
         // Recency boost is applied in SQL by over-fetching candidates and
@@ -715,7 +711,7 @@ impl SearchEngine {
                 request,
                 semantic_window(request),
                 0,
-                user_groups,
+                request.document_access(),
                 self.config.recency_boost_weight,
                 self.config.recency_half_life_days,
             )
@@ -747,12 +743,13 @@ impl SearchEngine {
         &self,
         page: Vec<RankedHit>,
         context: Option<SemanticContext>,
+        access: DocumentAccess<'_>,
         expand_context: bool,
     ) -> Result<Vec<SearchResult>> {
         let ids: Vec<_> = page.iter().map(|item| item.hit.id.clone()).collect();
         let repo = DocumentRepository::new(self.db_pool.pool());
         let mut documents: HashMap<_, _> = repo
-            .find_by_ids(&ids)
+            .find_readable_by_ids(&ids, access)
             .await?
             .into_iter()
             .map(|doc| (doc.id.clone(), doc))
@@ -842,23 +839,21 @@ impl SearchEngine {
         &self,
         document_id: &str,
         request: &SearchRequest,
-        user_groups: &[String],
     ) -> Result<SearchResponse> {
         let start_time = Instant::now();
         info!("Reading document by ID: {}", document_id);
 
         let doc_repo = DocumentRepository::new(self.db_pool.pool());
         let doc = doc_repo
-            .find_by_id(document_id)
+            .find_readable_by_ids(&[document_id.to_string()], request.document_access())
             .await?
+            .pop()
             .ok_or_else(|| anyhow::anyhow!("Document not found: {}", document_id))?;
 
-        // Full-content and line-range reads return stored text directly, bypassing the
-        // permission-filtered search queries, so access must be checked up front.
-        // Inaccessible documents are reported as missing to avoid leaking their existence.
+        // Documents of a deleted source stay readable for admin requests only.
         if let Some(email) = request.user_email() {
             let accessible = doc_repo
-                .filter_accessible_titles(std::slice::from_ref(&doc.id), email, user_groups)
+                .filter_accessible_titles(std::slice::from_ref(&doc.id), email)
                 .await?;
             if accessible.is_empty() {
                 return Err(anyhow::anyhow!("Document not found: {}", document_id));
@@ -957,8 +952,7 @@ impl SearchEngine {
                                     "Document content is large ({}B), using chunk-based retrieval",
                                     content_size
                                 );
-                                self.read_document_chunks(&doc, request, user_groups)
-                                    .await?
+                                self.read_document_chunks(&doc, request).await?
                             }
                         }
                     }
@@ -968,8 +962,7 @@ impl SearchEngine {
                         "Failed to read document content: {}, falling back to chunk retrieval",
                         e
                     );
-                    self.read_document_chunks(&doc, request, user_groups)
-                        .await?
+                    self.read_document_chunks(&doc, request).await?
                 }
             }
         } else {
@@ -1004,7 +997,6 @@ impl SearchEngine {
         &self,
         doc: &Document,
         request: &SearchRequest,
-        user_groups: &[String],
     ) -> Result<Vec<SearchResult>> {
         let document_id = &doc.id;
         let results = if !request.query.trim().is_empty() {
@@ -1021,7 +1013,6 @@ impl SearchEngine {
                 &search_repo,
                 &request,
                 &source_ids,
-                user_groups,
                 tantivy_query.as_deref(),
                 false,
             )

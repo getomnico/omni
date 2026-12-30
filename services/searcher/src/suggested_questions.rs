@@ -7,7 +7,7 @@ use redis::AsyncCommands;
 use redis::Client as RedisClient;
 use shared::clients::ai::PromptPurpose;
 use shared::utils::safe_str_slice;
-use shared::{AIClient, DatabasePool, DocumentRepository, GroupRepository, ObjectStorage};
+use shared::{AIClient, DatabasePool, DocumentRepository, ObjectStorage};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
@@ -195,11 +195,6 @@ impl SuggestedQuestionsGenerator {
                 attempts, MAX_RETRIES, needed
             );
 
-            let group_repo = GroupRepository::new(db_pool.pool());
-            let user_groups: Vec<String> = group_repo
-                .find_groups_for_user(user_email)
-                .await
-                .unwrap_or_default();
             // Exclude documents already consumed in earlier attempts at the query
             // level, so every fetched document is new and attempts don't spin on
             // re-drawn rows (the seen_doc_ids guard below stays as a safety net).
@@ -207,7 +202,6 @@ impl SuggestedQuestionsGenerator {
             match doc_repo
                 .fetch_random_documents(
                     user_email,
-                    &user_groups,
                     needed,
                     SUGGESTION_EXCLUDED_SOURCE_TYPES,
                     &already_seen,
