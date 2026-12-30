@@ -8,21 +8,17 @@ Builds are **unsigned** for now. They are for testing only:
 
 Code signing will be added once the signing accounts are chosen. Update signing (below) is separate and works without it.
 
-## Cut a release
+## Releases
 
-1. Tag the commit you want to ship and push the tag. The version comes from the tag, so there's nothing to bump.
+The app ships with each Omni release and has the same version number. Pushing an Omni release tag such as `v0.2.6` starts the `Desktop release` workflow. It builds the app with the version from the tag and attaches the installers to that tag's GitHub release. There's no separate desktop tag.
 
-   ```bash
-   git tag desktop-v0.2.0
-   git push origin desktop-v0.2.0
-   ```
+- It runs apart from CI, so a failed desktop build doesn't hold up the server release. To retry, run the workflow by hand from the Actions tab and give it the tag.
+- `PLATFORMS` at the top of the workflow lists the platforms that go on the release. It's `linux` for now, because the macOS and Windows builds are unsigned. Add `macos` and `windows` to ship them too. Linux gets an AppImage and a deb, macOS a universal DMG, and Windows an NSIS installer.
+- The workflow waits for CI to create the release, then uploads the installers. If the update key is set up, it uploads `latest.json` last.
 
-2. The `Desktop release` workflow builds macOS (a universal DMG and app bundle), Windows (NSIS installer) and Linux (AppImage and deb). It creates a **draft** GitHub release with the installers and, if the update key is set up, the `.sig` files and `latest.json`.
-3. Install a build and check that it starts. Then edit the draft's notes and publish it. Untick "Set as the latest release" when you publish: `install-cli.sh` downloads from the repo's latest release, which must stay a server release.
+Release builds leave out the `cloud` feature, so they only sign in to a server by its address. To turn on Omni Cloud for everyone, add `--features cloud` to the build step and cut a new release. Apps that update to it get the Omni Cloud button.
 
-Release builds leave out the `cloud` feature, so they only sign in to a server by its address. To turn on Omni Cloud for everyone, add `--features cloud` to the workflow's `args` and cut a new release. Apps that update to it get the Omni Cloud button.
-
-Installed apps only see a release once it's published. They check on launch and every 6 hours, download in the background, and show "Restart to update" in the File menu. They never restart on their own. A downloaded update is also installed when the user quits.
+Installed apps check on launch and every 6 hours, download in the background, and show "Restart to update" in the File menu. They never restart on their own. A downloaded update is also installed when the user quits.
 
 ## Update signing key
 
@@ -47,14 +43,14 @@ The app rejects an update whose signed version doesn't match the version in `lat
 
 ## Updates
 
-- The updater finds the newest published release whose tag starts with `desktop-v` and reads its `latest.json`. Server releases in the same repo are ignored.
+- The updater looks at published Omni releases (`v*` tags) and picks the newest one that has the app's files. A self-updating install needs `latest.json`. A deb install needs a `.deb`. A release without the app, for example because its desktop build failed, is skipped.
 - AppImage, Windows and macOS update themselves. A deb install can't, so the app shows a "New version available" menu item that opens the release page.
 - Update checks and downloads go through the same proxy support as the rest of the app.
 - To test against another feed, set `OMNI_UPDATE_FEED_URL` to a `latest.json` (https, or http on localhost). Debug builds only check for updates when this is set.
 
 ## Pull a bad release
 
-Unpublish it: set the release back to draft on GitHub, or delete it. Apps then stop seeing it. Apps that already installed it won't roll back, so publish a fixed, higher version.
+Delete the app's files from the release, or set the release back to draft. Apps then stop seeing it. Apps that already installed it won't roll back, so publish a fixed, higher version.
 
 ## Building locally
 

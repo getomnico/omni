@@ -12,7 +12,7 @@ use url::Url;
 use crate::cloud::is_loopback_host;
 
 const RELEASES_API: &str = "https://api.github.com/repos/getomnico/omni/releases?per_page=30";
-const TAG_PREFIX: &str = "desktop-v";
+const TAG_PREFIX: &str = "v";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Set at build time by the release workflow. Builds without it don't update themselves.
 const PUBKEY: Option<&str> = option_env!("OMNI_UPDATER_PUBKEY");
@@ -51,6 +51,30 @@ struct GithubRelease {
     html_url: String,
     draft: bool,
     prerelease: bool,
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+}
+
+/// What a release must carry for this install to use it.
+#[derive(Clone, Copy)]
+enum Needs {
+    /// The signed update feed.
+    UpdateFeed,
+    /// A deb, for installs that update by hand.
+    Deb,
+}
+
+impl Needs {
+    fn met_by(self, release: &GithubRelease) -> bool {
+        release.assets.iter().any(|a| match self {
+            Needs::UpdateFeed => a.name == "latest.json",
+            Needs::Deb => a.name.ends_with(".deb"),
+        })
+    }
 }
 
 fn parse_version(raw: &str) -> Option<semver::Version> {
@@ -64,11 +88,12 @@ struct Release {
     url: Url,
 }
 
-/// The newest published desktop release. The repo also carries server releases, so match on the tag prefix.
-fn newest(releases: Vec<GithubRelease>) -> Option<Release> {
+/// The newest published Omni release that has what this install needs. The app ships with Omni
+/// releases, but its files are attached after the release is out, and a release can lack them.
+fn newest(releases: Vec<GithubRelease>, needs: Needs) -> Option<Release> {
     releases
         .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
+        .filter(|r| !r.draft && !r.prerelease && needs.met_by(r))
         .filter_map(|r| {
             let version = parse_version(r.tag_name.strip_prefix(TAG_PREFIX)?)?;
             Some(Release {
@@ -140,7 +165,7 @@ impl Updater {
         });
     }
 
-    async fn latest_release(&self) -> anyhow::Result<Option<Release>> {
+    async fn latest_release(&self, needs: Needs) -> anyhow::Result<Option<Release>> {
         let response = self
             .client
             .get(RELEASES_API)
@@ -149,7 +174,7 @@ impl Updater {
             .send()
             .await?
             .error_for_status()?;
-        Ok(newest(response.json().await?))
+        Ok(newest(response.json().await?, needs))
     }
 
     async fn check(&self, pubkey: &str) -> anyhow::Result<()> {
@@ -158,7 +183,7 @@ impl Updater {
         }
         let current = self.app.package_info().version.clone();
         if !can_self_update() {
-            if let Some(release) = self.latest_release().await?
+            if let Some(release) = self.latest_release(Needs::Deb).await?
                 && release.version > current
             {
                 self.set_state(UpdateState::Manual {
@@ -171,7 +196,7 @@ impl Updater {
         // Resolved before each check so a new desktop release is picked up without relaunching.
         let endpoint = match feed_override() {
             Some(url) => url,
-            None => match self.latest_release().await? {
+            None => match self.latest_release(Needs::UpdateFeed).await? {
                 Some(release) if release.version > current => Url::parse(&format!(
                     "https://github.com/getomnico/omni/releases/download/{}/latest.json",
                     release.tag
@@ -229,32 +254,55 @@ impl Updater {
 mod tests {
     use super::*;
 
-    fn release(tag: &str, draft: bool, prerelease: bool) -> GithubRelease {
+    fn release(tag: &str, draft: bool, prerelease: bool, assets: &[&str]) -> GithubRelease {
         GithubRelease {
             tag_name: tag.into(),
             html_url: format!("https://github.com/getomnico/omni/releases/tag/{tag}"),
             draft,
             prerelease,
+            assets: assets
+                .iter()
+                .map(|name| GithubAsset {
+                    name: (*name).into(),
+                })
+                .collect(),
         }
     }
 
+    const APP: &[&str] = &[
+        "Omni_1.0.0_amd64.deb",
+        "Omni_1.0.0_amd64.AppImage",
+        "latest.json",
+    ];
+
     #[test]
-    fn picks_the_newest_published_desktop_release() {
-        let found = newest(vec![
-            release("v0.1.40", false, false),
-            release("v9.0.0", false, false),
-            release("desktop-v0.2.0", false, false),
-            release("desktop-v0.10.0", false, false),
-            release("desktop-v0.11.0", true, false),
-            release("desktop-v0.12.0", false, true),
-            release("desktop-v0.13.0-beta.1", false, false),
-        ])
+    fn picks_the_newest_published_release_with_the_app() {
+        let found = newest(
+            vec![
+                release("v0.2.0", false, false, APP),
+                release("v0.10.0", false, false, APP),
+                release("v0.11.0", true, false, APP),
+                release("v0.12.0", false, true, APP),
+                release("v0.13.0-beta.1", false, false, APP),
+                release("v0.14.0", false, false, &["omni-cli-linux-amd64"]),
+                release("desktop-v9.0.0", false, false, APP),
+            ],
+            Needs::UpdateFeed,
+        )
         .unwrap();
         assert_eq!(found.version.to_string(), "0.10.0");
-        assert_eq!(found.tag, "desktop-v0.10.0");
-        assert_eq!(
-            newest(vec![release("v1.0.0", false, false)]).map(|r| r.tag),
-            None
-        );
+        assert_eq!(found.tag, "v0.10.0");
+    }
+
+    #[test]
+    fn a_deb_install_needs_a_deb_and_not_the_feed() {
+        let releases = || {
+            vec![
+                release("v1.0.0", false, false, &["Omni_1.0.0_amd64.deb"]),
+                release("v1.1.0", false, false, &["latest.json"]),
+            ]
+        };
+        assert_eq!(newest(releases(), Needs::Deb).unwrap().tag, "v1.0.0");
+        assert_eq!(newest(releases(), Needs::UpdateFeed).unwrap().tag, "v1.1.0");
     }
 }
