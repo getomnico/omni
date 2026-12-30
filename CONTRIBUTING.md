@@ -105,8 +105,11 @@ Each service has a fast set and a full set.
 | Python SDK (in `sdk/python`) | `uv run --all-extras pytest` | the same |
 | TypeScript SDK (in `sdk/typescript`) | `npm test` | the same |
 | Web (in `web`) | `npm run test:unit` | `npm run test:integ` |
+| Web browser tests (in `web`) | none | `npm run test:e2e` |
 
 The Rust connector SDK's MCP tests use the Python SDK's environment, so run `cd sdk/python && uv sync --all-extras` once first.
+
+The browser tests start their own database and Redis, plus stand-ins for the AI service and the searcher. They need Playwright's Chromium: run `npx playwright install chromium` once first.
 
 Rust package names are in each `Cargo.toml`. Set `RUST_LOG=debug` to see logs.
 

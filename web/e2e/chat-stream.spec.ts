@@ -1208,18 +1208,21 @@ test('long agent runs fold older steps and show a waiting indicator between roun
         await page.getByRole('main').getByRole('textbox').fill('Run the long agent journey')
         await page.keyboard.press('Enter')
 
-        // Once six rounds have completed, only the three latest steps stay
-        // expanded; the older finished rows fold into "3 previous steps".
-        const stepsTrigger = page.getByRole('button', { name: /3 previous steps/ })
+        // Rounds five and six have no text between them, so they share a row.
+        // Only the three latest rows stay visible and the older ones fold away.
+        const stepsTrigger = page.getByRole('button', { name: /2 previous steps/ })
         await expect(stepsTrigger).toBeVisible({ timeout: 20_000 })
         await expect(
             page.getByRole('button', { name: /Searched: round one query/ }),
         ).not.toBeVisible()
         await expect(
-            page.getByRole('button', { name: /Searched: round three query/ }),
+            page.getByRole('button', { name: /Searched: round two query/ }),
         ).not.toBeVisible()
+        await expect(
+            page.getByRole('button', { name: /Searched: round three query/ }),
+        ).toBeVisible()
         await expect(page.getByRole('button', { name: /Searched: round four query/ })).toBeVisible()
-        await expect(page.getByRole('button', { name: /Searched: round six query/ })).toBeVisible()
+        await expect(page.getByRole('button', { name: /Ran 2 searches/ })).toBeVisible()
 
         // In the gap after the last tool result, the shine/rotating-verb
         // indicator keeps the chat from looking frozen.
@@ -1348,7 +1351,7 @@ test('chat preserves nested streamed Markdown nodes', async ({ page }) => {
     }
 })
 
-test('chat renders citation chips and Sources drawer', async ({ page }) => {
+test('chat renders citation chips and the sources sheet', async ({ page }) => {
     let seeded: SeededCitationChat | null = null
     try {
         seeded = await seedCitationRenderingChat()
@@ -1410,26 +1413,19 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         const webLinkChip = message.locator('a[href="https://example.com/cited-web-page"]').first()
         await expect(webLinkChip).toBeVisible()
         await expect(webLinkChip).toHaveAttribute('target', '_blank')
-        await expect(webLinkChip.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noreferrer/,
-        )
-        await expect(webLinkChip.evaluate((el) => el.relList?.toString() ?? '')).toMatch(/noopener/)
+        await expect(webLinkChip).toHaveAttribute('rel', /noreferrer/)
+        await expect(webLinkChip).toHaveAttribute('rel', /noopener/)
         await expect(webLinkChip).not.toHaveAttribute('role', 'button')
         await expect(message.getByRole('link', { name: 'Web Source Example' })).toBeVisible()
 
-        // Non-navigable source is a button with role="button"
-        const buttonChips = message.locator('button')
-        const citationBtn = buttonChips.filter({ hasText: 'Citation source' }).first()
-        await expect(citationBtn).toBeVisible()
-        await expect(citationBtn).toHaveAttribute('type', 'button')
-        await expect(citationBtn).toHaveAttribute('role', 'button')
-        await expect(buttonChips.filter({ hasText: 'Web Source Example' })).toHaveCount(0)
+        // A source without a link is plain text, not a link or a button.
+        const chips = message.locator('[data-slot="citation-chip"]')
+        const plainChip = chips.filter({ hasText: 'Citation source' }).first()
+        await expect(plainChip).toBeVisible()
+        await expect(plainChip).toHaveJSProperty('tagName', 'SPAN')
 
         // Long title truncation
-        const longChip = message
-            .locator('button, a')
-            .filter({ hasText: 'A Very Long Document Title' })
-            .first()
+        const longChip = chips.filter({ hasText: 'A Very Long Document Title' })
         await expect(longChip).toBeVisible()
         const trunc = await longChip.evaluate((el) => {
             const span = el.querySelector('span.truncate')
@@ -1445,7 +1441,7 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         expect(trunc.textOverflow).toBe('ellipsis')
 
         // --- Two Google Doc chips (different excerpts from same doc index 6) ---
-        const googleDocChips = buttonChips.filter({ hasText: 'Google Doc Research' })
+        const googleDocChips = chips.filter({ hasText: 'Google Doc Research' })
         await expect(googleDocChips).toHaveCount(2)
 
         // First Google Doc chip hover shows its own snippet
@@ -1467,7 +1463,7 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         await expect(hc.getByText('Document excerpt')).toBeVisible()
 
         // Academic Paper hover shows Pages label in hover content
-        const pageChip = message.getByRole('button', { name: 'Academic Paper', exact: true })
+        const pageChip = chips.filter({ hasText: /^\s*Academic Paper\s*$/ })
         await pageChip.hover()
         await expect(hc.getByText('Academic paper methodology section')).toBeVisible({
             timeout: 2000,
@@ -1475,7 +1471,7 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
         await expect(hc.getByText('Pages 3–5')).toBeVisible()
 
         // Another Doc (exact match — not "Another Document") hover
-        const blockChip = message.getByRole('button', { name: 'Another Doc', exact: true })
+        const blockChip = chips.filter({ hasText: /^\s*Another Doc\s*$/ })
         await blockChip.hover()
         await expect(hc.getByText('Content block excerpt text')).toBeVisible({ timeout: 2000 })
         await expect(hc.getByText('Document excerpt')).toBeVisible()
@@ -1486,41 +1482,20 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
             .first()
         await expect(webSearchChip).toBeVisible()
         await expect(webSearchChip).toHaveAttribute('target', '_blank')
-        await expect(webSearchChip.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noreferrer/,
-        )
-        await expect(webSearchChip.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noopener/,
-        )
+        await expect(webSearchChip).toHaveAttribute('rel', /noreferrer/)
+        await expect(webSearchChip).toHaveAttribute('rel', /noopener/)
         await webSearchChip.hover()
         await expect(hc.getByText('Web search result excerpt')).toBeVisible({ timeout: 2000 })
         await expect(hc.getByText('Web', { exact: true })).toBeVisible()
 
-        // --- Sources row: five chips, the rest behind "+4 more" ---
-        const sourcesButton = message.getByRole('button', { name: /\+4 more/i })
-        await expect(sourcesButton).toBeVisible()
-
-        // --- Open drawer ---
+        // --- Sources sheet ---
+        const sourcesButton = message.getByRole('button', { name: '9 sources' })
         await sourcesButton.click()
-        const drawer = page.locator('[data-slot="drawer-content"]')
-        await expect(drawer).toBeVisible()
+        const sheet = page.getByRole('dialog', { name: /Sources/ })
+        await expect(sheet).toBeVisible()
 
-        await expect
-            .poll(async () => {
-                const box = await drawer.evaluate((el) => {
-                    const r = el.getBoundingClientRect()
-                    return { right: r.right, windowWidth: window.innerWidth }
-                })
-                return box.right
-            })
-            .toBeCloseTo(1280, 0)
-
-        const drawerHeight = await drawer.evaluate((el) => el.getBoundingClientRect().height)
-        expect(drawerHeight).toBeGreaterThan(300)
-
-        await expect(drawer.getByRole('heading', { name: /sources/i })).toBeVisible()
-
-        // Ordered deduped sources (fixture encounter order)
+        // Each source is listed once, in the order the answer cites them.
+        const rows = sheet.getByRole('list', { name: 'Sources' }).getByRole('listitem')
         const expectedTitles = [
             'Citation source',
             'Bullet citation source',
@@ -1532,122 +1507,40 @@ test('chat renders citation chips and Sources drawer', async ({ page }) => {
             'Web Search Title',
             'Another Doc',
         ]
-        const titleElements = drawer.locator('[data-testid="drawer-source-title"]')
-        await expect(titleElements).toHaveText(expectedTitles)
+        await expect(rows).toHaveCount(expectedTitles.length)
+        for (const [index, title] of expectedTitles.entries()) {
+            await expect(rows.nth(index).getByTitle(title, { exact: true })).toHaveText(title)
+        }
 
-        await expect(drawer.getByText('Citation source', { exact: true })).toHaveCount(1)
-        await expect(drawer.getByText('Duplicate: Citation source', { exact: true })).toHaveCount(0)
+        await rows.last().scrollIntoViewIfNeeded()
+        await expect(rows.last()).toBeInViewport()
 
-        await expect(titleElements.first()).toHaveTag('p')
+        // Only web sources have something to open.
+        await expect(rows.getByRole('link')).toHaveCount(2)
+        for (const [name, href] of [
+            ['Web Source Example', 'https://example.com/cited-web-page'],
+            ['Web Search Title', 'https://web-search.example.com/result'],
+        ]) {
+            const link = rows.getByRole('link', { name })
+            await expect(link).toHaveAttribute('href', href)
+            await expect(link).toHaveAttribute('target', '_blank')
+            await expect(link).toHaveAttribute('rel', /noopener/)
+        }
 
-        // Location labels: Document excerpt appears twice (char+block), Pages 3–5
-        await expect(drawer.getByText('Document excerpt')).toHaveCount(2)
-        await expect(drawer.getByText('Pages 3–5')).toHaveCount(1)
-
-        // Scope location labels to their source cards
-        const googleDocDrawerCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]').filter({
-                hasText: /^Google Doc Research$/,
-            }),
-        })
-        await expect(googleDocDrawerCard.getByText('Document excerpt')).toHaveCount(1)
-
-        const anotherDocDrawerCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]').filter({
-                hasText: /^Another Doc$/,
-            }),
-        })
-        await expect(anotherDocDrawerCard.getByText('Document excerpt')).toHaveCount(1)
-
-        const academicDrawerCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]').filter({
-                hasText: /^Academic Paper$/,
-            }),
-        })
-        await expect(academicDrawerCard.getByText('Pages 3–5')).toHaveCount(1)
-
-        // Google Doc Research collapsed to one drawer entry
-        await expect(drawer.getByText('Google Doc Research')).toHaveCount(1)
-
-        // Scrollable
-        const scrollContainer = drawer.locator('.overflow-y-auto')
-        await expect(scrollContainer).toBeAttached()
-        const scrollable = await scrollContainer.evaluate((el) => {
-            return { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
-        })
-        expect(scrollable.scrollHeight).toBeGreaterThan(scrollable.clientHeight)
-        await scrollContainer.evaluate((el) => {
-            el.scrollTop = 100
-        })
-        expect(await scrollContainer.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
-
-        // Web drawer card — anchor with href, target, rel
-        const webDrawerCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]', {
-                hasText: 'Web Source Example',
-            }),
-        })
-        await expect(webDrawerCard).toHaveTag('a')
-        await expect(webDrawerCard).toHaveAttribute('href', 'https://example.com/cited-web-page')
-        await expect(webDrawerCard).toHaveAttribute('target', '_blank')
-        await expect(webDrawerCard.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noopener/,
-        )
-
-        // Non-http drawer source card is a div
-        const nonHttpCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]', {
-                hasText: 'Bullet citation source',
-            }),
-        })
-        await expect(nonHttpCard).toHaveTag('div')
-
-        // Web Search card — anchor with href, target
-        const webSearchCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]').filter({
-                hasText: /^Web Search Title$/,
-            }),
-        })
-        await expect(webSearchCard).toHaveTag('a')
-        await expect(webSearchCard).toHaveAttribute('href', 'https://web-search.example.com/result')
-        await expect(webSearchCard).toHaveAttribute('target', '_blank')
-        await expect(webSearchCard.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noreferrer/,
-        )
-        await expect(webSearchCard.evaluate((el) => el.relList?.toString() ?? '')).toMatch(
-            /noopener/,
-        )
-
-        // Document drawer card is a div
-        const docCard = drawer.locator('[data-testid="drawer-source"]').filter({
-            has: page.locator('[data-testid="drawer-source-title"]').filter({
-                hasText: /^Google Doc Research$/,
-            }),
-        })
-        await expect(docCard).toHaveTag('div')
-
-        // Close via Escape
-        const triggerButtonText = await sourcesButton.textContent()
+        // Every way of closing the sheet returns focus to the button.
         await page.keyboard.press('Escape')
-        await expect(drawer).not.toBeVisible()
-        const focusedAfterEscape = await page.evaluate(() => document.activeElement?.textContent)
-        expect(focusedAfterEscape).toContain(triggerButtonText?.trim())
+        await expect(sheet).not.toBeVisible()
+        await expect(sourcesButton).toBeFocused()
 
-        // Re-open and close via close button
-        await page.getByRole('button', { name: /\+4 more/i }).click()
-        await expect(drawer).toBeVisible()
-        await drawer.locator('button').filter({ hasText: /close/i }).click()
-        await expect(drawer).not.toBeVisible()
-        const focusedAfterCloseBtn = await page.evaluate(() => document.activeElement?.textContent)
-        expect(focusedAfterCloseBtn).toContain(triggerButtonText?.trim())
+        await sourcesButton.click()
+        await sheet.getByRole('button', { name: 'Close' }).click()
+        await expect(sheet).not.toBeVisible()
+        await expect(sourcesButton).toBeFocused()
 
-        // Re-open and close via overlay click
-        await page.getByRole('button', { name: /\+4 more/i }).click()
-        await expect(drawer).toBeVisible()
-        const overlay = page.locator('[data-slot="drawer-overlay"]')
-        await expect(overlay).toBeVisible()
-        await overlay.click({ position: { x: 10, y: 10 } })
-        await expect(drawer).not.toBeVisible()
+        await sourcesButton.click()
+        await expect(sheet).toBeVisible()
+        await page.locator('[data-slot="sheet-overlay"]').click({ position: { x: 10, y: 10 } })
+        await expect(sheet).not.toBeVisible()
         await expect(sourcesButton).toBeFocused()
 
         // --- Citation-free assistant message has no Sources trigger ---
@@ -1741,24 +1634,20 @@ test('branched chat keeps the second streamed assistant response on delayed tool
             )
         await page.keyboard.press('Enter')
 
-        const workedButton = page.getByRole('button', { name: /Worked for/ }).last()
-        await expect(workedButton).toBeVisible()
-        await workedButton.click()
-        await expect(
-            page.getByRole('button', {
-                name: /Searched: synthetic recent project status in:team-channel/,
-            }),
-        ).toBeVisible()
-        await expect(
-            page.getByRole('button', {
-                name: /Searched: synthetic stakeholder update in:team-channel/,
-            }),
-        ).toBeVisible()
+        // The earlier answer has a "Worked for" button too, so wait for the new one.
         await expect(
             page.getByRole('heading', {
                 name: 'Synthetic Project Summary (Updated with Recent Information)',
             }),
         ).toBeVisible()
+        const workedButton = page.getByRole('button', { name: /Worked for/ }).last()
+        await expect(workedButton).toBeVisible()
+        await workedButton.click()
+        await page.getByRole('button', { name: /Ran 2 searches/ }).click()
+        await expect(
+            page.getByText('synthetic recent project status in:team-channel'),
+        ).toBeVisible()
+        await expect(page.getByText('synthetic stakeholder update in:team-channel')).toBeVisible()
     } finally {
         await cleanupChat(seeded)
     }
@@ -1979,6 +1868,64 @@ test('chat shows the saved answer instead of an error when the run had already f
         await expect(page.getByText('Failed to generate response. Please try again.')).toHaveCount(
             0,
         )
+    } finally {
+        await cleanupChat(seeded)
+    }
+})
+
+test('chat shows the saved answer when another refresh overlaps the one that loads it', async ({
+    page,
+}) => {
+    let seeded: SeededChat | null = null
+    try {
+        seeded = await seedChat()
+        const chatId = seeded.chatId
+        const userMessageId = seeded.userMessageId
+        const savedText = 'Answer loaded by overlapping refreshes.'
+        await authenticate(page, seeded)
+        await fulfillStreamStatus(page, chatId, { running: false, pendingSteering: true })
+
+        let answerSaved = false
+        await page.route(chatStreamUrl(chatId), async (route) => {
+            // Let the refreshes that every page load makes finish first.
+            await page.waitForTimeout(1000)
+            await insertAssistantMessage(chatId, ulid(), userMessageId, savedText)
+            answerSaved = true
+            await route.fulfill({
+                status: 200,
+                headers: sseResponseHeaders,
+                body: `event: end_of_stream\ndata: ${JSON.stringify({ reason: 'no_new_message' })}\n\n`,
+            })
+        })
+
+        // Once the page starts loading the answer, report that the run finished.
+        // That refreshes the chat list, which replaces the refresh in progress.
+        const answerRequested = Promise.withResolvers<void>()
+        const listRequested = Promise.withResolvers<void>()
+        await page.route('**/api/chat/events', async (route) => {
+            await answerRequested.promise
+            await route.fulfill({
+                status: 200,
+                headers: sseResponseHeaders,
+                body: `event: run_finished\ndata: ${JSON.stringify({ chatId, title: 'Chat', outcome: 'completed' })}\n\n`,
+            })
+        })
+        let refreshes = 0
+        await page.route(`**/chat/${chatId}/__data.json*`, async (route) => {
+            if (answerSaved) refreshes++
+            if (refreshes === 1) {
+                answerRequested.resolve()
+                await listRequested.promise
+            } else if (refreshes === 2) {
+                listRequested.resolve()
+                await page.waitForTimeout(500)
+            }
+            await route.continue()
+        })
+
+        await page.goto(`/chat/${chatId}`)
+        await expect(page.getByText(savedText)).toBeVisible()
+        expect(refreshes).toBeGreaterThan(1)
     } finally {
         await cleanupChat(seeded)
     }
@@ -2275,11 +2222,12 @@ test('approval card can be approved after reload', async ({ page }) => {
         seeded = await seedChatFromTemplateFixture()
         const sql = postgres(dbConfig)
         await sql`
-            INSERT INTO tool_approvals (id, chat_id, user_id, tool_name, tool_input)
+            INSERT INTO tool_approvals (id, chat_id, user_id, tool_call_id, tool_name, tool_input)
             VALUES (
                 ${approvalFixture.approvalId},
                 ${seeded.chatId},
                 ${seeded.userId},
+                ${approvalFixture.toolCallId},
                 ${approvalFixture.toolName},
                 ${sql.json(approvalFixture.toolInput)}
             )
@@ -2644,7 +2592,7 @@ data: Stream ended
         ).not.toBeVisible()
         const textbox = page.getByRole('main').getByRole('textbox')
         await textbox.fill('Follow-up question')
-        await expect(page.locator('.omni-composer-send')).not.toBeDisabled()
+        await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled()
         await page.keyboard.press('Enter')
 
         await expect(page.getByText('Follow-up response after stop.')).toBeVisible()

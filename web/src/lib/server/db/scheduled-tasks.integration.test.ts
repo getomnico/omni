@@ -1,5 +1,5 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatMessageRepository, ChatRepository } from './chats'
@@ -74,7 +74,8 @@ async function addRun(
         trigger: 'schedule',
         status,
         scheduledFor: new Date(scheduledFor),
-        finishedAt: status === 'waiting' ? null : new Date(),
+        // From Postgres, like the messages' times: a JS date can come out just before them.
+        finishedAt: status === 'waiting' ? null : sql`clock_timestamp()`,
     })
     await db.update(schema.chats).set({ scheduledRunId: runId }).where(eq(schema.chats.id, chatId))
     return { runId, chatId, answerId: answer.id }
