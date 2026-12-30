@@ -90,6 +90,13 @@ async fn finds_only_the_users_live_chats_by_title_and_message() -> Result<()> {
         .execute(pool)
         .await?;
 
+    let subagent = create_chat(pool, &user, "Xylophone", &["xylophone"]).await?;
+    sqlx::query("UPDATE chats SET parent_chat_id = $2 WHERE id = $1")
+        .bind(&subagent)
+        .bind(&by_title)
+        .execute(pool)
+        .await?;
+
     let body = json!({"user_id": user, "query": "xylophone", "scope": {"kind": "all_projects"}});
     assert_eq!(
         found(&fixture, body.clone()).await?,
