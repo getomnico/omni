@@ -17,6 +17,7 @@ from embeddings import EmbeddingRequestError
 from outbound import (
     RefuseOutbound,
     checked_region,
+    connection_failure_detail,
     connection_failure_message,
     outbound_client,
 )
@@ -256,7 +257,9 @@ async def test_openai_sdk_errors_explain_the_refusal_and_hide_replies(
 
     assert "reserved address" in await failure("meta.test")
     assert requests == []
-    assert await failure("lan.test") == "The server returned an error (HTTP 500)"
+    assert await failure("lan.test") == (
+        f"http://lan.test:{port}/v1/models returned an error (HTTP 500)"
+    )
 
 
 def test_failure_message_never_repeats_the_reply():
@@ -274,3 +277,62 @@ def test_region_cannot_change_the_host():
     for region in ("evil.example/", "a.b", "x@y", "", "us-east-1\n"):
         with pytest.raises(ValueError):
             checked_region(region)
+
+
+@pytest.mark.asyncio
+async def test_failure_says_which_host_was_not_found():
+    async with openai.AsyncOpenAI(
+        api_key="sk-secret",
+        base_url="https://nowhere.invalid/v1",
+        max_retries=0,
+        http_client=outbound_client(openai.DefaultAsyncHttpxClient),
+    ) as client:
+        with pytest.raises(openai.APIConnectionError) as error:
+            await client.models.list()
+
+    assert connection_failure_message(error.value) == (
+        "Host not found: nowhere.invalid. Check the address for typos"
+    )
+    detail = connection_failure_detail(
+        error.value, secret="sk-secret", include_reply=False
+    )
+    assert "gaierror" in detail
+    assert "GET https://nowhere.invalid/v1/models" in detail
+
+
+@pytest.mark.asyncio
+async def test_failure_says_the_connection_was_refused():
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(httpx.ConnectError) as error:
+            await client.get(f"http://user:password@127.0.0.1:{port}/v1?key=hidden")
+
+    message = connection_failure_message(error.value)
+    assert message.startswith(f"Connection refused by 127.0.0.1:{port}.")
+    detail = connection_failure_detail(error.value, secret=None, include_reply=False)
+    assert "password" not in detail and "hidden" not in detail
+
+
+def _status_error(status: int, body: str) -> openai.APIStatusError:
+    request = httpx.Request("GET", "https://example.com/v1/models")
+    response = httpx.Response(status, request=request)
+    return openai.APIStatusError(body, response=response, body=None)
+
+
+def test_status_failure_names_the_address_and_hides_the_key():
+    error = _status_error(404, "no such page")
+    assert connection_failure_message(error) == (
+        "Nothing was found at https://example.com/v1/models (HTTP 404). "
+        "Check the path in the URL"
+    )
+    assert connection_failure_detail(error, secret=None, include_reply=False) == (
+        "HTTP 404 Not Found\nGET https://example.com/v1/models"
+    )
+
+    error = _status_error(401, "bad key sk-secret-1234, also sk-se*****34")
+    detail = connection_failure_detail(
+        error, secret="sk-secret-1234", include_reply=True
+    )
+    assert "bad key [API key], also [API key]" in detail

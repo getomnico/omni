@@ -30,9 +30,10 @@ from db.uploads import UploadsRepository
 from message_types import (
     DocumentId,
     OmniMentionBlock,
-    OmniQuoteBlock,
     OmniUploadBlock,
     UploadId,
+    as_omni_quote,
+    quote_text_block,
 )
 from storage import ContentStorage
 from tools.document_handler import DocumentToolHandler
@@ -233,7 +234,6 @@ async def _expand_omni_mention(
     doc_handler: DocumentToolHandler,
     user_id: str | None,
     user_email: str | None,
-    skip_permission_check: bool,
     cache: dict[DocumentId, tuple[bool, list[ContentBlockParam]]],
 ) -> list[ContentBlockParam]:
     # cache stores (is_error, content_blocks) — the content blocks are
@@ -249,7 +249,6 @@ async def _expand_omni_mention(
         chat_id=chat_id,
         user_id=user_id,
         user_email=user_email,
-        skip_permission_check=skip_permission_check,
     )
 
     try:
@@ -307,28 +306,9 @@ def _has_mention_source(block: ContentBlockParam) -> bool:
     return isinstance(source, dict) and source.get("type") == "omni_mention"
 
 
-def as_omni_quote(block: ContentBlockParam) -> OmniQuoteBlock | None:
-    """Narrow `block` to OmniQuoteBlock: the text the user selected in the chat
-    and is replying to. Returns None if not a valid quote."""
-    if block.get("type") != "document":
-        return None
-    source = block.get("source")
-    if not isinstance(source, dict) or source.get("type") != "omni_quote":
-        return None
-    text = source.get("text")
-    if not isinstance(text, str) or not text:
-        return None
-    return cast(OmniQuoteBlock, block)
-
-
 def _has_quote_source(block: ContentBlockParam) -> bool:
     source = block.get("source")
     return isinstance(source, dict) and source.get("type") == "omni_quote"
-
-
-def quote_text_block(text: str) -> TextBlockParam:
-    quoted = "\n".join(f"> {line}" for line in text.splitlines())
-    return _text_block(f"[Replying to this quote from the conversation]\n{quoted}")
 
 
 async def expand_mentions(
@@ -337,7 +317,6 @@ async def expand_mentions(
     doc_handler: DocumentToolHandler,
     user_id: str | None,
     user_email: str | None,
-    skip_permission_check: bool = False,
 ) -> list[MessageParam]:
     """Return a new message list with all omni_mention and omni_quote blocks
     expanded.
@@ -398,7 +377,6 @@ async def expand_mentions(
                         doc_handler,
                         user_id,
                         user_email,
-                        skip_permission_check,
                         cache,
                     )
                 )

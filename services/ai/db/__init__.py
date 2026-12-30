@@ -1,5 +1,5 @@
 from .chats import ChatsRepository
-from .compactions import AgentRunCompaction, ChatCompaction, CompactionsRepository
+from .compactions import ChatCompaction, CompactionsRepository
 from .configuration import ConfigurationRepository
 from .connection import close_db_pool, get_db_pool
 from .documents import ContentBlob, Document, DocumentsRepository
@@ -91,7 +91,6 @@ __all__ = [
     "ConfigurationRepository",
     "CompactionsRepository",
     "ChatCompaction",
-    "AgentRunCompaction",
     "WebSearchProvidersRepository",
     "WebSearchProviderRecord",
     "WebFetchProvidersRepository",

@@ -10,12 +10,12 @@ from zoneinfo import ZoneInfo
 from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from attachments import as_omni_quote, quote_text_block
+from datetime_utils import resolve_zone
 from db import ChatMessage, ChatsRepository, MessagesRepository
 from db.chats import ChatScope, OneProject, OutsideOtherProjects
-from datetime_utils import resolve_zone
 from db.models import ChatListItem, Project
 from db.projects import ProjectsRepository
+from message_types import as_omni_quote, quote_text_block
 from tools.project_lookup import (
     PROJECT_PROPERTY,
     find_project,

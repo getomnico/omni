@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { eq, desc, and, sql, getTableColumns, inArray } from 'drizzle-orm'
+import { eq, desc, and, sql, getViewSelectedFields, inArray } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { db } from './index'
-import { chats, chatMessages } from './schema'
+import { chats, chatMessages, listedChats } from './schema'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
@@ -42,7 +42,7 @@ function extractContentText(message: MessageParam): string | null {
 const firstUserTextColumn = sql<string | null>`(
     SELECT left(cm.content_text, 200)
     FROM chat_messages cm
-    WHERE cm.chat_id = "chats"."id"
+    WHERE cm.chat_id = "listed_chats"."id"
       AND cm.message->>'role' = 'user'
     ORDER BY cm.message_seq_num ASC
     LIMIT 1
@@ -52,12 +52,12 @@ const firstUserTextColumn = sql<string | null>`(
 // owner stars it or replies in it. The task's instructions are the message without a parent,
 // and tool results have no text.
 const belongsInChatList = sql`(
-    "chats"."scheduled_run_id" IS NULL
-    OR "chats"."is_starred"
+    "listed_chats"."scheduled_run_id" IS NULL
+    OR "listed_chats"."is_starred"
     OR EXISTS (
         SELECT 1
         FROM chat_messages cm
-        WHERE cm.chat_id = "chats"."id"
+        WHERE cm.chat_id = "listed_chats"."id"
           AND cm.parent_id IS NOT NULL
           AND cm.message->>'role' = 'user'
           AND cm.content_text <> ''
@@ -75,7 +75,6 @@ export class ChatRepository {
         userId: string,
         title?: string,
         modelId?: string,
-        agentId?: string,
         projectId?: string,
     ): Promise<Chat> {
         const chatId = ulid()
@@ -86,7 +85,6 @@ export class ChatRepository {
                 userId,
                 title,
                 modelId: modelId || null,
-                agentId: agentId || null,
                 projectId: projectId || null,
             })
             .returning()
@@ -97,8 +95,8 @@ export class ChatRepository {
     async get(chatId: string): Promise<Chat | null> {
         const [chat] = await this.db
             .select()
-            .from(chats)
-            .where(and(eq(chats.id, chatId), eq(chats.isDeleted, false)))
+            .from(listedChats)
+            .where(eq(listedChats.id, chatId))
             .limit(1)
 
         return chat || null
@@ -108,19 +106,19 @@ export class ChatRepository {
         userId: string,
         options?: { limit?: number; offset?: number; isStarred?: boolean; projectId?: string },
     ): Promise<ChatSummary[]> {
-        const conditions = [eq(chats.userId, userId), eq(chats.isDeleted, false), belongsInChatList]
+        const conditions = [eq(listedChats.userId, userId), belongsInChatList]
         if (options?.isStarred !== undefined) {
-            conditions.push(eq(chats.isStarred, options.isStarred))
+            conditions.push(eq(listedChats.isStarred, options.isStarred))
         }
         if (options?.projectId !== undefined) {
-            conditions.push(eq(chats.projectId, options.projectId))
+            conditions.push(eq(listedChats.projectId, options.projectId))
         }
 
         let query = this.db
-            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
-            .from(chats)
+            .select({ ...getViewSelectedFields(listedChats), firstUserText: firstUserTextColumn })
+            .from(listedChats)
             .where(and(...conditions))
-            .orderBy(desc(chats.updatedAt))
+            .orderBy(desc(listedChats.updatedAt))
             .$dynamic()
 
         if (options?.limit !== undefined) {
@@ -136,9 +134,9 @@ export class ChatRepository {
 
     async getSummary(userId: string, chatId: string): Promise<ChatSummary | null> {
         const [chat] = await this.db
-            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
-            .from(chats)
-            .where(and(eq(chats.id, chatId), eq(chats.userId, userId), eq(chats.isDeleted, false)))
+            .select({ ...getViewSelectedFields(listedChats), firstUserText: firstUserTextColumn })
+            .from(listedChats)
+            .where(and(eq(listedChats.id, chatId), eq(listedChats.userId, userId)))
             .limit(1)
 
         return chat ?? null
@@ -149,15 +147,9 @@ export class ChatRepository {
         if (chatIds.length === 0) return []
 
         return await this.db
-            .select({ ...getTableColumns(chats), firstUserText: firstUserTextColumn })
-            .from(chats)
-            .where(
-                and(
-                    inArray(chats.id, chatIds),
-                    eq(chats.userId, userId),
-                    eq(chats.isDeleted, false),
-                ),
-            )
+            .select({ ...getViewSelectedFields(listedChats), firstUserText: firstUserTextColumn })
+            .from(listedChats)
+            .where(and(inArray(listedChats.id, chatIds), eq(listedChats.userId, userId)))
     }
 
     async updateTitle(chatId: string, title: string): Promise<Chat | null> {

@@ -9,7 +9,7 @@ const NO_FILTER: &str = "TRUE";
 pub enum DocumentAccess<'a> {
     /// Only what the user with this email address can read.
     User(&'a str),
-    /// Everything. For organization agents and admin API keys.
+    /// Everything. For admin API keys.
     Unrestricted,
 }
 

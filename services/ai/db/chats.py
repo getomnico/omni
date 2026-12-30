@@ -8,7 +8,7 @@ from .models import Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
-    "id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, "
+    "id, user_id, title, model_id, project_id, scheduled_run_id, "
     "created_at, updated_at"
 )
 
@@ -68,7 +68,6 @@ class ChatsRepository:
         user_id: str,
         title: Optional[str] = None,
         model_id: Optional[str] = None,
-        agent_id: Optional[str] = None,
         project_id: Optional[str] = None,
         scheduled_run_id: Optional[str] = None,
     ) -> Chat:
@@ -78,8 +77,8 @@ class ChatsRepository:
         chat_id = str(ULID())
 
         query = f"""
-            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+            INSERT INTO chats (id, user_id, title, model_id, project_id, scheduled_run_id, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
             RETURNING {_CHAT_COLUMNS}
         """
 
@@ -90,7 +89,6 @@ class ChatsRepository:
                 user_id,
                 title,
                 model_id,
-                agent_id,
                 project_id,
                 scheduled_run_id,
             )
@@ -103,8 +101,8 @@ class ChatsRepository:
 
         query = f"""
             SELECT {_CHAT_COLUMNS}
-            FROM chats
-            WHERE id = $1 AND is_deleted = FALSE
+            FROM listed_chats
+            WHERE id = $1
         """
 
         async with pool.acquire() as conn:
@@ -145,10 +143,9 @@ class ChatsRepository:
                         FROM chat_messages count_cm
                         WHERE count_cm.chat_id = c.id
                     ) AS message_count
-                FROM chats c
+                FROM listed_chats c
                 LEFT JOIN projects p ON p.id = c.project_id
                 WHERE c.user_id = $1
-                  AND c.is_deleted = FALSE
                   AND ($2::varchar IS NULL OR c.id <> $2::varchar)
                   AND {in_scope}
             ) activity

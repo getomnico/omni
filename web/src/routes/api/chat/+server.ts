@@ -57,7 +57,7 @@ export const POST: RequestHandler = async (event) => {
 
     try {
         // An Auto chat is stored without a model; omni-ai picks one on its first message.
-        const chat = await chatRepository.create(userId, undefined, modelId, undefined, projectId)
+        const chat = await chatRepository.create(userId, undefined, modelId, projectId)
 
         logger.info('Chat created successfully', {
             userId,
@@ -67,7 +67,7 @@ export const POST: RequestHandler = async (event) => {
         await emitRequestEvent(event, 'chat.created', {
             chatId: chat.id,
             projectId: chat.projectId,
-            agentId: chat.agentId,
+            agentId: null,
         })
 
         return json({ chatId: chat.id }, { status: 200 })

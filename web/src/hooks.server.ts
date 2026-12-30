@@ -34,7 +34,7 @@ const handleClientIp: Handle = async ({ event, resolve }) => {
 }
 
 // Keys limited to some sources may only use the routes that check that limit. Chats and
-// agents read the owner's role from the database, so a limited key of an admin can't use them.
+// scheduled tasks read the owner's role from the database, so a limited key of an admin can't use them.
 // This takes the matched route, because a path can be spelled in several ways.
 function isRouteAllowedForKey(
     routeId: string | null,
@@ -44,7 +44,7 @@ function isRouteAllowedForKey(
     const route = routeId ?? ''
     if (hasSourceLimit) return /^\/api\/(v1|documents)\//.test(route)
     if (limitedAdmin) {
-        return route.startsWith('/api/') && !/^\/api\/(chat|agents)(\/|$)/.test(route)
+        return route.startsWith('/api/') && !/^\/api\/(chat|scheduled-tasks)(\/|$)/.test(route)
     }
     return true
 }

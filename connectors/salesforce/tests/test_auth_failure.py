@@ -16,7 +16,9 @@ async def test_auth_failure_marks_sync_failed(
     mock_salesforce_api.add_account()
     mock_salesforce_api.should_fail_auth = True
 
-    resp = await cm_client.post("/sync", json={"source_id": source_id, "sync_type": "full"})
+    resp = await cm_client.post(
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
+    )
     assert resp.status_code == 200
     row = await wait_for_sync(harness.db_pool, resp.json()["sync_run_id"], timeout=40)
     assert row["status"] == "failed"

@@ -5,7 +5,6 @@ import { json, error } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
-import { getAgent } from '$lib/server/db/agents.js'
 import { isProviderConfigured } from '$lib/server/oauth/connectorOAuth.js'
 import { getSourceDisplayName } from '$lib/utils/icons.js'
 import { SourceType } from '$lib/types.js'
@@ -256,18 +255,6 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
     if (chat.userId !== locals.user.id) {
         return json({ error: 'Forbidden' }, { status: 403 })
     }
-    if (chat.agentId) {
-        const agent = await getAgent(chat.agentId)
-        if (!agent) {
-            return json({ error: 'Chat agent not found' }, { status: 404 })
-        }
-        if (agent.agentType === 'org' && locals.user.role !== 'admin') {
-            return json({ error: 'Admin access required' }, { status: 403 })
-        }
-        if (agent.agentType === 'user' && agent.userId !== locals.user.id) {
-            return json({ error: 'Forbidden' }, { status: 403 })
-        }
-    }
 
     const runFolder = runFolderFromQuery(url.searchParams, locals.session?.deviceId ?? null)
     if (!runFolder.ok) {
@@ -293,7 +280,6 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         const lastEventId =
             request.headers.get('last-event-id') ?? url.searchParams.get('last_event_id')
         const aiQuery = new URLSearchParams()
-        if (chat.agentId) aiQuery.set('auto_start', 'true')
         if (lastEventId) aiQuery.set('last_event_id', lastEventId)
         if (runFolder.folder) {
             aiQuery.set('local_device_id', runFolder.folder.deviceId)

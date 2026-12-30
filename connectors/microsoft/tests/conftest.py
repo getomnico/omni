@@ -254,7 +254,9 @@ class MockGraphAPI:
                     {"value": page_items, "@odata.deltaLink": delta_link}
                 )
             items = mock.drive_items.get(uid, [])
-            delta_link = f"{base_url}/users/{uid}/drive/root/delta?deltatoken=latest"
+            delta_link = (
+                f"{base_url}/v1.0/users/{uid}/drive/root/delta?deltatoken=latest"
+            )
             return JSONResponse({"value": items, "@odata.deltaLink": delta_link})
 
         async def drive_item_content(request: Request) -> Response:
@@ -267,7 +269,7 @@ class MockGraphAPI:
         async def mail_delta(request: Request) -> JSONResponse:
             uid = request.path_params["uid"]
             folder = request.path_params.get("folder", "inbox")
-            messages = mock.mail_messages.get(uid, [])
+            messages = mock.mail_messages.get(uid, []) if folder == "inbox" else []
             # Respect $filter on receivedDateTime for max-age testing
             filter_param = request.query_params.get("$filter", "")
             if "receivedDateTime ge " in filter_param:
@@ -276,7 +278,7 @@ class MockGraphAPI:
                     m for m in messages if m.get("receivedDateTime", "") >= cutoff_str
                 ]
             delta_link = (
-                f"{base_url}/users/{uid}/mailFolders/{folder}/messages/delta"
+                f"{base_url}/v1.0/users/{uid}/mailFolders/{folder}/messages/delta"
                 f"?deltatoken=latest"
             )
             return JSONResponse({"value": messages, "@odata.deltaLink": delta_link})
@@ -284,7 +286,9 @@ class MockGraphAPI:
         async def calendar_delta(request: Request) -> JSONResponse:
             uid = request.path_params["uid"]
             events = mock.calendar_events.get(uid, [])
-            delta_link = f"{base_url}/users/{uid}/calendarView/delta?deltatoken=latest"
+            delta_link = (
+                f"{base_url}/v1.0/users/{uid}/calendarView/delta?deltatoken=latest"
+            )
             return JSONResponse({"value": events, "@odata.deltaLink": delta_link})
 
         async def me_calendar_view(request: Request) -> JSONResponse:
@@ -316,7 +320,7 @@ class MockGraphAPI:
 
         async def list_groups(request: Request) -> JSONResponse:
             filter_param = request.query_params.get("$filter", "")
-            if "MCO" in filter_param:
+            if "resourceProvisioningOptions" in filter_param:
                 return JSONResponse({"value": mock.teams})
             return JSONResponse({"value": mock.groups})
 
@@ -331,7 +335,9 @@ class MockGraphAPI:
         async def site_drive_delta(request: Request) -> JSONResponse:
             sid = request.path_params["sid"]
             items = mock.site_drive_items.get(sid, [])
-            delta_link = f"{base_url}/sites/{sid}/drive/root/delta?deltatoken=latest"
+            delta_link = (
+                f"{base_url}/v1.0/sites/{sid}/drive/root/delta?deltatoken=latest"
+            )
             return JSONResponse({"value": items, "@odata.deltaLink": delta_link})
 
         async def site_drives_list(request: Request) -> JSONResponse:
@@ -371,7 +377,7 @@ class MockGraphAPI:
             key = f"{tid}:{cid}"
             messages = mock.channel_messages.get(key, [])
             delta_link = (
-                f"{base_url}/teams/{tid}/channels/{cid}/messages/delta"
+                f"{base_url}/v1.0/teams/{tid}/channels/{cid}/messages/delta"
                 f"?deltatoken=latest"
             )
             return JSONResponse({"value": messages, "@odata.deltaLink": delta_link})
@@ -498,7 +504,7 @@ def _wait_for_registration(cm_url: str, source_type: str, timeout: float = 15) -
                 manifests = resp.json()
                 last_payload = manifests
                 for m in manifests:
-                    if m.get("source_type") == source_type and m.get("healthy"):
+                    if m.get("source_type") == source_type:
                         return
         except Exception as e:
             last_err = e
@@ -572,7 +578,7 @@ async def harness() -> OmniTestHarness:
     """
     h = OmniTestHarness()
     await h.start_infra()
-    await h.start_connector_manager()
+    await h.start_connector_manager(wait_for_connector=False)
 
     yield h
     await h.teardown()

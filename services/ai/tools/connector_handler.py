@@ -31,7 +31,6 @@ _TOOL_NAME_SAFE_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 SourceMode = Literal["read", "write"]
 # Maps source_id -> list of modes allowed for that source.
-SourceFilter = dict[str, list[SourceMode]]
 ConnectorCatalog = list[dict[str, object]]
 
 
@@ -147,8 +146,6 @@ class ConnectorToolHandler:
         connector_manager_url: str,
         user_id: str,
         prefetched_sources: list[Source] | None = None,
-        source_filter: SourceFilter | None = None,
-        action_whitelist: list[str] | None = None,
         documents_repo: DocumentsRepository | None = None,
         sandbox_url: str | None = None,
         is_admin: bool = False,
@@ -158,8 +155,6 @@ class ConnectorToolHandler:
         self._user_id = user_id
         self._prefetched_sources = prefetched_sources
         self._connector_catalog: ConnectorCatalog | None = None
-        self._source_filter = source_filter
-        self._action_whitelist = action_whitelist  # ["gmail__send_email"]
         self._documents_repo = documents_repo
         self._is_admin = is_admin
         self._actions: dict[str, ConnectorAction] = {}
@@ -361,22 +356,8 @@ class ConnectorToolHandler:
             ):
                 continue
 
-            # Apply source_filter: skip actions not in allowed sources or modes
-            if self._source_filter is not None:
-                if action.source_id not in self._source_filter:
-                    continue
-                if action.mode not in self._source_filter[action.source_id]:
-                    continue
-
             # Namespace: {source_type}__{action_name}
             base_tool_name = f"{action.source_type}__{action.action_name}"
-
-            # Apply action_whitelist: skip actions not in whitelist
-            if (
-                self._action_whitelist is not None
-                and base_tool_name not in self._action_whitelist
-            ):
-                continue
 
             occurrence = base_name_counts.get(base_tool_name, 0)
             base_name_counts[base_tool_name] = occurrence + 1
@@ -451,10 +432,6 @@ class ConnectorToolHandler:
         action = self._actions.get(tool_name)
         if not action:
             return True
-        # Every write action requires interactive approval, regardless of
-        # source filters or action whitelists.
-        if self._source_filter is not None or self._action_whitelist is not None:
-            return False if action.mode == "read" else True
         return action.mode == "write"
 
     def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
@@ -481,7 +458,6 @@ class ConnectorToolHandler:
             # OAuth prompt — skip the credential/scopes queries entirely.
             or not action.supports_user_oauth
             or context.user_id is None
-            or context.skip_permission_check
         ):
             return None
 
@@ -597,7 +573,7 @@ class ConnectorToolHandler:
 
         # If this action references a document, check user permissions
         document_id = tool_input.get("document_id")
-        if document_id and self._documents_repo and not context.skip_permission_check:
+        if document_id and self._documents_repo:
             user_email = context.user_email
             if user_email is None:
                 return ToolResult(

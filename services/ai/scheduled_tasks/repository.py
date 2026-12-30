@@ -5,6 +5,7 @@ A run waits its turn in the generic `tasks` queue, in a row with the same id.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from asyncpg import Connection, Pool
@@ -26,12 +27,15 @@ from scheduled_tasks.models import (
 from scheduled_tasks.schedule import latest_run_until, next_run_after
 from streaming.activity import RunOutcome
 
+logger = logging.getLogger(__name__)
+
 QUEUE_TASK_TYPE = "scheduled_task_run"
 MAX_ATTEMPTS = 3
 PAUSE_AFTER_FAILURES = 5
 MAX_ACTIVE_TASKS = 20
 # How late a run may start after Omni was down.
 CATCH_UP_WINDOW = timedelta(hours=12)
+_REPLACEMENT_CRON = "0 9 * * *"
 
 _TASK_COLUMNS = """
     t.id, t.user_id, t.project_id, t.name, t.instructions, t.cron, t.run_at, t.timezone,
@@ -157,6 +161,7 @@ class ScheduledTasksRepository:
         """Record a run for every task that is due and set when each runs next."""
         pool = await self._get_pool()
         async with pool.acquire() as conn, conn.transaction():
+            await self._set_missing_next_runs(conn, now)
             rows = await conn.fetch(
                 f"""
                 SELECT {_TASK_COLUMNS}
@@ -173,6 +178,38 @@ class ScheduledTasksRepository:
                 await self._queue_one(conn, ScheduledTask.from_row(row), now)
                 for row in rows
             ]
+
+    async def _set_missing_next_runs(self, conn: Connection, now: datetime) -> None:
+        """Tasks that a migration made from agents have no next run, as SQL can't read
+        a cron expression."""
+        rows = await conn.fetch(
+            f"""
+            SELECT {_TASK_COLUMNS} FROM scheduled_tasks t
+            WHERE t.status = 'active' AND NOT t.is_deleted
+              AND t.cron IS NOT NULL AND t.next_run_at IS NULL
+            FOR UPDATE SKIP LOCKED
+            """
+        )
+        for row in rows:
+            task = ScheduledTask.from_row(row)
+            try:
+                next_run_at = next_run_after(task.schedule, now)
+            except ValueError:
+                # Agents took any text as a schedule. The owner has to pick a new one.
+                logger.warning("Paused scheduled task %s: bad schedule", task.id)
+                await conn.execute(
+                    """
+                    UPDATE scheduled_tasks SET status = 'paused', cron = $2 WHERE id = $1
+                    """,
+                    task.id,
+                    _REPLACEMENT_CRON,
+                )
+                continue
+            await conn.execute(
+                "UPDATE scheduled_tasks SET next_run_at = $2 WHERE id = $1",
+                task.id,
+                next_run_at,
+            )
 
     async def _queue_one(
         self, conn: Connection, task: ScheduledTask, now: datetime

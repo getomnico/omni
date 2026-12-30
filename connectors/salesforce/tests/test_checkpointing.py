@@ -21,7 +21,9 @@ def _as_object(value: object) -> dict[str, object] | None:
 
 
 async def _run_sync(cm_client, source_id, sync_type) -> dict:
-    resp = await cm_client.post("/sync", json={"source_id": source_id, "sync_type": sync_type})
+    resp = await cm_client.post(
+        "/sync", json={"source_id": source_id, "sync_mode": sync_type}
+    )
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -107,7 +109,10 @@ async def test_schema_change_invalidates_watermarks(
     await set_source_config(
         harness,
         source_id,
-        {"instance_url": mock_salesforce_server, "enabled_objects": ["Account", "Contact"]},
+        {
+            "instance_url": mock_salesforce_server,
+            "enabled_objects": ["Account", "Contact"],
+        },
     )
     mock_salesforce_api.add_contact()
 

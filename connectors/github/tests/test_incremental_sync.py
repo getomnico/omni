@@ -17,7 +17,7 @@ async def test_incremental_sync_after_full(
     # Full sync
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -29,7 +29,7 @@ async def test_incremental_sync_after_full(
     # Incremental sync
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "incremental"},
+        json={"source_id": source_id, "sync_mode": "incremental"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)

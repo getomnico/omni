@@ -72,7 +72,6 @@ class Compaction:
 
 CompactionRecord = Compaction
 ChatCompaction = Compaction
-AgentRunCompaction = Compaction
 
 _COLUMNS = """
     id, target_type, chat_id, agent_run_id, anchor_message_id, anchor_log_id,
@@ -151,71 +150,6 @@ class CompactionsRepository:
                 str(ULID()),
                 chat_id,
                 anchor_message_id,
-                compacted_through_seq_num,
-                previous_compaction_id,
-                summary,
-                json.dumps(summary_message),
-                estimated_input_tokens,
-                actual_input_tokens,
-                estimated_summary_tokens,
-                actual_summary_tokens,
-                json.dumps(metadata or {}),
-            )
-        return Compaction.from_row(dict(row))
-
-    async def get_latest_for_agent_run(self, run_id: str) -> Compaction | None:
-        pool = await self._get_pool()
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"""
-                SELECT {_COLUMNS}
-                FROM compactions
-                WHERE target_type = 'agent_run'
-                  AND agent_run_id = $1
-                ORDER BY compacted_through_seq_num DESC, created_at DESC
-                LIMIT 1
-                """,
-                run_id,
-            )
-        return Compaction.from_row(dict(row)) if row else None
-
-    async def create_agent_run_compaction(
-        self,
-        *,
-        run_id: str,
-        anchor_log_id: str,
-        compacted_through_seq_num: int,
-        summary: str,
-        summary_message: dict[str, Any],
-        previous_compaction_id: str | None = None,
-        estimated_input_tokens: int | None = None,
-        actual_input_tokens: int | None = None,
-        estimated_summary_tokens: int | None = None,
-        actual_summary_tokens: int | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> Compaction:
-        pool = await self._get_pool()
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"""
-                INSERT INTO compactions (
-                    id, target_type, agent_run_id, anchor_log_id,
-                    compacted_through_seq_num, previous_compaction_id,
-                    summary, summary_message, estimated_input_tokens,
-                    actual_input_tokens, estimated_summary_tokens,
-                    actual_summary_tokens, metadata
-                )
-                VALUES (
-                    $1, 'agent_run', $2, $3, $4, $5, $6, $7::jsonb, $8,
-                    $9, $10, $11, $12::jsonb
-                )
-                ON CONFLICT (anchor_log_id) WHERE anchor_log_id IS NOT NULL
-                DO UPDATE SET anchor_log_id = EXCLUDED.anchor_log_id
-                RETURNING {_COLUMNS}
-                """,
-                str(ULID()),
-                run_id,
-                anchor_log_id,
                 compacted_through_seq_num,
                 previous_compaction_id,
                 summary,

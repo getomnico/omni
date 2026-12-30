@@ -116,11 +116,12 @@ class DocumentsRepository:
     async def get_by_id(
         self,
         document_id: str,
-        user_email: str | None = None,
+        *,
+        user_email: str | None,
     ) -> Optional[Document]:
-        """Get a document by ID.
+        """Get a document by ID, if the user can read it.
 
-        When user_email is provided, the document is returned only if that user can read it.
+        Only background work that isn't done for a user may pass None, which finds any document.
         """
         pool = await self._get_pool()
 
@@ -141,30 +142,22 @@ class DocumentsRepository:
     async def get_by_external_id(
         self,
         external_id: str,
-        user_email: str | None = None,
+        *,
+        user_email: str,
     ) -> Optional[Document]:
-        """Get a document by its connector-native external_id.
+        """Get a document by its connector-native external_id, if the user can read it.
 
-        Limits the result to what user_email can read, like get_by_id. If multiple documents share the
-        external_id (cross-source duplicates), returns the first match —
-        acceptable for composite ids like Gmail's `{thread}:att:{msg}:{att}`
+        If multiple documents share the external_id (cross-source duplicates), returns the
+        first match — acceptable for composite ids like Gmail's `{thread}:att:{msg}:{att}`
         which are practically unique.
         """
         pool = await self._get_pool()
-
-        if user_email is not None:
-            async with document_read(pool, user_email.lower()) as read:
-                row = await read.connection.fetchrow(
-                    f"SELECT {_COLUMNS} FROM documents d {_SOURCE_JOIN} WHERE d.external_id = $1 AND {read.filter} {_DELETED_FILTER} LIMIT 1",
-                    external_id,
-                )
-        else:
-            query = f"SELECT {_COLUMNS} FROM documents d {_SOURCE_JOIN} WHERE d.external_id = $1 {_DELETED_FILTER} LIMIT 1"
-            row = await pool.fetchrow(query, external_id)
-
-        if row:
-            return _document_from_row(row)
-        return None
+        async with document_read(pool, user_email.lower()) as read:
+            row = await read.connection.fetchrow(
+                f"SELECT {_COLUMNS} FROM documents d {_SOURCE_JOIN} WHERE d.external_id = $1 AND {read.filter} {_DELETED_FILTER} LIMIT 1",
+                external_id,
+            )
+        return _document_from_row(row) if row else None
 
     async def find_embedded_content_donors(
         self,

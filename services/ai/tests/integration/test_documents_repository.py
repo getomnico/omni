@@ -52,7 +52,7 @@ class TestGetByIdPermissionFilter:
         doc_id = await _doc(
             db_pool, user_id, {"public": False, "users": ["alice@co.com"], "groups": []}
         )
-        doc = await repo.get_by_id(doc_id)
+        doc = await repo.get_by_id(doc_id, user_email=None)
         assert doc is not None
         assert doc.id == doc_id
 
@@ -124,7 +124,7 @@ class TestGetByIdPermissionFilter:
             doc_id,
         )
         assert await repo.get_by_id(doc_id, user_email="alice@co.com") is None
-        assert await repo.get_by_id(doc_id) is None
+        assert await repo.get_by_id(doc_id, user_email=None) is None
 
     @pytest.mark.asyncio
     async def test_external_id_uses_same_permission_filter(

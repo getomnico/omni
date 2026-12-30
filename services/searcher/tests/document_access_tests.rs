@@ -328,7 +328,7 @@ async fn check_every_endpoint(checked_by_postgres: bool) -> Result<()> {
         BTreeSet::from(["annonly", "domainwide", "everyone"])
     );
 
-    // Admin API keys and organization agents still see everything.
+    // Admin API keys still see everything.
     let everything = json!({"query": "orchard harvest notes", "admin_access": true, "limit": 50});
     let (_, text) = orchard
         .request(Method::POST, "/search", Some(everything))

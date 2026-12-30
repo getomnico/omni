@@ -6,6 +6,7 @@ Function-scoped: seed helper, source_id, httpx client.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import socket
@@ -343,6 +344,7 @@ class MockGitHubAPI:
         self.collaborators: dict[str, list[dict[str, Any]]] = {}
         self.user_emails: dict[str, str | None] = {}
         self.should_fail_auth: bool = False
+        self.comments_delay_seconds: float = 0
         self.api_versions: set[str | None] = set()
         self.authenticated_user: str = "testbot"
 
@@ -357,6 +359,7 @@ class MockGitHubAPI:
         self.collaborators.clear()
         self.user_emails.clear()
         self.should_fail_auth = False
+        self.comments_delay_seconds = 0
         self.api_versions.clear()
 
     def add_repo(
@@ -534,6 +537,7 @@ class MockGitHubAPI:
             return _paginated(request, mock.pull_requests.get(full_name, []))
 
         async def list_issue_comments(request: Request) -> JSONResponse:
+            await asyncio.sleep(mock.comments_delay_seconds)
             if mock.should_fail_auth:
                 return JSONResponse({"message": "Bad credentials"}, status_code=401)
             owner = request.path_params["owner"]

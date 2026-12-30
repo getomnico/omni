@@ -3,7 +3,6 @@ import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatRepository, chatMessageRepository } from '$lib/server/db/chats'
-import { getAgent } from '$lib/server/db/agents.js'
 import {
     MAX_QUOTE_LENGTH,
     type OmniUploadBlock,
@@ -98,8 +97,7 @@ async function parseSteeringResponse(
 async function chatOwnerGuard(
     chatId: string,
     userId: string,
-    userRole: string,
-): Promise<{ ok: true; chat: { agentId?: string | null } } | { ok: false; response: Response }> {
+): Promise<{ ok: true } | { ok: false; response: Response }> {
     const chat = await chatRepository.get(chatId)
     if (!chat) {
         return { ok: false, response: json({ error: 'Chat not found' }, { status: 404 }) }
@@ -107,19 +105,7 @@ async function chatOwnerGuard(
     if (chat.userId !== userId) {
         return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
     }
-    if (chat.agentId) {
-        const agent = await getAgent(chat.agentId)
-        if (!agent) {
-            return { ok: false, response: json({ error: 'Chat agent not found' }, { status: 404 }) }
-        }
-        if (agent.agentType === 'org' && userRole !== 'admin') {
-            return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
-        }
-        if (agent.agentType === 'user' && agent.userId !== userId) {
-            return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
-        }
-    }
-    return { ok: true, chat }
+    return { ok: true }
 }
 
 function interruptedToolResultMessage(message: MessageParam): MessageParam | null {
@@ -151,7 +137,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     if (!locals.user?.id) {
         return json({ error: 'User not authenticated' }, { status: 401 })
     }
-    const guard = await chatOwnerGuard(chatId, locals.user.id, locals.user.role)
+    const guard = await chatOwnerGuard(chatId, locals.user.id)
     if (!guard.ok) return guard.response
     const chatMessages = await chatMessageRepository.getByChatId(chatId)
     const messages = chatMessages.map((msg) => ({
@@ -207,7 +193,7 @@ export const POST: RequestHandler = async ({ params, request, fetch, locals }) =
         if (!ownershipResult.ok) return ownershipResult.response
     }
 
-    const guard = await chatOwnerGuard(chatId, locals.user.id, locals.user.role)
+    const guard = await chatOwnerGuard(chatId, locals.user.id)
     if (!guard.ok) return guard.response
 
     let userMessage: { role: 'user'; content: string | UserMessageBlock[] }

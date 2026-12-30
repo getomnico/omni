@@ -65,7 +65,7 @@ describe('ProjectRepository CRUD', () => {
 
     it('soft-deletes and detaches chats', async () => {
         const project = await projectRepo.create(userId, 'Doomed')
-        const chat = await chatRepo.create(userId, undefined, undefined, undefined, project.id)
+        const chat = await chatRepo.create(userId, undefined, undefined, project.id)
         expect(chat.projectId).toBe(project.id)
 
         expect(await projectRepo.delete(project.id)).toBe(true)
@@ -79,14 +79,8 @@ describe('ProjectRepository CRUD', () => {
     it('listWithChatCounts counts live chats per project', async () => {
         const project = await projectRepo.create(userId, 'Counted')
         const other = await projectRepo.create(userId, 'Empty')
-        await chatRepo.create(userId, undefined, undefined, undefined, project.id)
-        const deletedChat = await chatRepo.create(
-            userId,
-            undefined,
-            undefined,
-            undefined,
-            project.id,
-        )
+        await chatRepo.create(userId, undefined, undefined, project.id)
+        const deletedChat = await chatRepo.create(userId, undefined, undefined, project.id)
         await db
             .update(schema.chats)
             .set({ isDeleted: true })
@@ -154,7 +148,7 @@ describe('ProjectAttachmentRepository', () => {
 describe('ChatRepository project scoping', () => {
     it('filters history by project', async () => {
         const project = await projectRepo.create(userId, 'Scoped history')
-        const inProject = await chatRepo.create(userId, 'Inside', undefined, undefined, project.id)
+        const inProject = await chatRepo.create(userId, 'Inside', undefined, project.id)
         await chatRepo.create(userId, 'Outside')
 
         const scoped = await chatRepo.getByUserId(userId, { projectId: project.id })

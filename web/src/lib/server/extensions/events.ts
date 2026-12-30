@@ -247,7 +247,8 @@ export interface SettingsChangedEvent extends EventContext {
 export interface ChatCreatedEvent extends EventContext {
     chatId: string
     projectId: string | null
-    agentId: string | null
+    /** Always null since agents became scheduled tasks. Kept while extensions still read it. */
+    agentId: null
 }
 
 export interface ChatDeletedEvent extends EventContext {

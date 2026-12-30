@@ -96,12 +96,11 @@ async def orchard(request, db_pool, admin_conn) -> AsyncIterator[Orchard]:
         await admin_conn.execute("ALTER TABLE documents ENABLE ROW LEVEL SECURITY")
 
 
-def _context(person: str | None, skip: bool = False) -> ToolContext:
+def _context(person: str | None) -> ToolContext:
     return ToolContext(
         chat_id="chat",
         user_id="user",
         user_email=person,
-        skip_permission_check=skip,
     )
 
 
@@ -176,11 +175,6 @@ async def test_read_document_tool(orchard: Orchard):
             assert (
                 await tool.execute("read_document", arguments, _context(""))
             ).is_error
-            # Organization agents read everything.
-            result = await tool.execute(
-                "read_document", arguments, _context(None, skip=True)
-            )
-            assert not result.is_error
 
 
 async def test_connector_action_on_a_document(orchard: Orchard):

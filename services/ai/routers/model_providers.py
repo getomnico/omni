@@ -4,13 +4,20 @@ import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Request
+from google import genai
 from pydantic import BaseModel
 
 from config import AWS_REGION, USAGE_TIMEZONE
 from db import ModelsRepository
 from db.model_providers import ModelProviderRecord, ModelProvidersRepository
 from db.token_allowance import TokenAllowanceRepository
-from outbound import connection_failure_message
+from outbound import (
+    connection_failure_detail,
+    connection_failure_message,
+    error_status_code,
+    public_url,
+    redact,
+)
 from providers import LLMProvider, ProviderError, ProviderType, create_llm_provider
 from providers.anthropic import AnthropicProvider
 from providers.azure_foundry import AzureFoundryProvider
@@ -95,6 +102,7 @@ async def reload_providers(request: Request):
 class TestModelResponse(BaseModel):
     ok: bool
     error: str | None = None
+    detail: str | None = None
     provider: ProviderType | None = None
     status_code: int | None = None
     model: str | None = None
@@ -149,26 +157,22 @@ def _build_provider(record: ModelProviderRecord) -> LLMProvider:
 _CUSTOM_ADDRESS_TYPES = (ProviderType.OPENAI_COMPATIBLE, ProviderType.AZURE_FOUNDRY)
 
 
-def _failure_message(provider_type: ProviderType, e: Exception) -> str:
-    if provider_type in _CUSTOM_ADDRESS_TYPES:
-        return connection_failure_message(e)
-    return e.message if isinstance(e, ProviderError) else str(e)
-
-
-def _error_status_code(e: BaseException) -> int | None:
-    status_code = getattr(e, "status_code", None)
-    if isinstance(status_code, int):
-        return status_code
-
-    response = getattr(e, "response", None)
-    if isinstance(response, dict):
-        metadata = response.get("ResponseMetadata")
-        if isinstance(metadata, dict):
-            aws_status_code = metadata.get("HTTPStatusCode")
-            if isinstance(aws_status_code, int):
-                return aws_status_code
-
-    return None
+def _failure(record: ModelProviderRecord, e: Exception) -> TestModelResponse:
+    provider_type = ProviderType(record.provider_type)
+    secret = record.config.get("apiKey")
+    # ProviderError messages are written for the admin, and are about a known service.
+    custom = provider_type in _CUSTOM_ADDRESS_TYPES
+    if isinstance(e, ProviderError) and not custom:
+        message = e.message
+    else:
+        message = connection_failure_message(e, record.config.get("apiUrl"))
+    return TestModelResponse(
+        ok=False,
+        error=redact(message, secret),
+        detail=connection_failure_detail(e, secret=secret, include_reply=not custom),
+        provider=provider_type,
+        status_code=error_status_code(e),
+    )
 
 
 def _display_name(model_id: str, candidate: object = None) -> str:
@@ -276,6 +280,26 @@ async def _list_gemini_models(
     ]
 
 
+async def _check_google_credentials(provider: LLMProvider) -> None:
+    """Calls Google, because the Gemini and Vertex AI model lists are built in."""
+    if isinstance(provider, GeminiProvider):
+        await provider.client.aio.models.list(config={"page_size": 1})
+    elif isinstance(provider, VertexAIProvider):
+        # Its own client, as a Claude model's client can't list anything. The project's
+        # own models, so that the answer depends on the project and region.
+        client = genai.Client(
+            vertexai=True, project=provider.project_id, location=provider.region
+        )
+        await client.aio.models.list(config={"page_size": 1, "query_base": False})
+
+
+async def _test_connection(
+    provider_type: ProviderType, provider: LLMProvider
+) -> list[AvailableModel]:
+    await _check_google_credentials(provider)
+    return await _list_provider_models(provider_type, provider, limit=1)
+
+
 async def _list_bedrock_models(
     region_name: str | None,
     limit: int = DISCOVERED_MODELS_LIMIT,
@@ -379,7 +403,7 @@ async def list_provider_model_catalog(provider_id: str) -> ListProviderModelsRes
 
 @router.post("/admin/providers/{provider_id}/test", response_model=TestModelResponse)
 async def test_model_provider(provider_id: str) -> TestModelResponse:
-    """List the provider's models, to check its saved config."""
+    """Ask the provider for its models, to check its saved config."""
     record = await _saved_provider(provider_id)
     try:
         provider_type = ProviderType(record.provider_type)
@@ -388,12 +412,15 @@ async def test_model_provider(provider_id: str) -> TestModelResponse:
         logger.warning(
             f"Test connection: failed to instantiate {record.provider_type}: {e}"
         )
-        return TestModelResponse(ok=False, error=f"Configuration error: {e}")
+        return TestModelResponse(
+            ok=False,
+            error=redact(f"Configuration error: {e}", record.config.get("apiKey")),
+        )
 
     start = time.monotonic()
     try:
         models = await asyncio.wait_for(
-            _list_provider_models(provider_type, provider, limit=1),
+            _test_connection(provider_type, provider),
             timeout=15,
         )
         latency = int((time.monotonic() - start) * 1000)
@@ -404,21 +431,17 @@ async def test_model_provider(provider_id: str) -> TestModelResponse:
             latency_ms=latency,
         )
     except TimeoutError:
+        url = record.config.get("apiUrl")
+        address = (public_url(url) if url else None) or "The provider"
         return TestModelResponse(
             ok=False,
-            error="Test timed out after 15s",
+            error=f"{address} didn't answer within 15 seconds. Check the address, and that no firewall blocks it",
+            detail="TimeoutError: no response within 15s",
             provider=provider_type,
-            model=provider.model_name,
         )
     except Exception as e:
         logger.warning(f"Test connection: {provider_type} failed: {e}")
-        return TestModelResponse(
-            ok=False,
-            error=_failure_message(provider_type, e),
-            provider=provider_type,
-            status_code=_error_status_code(e),
-            model=None,
-        )
+        return _failure(record, e)
 
 
 class TokenAllowanceUsage(BaseModel):

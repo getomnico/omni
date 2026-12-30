@@ -91,7 +91,9 @@ async def test_actions_match_source_by_integration_type_and_source_type() -> Non
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_actions_fetch_active_sources_endpoint_including_remote_mcp_rows() -> None:
+async def test_actions_fetch_active_sources_endpoint_including_remote_mcp_rows() -> (
+    None
+):
     respx.get("http://cm.test/connectors").mock(
         return_value=Response(
             200,
@@ -154,7 +156,9 @@ async def test_actions_fetch_active_sources_endpoint_including_remote_mcp_rows()
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_active_source_prefetch_helper_uses_active_endpoint_for_remote_mcp_rows() -> None:
+async def test_active_source_prefetch_helper_uses_active_endpoint_for_remote_mcp_rows() -> (
+    None
+):
     active_sources = respx.get("http://cm.test/sources/active").mock(
         return_value=Response(
             200,
@@ -177,7 +181,9 @@ async def test_active_source_prefetch_helper_uses_active_endpoint_for_remote_mcp
         )
     )
     legacy_sources = respx.get("http://cm.test/sources").mock(
-        return_value=Response(500, json={"error": "sync-only endpoint should not be used"})
+        return_value=Response(
+            500, json={"error": "sync-only endpoint should not be used"}
+        )
     )
 
     sources = await fetch_active_sources_from_connector_manager("http://cm.test")
@@ -192,11 +198,9 @@ async def test_active_source_prefetch_helper_uses_active_endpoint_for_remote_mcp
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_chat_and_agent_prefetch_helpers_use_active_sources_endpoint(monkeypatch) -> None:
+async def test_chat_prefetch_uses_active_sources_endpoint(monkeypatch) -> None:
     chat_module = importlib.import_module("routers.chat")
-    executor_module = importlib.import_module("agents.executor")
     monkeypatch.setattr(chat_module, "CONNECTOR_MANAGER_URL", "http://cm.test")
-    monkeypatch.setattr(executor_module, "CONNECTOR_MANAGER_URL", "http://cm.test")
 
     active_sources = respx.get("http://cm.test/sources/active").mock(
         return_value=Response(
@@ -220,13 +224,13 @@ async def test_chat_and_agent_prefetch_helpers_use_active_sources_endpoint(monke
         )
     )
     legacy_sources = respx.get("http://cm.test/sources").mock(
-        return_value=Response(500, json={"error": "sync-only endpoint should not be used"})
+        return_value=Response(
+            500, json={"error": "sync-only endpoint should not be used"}
+        )
     )
 
     chat_sources = await chat_module._fetch_sources_from_connector_manager()
-    agent_sources = await executor_module._fetch_sources()
 
-    assert active_sources.call_count == 2
+    assert active_sources.call_count == 1
     assert not legacy_sources.called
     assert [source.id for source in chat_sources or []] == ["src-remote"]
-    assert [source.id for source in agent_sources or []] == ["src-remote"]
