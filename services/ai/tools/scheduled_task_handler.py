@@ -70,7 +70,8 @@ _EMAIL_WHEN = {
     "enum": [choice.value for choice in EmailWhen],
     "description": (
         "When to email the user: attention (the default) only if a run fails or waits "
-        "for them, every_run also sends them each result, never sends nothing."
+        "for them, every_run also sends them each result, never sends nothing. Use "
+        "every_run for a reminder, which is no use if the user doesn't see it."
     ),
 }
 
@@ -193,7 +194,9 @@ class ScheduledTaskToolHandler:
                 _definition(
                     RUN_TASK,
                     "Start a run of a scheduled task now, in a chat of its own. The user "
-                    "approves it first. You don't see the result here.",
+                    "approves it first. You don't see the result here, and a run started "
+                    "this way never sends an email. The user finds the result on the "
+                    "Scheduled page.",
                     {"id": _ID},
                     required=["id"],
                 ),
