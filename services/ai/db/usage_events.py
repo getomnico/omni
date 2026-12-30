@@ -21,7 +21,6 @@ class UsageEvent:
     provider_type: str
     user_id: str | None = None
     chat_id: str | None = None
-    agent_id: str | None = None
     agent_run_id: str | None = None
     team_id: str | None = None
     model_id: str | None = None
@@ -49,6 +48,8 @@ class UsageEventsRepository:
 
     async def insert(self, event: UsageEvent) -> None:
         pool = await self._get_pool()
+        # agent_id holds the scheduled task whose run started the chat. A task that was
+        # an agent has the same id, so its totals continue from the agent's.
         query = """
             INSERT INTO token_usage_events (
                 id, occurred_at, kind, purpose,
@@ -59,10 +60,17 @@ class UsageEventsRepository:
             )
             VALUES (
                 $1, COALESCE($2, NOW()), $3, $4,
-                $5, $6, $7, $8, $9,
-                $10, $11, $12,
-                $13, $14, $15, $16,
-                $17, $18, $19, $20
+                $5, $6::varchar,
+                (
+                    SELECT run.task_id
+                    FROM chats
+                    JOIN scheduled_task_runs run ON run.id = chats.scheduled_run_id
+                    WHERE chats.id = $6::varchar
+                ),
+                $7, $8,
+                $9, $10, $11,
+                $12, $13, $14, $15,
+                $16, $17, $18, $19
             )
         """
         async with pool.acquire() as conn:
@@ -74,7 +82,6 @@ class UsageEventsRepository:
                 event.purpose,
                 event.user_id,
                 event.chat_id,
-                event.agent_id,
                 event.agent_run_id,
                 event.team_id,
                 event.model_id,
