@@ -4,6 +4,7 @@ import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Request
+from google import genai
 from pydantic import BaseModel
 
 from config import AWS_REGION, USAGE_TIMEZONE
@@ -279,6 +280,26 @@ async def _list_gemini_models(
     ]
 
 
+async def _check_google_credentials(provider: LLMProvider) -> None:
+    """Calls Google, because the Gemini and Vertex AI model lists are built in."""
+    if isinstance(provider, GeminiProvider):
+        await provider.client.aio.models.list(config={"page_size": 1})
+    elif isinstance(provider, VertexAIProvider):
+        # Its own client, as a Claude model's client can't list anything. The project's
+        # own models, so that the answer depends on the project and region.
+        client = genai.Client(
+            vertexai=True, project=provider.project_id, location=provider.region
+        )
+        await client.aio.models.list(config={"page_size": 1, "query_base": False})
+
+
+async def _test_connection(
+    provider_type: ProviderType, provider: LLMProvider
+) -> list[AvailableModel]:
+    await _check_google_credentials(provider)
+    return await _list_provider_models(provider_type, provider, limit=1)
+
+
 async def _list_bedrock_models(
     region_name: str | None,
     limit: int = DISCOVERED_MODELS_LIMIT,
@@ -382,7 +403,7 @@ async def list_provider_model_catalog(provider_id: str) -> ListProviderModelsRes
 
 @router.post("/admin/providers/{provider_id}/test", response_model=TestModelResponse)
 async def test_model_provider(provider_id: str) -> TestModelResponse:
-    """List the provider's models, to check its saved config."""
+    """Ask the provider for its models, to check its saved config."""
     record = await _saved_provider(provider_id)
     try:
         provider_type = ProviderType(record.provider_type)
@@ -399,7 +420,7 @@ async def test_model_provider(provider_id: str) -> TestModelResponse:
     start = time.monotonic()
     try:
         models = await asyncio.wait_for(
-            _list_provider_models(provider_type, provider, limit=1),
+            _test_connection(provider_type, provider),
             timeout=15,
         )
         latency = int((time.monotonic() - start) * 1000)
