@@ -793,6 +793,7 @@ jobs:
             docker-context: web
             dockerfile: web/Dockerfile
             free-disk-space: false
+            build-args: OMNI_VERSION=${{ github.ref_name }}
           - image-name: omni-searcher
             docker-context: .
             dockerfile: services/searcher/Dockerfile

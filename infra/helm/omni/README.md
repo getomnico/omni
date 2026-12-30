@@ -267,6 +267,7 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `config.sessionCookieName` | `auth-session` | `SESSION_COOKIE_NAME` |
 | `config.sessionDurationDays` | `7` | `SESSION_DURATION_DAYS` |
 | `config.aiAnswerEnabled` | `false` | `AI_ANSWER_ENABLED` |
+| `config.updateCheckEnabled` | `true` | `UPDATE_CHECK_ENABLED`: tell admins about newer releases |
 | `config.doclingEnabled` | `false` | `DOCLING_ENABLED`, for a Docling you run yourself. Always on when `docling.enabled` is true |
 | `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
 | `config.semanticSearchTimeoutMs` | `5000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |

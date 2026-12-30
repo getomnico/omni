@@ -207,6 +207,9 @@
         "aiAnswerEnabled": {
           "type": "boolean"
         },
+        "updateCheckEnabled": {
+          "type": "boolean"
+        },
         "agentsEnabled": {
           "type": "boolean",
           "description": "No longer used. Accepted so that existing values files still upgrade."
