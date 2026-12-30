@@ -1,17 +1,50 @@
 import type { Issue, Project, Document as LinearDocument, ProjectUpdate, Comment, Team } from '@linear/sdk';
 import type { Document, DocumentMetadata, DocumentPermissions } from '@getomnico/connector';
-import type { LinearAttributes, LinearExtra } from './types.js';
+import type { DocumentAccess, LinearAttributes, LinearExtra } from './types.js';
 
 /** Team keys are only unique within a workspace, so the name also carries the source. */
 export function teamGroup(sourceId: string, teamKey: string): string {
   return `linear-team:${sourceId}:${teamKey}`;
 }
 
-function teamPermissions(teamGroups: string[]): DocumentPermissions {
-  if (teamGroups.length === 0) {
-    return { public: true, users: [], groups: [] };
+/** Everyone in the Linear workspace except guests. */
+export function workspaceGroup(sourceId: string): string {
+  return `linear-workspace:${sourceId}`;
+}
+
+/** Without any team, only the people named in `users` have access. */
+function teamPermissions(teamGroups: string[], users: string[] = []): DocumentPermissions {
+  return { public: false, users, groups: teamGroups };
+}
+
+export function documentPermissions(
+  access: DocumentAccess,
+  sourceId: string,
+  groupByTeamId: Map<string, string>,
+): DocumentPermissions {
+  const { project, team, issue, cycle, initiative, release } = access;
+  const teams = [
+    ...(project?.teams.nodes ?? []),
+    ...(release?.pipeline.teams.nodes ?? []),
+    team,
+    issue?.team,
+    cycle?.team,
+    initiative?.leadTeam,
+  ];
+  const groups = teams
+    .map(t => t && groupByTeamId.get(t.id))
+    .filter((group): group is string => group !== undefined && group !== null);
+  if (access.isWorkspaceLevel || (initiative && !initiative.leadTeam)) {
+    groups.push(workspaceGroup(sourceId));
   }
-  return { public: false, users: [], groups: teamGroups };
+  const users = [
+    access.personalUser,
+    ...access.sharedWith.map(shared => shared.user),
+    ...(issue?.sharedAccess.sharedWithUsers ?? []),
+  ]
+    .filter(user => user !== null)
+    .map(user => user.email.toLowerCase());
+  return teamPermissions([...new Set(groups)], [...new Set(users)]);
 }
 
 const MAX_CONTENT_LENGTH = 100_000;
@@ -212,7 +245,7 @@ export async function generateProjectContent(
 export async function mapLinearDocumentToDocument(
   doc: LinearDocument,
   contentId: string,
-  teamGroups: string[],
+  permissions: DocumentPermissions,
 ): Promise<Document> {
   const creator = await doc.creator;
   const project = await doc.project;
@@ -239,7 +272,7 @@ export async function mapLinearDocumentToDocument(
     title: doc.title,
     content_id: contentId,
     metadata,
-    permissions: teamPermissions(teamGroups),
+    permissions,
     attributes,
   };
 }

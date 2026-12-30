@@ -18,6 +18,8 @@ import {
   mapProjectUpdateToDocument,
   generateProjectUpdateContent,
   teamGroup,
+  documentPermissions,
+  workspaceGroup,
 } from './mappers.js';
 import type { LinearSyncState, LinearSourceConfig, LinearCredentials } from './types.js';
 
@@ -124,6 +126,10 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
     // wiped by hand.
     const isIncremental = ctx.syncMode !== SyncMode.FULL;
     const lastSyncAt = isIncremental ? state?.last_sync_at : undefined;
+    const startedAt = new Date().toISOString();
+    // Only a finished sync moves the date forward. An interrupted one starts over from the same
+    // date, because nothing records how far it got.
+    const progress: LinearSyncState = lastSyncAt ? { last_sync_at: lastSyncAt } : {};
     let docsSinceCheckpoint = 0;
 
     try {
@@ -134,13 +140,13 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         : teams;
 
       const groupByTeamId = new Map<string, string>();
-      for (const team of filteredTeams) {
+      for (const team of teams) {
         groupByTeamId.set(team.id, teamGroup(ctx.sourceId, team.key));
       }
 
-      // Sync group memberships for each team
+      // Projects and documents are synced for every team, even when issues are limited to some.
       logger.info('Syncing team memberships...');
-      for (const team of filteredTeams) {
+      for (const team of teams) {
         try {
           const members = await client.fetchTeamMembers(team.id);
           const memberEmails = members.map(m => m.email);
@@ -154,6 +160,12 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
           logger.warn(`Failed to sync members for team ${team.name}: ${e}`);
         }
       }
+
+      await ctx.emitGroupMembership(
+        workspaceGroup(ctx.sourceId),
+        await client.fetchWorkspaceMembers(),
+        'Linear workspace',
+      );
 
       // Sync issues per team
       for (const team of filteredTeams) {
@@ -182,7 +194,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
             await ctx.incrementUpdated(1);
             docsSinceCheckpoint++;
             if (docsSinceCheckpoint >= CHECKPOINT_INTERVAL) {
-              await ctx.saveCheckpoint({ last_sync_at: new Date().toISOString() });
+              await ctx.saveCheckpoint(progress);
               docsSinceCheckpoint = 0;
             }
           } catch (e) {
@@ -242,7 +254,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
           }
 
           if (docsSinceCheckpoint >= CHECKPOINT_INTERVAL) {
-            await ctx.saveCheckpoint({ last_sync_at: new Date().toISOString() });
+            await ctx.saveCheckpoint(progress);
             docsSinceCheckpoint = 0;
           }
         } catch (e) {
@@ -261,19 +273,12 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         }
         await ctx.incrementScanned();
         try {
-          // Resolve teams from the document's project (if any)
-          const docProject = await doc.project;
-          let docTeamGroups: string[] = [];
-          if (docProject) {
-            const docProjectTeams = await docProject.teams();
-            docTeamGroups = docProjectTeams.nodes
-              .map(t => groupByTeamId.get(t.id))
-              .filter((group): group is string => group !== undefined);
-          }
+          const access = await client.fetchDocumentAccess(doc.id);
+          const permissions = documentPermissions(access, ctx.sourceId, groupByTeamId);
 
           const content = await generateDocumentContent(doc);
           const contentId = await ctx.contentStorage.save(content, 'text/markdown');
-          const omniDoc = await mapLinearDocumentToDocument(doc, contentId, docTeamGroups);
+          const omniDoc = await mapLinearDocumentToDocument(doc, contentId, permissions);
           if (isIncremental) {
             await ctx.emitUpdated(omniDoc);
           } else {
@@ -282,7 +287,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
           await ctx.incrementUpdated(1);
           docsSinceCheckpoint++;
           if (docsSinceCheckpoint >= CHECKPOINT_INTERVAL) {
-            await ctx.saveCheckpoint({ last_sync_at: new Date().toISOString() });
+            await ctx.saveCheckpoint(progress);
             docsSinceCheckpoint = 0;
           }
         } catch (e) {
@@ -292,7 +297,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         }
       }
 
-      await ctx.complete({ last_sync_at: new Date().toISOString() });
+      await ctx.complete({ last_sync_at: startedAt } satisfies LinearSyncState);
       logger.info(`Sync completed: ${ctx.documentsScanned} scanned, ${ctx.documentsEmitted} emitted`);
     } catch (e) {
       logger.error({ err: e }, 'Sync failed with unexpected error');
