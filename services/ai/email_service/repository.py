@@ -98,6 +98,15 @@ def get_env_email_config() -> Optional[SMTPConfig]:
     )
 
 
+async def can_send_email(pool: Optional[Pool] = None) -> bool:
+    """Whether there is a provider, connected or from the environment."""
+    pool = pool or await get_db_pool()
+    connected = await pool.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM email_providers WHERE is_current AND NOT is_deleted)"
+    )
+    return connected or get_env_email_config() is not None
+
+
 async def get_current_email_provider(
     pool: Optional[Pool] = None,
 ) -> Optional[EmailProviderConfig]:

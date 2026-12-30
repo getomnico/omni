@@ -134,7 +134,9 @@ def memory_toolset(provider: MemoryProvider, *, read_only: bool = False) -> Tool
 SCHEDULED_TASKS_TOOLSET = "scheduled_tasks"
 
 
-def scheduled_tasks_toolset(service: ScheduledTaskService) -> Toolset:
+def scheduled_tasks_toolset(
+    service: ScheduledTaskService, *, can_email: bool
+) -> Toolset:
     return Toolset(
         name=SCHEDULED_TASKS_TOOLSET,
         summary=(
@@ -154,7 +156,7 @@ def scheduled_tasks_toolset(service: ScheduledTaskService) -> Toolset:
                 "cron",
             }
         ),
-        handlers=[ScheduledTaskToolHandler(service)],
+        handlers=[ScheduledTaskToolHandler(service, can_email=can_email)],
     )
 
 

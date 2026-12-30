@@ -74,6 +74,11 @@ _EMAIL_WHEN = {
         "every_run for a reminder, which is no use if the user doesn't see it."
     ),
 }
+_NO_EMAIL = (
+    "No email provider is set up, so Omni can't email the user, not even if a run fails. "
+    "Results only show on the Scheduled page. Don't promise an email. An admin can "
+    "connect a provider in Settings > Email."
+)
 
 
 class _Input(BaseModel):
@@ -114,8 +119,11 @@ class _Tool:
 
 
 class ScheduledTaskToolHandler:
-    def __init__(self, service: ScheduledTaskService) -> None:
+    def __init__(self, service: ScheduledTaskService, *, can_email: bool) -> None:
         self._service = service
+        self._can_email = can_email
+        email_when = {"email_when": _EMAIL_WHEN} if can_email else {}
+        email_note = "" if can_email else f" {_NO_EMAIL}"
         tools = [
             _Tool(
                 _definition(
@@ -131,7 +139,8 @@ class ScheduledTaskToolHandler:
                 _definition(
                     CREATE_TASK,
                     "Schedule a task for the user. Give either cron or run_at. The user "
-                    "approves it first. In a project chat, the task belongs to the project.",
+                    "approves it first. In a project chat, the task belongs to the project."
+                    + email_note,
                     {
                         "name": {
                             "type": "string",
@@ -142,7 +151,7 @@ class ScheduledTaskToolHandler:
                             "description": _INSTRUCTIONS,
                         },
                         **_SCHEDULE_PROPERTIES,
-                        "email_when": _EMAIL_WHEN,
+                        **email_when,
                     },
                     required=["name", "instructions"],
                 ),
@@ -154,7 +163,7 @@ class ScheduledTaskToolHandler:
                     UPDATE_TASK,
                     "Change a scheduled task. Pass only what changes. New instructions "
                     "replace the old ones, so read those in full first. The user "
-                    "approves the change first.",
+                    "approves the change first." + email_note,
                     {
                         "id": _ID,
                         "name": {"type": "string", "description": "New name."},
@@ -163,7 +172,7 @@ class ScheduledTaskToolHandler:
                             "description": _INSTRUCTIONS,
                         },
                         **_SCHEDULE_PROPERTIES,
-                        "email_when": _EMAIL_WHEN,
+                        **email_when,
                     },
                     required=["id"],
                 ),
@@ -234,7 +243,7 @@ class ScheduledTaskToolHandler:
         try:
             if tool_name == CREATE_TASK:
                 await self._service.check_create(
-                    context.user_id, _new_task(tool_input, context), now
+                    context.user_id, self._new_task(tool_input, context), now
                 )
             elif tool_name == UPDATE_TASK:
                 task, changes = await self._changes(tool_input, context.user_id)
@@ -277,22 +286,24 @@ class ScheduledTaskToolHandler:
         params = _ListInput.model_validate(tool_input)
         if params.id is not None:
             return _json(
-                {"task": _describe(await self._service.get(user_id, params.id))}
+                {"task": self._describe(await self._service.get(user_id, params.id))}
             )
         tasks = await self._service.list(user_id)
-        return _json({"tasks": [_describe(task, shorten=True) for task in tasks]})
+        return _json({"tasks": [self._describe(task, shorten=True) for task in tasks]})
 
     async def _create(
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
-        task = await self._service.create(user_id, _new_task(tool_input, context))
-        return _done("created", task)
+        task = await self._service.create(user_id, self._new_task(tool_input, context))
+        return self._done("created", task)
 
     async def _update(
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
         task, changes = await self._changes(tool_input, user_id)
-        return _done("changed", await self._service.update(user_id, task.id, changes))
+        return self._done(
+            "changed", await self._service.update(user_id, task.id, changes)
+        )
 
     async def _pause(
         self, tool_input: dict, user_id: str, context: ToolContext
@@ -309,14 +320,14 @@ class ScheduledTaskToolHandler:
     ) -> ToolResult:
         task_id = _TaskInput.model_validate(tool_input).id
         task = await self._service.update(user_id, task_id, TaskChanges(status=status))
-        return _done("paused" if status is TaskStatus.PAUSED else "resumed", task)
+        return self._done("paused" if status is TaskStatus.PAUSED else "resumed", task)
 
     async def _run_now(
         self, tool_input: dict, user_id: str, context: ToolContext
     ) -> ToolResult:
         task_id = _TaskInput.model_validate(tool_input).id
         await self._service.run_now(user_id, task_id)
-        return _done("run started", await self._service.get(user_id, task_id))
+        return self._done("run started", await self._service.get(user_id, task_id))
 
     async def _delete(
         self, tool_input: dict, user_id: str, context: ToolContext
@@ -329,6 +340,7 @@ class ScheduledTaskToolHandler:
         self, tool_input: dict, user_id: str
     ) -> tuple[ScheduledTask, TaskChanges]:
         params = _UpdateInput.model_validate(tool_input)
+        self._check_email(params)
         task = await self._service.get(user_id, params.id)
         schedule: ScheduleInput | None = None
         if params.cron is not None or params.run_at is not None:
@@ -351,6 +363,36 @@ class ScheduledTaskToolHandler:
             raise ScheduledTaskError("Say what to change.")
         return task, changes
 
+    def _new_task(self, tool_input: dict, context: ToolContext) -> NewTask:
+        params = _CreateInput.model_validate(tool_input)
+        self._check_email(params)
+        return NewTask(
+            name=params.name,
+            instructions=params.instructions,
+            schedule=ScheduleInput(
+                cron=params.cron, local_time=params.run_at, timezone=params.timezone
+            ),
+            project_id=context.project_id,
+            email_when=params.email_when or EmailWhen.ATTENTION,
+        )
+
+    def _check_email(self, params: _ScheduleFields) -> None:
+        if not self._can_email and params.email_when not in (None, EmailWhen.NEVER):
+            raise ScheduledTaskError(_NO_EMAIL)
+
+    def _describe(
+        self, task: ScheduledTask, *, shorten: bool = False
+    ) -> dict[str, str | None]:
+        email = (
+            {"email_when": task.email_when.value}
+            if self._can_email
+            else {"email": _NO_EMAIL}
+        )
+        return {**_describe(task, shorten=shorten), **email}
+
+    def _done(self, status: str, task: ScheduledTask) -> ToolResult:
+        return _json({"status": status, "task": self._describe(task, shorten=True)})
+
 
 def _definition(
     name: str,
@@ -369,19 +411,6 @@ def _definition(
     }
 
 
-def _new_task(tool_input: dict, context: ToolContext) -> NewTask:
-    params = _CreateInput.model_validate(tool_input)
-    return NewTask(
-        name=params.name,
-        instructions=params.instructions,
-        schedule=ScheduleInput(
-            cron=params.cron, local_time=params.run_at, timezone=params.timezone
-        ),
-        project_id=context.project_id,
-        email_when=params.email_when or EmailWhen.ATTENTION,
-    )
-
-
 def _describe(task: ScheduledTask, *, shorten: bool = False) -> dict[str, str | None]:
     zone = ZoneInfo(task.schedule.timezone)
 
@@ -398,7 +427,6 @@ def _describe(task: ScheduledTask, *, shorten: bool = False) -> dict[str, str | 
         "status": task.status.value,
         "timezone": task.schedule.timezone,
         "next_run": local(task.next_run_at) if task.next_run_at else None,
-        "email_when": task.email_when.value,
         "instructions": instructions,
     }
     if isinstance(task.schedule, Recurring):
@@ -408,10 +436,6 @@ def _describe(task: ScheduledTask, *, shorten: bool = False) -> dict[str, str | 
     if app_url:
         described["link"] = f"{app_url.rstrip('/')}/scheduled/{task.id}"
     return described
-
-
-def _done(status: str, task: ScheduledTask) -> ToolResult:
-    return _json({"status": status, "task": _describe(task, shorten=True)})
 
 
 def _invalid(error: ValidationError) -> str:

@@ -65,6 +65,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
+from email_service.repository import can_send_email
 from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import MemoryMode, resolve_memory_mode
 from prompts import (
@@ -383,7 +384,8 @@ async def _build_registry(
     if can_schedule:
         builtin_toolsets.append(
             scheduled_tasks_toolset(
-                ScheduledTaskService(state.provider_cache, state.redis_client)
+                ScheduledTaskService(state.provider_cache, state.redis_client),
+                can_email=await can_send_email(),
             )
         )
 
