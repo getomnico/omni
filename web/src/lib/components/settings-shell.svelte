@@ -17,7 +17,6 @@
     import { page } from '$app/state'
     import {
         ArrowLeft,
-        Bot,
         Brain,
         Cable,
         ChartColumn,
@@ -41,11 +40,10 @@
         email: string
         isAdmin: boolean
         doclingEnabled: boolean
-        agentsEnabled: boolean
         children: Snippet
     }
 
-    let { title, email, isAdmin, doclingEnabled, agentsEnabled, children }: Props = $props()
+    let { title, email, isAdmin, doclingEnabled, children }: Props = $props()
 
     const personalNavItems = $derived<AdminNavItem[]>([
         { id: 'profile', href: '/settings/profile', label: 'Profile', icon: User },
@@ -140,9 +138,6 @@
             label: 'Scheduled tasks',
             icon: Clock,
         },
-        ...(agentsEnabled
-            ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org agents', icon: Bot }]
-            : []),
     ])
 
     const coreAdminIds = $derived(new Set(coreAdminNavItems.map((item) => item.id)))

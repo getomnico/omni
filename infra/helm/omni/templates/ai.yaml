@@ -46,8 +46,6 @@
   value: {{ .Values.ai.defaultMaxTokens | quote }}
 - name: APPROVAL_TIMEOUT_SECONDS
   value: {{ .Values.ai.approvalTimeoutSeconds | quote }}
-- name: AGENTS_ENABLED
-  value: {{ .Values.config.agentsEnabled | quote }}
 {{- if .Values.podSecurity.restricted }}
 {{- /* The non-root user has HOME=/, which it can't write; tokenizer downloads are cached under it. */}}
 - name: HOME

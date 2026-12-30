@@ -16,6 +16,7 @@ import ipaddress
 import os
 import re
 import socket
+import ssl
 from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any
@@ -249,32 +250,136 @@ def checked_region(region: str) -> str:
     return region
 
 
-def connection_failure_message(error: BaseException) -> str:
-    """Says why a connection failed, without repeating what the other server sent."""
+def _error_chain(error: BaseException) -> list[BaseException]:
     chain: list[BaseException] = []
-    current: BaseException | None = error
-    while current is not None and current not in chain:
+    pending = [error]
+    while pending:
+        current = pending.pop(0)
+        if current in chain:
+            continue
         chain.append(current)
-        current = current.__cause__ or current.__context__
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+        cause = current.__cause__ or current.__context__
+        if cause is not None:
+            pending.append(cause)
+    return chain
+
+
+def public_url(url: str) -> str | None:
+    """A URL that's safe to show: without credentials, query or fragment."""
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    return str(parsed.copy_with(userinfo=b"", query=None, fragment=None))
+
+
+def _request(chain: list[BaseException]) -> httpx.Request | None:
+    for e in chain:
+        try:
+            request = getattr(e, "request", None)
+        except RuntimeError:  # httpx raises this when no request was attached.
+            continue
+        if isinstance(request, httpx.Request):
+            return request
+    return None
+
+
+def error_status_code(error: BaseException) -> int | None:
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int):
+        return status
+    # boto3 errors keep it in the response metadata.
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        metadata = response.get("ResponseMetadata")
+        if isinstance(metadata, dict):
+            status = metadata.get("HTTPStatusCode")
+            if isinstance(status, int):
+                return status
+    return None
+
+
+def redact(text: str, secret: str | None) -> str:
+    """Removes an API key, also the masked form that some providers send back."""
+    if secret and secret.strip():
+        text = text.replace(secret.strip(), "[API key]")
+    return re.sub(r"[\w.-]*\*{3,}[\w.-]*", "[API key]", text)
+
+
+def connection_failure_message(error: BaseException, url: str | None = None) -> str:
+    """Says why a connection failed and what to check.
+
+    It never repeats what the other server sent. ``url`` is the configured address,
+    for errors that don't carry the request that failed.
+    """
+    chain = _error_chain(error)
 
     for e in chain:
         if isinstance(e, AddressNotAllowed):
             return str(e)
-    for e in chain:
-        status = getattr(e, "status_code", None)
-        if isinstance(status, int):
-            if status in (401, 403):
-                return f"The server refused the API key (HTTP {status})"
-            if status == 404:
-                return "The server has nothing at this address (HTTP 404). Check the URL and model"
-            if status == 429:
-                return "The server's rate limit or quota was reached (HTTP 429)"
-            return f"The server returned an error (HTTP {status})"
+
+    request = _request(chain)
+    tried = public_url(str(request.url) if request else url) if request or url else None
+    server = tried or "The server"
+
+    status = next((s for e in chain if (s := error_status_code(e)) is not None), None)
+    if status is not None:
+        if status == 401:
+            return f"{server} rejected the API key (HTTP 401). Check that the key is right for this service"
+        if status == 403:
+            return f"{server} refused access (HTTP 403). Check what the API key is allowed to do"
+        if status == 404:
+            return (
+                f"Nothing was found at {server} (HTTP 404). Check the path in the URL"
+            )
+        if status == 429:
+            return f"{server} says the rate limit or quota was reached (HTTP 429)"
+        return f"{server} returned an error (HTTP {status})"
+
+    host = httpx.URL(tried).netloc.decode() if tried else "the server"
+    if any(isinstance(e, socket.gaierror) for e in chain):
+        return f"Host not found: {host}. Check the address for typos"
+    if any(isinstance(e, ssl.SSLError) for e in chain):
+        return f"Secure connection to {host} failed. Check its certificate, and that it serves HTTPS"
+    if any(isinstance(e, ConnectionRefusedError) for e in chain):
+        return f"Connection refused by {host}. Check the port, and that the server is running"
     if any(isinstance(e, (TimeoutError, httpx.TimeoutException)) for e in chain):
-        return "The server didn't answer in time"
+        return f"{server} didn't answer in time. Check the address, and that no firewall blocks it"
     if any(isinstance(e, httpx.TransportError) for e in chain):
-        return "Could not connect to the server"
-    return "The server didn't answer the way a model provider does"
+        return f"Could not connect to {host}. Check the address and the network"
+    return f"{server} didn't answer the way a model provider does. Check the URL"
+
+
+def connection_failure_detail(
+    error: BaseException, *, secret: str | None, include_reply: bool
+) -> str:
+    """The underlying error, for an admin to copy.
+
+    ``include_reply`` keeps what the other server sent. Leave it off for an address
+    that an admin entered, which could be any server on the private network.
+    """
+    chain = _error_chain(error)
+    request = _request(chain)
+    root = chain[-1]
+    status = next((s for e in chain if (s := error_status_code(e)) is not None), None)
+
+    if include_reply:
+        lines = [f"{type(error).__name__}: {error}"]
+        if root is not error:
+            lines.append(f"Caused by {type(root).__name__}: {root}")
+    elif status is not None:
+        lines = [f"HTTP {status} {httpx.codes.get_reason_phrase(status)}".rstrip()]
+    elif isinstance(root, (OSError, AddressNotAllowed, httpx.ConnectError)):
+        lines = [f"{type(root).__name__}: {root}"]
+    else:
+        # Other messages can quote the reply or the request headers.
+        lines = [type(root).__name__]
+
+    if request and (url := public_url(str(request.url))):
+        lines.append(f"{request.method} {url}")
+    return redact("\n".join(lines), secret)
 
 
 class RefuseOutbound:

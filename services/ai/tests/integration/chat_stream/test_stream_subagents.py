@@ -463,7 +463,7 @@ class TestDelegate:
                 "assistant",
             ]
 
-        # Sub-agents live in agent_runs, outside the background agents queue.
+        # Nothing claims the runs of sub-agents from a queue.
         async with db_pool.acquire() as conn:
             stored = await conn.fetch(
                 "SELECT id, trigger_type, agent_id, claim_token, lease_expires_at, "

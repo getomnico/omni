@@ -26,7 +26,7 @@ async def test_workspace_group_membership_emitted(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -62,7 +62,7 @@ async def test_member_without_email_skipped(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -93,7 +93,7 @@ async def test_sync_completes_when_users_capability_is_missing(
         )
 
         resp = await cm_client.post(
-            "/sync", json={"source_id": source_id, "sync_type": "full"}
+            "/sync", json={"source_id": source_id, "sync_mode": "full"}
         )
         assert resp.status_code == 200, resp.text
         sync_run_id = resp.json()["sync_run_id"]

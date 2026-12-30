@@ -21,7 +21,6 @@
     title="Settings"
     email={data.user.email}
     isAdmin={data.user.role === 'admin'}
-    doclingEnabled={data.doclingEnabled}
-    agentsEnabled={data.agentsEnabled}>
+    doclingEnabled={data.doclingEnabled}>
     {@render children()}
 </SettingsShell>

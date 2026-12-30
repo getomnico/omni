@@ -10,10 +10,8 @@ Uses existing db_pool/redis fixtures from conftest.py.
 
 import hashlib
 import os
-import json
 import subprocess
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -25,8 +23,6 @@ from testcontainers.core.waiting_utils import wait_for_logs
 from ulid import ULID
 
 from db import UsersRepository
-from agents.executor import _build_agent_registry
-from agents.models import Agent
 from db.models import Chat, Source
 import db.connection
 from prompts import build_chat_system_prompt
@@ -280,32 +276,6 @@ def _make_chat(user_id: str) -> Chat:
         title=None,
         created_at=None,
         updated_at=None,
-    )
-
-
-def _make_agent(
-    user_id: str,
-    *,
-    agent_type: str,
-    allowed_sources: list[dict] | None = None,
-    allowed_actions: list[str] | None = None,
-) -> Agent:
-    now = datetime.now(UTC)
-    return Agent(
-        id=str(ULID()),
-        user_id=user_id,
-        name="Test Agent",
-        instructions="Test instructions",
-        agent_type=agent_type,
-        schedule_type="interval",
-        schedule_value="60",
-        model_id=None,
-        allowed_sources=allowed_sources or [],
-        allowed_actions=allowed_actions or [],
-        is_enabled=True,
-        is_deleted=False,
-        created_at=now,
-        updated_at=now,
     )
 
 
@@ -666,233 +636,6 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         assert exposed == {"gmail__send_email", "gmail__list_threads"}
     finally:
         await redis_client.delete("connector:manifest:gmail_test")
-        async with db_pool.acquire() as conn:
-            await _cleanup_sources(conn, test_user)
-
-
-@pytest.mark.asyncio
-async def test_agent_registry_applies_user_agent_source_filter(
-    db_pool,
-    test_user,
-    _patch_db_pool,
-    connector_manager_url,
-    redis_client,
-    healthy_connector_url,
-    monkeypatch,
-):
-    monkeypatch.setattr("agents.executor.CONNECTOR_MANAGER_URL", connector_manager_url)
-    monkeypatch.setattr("agents.executor.SANDBOX_URL", "")
-
-    gmail_source_id = str(ULID())
-    drive_source_id = str(ULID())
-    sources = [
-        Source(
-            id=gmail_source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            is_deleted=False,
-        ),
-        Source(
-            id=drive_source_id,
-            name="Team Drive",
-            source_type="google_drive",
-            is_active=True,
-            is_deleted=False,
-        ),
-    ]
-    async with db_pool.acquire() as conn:
-        await _insert_source(
-            conn,
-            source_id=gmail_source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            created_by=test_user,
-        )
-        await _insert_source(
-            conn,
-            source_id=drive_source_id,
-            name="Team Drive",
-            source_type="google_drive",
-            is_active=True,
-            created_by=test_user,
-        )
-
-    manifest = {
-        "name": "agent_filter_test",
-        "display_name": "Agent Filter Test",
-        "version": "1.0.0",
-        "sync_modes": ["full"],
-        "connector_id": "agent_filter_test",
-        "connector_url": healthy_connector_url,
-        "source_types": ["gmail", "google_drive"],
-        "description": None,
-        "actions": [
-            {
-                "name": "send_email",
-                "description": "Send an email.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "write",
-                "source_types": [],
-                "admin_only": False,
-            },
-            {
-                "name": "list_threads",
-                "description": "List threads.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "read",
-                "source_types": [],
-                "admin_only": False,
-            },
-        ],
-        "search_operators": [],
-        "read_only": False,
-        "extra_schema": None,
-        "attributes_schema": None,
-        "mcp_enabled": False,
-        "prompts": [],
-        "skills": [],
-        "resources": [],
-        "oauth": None,
-    }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register",
-            json=manifest,
-            headers=connector_headers(manifest["connector_id"]),
-        )
-        if register_resp.is_error:
-            pytest.fail(register_resp.text)
-        register_resp.raise_for_status()
-
-    try:
-        agent = _make_agent(
-            test_user,
-            agent_type="user",
-            allowed_sources=[{"source_id": gmail_source_id, "modes": ["read"]}],
-        )
-        result = await _build_agent_registry(
-            _make_app_state(), agent, sources, loaded_toolsets=set()
-        )
-
-        assert result.connector_handlers
-        connector_handler = result.connector_handlers[0]
-        assert set(connector_handler.actions) == {"gmail__list_threads"}
-        assert connector_handler.requires_approval("gmail__list_threads") is False
-        assert result.toolsets == [
-            {
-                "source_id": gmail_source_id,
-                "source_type": "gmail",
-                "source_name": "Work Gmail",
-                "tool_count": 1,
-                "sample_tool_names": ["list_threads"],
-            }
-        ]
-    finally:
-        await redis_client.delete("connector:manifest:agent_filter_test")
-        async with db_pool.acquire() as conn:
-            await _cleanup_sources(conn, test_user)
-
-
-@pytest.mark.asyncio
-async def test_agent_registry_applies_org_agent_action_whitelist(
-    db_pool,
-    test_user,
-    _patch_db_pool,
-    connector_manager_url,
-    redis_client,
-    healthy_connector_url,
-    monkeypatch,
-):
-    monkeypatch.setattr("agents.executor.CONNECTOR_MANAGER_URL", connector_manager_url)
-    monkeypatch.setattr("agents.executor.SANDBOX_URL", "")
-
-    source_id = str(ULID())
-    sources = [
-        Source(
-            id=source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            is_deleted=False,
-        )
-    ]
-    async with db_pool.acquire() as conn:
-        await _insert_source(
-            conn,
-            source_id=source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            created_by=test_user,
-        )
-
-    manifest = {
-        "name": "agent_whitelist_test",
-        "display_name": "Agent Whitelist Test",
-        "version": "1.0.0",
-        "sync_modes": ["full"],
-        "connector_id": "agent_whitelist_test",
-        "connector_url": healthy_connector_url,
-        "source_types": ["gmail"],
-        "description": None,
-        "actions": [
-            {
-                "name": "send_email",
-                "description": "Send an email.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "write",
-                "source_types": [],
-                "admin_only": False,
-            },
-            {
-                "name": "list_threads",
-                "description": "List threads.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "read",
-                "source_types": [],
-                "admin_only": False,
-            },
-        ],
-        "search_operators": [],
-        "read_only": False,
-        "extra_schema": None,
-        "attributes_schema": None,
-        "mcp_enabled": False,
-        "prompts": [],
-        "skills": [],
-        "resources": [],
-        "oauth": None,
-    }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register",
-            json=manifest,
-            headers=connector_headers(manifest["connector_id"]),
-        )
-        if register_resp.is_error:
-            pytest.fail(register_resp.text)
-        register_resp.raise_for_status()
-
-    try:
-        agent = _make_agent(
-            test_user,
-            agent_type="org",
-            allowed_actions=["gmail__list_threads"],
-        )
-        result = await _build_agent_registry(
-            _make_app_state(), agent, sources, loaded_toolsets=set()
-        )
-
-        assert result.connector_handlers
-        connector_handler = result.connector_handlers[0]
-        assert set(connector_handler.actions) == {"gmail__list_threads"}
-        assert connector_handler.requires_approval("gmail__list_threads") is False
-        assert result.toolsets[0]["tool_count"] == 1
-        assert result.toolsets[0]["sample_tool_names"] == ["list_threads"]
-    finally:
-        await redis_client.delete("connector:manifest:agent_whitelist_test")
         async with db_pool.acquire() as conn:
             await _cleanup_sources(conn, test_user)
 

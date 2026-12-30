@@ -8,11 +8,18 @@ record the exact `system_prompt` and `tools` sent to the model.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import time
+from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from testcontainers.core.container import DockerContainer
+from testcontainers.core.waiting_utils import wait_for_logs
 from ulid import ULID
 
 import db.connection
@@ -21,11 +28,6 @@ from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo
 from routers import chat_router
 from state import AppState
 from tests.helpers import text_response_events, tool_call_events
-from tests.integration.test_background_agents import (  # noqa: F401
-    searcher_container,
-    searcher_image,
-    searcher_url,
-)
 from tests.integration.test_dynamic_sources import (  # noqa: F401
     connector_headers,
     connector_manager_container,
@@ -38,6 +40,83 @@ from tools.searcher_tool import SearcherTool
 pytestmark = pytest.mark.integration
 
 SOURCE_ID = "src-gmail-main"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SEARCHER_IMAGE_TAG = "omni-searcher:test"
+
+
+@pytest.fixture(scope="session")
+def searcher_image():
+    """Build the searcher Docker image once per session."""
+    result = subprocess.run(
+        [
+            "docker",
+            "build",
+            "-f",
+            "services/searcher/Dockerfile",
+            "-t",
+            SEARCHER_IMAGE_TAG,
+            ".",
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    if result.returncode != 0:
+        pytest.skip(f"Failed to build searcher image: {result.stderr[-500:]}")
+    return SEARCHER_IMAGE_TAG
+
+
+@pytest.fixture(scope="session")
+def searcher_container(searcher_image, initialized_db, redis_container):
+    """Start a real searcher container pointing at the test DB and Redis."""
+    pg_container = initialized_db
+    pg_port = pg_container.get_exposed_port(5432)
+    redis_port = redis_container.get_exposed_port(6379)
+
+    container = (
+        DockerContainer(searcher_image)
+        .with_exposed_ports(8002)
+        .with_env("DATABASE_HOST", "host.docker.internal")
+        .with_env("DATABASE_PORT", str(pg_port))
+        .with_env("DATABASE_USERNAME", "test_service")
+        .with_env("DATABASE_PASSWORD", "test-service")
+        .with_env("DATABASE_NAME", "test")
+        .with_env("REDIS_URL", f"redis://host.docker.internal:{redis_port}")
+        .with_env("PORT", "8002")
+        .with_env("AI_SERVICE_URL", "http://localhost:9999")
+        .with_env("SEARCHER_SERVICE_SECRET", os.environ["SEARCHER_SERVICE_SECRET"])
+    )
+    container._kwargs = {"extra_hosts": {"host.docker.internal": "host-gateway"}}
+
+    with container:
+        wait_for_logs(container, "listening on", timeout=30)
+        time.sleep(1)
+
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(8002)
+        url = f"http://{host}:{port}"
+
+        for attempt in range(10):
+            try:
+                resp = httpx.get(f"{url}/health", timeout=3.0)
+                if resp.status_code == 200:
+                    break
+            except Exception:
+                pass
+            time.sleep(1)
+        else:
+            logs = container.get_logs()
+            pytest.fail(f"Searcher failed to become healthy. Logs: {logs}")
+
+        yield container
+
+
+@pytest.fixture(scope="session")
+def searcher_url(searcher_container):
+    host = searcher_container.get_container_host_ip()
+    port = searcher_container.get_exposed_port(8002)
+    return f"http://{host}:{port}"
 
 
 class _RecordingSearcherClient:

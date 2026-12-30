@@ -65,7 +65,6 @@ export const POST: RequestHandler = async (event) => {
             userId,
             undefined,
             modelId,
-            undefined,
             projectId,
             approvalMode,
         )
@@ -78,7 +77,7 @@ export const POST: RequestHandler = async (event) => {
         await emitRequestEvent(event, 'chat.created', {
             chatId: chat.id,
             projectId: chat.projectId,
-            agentId: chat.agentId,
+            agentId: null,
         })
 
         return json({ chatId: chat.id }, { status: 200 })

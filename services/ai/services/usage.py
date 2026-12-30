@@ -20,8 +20,6 @@ class UsagePurpose(StrEnum):
     CHAT = "chat"
     TITLE_GENERATION = "title_generation"
     COMPACTION = "compaction"
-    AGENT_RUN = "agent_run"
-    AGENT_SUMMARY = "agent_summary"
     SEARCH_SUMMARY = "search_summary"
     SUGGESTED_QUESTIONS = "suggested_questions"
     EMBEDDING_INDEX = "embedding_index"
@@ -42,6 +40,7 @@ class UsageContext:
     provider_type: str
     purpose: UsagePurpose
     chat_id: str | None = None
+    # Always None since agents became scheduled tasks. Kept while extensions still read it.
     agent_id: str | None = None
     agent_run_id: str | None = None
 

@@ -41,7 +41,7 @@ def _empty_response() -> SearchResponse:
 
 
 @pytest.mark.asyncio
-async def test_user_search_sends_user_identity_without_admin_access():
+async def test_search_sends_user_identity():
     handler, searcher = _handler(_empty_response())
 
     await handler.execute(
@@ -53,25 +53,6 @@ async def test_user_search_sends_user_identity_without_admin_access():
     request = _sent_request(searcher)
     assert request.user_id == "u1"
     assert request.user_email == "u1@example.com"
-    assert request.admin_access is False
-
-
-@pytest.mark.asyncio
-async def test_org_agent_search_requests_admin_access_instead_of_a_user():
-    """The searcher rejects requests with neither identity nor admin_access,
-    so org agents (no user, permission checks skipped) must ask for it."""
-    handler, searcher = _handler(_empty_response())
-
-    await handler.execute(
-        "search",
-        {"query": "roadmap"},
-        ToolContext(chat_id="run-1", user_id=None, skip_permission_check=True),
-    )
-
-    request = _sent_request(searcher)
-    assert request.admin_access is True
-    assert request.user_id is None
-    assert request.user_email is None
 
 
 @pytest.mark.asyncio

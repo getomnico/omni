@@ -76,7 +76,6 @@ export class ChatRepository {
         userId: string,
         title?: string,
         modelId?: string,
-        agentId?: string,
         projectId?: string,
         approvalMode: ApprovalMode = 'ask',
     ): Promise<Chat> {
@@ -88,7 +87,6 @@ export class ChatRepository {
                 userId,
                 title,
                 modelId: modelId || null,
-                agentId: agentId || null,
                 projectId: projectId || null,
                 approvalMode,
             })

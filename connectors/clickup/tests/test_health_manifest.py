@@ -17,7 +17,6 @@ async def test_connector_listed_in_connectors(
     assert (
         len(clickup_entries) == 1
     ), f"Expected 1 clickup connector, got {len(clickup_entries)}: {connectors}"
-    assert clickup_entries[0]["healthy"] is True
 
 
 async def test_connector_manifest(

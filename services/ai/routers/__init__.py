@@ -4,7 +4,6 @@ from .embeddings import router as embeddings_router
 from .extraction import router as extraction_router
 from .prompts import router as prompts_router
 from .model_providers import router as model_providers_router
-from .agents import router as agents_router
 from .uploads import router as uploads_router
 from .usage import router as usage_router
 from .internal import router as internal_router
@@ -19,7 +18,6 @@ __all__ = [
     "extraction_router",
     "prompts_router",
     "model_providers_router",
-    "agents_router",
     "uploads_router",
     "usage_router",
     "internal_router",

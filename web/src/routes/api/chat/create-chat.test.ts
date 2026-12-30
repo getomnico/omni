@@ -57,7 +57,6 @@ describe('POST /api/chat', () => {
             undefined,
             undefined,
             undefined,
-            undefined,
             'ask',
         )
     })
@@ -98,18 +97,17 @@ describe('POST /api/chat', () => {
             undefined,
             'm1',
             undefined,
-            undefined,
             'ask',
         )
     })
 
     it('starts in auto-approve only where the workspace allows it', async () => {
         await createChat({ approvalMode: 'auto' })
-        expect(vi.mocked(chatRepository.create).mock.lastCall?.[5]).toBe('auto')
+        expect(vi.mocked(chatRepository.create).mock.lastCall?.[4]).toBe('auto')
 
         vi.mocked(skipApprovalsEnabled).mockResolvedValueOnce(false)
         await createChat({ approvalMode: 'auto' })
-        expect(vi.mocked(chatRepository.create).mock.lastCall?.[5]).toBe('ask')
+        expect(vi.mocked(chatRepository.create).mock.lastCall?.[4]).toBe('ask')
 
         expect((await createChat({ approvalMode: 'everything' })).status).toBe(400)
     })

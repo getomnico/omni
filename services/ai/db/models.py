@@ -440,7 +440,6 @@ class Chat:
     model_id: str | None
     created_at: datetime
     updated_at: datetime
-    agent_id: str | None = None
     project_id: str | None = None
     # The run of a scheduled task that started this chat, if any.
     scheduled_run_id: str | None = None
@@ -448,7 +447,7 @@ class Chat:
     @property
     def needs_routing(self) -> bool:
         """A chat created without a model gets one from its first message."""
-        return self.model_id is None and self.agent_id is None
+        return self.model_id is None
 
     @classmethod
     def from_row(cls, row: dict) -> "Chat":
@@ -463,7 +462,6 @@ class Chat:
             model_id=model_id,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            agent_id=row.get("agent_id"),
             project_id=row.get("project_id"),
             scheduled_run_id=row.get("scheduled_run_id"),
         )
@@ -475,7 +473,6 @@ class Chat:
             "user_id": self.user_id,
             "title": self.title,
             "model_id": self.model_id,
-            "agent_id": self.agent_id,
             "project_id": self.project_id,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),

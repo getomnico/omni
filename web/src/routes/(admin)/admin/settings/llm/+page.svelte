@@ -151,10 +151,19 @@
     const unconfiguredTypes = $derived(
         providerTypes.filter((type) => !configuredSingletonTypes.includes(type)),
     )
+    // An OpenAI-compatible endpoint can list hundreds of models in no useful order. Other
+    // providers list theirs newest first.
+    const orderedModels = $derived(
+        sheetProvider?.providerType === 'openai_compatible'
+            ? availableModels.toSorted((a, b) =>
+                  a.modelId.localeCompare(b.modelId, undefined, { numeric: true }),
+              )
+            : availableModels,
+    )
     const filteredModels = $derived.by(() => {
         const tokens = modelSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
-        if (tokens.length === 0) return availableModels
-        return availableModels.filter((model) => {
+        if (tokens.length === 0) return orderedModels
+        return orderedModels.filter((model) => {
             const haystack = `${model.displayName} ${model.modelId}`.toLowerCase()
             return tokens.every((token) => haystack.includes(token))
         })
@@ -275,16 +284,6 @@
             ? endpointLabel(provider)
             : providerMeta[type].description
     }
-    function connectionFailureReason(failure: ConnectionFailure): string {
-        if (failure.statusCode === 401 || failure.statusCode === 403)
-            return 'The provider rejected the credentials. Update them to keep using its models.'
-        if (failure.statusCode === 404) return "The provider's address wasn't found."
-        if (failure.statusCode === 429) return 'The provider is rate limiting requests.'
-        if (failure.statusCode !== null && failure.statusCode >= 500)
-            return 'The provider returned a server error.'
-        return 'Check the connection settings.'
-    }
-
     async function runAction(
         action: string,
         fields: Record<string, string>,
@@ -475,8 +474,8 @@
                         <InlineAlert
                             tone="danger"
                             title={`Can't connect to ${provider.name}`}
-                            description={connectionFailureReason(failure)}
-                            details={failure.detail}>
+                            description={failure.message}
+                            details={failure.detail ?? undefined}>
                             {#snippet action()}
                                 {#if !provider.managed}
                                     <Button
@@ -552,7 +551,7 @@
                                             <StatusBadge
                                                 tone="danger"
                                                 label="Can't connect"
-                                                tooltip={failure.detail} />
+                                                tooltip={failure.message} />
                                         {/if}
                                     </div>
                                     <p class="text-muted-foreground truncate text-sm">
@@ -869,7 +868,7 @@
                                                 <Command.Input
                                                     placeholder="Search or enter a model ID"
                                                     bind:value={modelSearch} />
-                                                <Command.List>
+                                                <Command.List class="max-h-74 py-0">
                                                     <Command.Empty>
                                                         {modelsLoading
                                                             ? 'Loading models'
@@ -878,17 +877,27 @@
                                                     <Command.Group>
                                                         {#each filteredModels as option (option.modelId)}
                                                             <Command.Item
+                                                                class="h-auto min-h-8 py-1.5"
                                                                 value={`${option.displayName} ${option.modelId}`}
                                                                 onSelect={() =>
                                                                     applyModelChoice(option)}>
-                                                                <div class="flex flex-col py-0.5">
-                                                                    <span class="text-sm">
-                                                                        {option.displayName}
-                                                                    </span>
-                                                                    <span
-                                                                        class="text-muted-foreground font-mono text-xs">
-                                                                        {option.modelId}
-                                                                    </span>
+                                                                <div class="min-w-0">
+                                                                    {#if option.displayName === option.modelId}
+                                                                        <div
+                                                                            class="truncate font-mono"
+                                                                            title={option.modelId}>
+                                                                            {option.modelId}
+                                                                        </div>
+                                                                    {:else}
+                                                                        <div class="truncate">
+                                                                            {option.displayName}
+                                                                        </div>
+                                                                        <div
+                                                                            class="text-muted-foreground truncate font-mono text-xs"
+                                                                            title={option.modelId}>
+                                                                            {option.modelId}
+                                                                        </div>
+                                                                    {/if}
                                                                 </div>
                                                             </Command.Item>
                                                         {/each}

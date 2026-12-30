@@ -146,7 +146,7 @@
     let modelLabel = $derived(
         streamedModel?.chatId === data.chat.id
             ? streamedModel.displayName
-            : data.chat.modelId === null && data.chat.agentId === null
+            : data.chat.modelId === null
               ? 'Auto'
               : data.modelDisplayName,
     )
@@ -3456,20 +3456,6 @@
                 data-testid="chat-content"
                 class="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-4 pb-8 sm:px-6"
                 style:padding-bottom={bottomPadding !== null ? `${bottomPadding}px` : undefined}>
-                {#if data.agent}
-                    <div
-                        class="bg-muted/50 mb-4 flex items-center justify-between rounded-lg border px-4 py-2">
-                        <div class="flex items-center gap-2 text-sm">
-                            <span class="text-muted-foreground">Chatting with agent:</span>
-                            <a
-                                href="/agents/{data.agent.id}"
-                                class="cursor-pointer font-medium hover:underline">
-                                {data.agent.name}
-                            </a>
-                        </div>
-                        <span class="text-muted-foreground text-xs">Read-only session</span>
-                    </div>
-                {/if}
                 {#if chatProject}
                     <div
                         class="bg-muted/50 mb-4 flex items-center justify-between rounded-lg border px-4 py-2">
@@ -3820,15 +3806,13 @@
                             onStop={handleStop}
                             fixedModelLabel={modelLabel}
                             maxWidth="max-w-none" />
-                        {#if !data.agent}
-                            <div class="mt-1 flex justify-end">
-                                <ApprovalModeMenu
-                                    mode={approvalMode}
-                                    autoAllowed={data.skipApprovalsEnabled}
-                                    hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
-                                    onChange={changeApprovalMode} />
-                            </div>
-                        {/if}
+                        <div class="mt-1 flex justify-end">
+                            <ApprovalModeMenu
+                                mode={approvalMode}
+                                autoAllowed={data.skipApprovalsEnabled}
+                                hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
+                                onChange={changeApprovalMode} />
+                        </div>
                     </div>
                 </div>
             </div>

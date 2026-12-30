@@ -815,11 +815,9 @@ async def prepare_and_stream_chat(
     model_record_id: str | None = None,
     model_name: str | None = None,
     chat_user_id: str,
-    tool_user_id: str | None = None,
     user_email: str | None = None,
     user_groups: list[str] | None = None,
     user_configuration: UserConfiguration | None = None,
-    tool_skip_perm: bool = False,
     system_prompt: str,
     registry: ToolRegistry,
     always_on_handlers: list[ToolHandler],
@@ -832,7 +830,6 @@ async def prepare_and_stream_chat(
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
     subagents: SubagentSupervisor | None = None,
-    agent_id: str | None = None,
     approval_reviewer: ApprovalReviewer | None = None,
 ) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
@@ -918,11 +915,9 @@ async def prepare_and_stream_chat(
                 prepared_messages,
                 llm_provider,
                 chat_user_id,
-                tool_user_id=tool_user_id,
                 user_email=user_email,
                 user_groups=user_groups,
                 user_configuration=user_configuration,
-                tool_skip_perm=tool_skip_perm,
                 system_prompt=system_prompt,
                 registry=registry,
                 always_on_handlers=always_on_handlers,
@@ -943,7 +938,6 @@ async def prepare_and_stream_chat(
                 model_name=model_name,
                 transform_steering_message=transform_steering_message,
                 subagents=subagents,
-                agent_id=agent_id,
                 approval_reviewer=approval_reviewer,
             )
         ) as events:
@@ -985,11 +979,9 @@ async def stream_generator(
     llm_provider: LLMProvider,
     chat_user_id: str,
     *,
-    tool_user_id: str | None = None,
     user_email: str | None = None,
     user_groups: list[str] | None = None,
     user_configuration=None,
-    tool_skip_perm: bool = False,
     system_prompt: str,
     registry: ToolRegistry,
     always_on_handlers: list[ToolHandler],
@@ -1011,7 +1003,6 @@ async def stream_generator(
     accept_steering: bool = True,
     usage_purpose: UsagePurpose = UsagePurpose.CHAT,
     agent_run_id: str | None = None,
-    agent_id: str | None = None,
     subagents: SubagentSupervisor | None = None,
     inbox: Callable[[], list[MessageParam]] | None = None,
     approval_reviewer: ApprovalReviewer | None = None,
@@ -1255,16 +1246,13 @@ async def stream_generator(
 
         context = ToolContext(
             chat_id=chat_id,
-            user_id=tool_user_id,
+            user_id=chat_user_id,
             user_email=user_email,
             user_groups=user_groups,
             user_configuration=user_configuration,
             project_id=project_id,
             original_user_query=original_user_query_final,
-            skip_permission_check=tool_skip_perm,
-            agent_id=agent_id,
             agent_run_id=agent_run_id,
-            acting_user_id=chat_user_id,
         )
         if blocked_intervention_queue:
             latest_steering = _user_message_text(

@@ -61,6 +61,7 @@
         const result = resultData as
             | {
                   error?: string
+                  detail?: string | null
                   provider?: string | null
                   statusCode?: number | null
                   model?: string | null
@@ -73,7 +74,7 @@
         ].filter((part): part is string => typeof part === 'string')
         connectionError = {
             message: result?.error ?? fallback,
-            detail: details.length > 0 ? details.join(' · ') : null,
+            detail: [result?.detail, details.join(' · ')].filter(Boolean).join('\n') || null,
         }
     }
 

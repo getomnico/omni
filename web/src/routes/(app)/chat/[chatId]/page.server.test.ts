@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { load } from './+page.server'
 
-const chat = { id: 'chat-1', userId: 'user-1', agentId: null, modelId: null, projectId: null }
+const chat = { id: 'chat-1', userId: 'user-1', modelId: null, projectId: null }
 const messages = [
     { id: 'm1', message: { role: 'user', content: 'hi' } },
     { id: 'm2', message: { role: 'assistant', content: 'hello' } },
@@ -16,7 +16,6 @@ vi.mock('$lib/server/db/chats.js', () => ({
 }))
 vi.mock('$lib/server/chat-events.js', () => ({ getUnreadAfter: vi.fn(async () => null) }))
 vi.mock('$lib/server/db/model-providers.js', () => ({ getModel: vi.fn() }))
-vi.mock('$lib/server/db/agents.js', () => ({ getAgent: vi.fn() }))
 vi.mock('$lib/server/db/tool-approvals.js', () => ({
     toolApprovalRepository: {
         getPendingForChatAll: vi.fn(async () => []),

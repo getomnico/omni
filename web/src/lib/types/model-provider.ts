@@ -13,6 +13,7 @@ export type ProviderType =
 export interface TestModelResponse {
     ok: boolean
     error: string | null
+    detail: string | null
     provider: ProviderType | null
     status_code: number | null
     model: string | null

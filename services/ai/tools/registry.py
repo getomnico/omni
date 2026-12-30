@@ -44,20 +44,13 @@ class ToolContext:
     # The project the chat belongs to, if any.
     project_id: str | None = None
     original_user_query: str | None = None
-    skip_permission_check: bool = False
     # Set per call by the agent loop.
     tool_call_id: str | None = None
     # The approval that let this call run, when the tool needed one.
     approval: ToolApproval | None = None
     emit_progress: ToolProgressSink | None = None
-    # The agent the chat or run belongs to, if any.
-    agent_id: str | None = None
-    # The agent run or sub-agent run making the call. A scheduled agent run has
-    # no chat and uses this id as its chat_id too.
+    # The sub-agent run making the call.
     agent_run_id: str | None = None
-    # The person chatting. It differs from user_id in an org agent's chat,
-    # where tools run with no user.
-    acting_user_id: str | None = None
 
 
 @dataclass
@@ -213,17 +206,14 @@ async def _execute_and_report(
     started = time.monotonic()
 
     def report(outcome: ToolCallOutcome) -> list[asyncio.Task[None]]:
-        is_agent_run = context.chat_id == context.agent_run_id
-        user_id = context.acting_user_id or context.user_id
         return start_hooks(
             listeners,
             ToolCallEvent(
                 tool_name=tool_name,
-                user_id=user_id,
-                # An org agent's run carries its creator's email, but no user.
-                user_email=context.user_email if user_id else None,
-                chat_id=None if is_agent_run else context.chat_id,
-                agent_id=context.agent_id,
+                user_id=context.user_id,
+                user_email=context.user_email,
+                chat_id=context.chat_id,
+                agent_id=None,
                 agent_run_id=context.agent_run_id,
                 tool_call_id=context.tool_call_id,
                 approval_id=context.approval.id if context.approval else None,

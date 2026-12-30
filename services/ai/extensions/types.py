@@ -61,13 +61,13 @@ class ToolCallEvent:
     """A tool call that finished. It never holds the call's input or result."""
 
     tool_name: str
-    # The person the call was made for. None for an org agent's scheduled run.
+    # The person the call was made for.
     user_id: str | None
     user_email: str | None
-    # None for an agent's scheduled run, which has no chat.
     chat_id: str | None
+    # Always None since agents became scheduled tasks. Kept while extensions still read it.
     agent_id: str | None
-    # The agent run or sub-agent run that made the call.
+    # The sub-agent run that made the call.
     agent_run_id: str | None
     tool_call_id: str | None
     # The approval that let the call run, when it needed one.
@@ -98,7 +98,7 @@ class AIExtension:
         return None
 
     async def tool_handlers(self, app_state: AppState) -> list[ToolHandler]:
-        """Tools to offer the model, called each time a chat or agent run
+        """Tools to offer the model, called each time a chat
         builds its tools. Return an empty list to offer none."""
         return []
 
@@ -108,7 +108,7 @@ class AIExtension:
         return []
 
     async def on_tool_call(self, event: ToolCallEvent) -> None:
-        """Called after each tool call in a chat, sub-agent or agent run.
+        """Called after each tool call in a chat or sub-agent.
         A call waits up to 2 seconds for it."""
         return None
 

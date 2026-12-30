@@ -370,12 +370,10 @@ class SubagentRunner:
             list(state.transcript),
             provider,
             self.chat_user_id,
-            tool_user_id=context.user_id,
             user_email=context.user_email,
             user_groups=context.user_groups,
             user_configuration=context.user_configuration,
             project_id=context.project_id,
-            tool_skip_perm=context.skip_permission_check,
             system_prompt=self.system_prompt,
             registry=_SubagentToolRegistry(
                 self.toolset, self.allowed_tools, main_agent_tools

@@ -467,6 +467,7 @@ export const webFetchProviders = pgTable('web_fetch_providers', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+// Not used any more. This table goes in a later release, with agent_run_logs.
 export const agents = pgTable('agents', {
     id: text('id').primaryKey(),
     userId: text('user_id')
@@ -635,9 +636,6 @@ export type ToolApproval = typeof toolApprovals.$inferSelect
 export type EmailProvider = typeof emailProviders.$inferSelect
 export type WebSearchProvider = typeof webSearchProviders.$inferSelect
 export type WebFetchProvider = typeof webFetchProviders.$inferSelect
-export type Agent = typeof agents.$inferSelect
-export type AgentRun = typeof agentRuns.$inferSelect
-export type AgentRunLog = typeof agentRunLogs.$inferSelect
 export type Skill = typeof skills.$inferSelect
 
 export type ApiKey = typeof apiKeys.$inferSelect
