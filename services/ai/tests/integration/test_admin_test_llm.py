@@ -301,8 +301,9 @@ async def test_list_provider_models_returns_normalized_models(
     assert resp.status_code == 200
     assert resp.json() == {
         "models": [
-            {"model_id": "deepseek-v4-flash", "display_name": "DeepSeek v4 Flash"},
+            # The stronger model comes first.
             {"model_id": "deepseek-v4-pro", "display_name": "DeepSeek v4 Pro"},
+            {"model_id": "deepseek-v4-flash", "display_name": "DeepSeek v4 Flash"},
         ]
     }
     discovered_models.assert_awaited_once()
