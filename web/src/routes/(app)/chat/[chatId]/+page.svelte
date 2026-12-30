@@ -459,8 +459,14 @@
     // Used when the stream can no longer say how the run ended (its buffer
     // expired, or it had already finished): the database has the outcome.
     async function reloadPersistedMessages(chatId: string) {
-        await invalidate(`app:chat:${chatId}`)
-        if (data.chat.id !== chatId || isStreaming || eventSource) return
+        // When another refresh starts, SvelteKit drops this one and resolves it
+        // before the page has the new data, so ask again until it does.
+        const staleMessages = data.messages
+        for (let attempt = 0; attempt < 5; attempt++) {
+            await invalidate(`app:chat:${chatId}`)
+            if (data.chat.id !== chatId || isStreaming || eventSource) return
+            if (data.messages !== staleMessages) break
+        }
         chatMessages = [...data.messages]
         // Queued messages the run saved without the stream reporting it.
         pendingSteeringMessages = pendingSteeringMessages.filter(
