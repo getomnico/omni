@@ -67,7 +67,7 @@ def test_role_inheritance_expands_assigned_roles_downward() -> None:
     ]
     edges = [SnowflakeRoleEdge(parent_role="SYSADMIN", child_role="ANALYST")]
     user_roles = [SnowflakeUserRole(user_name="alice", role_name="SYSADMIN")]
-    permissions = SnowflakePermissions(users, grants, edges, user_roles)
+    permissions = SnowflakePermissions("source-1", users, grants, edges, user_roles)
     table = TableRow(
         table_id="1",
         database_name="ANALYTICS",
@@ -77,10 +77,10 @@ def test_role_inheritance_expands_assigned_roles_downward() -> None:
     )
 
     direct_users, groups = permissions.permissions_for(table)
-    memberships = permissions.group_members()
+    memberships = permissions.role_members()
     assert direct_users == []
-    assert groups == ["snowflake:role:analyst"]
-    assert memberships["snowflake:role:analyst"] == ["alice@example.com"]
+    assert groups == ["snowflake:role:source-1:analyst"]
+    assert memberships["analyst"] == ["alice@example.com"]
 
 
 def test_grants_query_uses_account_usage_columns_and_direct_users() -> None:
@@ -158,6 +158,7 @@ def test_direct_user_grants_and_revocations_are_conservative() -> None:
         object_type="BASE TABLE",
     )
     permissions = SnowflakePermissions(
+        "source-1",
         users,
         [
             SnowflakeGrant(
@@ -189,6 +190,7 @@ def test_direct_user_grants_and_revocations_are_conservative() -> None:
 def test_unrelated_parent_grant_does_not_grant_table_visibility() -> None:
     users = [SnowflakeUser(name="alice", email="alice@example.com")]
     permissions = SnowflakePermissions(
+        "source-1",
         users,
         [
             SnowflakeGrant(
