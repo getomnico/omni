@@ -1,19 +1,15 @@
 # HubSpot Connector Dockerfile
 
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
-WORKDIR /build
+COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /bin/uv
+ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv
 
-# Install build dependencies
-RUN pip install --no-cache-dir hatchling
-
-# Copy and build the SDK
-COPY sdk/python /sdk/python
-RUN pip wheel --no-deps -w /wheels /sdk/python
-
-# Copy and build the connector
-COPY connectors/hubspot /build
-RUN pip wheel --no-deps -w /wheels /build
+# The connector's lock file refers to the SDK as ../../sdk/python
+COPY sdk/python /build/sdk/python
+COPY connectors/hubspot /build/connectors/hubspot
+WORKDIR /build/connectors/hubspot
+RUN uv sync --locked --no-dev --no-editable
 
 # Production stage
 FROM python:3.11-slim
@@ -25,9 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy wheels and install
-COPY --from=builder /wheels /wheels
-RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+COPY --from=builder /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy entry point
 COPY connectors/hubspot/main.py /app/
