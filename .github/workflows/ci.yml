@@ -308,7 +308,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/master' || github.head_ref == 'claude/project-thread-x32tmw' }}
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo test --workspace --lib --bins --locked
 
   test-ai:
