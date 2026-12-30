@@ -54,6 +54,11 @@ variable "database_password_secret_id" {
   type        = string
 }
 
+variable "database_service_password_secret_id" {
+  description = "Secret Manager ID of the password of the services' database login"
+  type        = string
+}
+
 variable "redis_url" {
   description = "Redis URL"
   type        = string

@@ -1,3 +1,7 @@
+locals {
+  database_service_username = "${var.database_username}_service"
+}
+
 resource "google_cloud_run_v2_job" "migrator" {
   name     = "omni-${var.customer_name}-migrator"
   location = var.region
@@ -23,16 +27,29 @@ resource "google_cloud_run_v2_job" "migrator" {
 
         dynamic "env" {
           for_each = {
-            DATABASE_HOST     = var.database_host
-            DATABASE_PORT     = tostring(var.database_port)
-            DATABASE_NAME     = var.database_name
-            DATABASE_USERNAME = var.database_username
-            DATABASE_SSL      = "false"
-            REDIS_URL         = var.redis_url
+            DATABASE_HOST             = var.database_host
+            DATABASE_PORT             = tostring(var.database_port)
+            DATABASE_NAME             = var.database_name
+            DATABASE_USERNAME         = var.database_username
+            DATABASE_SERVICE_USERNAME = local.database_service_username
+            # A new database server takes a few minutes to start.
+            DATABASE_WAIT_SECONDS = "600"
+            DATABASE_SSL          = "false"
+            REDIS_URL             = var.redis_url
           }
           content {
             name  = env.key
             value = env.value
+          }
+        }
+
+        env {
+          name = "DATABASE_SERVICE_PASSWORD"
+          value_source {
+            secret_key_ref {
+              secret  = var.database_service_password_secret_id
+              version = "latest"
+            }
           }
         }
 
@@ -48,7 +65,7 @@ resource "google_cloud_run_v2_job" "migrator" {
       }
 
       max_retries = 1
-      timeout     = "300s"
+      timeout     = "900s"
     }
   }
 }
@@ -56,6 +73,8 @@ resource "google_cloud_run_v2_job" "migrator" {
 resource "null_resource" "run_migrations" {
   triggers = {
     job_id = google_cloud_run_v2_job.migrator.id
+    # Runs it again on installs from before the services had their own login.
+    database_service_username = local.database_service_username
   }
 
   provisioner "local-exec" {
