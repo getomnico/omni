@@ -107,9 +107,27 @@ async def test_test_provider_surfaces_provider_error(admin_client, save_provider
     body = resp.json()
     assert body["ok"] is False
     assert "Model use case details" in body["error"]
+    assert "Model use case details" in body["detail"]
     assert body["provider"] == "bedrock"
     assert body["status_code"] == 404
     assert body["model"] is None
+
+
+@pytest.mark.integration
+async def test_unknown_host_is_named_and_the_key_is_not_sent_back(
+    admin_client, save_provider
+):
+    save_provider(
+        "openai_compatible", apiUrl="https://nowhere.invalid/v1", apiKey="sk-secret"
+    )
+    resp = await admin_client.post("/admin/providers/p1/test")
+
+    body = resp.json()
+    assert body["error"] == (
+        "Host not found: nowhere.invalid. Check the address for typos"
+    )
+    assert "GET https://nowhere.invalid/v1/models" in body["detail"]
+    assert "sk-secret" not in resp.text
 
 
 @pytest.mark.integration
