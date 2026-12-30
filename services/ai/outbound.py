@@ -23,6 +23,9 @@ from typing import Any
 
 import httpcore
 import httpx
+from botocore.exceptions import NoCredentialsError
+from google.auth.exceptions import DefaultCredentialsError, RefreshError
+from google.genai.errors import APIError as GoogleAPIError
 from httpx._utils import get_environment_proxies
 from starlette.datastructures import Headers
 from starlette.responses import Response
@@ -290,6 +293,8 @@ def error_status_code(error: BaseException) -> int | None:
     status = getattr(error, "status_code", None)
     if isinstance(status, int):
         return status
+    if isinstance(error, GoogleAPIError):
+        return error.code
     # boto3 errors keep it in the response metadata.
     response = getattr(error, "response", None)
     if isinstance(response, dict):
@@ -324,12 +329,27 @@ def connection_failure_message(error: BaseException, url: str | None = None) -> 
     tried = public_url(str(request.url) if request else url) if request or url else None
     server = tried or "The server"
 
+    for e in chain:
+        if isinstance(e, DefaultCredentialsError):
+            return "No Google Cloud credentials were found. Set up Application Default Credentials for the AI service"
+        if isinstance(e, RefreshError):
+            return "Google Cloud didn't accept the AI service's credentials. Check that the key or service account is still valid"
+        if isinstance(e, NoCredentialsError):
+            return "No AWS credentials were found. Give the AI service an IAM role or access keys"
+
     status = next((s for e in chain if (s := error_status_code(e)) is not None), None)
+    # Google answers a wrong key with a 400.
+    if any(
+        isinstance(e, GoogleAPIError) and "API_KEY_INVALID" in str(e) for e in chain
+    ):
+        return f"{server} rejected the API key (HTTP {status}). Check that the key is right for this service"
     if status is not None:
         if status == 401:
             return f"{server} rejected the API key (HTTP 401). Check that the key is right for this service"
         if status == 403:
-            return f"{server} refused access (HTTP 403). Check what the API key is allowed to do"
+            return f"{server} refused access (HTTP 403). Check what the account or API key is allowed to do"
+        if status == 404 and not tried:
+            return "The provider found nothing (HTTP 404). Check the project and region"
         if status == 404:
             return (
                 f"Nothing was found at {server} (HTTP 404). Check the path in the URL"

@@ -1,10 +1,13 @@
 """API contract tests for POST /admin/providers/{provider_id}/test."""
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
+from google.auth.exceptions import DefaultCredentialsError
+from google.genai.errors import ClientError
+from google.genai.models import AsyncModels
 from httpx import ASGITransport, AsyncClient
 
 from db.model_providers import ModelProviderRecord
@@ -303,3 +306,61 @@ async def test_list_provider_models_returns_normalized_models(
         ]
     }
     discovered_models.assert_awaited_once()
+
+
+def _google_key_error() -> ClientError:
+    return ClientError(
+        400,
+        {
+            "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+                "details": [{"reason": "API_KEY_INVALID"}],
+            }
+        },
+    )
+
+
+@pytest.mark.integration
+async def test_gemini_wrong_key_fails_the_test(admin_client, save_provider):
+    save_provider("gemini", apiKey="wrong-key")
+
+    with patch.object(AsyncModels, "list", AsyncMock(side_effect=_google_key_error())):
+        body = (await admin_client.post("/admin/providers/p1/test")).json()
+
+    assert body["ok"] is False
+    assert body["error"].startswith("The server rejected the API key (HTTP 400)")
+    assert "API key not valid" in body["detail"]
+    assert body["status_code"] == 400
+
+
+@pytest.mark.integration
+async def test_vertex_ai_without_credentials_fails_the_test(
+    admin_client, save_provider
+):
+    save_provider("vertex_ai", regionName="us-central1", projectId="project")
+
+    with patch(
+        "google.auth.default",
+        side_effect=DefaultCredentialsError("no credentials here"),
+    ):
+        body = (await admin_client.post("/admin/providers/p1/test")).json()
+
+    assert body["ok"] is False
+    assert body["error"].startswith("No Google Cloud credentials were found")
+
+
+@pytest.mark.integration
+async def test_vertex_ai_test_asks_for_the_projects_models(admin_client, save_provider):
+    save_provider("vertex_ai", regionName="us-central1", projectId="project")
+    list_models = AsyncMock()
+
+    with (
+        patch("google.auth.default", return_value=(MagicMock(), "project")),
+        patch.object(AsyncModels, "list", list_models),
+    ):
+        body = (await admin_client.post("/admin/providers/p1/test")).json()
+
+    assert body["ok"] is True
+    list_models.assert_awaited_once_with(config={"page_size": 1, "query_base": False})
