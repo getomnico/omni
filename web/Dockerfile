@@ -33,5 +33,9 @@ RUN npm ci --only=production && npm cache clean --force
 COPY --from=builder /app/build ./build
 COPY --from=builder /app/static ./static
 
+# The release this image was built from, such as v1.2.3. Empty on branch builds.
+ARG OMNI_VERSION
+ENV OMNI_BUILD_VERSION=$OMNI_VERSION
+
 # Start the application
 CMD ["node", "build"]

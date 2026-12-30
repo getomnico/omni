@@ -25,6 +25,8 @@
   value: {{ .Values.config.appUrl | quote }}
 - name: AI_ANSWER_ENABLED
   value: {{ .Values.config.aiAnswerEnabled | quote }}
+- name: UPDATE_CHECK_ENABLED
+  value: {{ .Values.config.updateCheckEnabled | quote }}
 - name: DOCLING_ENABLED
   value: {{ include "omni.docling.enabled" . | quote }}
 - name: BODY_SIZE_LIMIT

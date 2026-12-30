@@ -44,6 +44,7 @@
     import AppSidebar from '$lib/components/app-sidebar.svelte'
     import SidebarCollapsedToggle from '$lib/components/sidebar-collapsed-toggle.svelte'
     import SidebarNavigationClose from '$lib/components/sidebar-navigation-close.svelte'
+    import UpdateNotice from '$lib/components/update-notice.svelte'
     import CommandPalette from '$lib/components/command-palette.svelte'
     import { groupChatsByDate, mergeChatPages } from '$lib/utils/chat-groups'
     import type { Chat, Project } from '$lib/server/db/schema'
@@ -501,6 +502,10 @@
         email={data.user.email}
         isAdmin={data.user.role === 'admin'}
         bind:contentRef={sidebarContentEl}>
+        {#snippet notice()}
+            <UpdateNotice notice={data.updateNotice} />
+        {/snippet}
+
         {#snippet header()}
             <a href="/" class="flex items-center gap-2">
                 <img

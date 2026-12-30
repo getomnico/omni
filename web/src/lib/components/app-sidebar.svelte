@@ -17,10 +17,11 @@
         isAdmin: boolean
         header: Snippet
         children: Snippet
+        notice?: Snippet
         contentRef?: HTMLElement | null
     }
 
-    let { email, isAdmin, header, children, contentRef = $bindable(null) }: Props = $props()
+    let { email, isAdmin, header, children, notice, contentRef = $bindable(null) }: Props = $props()
 
     const extensionData = $derived(
         (page.data as { extensionData?: Record<string, unknown> }).extensionData ?? {},
@@ -45,6 +46,7 @@
         {@render children()}
     </SidebarContent>
     <SidebarFooter class="p-3">
+        {@render notice?.()}
         <ExtensionSlot name="sidebar.footer" props={{ isAdmin }} {extensionData} />
         <SidebarUserMenu {email} {isAdmin} />
     </SidebarFooter>
