@@ -13,7 +13,7 @@
         "format": "prettier --write .",
         "lint": "prettier --check . && eslint .",
         "check:design": "node scripts/check-design.mjs",
-        "test:e2e": "playwright test",
+        "test:e2e": "tsx e2e/run.ts",
         "test:markdown": "playwright test --config playwright.markdown.config.ts",
         "test:unit": "vitest run --config vitest.config.ts --exclude '**/*.integration.test.ts'",
         "test:integ": "vitest run --config vitest.config.ts",
