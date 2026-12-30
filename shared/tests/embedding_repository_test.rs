@@ -3,7 +3,7 @@ mod tests {
     use pgvector::Vector;
     use shared::db::repositories::EmbeddingRepository;
     use shared::models::Embedding;
-    use shared::test_utils::BaseTestFixture;
+    use shared::test_environment::TestEnvironment;
     use sqlx::{PgPool, types::time::OffsetDateTime};
     use ulid::Ulid;
 
@@ -26,12 +26,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_create_single_document() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Create embeddings for a single document
         let document_id = Ulid::new().to_string();
-        create_document(fixture.db_pool().pool(), &document_id).await;
+        create_document(env.db_pool.pool(), &document_id).await;
         let embeddings = vec![
             Embedding {
                 id: Ulid::new().to_string(),
@@ -69,15 +69,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_create_multiple_documents() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Create embeddings for multiple documents
         let doc1_id = Ulid::new().to_string();
         let doc2_id = Ulid::new().to_string();
         let doc3_id = Ulid::new().to_string();
         for doc_id in [&doc1_id, &doc2_id, &doc3_id] {
-            create_document(fixture.db_pool().pool(), doc_id).await;
+            create_document(env.db_pool.pool(), doc_id).await;
         }
 
         let embeddings = vec![
@@ -168,11 +168,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_create_with_conflict_resolution() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         let document_id = Ulid::new().to_string();
-        create_document(fixture.db_pool().pool(), &document_id).await;
+        create_document(env.db_pool.pool(), &document_id).await;
         let embedding_id = Ulid::new().to_string();
 
         // Create initial embedding
@@ -218,8 +218,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_create_empty_input() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Should handle empty input gracefully
         let result = repo.bulk_create(vec![]).await;
@@ -228,8 +228,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_create_large_batch() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Create a large batch of embeddings (simulating real-world bulk processing)
         let mut embeddings = Vec::new();
@@ -238,7 +238,7 @@ mod tests {
 
         for doc_idx in 0..num_docs {
             let document_id = Ulid::new().to_string();
-            create_document(fixture.db_pool().pool(), &document_id).await;
+            create_document(env.db_pool.pool(), &document_id).await;
 
             for chunk_idx in 0..chunks_per_doc {
                 embeddings.push(Embedding {
@@ -275,15 +275,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_delete_by_document_ids() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Create embeddings for multiple documents
         let doc1_id = Ulid::new().to_string();
         let doc2_id = Ulid::new().to_string();
         let doc3_id = Ulid::new().to_string();
         for doc_id in [&doc1_id, &doc2_id, &doc3_id] {
-            create_document(fixture.db_pool().pool(), doc_id).await;
+            create_document(env.db_pool.pool(), doc_id).await;
         }
 
         let embeddings = vec![
@@ -367,8 +367,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_bulk_delete_empty_input() {
-        let fixture = BaseTestFixture::new().await.unwrap();
-        let repo = EmbeddingRepository::new(fixture.db_pool().pool());
+        let env = TestEnvironment::new().await.unwrap();
+        let repo = EmbeddingRepository::new(env.db_pool.pool());
 
         // Should handle empty input gracefully
         let deleted_count = repo.bulk_delete_by_document_ids(&[]).await.unwrap();

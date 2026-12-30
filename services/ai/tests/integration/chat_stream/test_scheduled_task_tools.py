@@ -7,9 +7,11 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from ulid import ULID
 
 from db import MessagesRepository, ToolApprovalsRepository
 from db.tool_approvals import ToolApprovalStatus
+from email_service.repository import can_send_email
 from scheduled_tasks.models import EmailWhen, Recurring, ScheduledTask, TaskStatus
 from scheduled_tasks.repository import (
     ScheduledTaskRunsRepository,
@@ -157,9 +159,11 @@ async def test_listing_and_pausing_dont_ask(chat, redis_client):
     assert (await ScheduledTasksRepository().get(task.id)).status is TaskStatus.PAUSED
 
 
-async def test_a_new_time_keeps_the_tasks_time_zone(chat, redis_client):
+async def test_a_new_time_keeps_the_tasks_time_zone(chat, redis_client, monkeypatch):
     chat_id, user_id, model_id = chat
     task = await add_task(user_id)
+    monkeypatch.setenv("EMAIL_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("EMAIL_FROM", "omni@example.test")
     change = {"id": task.id, "cron": "30 7 * * *", "email_when": "every_run"}
     llm = GatedRecordingLLM(
         [LOAD, call("update_scheduled_task", change), ("text", "Moved.")], model_id
@@ -176,6 +180,55 @@ async def test_a_new_time_keeps_the_tasks_time_zone(chat, redis_client):
     assert changed.schedule == Recurring(cron="30 7 * * *", timezone="Europe/Berlin")
     assert changed.email_when is EmailWhen.EVERY_RUN
     assert changed.instructions == task.instructions
+
+
+async def test_no_email_is_promised_without_a_provider(chat, redis_client, monkeypatch):
+    chat_id, user_id, model_id = chat
+    await add_task(user_id)
+    monkeypatch.delenv("EMAIL_SMTP_HOST", raising=False)
+
+    llm = GatedRecordingLLM(
+        [
+            LOAD,
+            call("list_scheduled_tasks", {}),
+            call(
+                "create_scheduled_task", {**BRIEF, "email_when": "every_run"}, "toolu_2"
+            ),
+            ("text", "Sorry."),
+        ],
+        model_id,
+    )
+
+    await stream(_build_chat_app(llm, redis_client, model_id), chat_id)
+
+    [tool] = [
+        tool
+        for tool in llm.calls[1]["tools"]
+        if tool["name"] == "create_scheduled_task"
+    ]
+    assert "email_when" not in tool["input_schema"]["properties"]
+    assert "No email provider is set up" in tool["description"]
+    listed, created = tool_results(llm)[-2:]
+    [entry] = json.loads(listed)["tasks"]
+    assert "email_when" not in entry
+    assert "No email provider is set up" in entry["email"]
+    assert "No email provider is set up" in created
+    assert await pending(chat_id) == []
+
+
+async def test_a_connected_provider_offers_email(db_pool, monkeypatch):
+    monkeypatch.delenv("EMAIL_SMTP_HOST", raising=False)
+    assert await can_send_email(db_pool) is False
+    provider_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO email_providers (id, name, provider_type, is_current)"
+        " VALUES ($1, 'SMTP', 'smtp', TRUE)",
+        provider_id,
+    )
+    try:
+        assert await can_send_email(db_pool) is True
+    finally:
+        await db_pool.execute("DELETE FROM email_providers WHERE id = $1", provider_id)
 
 
 async def test_a_scheduled_run_has_no_tools_for_tasks(chat, redis_client, db_pool):
