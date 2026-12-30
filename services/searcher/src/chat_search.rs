@@ -132,7 +132,7 @@ impl<'a> ChatSearchRepository<'a> {
         // parameter: ParadeDB cannot run such a query once Postgres picks a generic
         // plan for it.
         let mut query = QueryBuilder::new("WITH title_matches AS (");
-        query.push("SELECT c.id, pdb.score(c.id) AS score FROM chats c WHERE (");
+        query.push("SELECT c.id, pdb.score(c.id) AS score FROM listed_chats c WHERE (");
         if title_words.is_empty() {
             query.push("FALSE");
         }
@@ -152,7 +152,7 @@ impl<'a> ChatSearchRepository<'a> {
             "), message_candidates AS (
                 SELECT c.id, cm.id AS message_id, pdb.score(cm.id) AS score
                 FROM chat_messages cm
-                JOIN chats c ON c.id = cm.chat_id
+                JOIN listed_chats c ON c.id = cm.chat_id
                 WHERE cm.content_text ||| ",
         );
         query.push_bind(request.query.clone()).push("::text");
@@ -266,7 +266,7 @@ fn push_visible(query: &mut QueryBuilder<'_, Postgres>, request: &ChatSearchRequ
     query
         .push(" AND c.user_id = ")
         .push_bind(request.user_id.clone())
-        .push("::bpchar AND c.is_deleted = FALSE");
+        .push("::bpchar");
     if let Some(chat_id) = &request.exclude_chat_id {
         query
             .push(" AND c.id <> ")

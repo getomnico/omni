@@ -103,8 +103,8 @@ class ChatsRepository:
 
         query = f"""
             SELECT {_CHAT_COLUMNS}
-            FROM chats
-            WHERE id = $1 AND is_deleted = FALSE
+            FROM listed_chats
+            WHERE id = $1
         """
 
         async with pool.acquire() as conn:
@@ -145,10 +145,9 @@ class ChatsRepository:
                         FROM chat_messages count_cm
                         WHERE count_cm.chat_id = c.id
                     ) AS message_count
-                FROM chats c
+                FROM listed_chats c
                 LEFT JOIN projects p ON p.id = c.project_id
                 WHERE c.user_id = $1
-                  AND c.is_deleted = FALSE
                   AND ($2::varchar IS NULL OR c.id <> $2::varchar)
                   AND {in_scope}
             ) activity
