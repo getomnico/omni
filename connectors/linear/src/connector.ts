@@ -17,6 +17,7 @@ import {
   generateDocumentContent,
   mapProjectUpdateToDocument,
   generateProjectUpdateContent,
+  teamGroup,
 } from './mappers.js';
 import type { LinearSyncState, LinearSourceConfig, LinearCredentials } from './types.js';
 
@@ -132,10 +133,9 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         ? teams.filter(t => teamFilter.includes(t.key))
         : teams;
 
-      // Build team ID → key lookup
-      const teamIdToKey = new Map<string, string>();
+      const groupByTeamId = new Map<string, string>();
       for (const team of filteredTeams) {
-        teamIdToKey.set(team.id, team.key);
+        groupByTeamId.set(team.id, teamGroup(ctx.sourceId, team.key));
       }
 
       // Sync group memberships for each team
@@ -145,7 +145,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
           const members = await client.fetchTeamMembers(team.id);
           const memberEmails = members.map(m => m.email);
           await ctx.emitGroupMembership(
-            `linear-team:${team.key}`,
+            teamGroup(ctx.sourceId, team.key),
             memberEmails,
             team.name,
           );
@@ -173,7 +173,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
             const comments = await client.fetchIssueComments(issue.id);
             const content = await generateIssueContent(issue, comments);
             const contentId = await ctx.contentStorage.save(content, 'text/markdown');
-            const doc = await mapIssueToDocument(issue, comments, contentId, team.key);
+            const doc = await mapIssueToDocument(issue, comments, contentId, teamGroup(ctx.sourceId, team.key));
             if (isIncremental) {
               await ctx.emitUpdated(doc);
             } else {
@@ -203,14 +203,14 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         await ctx.incrementScanned();
         try {
           const projectTeams = await project.teams();
-          const projectTeamKeys = projectTeams.nodes
-            .map(t => teamIdToKey.get(t.id))
-            .filter((k): k is string => k !== undefined);
+          const projectTeamGroups = projectTeams.nodes
+            .map(t => groupByTeamId.get(t.id))
+            .filter((group): group is string => group !== undefined);
 
           const updates = await client.fetchProjectUpdates(project.id);
           const content = await generateProjectContent(project, updates);
           const contentId = await ctx.contentStorage.save(content, 'text/markdown');
-          const doc = await mapProjectToDocument(project, updates, contentId, projectTeamKeys);
+          const doc = await mapProjectToDocument(project, updates, contentId, projectTeamGroups);
           if (isIncremental) {
             await ctx.emitUpdated(doc);
           } else {
@@ -226,7 +226,7 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
             try {
               const updateContent = await generateProjectUpdateContent(update, project.name);
               const updateContentId = await ctx.contentStorage.save(updateContent, 'text/markdown');
-              const updateDoc = await mapProjectUpdateToDocument(update, project.name, updateContentId, projectTeamKeys);
+              const updateDoc = await mapProjectUpdateToDocument(update, project.name, updateContentId, projectTeamGroups);
               if (isIncremental) {
                 await ctx.emitUpdated(updateDoc);
               } else {
@@ -261,19 +261,19 @@ export class LinearConnector extends Connector<LinearSourceConfig, LinearCredent
         }
         await ctx.incrementScanned();
         try {
-          // Resolve team keys from the document's project (if any)
+          // Resolve teams from the document's project (if any)
           const docProject = await doc.project;
-          let docTeamKeys: string[] = [];
+          let docTeamGroups: string[] = [];
           if (docProject) {
             const docProjectTeams = await docProject.teams();
-            docTeamKeys = docProjectTeams.nodes
-              .map(t => teamIdToKey.get(t.id))
-              .filter((k): k is string => k !== undefined);
+            docTeamGroups = docProjectTeams.nodes
+              .map(t => groupByTeamId.get(t.id))
+              .filter((group): group is string => group !== undefined);
           }
 
           const content = await generateDocumentContent(doc);
           const contentId = await ctx.contentStorage.save(content, 'text/markdown');
-          const omniDoc = await mapLinearDocumentToDocument(doc, contentId, docTeamKeys);
+          const omniDoc = await mapLinearDocumentToDocument(doc, contentId, docTeamGroups);
           if (isIncremental) {
             await ctx.emitUpdated(omniDoc);
           } else {
