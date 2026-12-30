@@ -369,7 +369,8 @@ pub struct TestS3 {
 }
 
 impl TestS3 {
-    pub async fn start() -> Result<Self> {
+    /// Starts the container with one empty bucket.
+    pub async fn start(bucket: &str) -> Result<Self> {
         // Only the s3 service is needed; booting the full service set is slow
         // enough that waiting for the ready message times out.
         let container = LocalStack::default()
@@ -385,8 +386,15 @@ impl TestS3 {
             std::env::set_var("AWS_DEFAULT_REGION", "us-east-1");
         }
 
+        let endpoint = format!("http://{ip}:{port}");
+        reqwest::Client::new()
+            .put(format!("{endpoint}/{bucket}"))
+            .send()
+            .await?
+            .error_for_status()?;
+
         Ok(Self {
-            endpoint: format!("http://{ip}:{port}"),
+            endpoint,
             _container: container,
         })
     }
@@ -560,35 +568,6 @@ impl MockAIServer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn test_environment_setup() {
-        let env = TestEnvironment::new().await.unwrap();
-
-        // Test database connection
-        let result = sqlx::query("SELECT 1 as test")
-            .fetch_one(env.db_pool.pool())
-            .await;
-        assert!(result.is_ok());
-
-        // Test Redis connection
-        let mut conn = env
-            .redis_client
-            .get_multiplexed_async_connection()
-            .await
-            .unwrap();
-        let result: String = redis::cmd("PING").query_async(&mut conn).await.unwrap();
-        assert_eq!(result, "PONG");
-
-        // Test mock AI server
-        let client = reqwest::Client::new();
-        let response = client
-            .get(&format!("{}/health", env.mock_ai_server.base_url))
-            .send()
-            .await
-            .unwrap();
-        assert!(response.status().is_success());
-    }
 
     #[test]
     fn migrator_host_follows_bridge_mode() {

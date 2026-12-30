@@ -100,6 +100,8 @@ pub fn create_search_request(query: String, search_mode: SearchMode) -> SearchRe
         document_content_end_line: None,
         date_filter: None,
         person_filters: None,
+        boosted_source_types: vec![],
+        person_boosts: vec![],
     }
 }
 
