@@ -50,7 +50,8 @@ async function openStream() {
 
 async function listenerPids(): Promise<number[]> {
     const rows = await getTestDb().execute(
-        sql`SELECT pid FROM pg_stat_activity WHERE query ILIKE 'listen%'`,
+        sql`SELECT pid FROM pg_stat_activity
+            WHERE datname = current_database() AND query ILIKE 'listen%'`,
     )
     return rows.map((row) => Number(row.pid))
 }

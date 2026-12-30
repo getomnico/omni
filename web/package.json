@@ -15,6 +15,7 @@
         "check:design": "node scripts/check-design.mjs",
         "test:e2e": "playwright test",
         "test:markdown": "playwright test --config playwright.markdown.config.ts",
+        "test:unit": "vitest run --config vitest.config.ts --exclude '**/*.integration.test.ts'",
         "test:integ": "vitest run --config vitest.config.ts",
         "test": "npm run test:e2e",
         "db:start": "docker compose up",
