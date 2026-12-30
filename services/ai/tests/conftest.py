@@ -88,7 +88,7 @@ def migrator_image():
         timeout=900,
     )
     if result.returncode != 0:
-        pytest.skip(f"Failed to build migrator image: {result.stderr[-500:]}")
+        pytest.fail(f"Failed to build migrator image: {result.stderr[-500:]}")
     # The id, because a test run in another worktree can move the tag to its own image.
     return result.stdout.strip()
 

@@ -75,7 +75,7 @@ def connector_manager_image():
         timeout=600,
     )
     if result.returncode != 0:
-        pytest.skip(f"Failed to build connector-manager image: {result.stderr[-500:]}")
+        pytest.fail(f"Failed to build connector-manager image: {result.stderr[-500:]}")
     return CM_IMAGE_TAG
 
 
@@ -544,7 +544,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         "display_name": "Gmail Test",
         "version": "1.0.0",
         "sync_modes": ["full"],
-        "connector_id": "gmail_test",
+        "connector_id": "google",
         "connector_url": healthy_connector_url,
         "source_types": ["gmail"],
         "description": None,
@@ -635,7 +635,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         }
         assert exposed == {"gmail__send_email", "gmail__list_threads"}
     finally:
-        await redis_client.delete("connector:manifest:gmail_test")
+        await redis_client.delete("connector:manifest:google")
         async with db_pool.acquire() as conn:
             await _cleanup_sources(conn, test_user)
 
