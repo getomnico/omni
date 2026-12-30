@@ -7,14 +7,11 @@ vi.mock('$lib/server/db/chats.js', () => ({
         get: vi.fn(async () => ({
             id: 'chat-1',
             userId: 'user-1',
-            agentId: null,
             title: 'Existing title',
         })),
     },
     chatMessageRepository: {},
 }))
-
-vi.mock('$lib/server/db/agents.js', () => ({ getAgent: vi.fn() }))
 
 vi.mock('$lib/server/oauth/connectorOAuth.js', () => ({ isProviderConfigured: vi.fn() }))
 

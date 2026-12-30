@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
-from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -17,15 +16,6 @@ from ulid import ULID
 
 import db.connection
 import services.compaction as compaction_module
-from agents.executor import execute_claimed_agent
-from agents.models import (
-    Agent,
-    AgentRun,
-    AgentRunLog,
-    AgentRunRetryPolicy,
-    AgentRunTriggerType,
-)
-from agents.repository import AgentRunRepository
 from db.compactions import CompactionsRepository
 from db.messages import MessagesRepository
 from memory import MemoryMode
@@ -216,7 +206,7 @@ class _DummySearcherClient:
     async def search_capabilities(self, request):
         return SimpleNamespace(results=[])
 
-    async def get_attribute_values(self, attribute_keys, *, user_id, admin_access):
+    async def get_attribute_values(self, attribute_keys, *, user_id):
         return {}
 
 
@@ -276,60 +266,6 @@ def _chat_app(state: AppState) -> FastAPI:
     return app
 
 
-async def _create_agent(db_pool, user_id: str, model_id: str | None = None) -> str:
-    agent_id = str(ULID())
-    async with db_pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO agents (id, user_id, name, instructions, agent_type,
-                                      schedule_type, schedule_value, model_id,
-                                      allowed_sources, allowed_actions,
-                                      is_enabled, is_deleted)
-               VALUES ($1, $2, 'Compaction Agent', 'Summarize long runs', 'user',
-                       'interval', '60', $3, '[]'::jsonb, '[]'::jsonb, true, false)""",
-            agent_id,
-            user_id,
-            model_id,
-        )
-    return agent_id
-
-
-async def _get_agent(db_pool, agent_id: str) -> Agent:
-    async with db_pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """SELECT id, user_id, name, instructions, agent_type, schedule_type,
-                      schedule_value, model_id, allowed_sources, allowed_actions,
-                      is_enabled, is_deleted, created_at, updated_at
-               FROM agents
-               WHERE id = $1""",
-            agent_id,
-        )
-    assert row is not None
-    return Agent.from_row(dict(row))
-
-
-async def _create_running_agent_run(
-    db_pool, user_id: str, model_id: str | None = None
-) -> tuple[str, str]:
-    agent_id = await _create_agent(db_pool, user_id, model_id=model_id)
-    repo = AgentRunRepository(pool=db_pool)
-    created = await repo.create_run(agent_id, AgentRunTriggerType.MANUAL)
-    assert isinstance(created, AgentRun)
-    claim = await repo.claim_next_run(
-        max_concurrent_runs=1,
-        lease_duration=timedelta(minutes=5),
-        retry_policy=AgentRunRetryPolicy(
-            max_attempts=3,
-            backoff_delays=(
-                timedelta(seconds=0),
-                timedelta(seconds=0),
-                timedelta(seconds=0),
-            ),
-        ),
-    )
-    assert claim is not None
-    return claim.run.id, claim.claim_token
-
-
 def _long_message(role: str, label: str) -> MessageParam:
     return cast(
         MessageParam,
@@ -338,10 +274,6 @@ def _long_message(role: str, label: str) -> MessageParam:
 
 
 def _rows_to_messages(rows: Sequence[Any]) -> list[MessageParam]:
-    return [cast(MessageParam, dict(row.message)) for row in rows]
-
-
-def _coalesce_log_rows(rows: list[AgentRunLog]) -> list[MessageParam]:
     return [cast(MessageParam, dict(row.message)) for row in rows]
 
 
@@ -687,114 +619,6 @@ async def test_chat_compaction_does_not_split_tool_use_tool_result_pair(db_pool)
 
 
 @pytest.mark.asyncio
-async def test_agent_run_compaction_preserves_raw_logs(db_pool):
-    user_id, _ = await create_test_user(db_pool)
-    run_id, claim_token = await _create_running_agent_run(db_pool, user_id)
-    run_repo = AgentRunRepository(pool=db_pool)
-    compactions_repo = CompactionsRepository(pool=db_pool)
-
-    messages = [
-        _long_message("user" if idx % 2 else "assistant", f"agent-{idx:02d}")
-        for idx in range(1, 10)
-    ]
-    await run_repo.append_run_log_messages(run_id, claim_token, messages)
-    log_rows = await run_repo.list_run_logs(run_id)
-
-    compactor = ConversationCompactor(
-        llm_provider=CannedSummaryProvider(["agent-summary"])
-    )
-    prepared = await compactor.prepare_agent_conversation(
-        run_id=run_id,
-        log_rows=log_rows,
-        compactions_repo=compactions_repo,
-        target_provider=RecordingTargetProvider(context_tokens=1_000),
-        tools=[],
-        system_prompt="Agent instructions",
-        max_output_tokens=100,
-        coalesce_messages=_coalesce_log_rows,
-    )
-
-    assert "agent-summary" in _summary_text(prepared.messages[0])
-    assert [dict(msg) for msg in prepared.messages[-3:]] == [
-        dict(msg) for msg in _coalesce_log_rows(log_rows[-3:])
-    ]
-
-    stored_logs = await run_repo.list_run_logs(run_id)
-    assert len(stored_logs) == len(log_rows)
-    assert all("CONVERSATION SUMMARY" not in str(row.message) for row in stored_logs)
-
-    compaction_rows = await _compaction_rows(db_pool, "agent_run")
-    assert len(compaction_rows) == 1
-    assert compaction_rows[0]["anchor_log_id"] is not None
-    assert compaction_rows[0]["agent_run_id"].strip() == run_id
-
-
-@pytest.mark.asyncio
-async def test_agent_rolling_recompaction_uses_previous_summary_plus_new_logs(db_pool):
-    user_id, _ = await create_test_user(db_pool)
-    run_id, claim_token = await _create_running_agent_run(db_pool, user_id)
-    run_repo = AgentRunRepository(pool=db_pool)
-    compactions_repo = CompactionsRepository(pool=db_pool)
-    summary_provider = CannedSummaryProvider(["agent-summary-c1", "agent-summary-c2"])
-    target_provider = RecordingTargetProvider(context_tokens=1_000)
-    compactor = ConversationCompactor(llm_provider=summary_provider)
-
-    initial_messages = [
-        _long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}")
-        for idx in range(1, 9)
-    ]
-    await run_repo.append_run_log_messages(run_id, claim_token, initial_messages)
-    initial_logs = await run_repo.list_run_logs(run_id)
-
-    first = await compactor.prepare_agent_conversation(
-        run_id=run_id,
-        log_rows=initial_logs,
-        compactions_repo=compactions_repo,
-        target_provider=target_provider,
-        tools=[],
-        system_prompt="Agent instructions",
-        max_output_tokens=100,
-        coalesce_messages=_coalesce_log_rows,
-    )
-    c1 = first.latest_compaction
-    assert c1 is not None
-
-    more_messages = [
-        _long_message("user" if idx % 2 else "assistant", f"agent-roll-{idx:02d}")
-        for idx in range(9, 17)
-    ]
-    await run_repo.append_run_log_messages(run_id, claim_token, more_messages)
-    all_logs = await run_repo.list_run_logs(run_id)
-
-    second = await compactor.prepare_agent_conversation(
-        run_id=run_id,
-        log_rows=all_logs,
-        compactions_repo=compactions_repo,
-        target_provider=target_provider,
-        tools=[],
-        system_prompt="Agent instructions",
-        max_output_tokens=100,
-        coalesce_messages=_coalesce_log_rows,
-    )
-
-    c2 = second.latest_compaction
-    assert c2 is not None
-    assert c2.previous_compaction_id == c1.id
-    assert "agent-summary-c2" in _summary_text(second.messages[0])
-
-    second_prompt = summary_provider.prompts[1]
-    assert "agent-summary-c1" in second_prompt
-    assert "agent-roll-06" in second_prompt
-    assert "agent-roll-10" in second_prompt
-    assert "agent-roll-13" not in second_prompt
-    assert "agent-roll-01" not in second_prompt
-    assert len(await run_repo.list_run_logs(run_id)) == len(all_logs)
-    assert [dict(msg) for msg in second.messages[-3:]] == [
-        dict(msg) for msg in _coalesce_log_rows(all_logs[-3:])
-    ]
-
-
-@pytest.mark.asyncio
 async def test_chat_stream_api_runs_compaction_before_provider_call(
     db_pool, monkeypatch
 ):
@@ -930,50 +754,3 @@ async def test_chat_compaction_includes_expanded_mention_text(db_pool):
         f"Document content not found in summarizer prompt.\n"
         f"Prompt excerpt: {summary_provider.prompts[0][:500]}"
     )
-
-
-@pytest.mark.asyncio
-async def test_agent_execution_api_runs_compaction_before_provider_call(db_pool):
-    target_model_id, summary_model_id = await _create_model_records(db_pool)
-    user_id, _ = await create_test_user(db_pool)
-    run_id, claim_token = await _create_running_agent_run(
-        db_pool, user_id, model_id=target_model_id
-    )
-    run_repo = AgentRunRepository(pool=db_pool)
-
-    messages = [
-        _long_message("user" if idx % 2 else "assistant", f"api-agent-{idx:02d}")
-        for idx in range(1, 41)
-    ]
-    await run_repo.append_run_log_messages(run_id, claim_token, messages)
-    run = await run_repo.get_run(run_id)
-    assert run is not None
-    agent = await _get_agent(db_pool, run.agent_id)
-
-    target_provider = RecordingTargetProvider(
-        context_tokens=2_000,
-        stream_texts=["agent first response", "agent run summary"],
-        model_record_id=target_model_id,
-    )
-    summary_provider = CannedSummaryProvider(
-        ["api-agent-compaction-summary"], model_record_id=summary_model_id
-    )
-    state = _app_state_with_providers(
-        target_model_id, target_provider, summary_model_id, summary_provider
-    )
-
-    result = await execute_claimed_agent(agent, state, run, claim_token, run_repo)
-
-    assert result.summary == "agent run summary"
-    assert len(target_provider.recorded_messages) >= 2
-    first_provider_messages = target_provider.recorded_messages[0]
-    assert "api-agent-compaction-summary" in _summary_text(first_provider_messages[0])
-
-    stored_logs = await run_repo.list_run_logs(run_id)
-    assert len(stored_logs) > len(messages)
-    assert all("CONVERSATION SUMMARY" not in str(row.message) for row in stored_logs)
-
-    compaction_rows = await _compaction_rows(db_pool, "agent_run")
-    assert len(compaction_rows) == 1
-    assert compaction_rows[0]["agent_run_id"].strip() == run_id
-    assert compaction_rows[0]["anchor_log_id"] is not None

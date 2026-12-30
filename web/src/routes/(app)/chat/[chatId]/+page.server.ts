@@ -2,7 +2,6 @@ import { chatRepository, chatMessageRepository } from '$lib/server/db/chats.js'
 import { getModel, listAllActiveModels } from '$lib/server/db/model-providers.js'
 import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
 import { AUTO_MODEL_ID, imageSupportFor, type ImageSupport } from '$lib/model-selection.js'
-import { getAgent } from '$lib/server/db/agents.js'
 import { getRunOfChat } from '$lib/server/db/scheduled-tasks.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
 import { ProjectRepository } from '$lib/server/db/projects.js'
@@ -99,21 +98,6 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
 
     depends(`app:chat:${params.chatId}`)
 
-    let agent: { id: string; name: string; agentType: string } | null = null
-    if (chat.agentId) {
-        const agentRecord = await getAgent(chat.agentId)
-        if (!agentRecord) {
-            error(404, 'Chat agent not found')
-        }
-        if (agentRecord.agentType === 'org' && locals.user.role !== 'admin') {
-            error(403, 'Admin access required')
-        }
-        if (agentRecord.agentType === 'user' && agentRecord.userId !== locals.user.id) {
-            error(403, 'Forbidden')
-        }
-        agent = { id: agentRecord.id, name: agentRecord.name, agentType: agentRecord.agentType }
-    }
-
     const scheduledRun = chat.scheduledRunId ? await getRunOfChat(chat.id) : null
     const messages = await chatMessageRepository.getByChatId(chat.id)
     const extensionsPromise = loadChatPageExtensionData(
@@ -121,13 +105,11 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         { chatId: chat.id, userId: locals.user.id, messageIds: messages.map((m) => m.id) },
         locals.logger,
     )
-    const imageSupportPromise = resolveImageSupport(chat.modelId, chat.agentId).catch(
-        (err: unknown) => {
-            // Unknown support lets images through; the AI service still checks them.
-            locals.logger.warn('Failed to resolve image support for chat', err)
-            return null
-        },
-    )
+    const imageSupportPromise = resolveImageSupport(chat.modelId).catch((err: unknown) => {
+        // Unknown support lets images through; the AI service still checks them.
+        locals.logger.warn('Failed to resolve image support for chat', err)
+        return null
+    })
 
     let modelDisplayName: string | null = null
     if (chat.modelId) {
@@ -199,7 +181,6 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         messages,
         modelDisplayName,
         imageSupport: await imageSupportPromise,
-        agent,
         scheduledRun,
         uploadFilenames,
         uploadContentTypes,
@@ -216,11 +197,7 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
  * Whether the composer may attach images: the chat's model reads them, or the
  * chat has no model yet and Auto will route its first message to one that does.
  */
-async function resolveImageSupport(
-    modelId: string | null,
-    agentId: string | null,
-): Promise<ImageSupport> {
-    if (agentId !== null) return null
+async function resolveImageSupport(modelId: string | null): Promise<ImageSupport> {
     const aiModels = await fetchAIModels()
     if (modelId !== null) return aiModels.get(modelId)?.supportsVision ?? null
     const models = (await listAllActiveModels()).map((m) => ({

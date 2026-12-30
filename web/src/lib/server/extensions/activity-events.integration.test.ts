@@ -107,21 +107,6 @@ async function emittedBy(run: () => unknown) {
     return [...emitted]
 }
 
-async function insertAgent(userId: string) {
-    const [agent] = await getTestDb()
-        .insert(schema.agents)
-        .values({
-            id: ulid(),
-            userId,
-            name: MARKER,
-            instructions: MARKER,
-            scheduleType: 'interval',
-            scheduleValue: '60',
-        })
-        .returning()
-    return agent
-}
-
 beforeAll(async () => {
     await startTestDb()
     await getTestDb()
@@ -161,17 +146,6 @@ describe('chats', () => {
         ])
         expect(await emittedBy(() => DELETE(request({ params })))).toEqual([])
         expect(await emittedBy(() => DELETE(request({ params: { chatId: ulid() } })))).toEqual([])
-    })
-
-    it('reports a chat started with an agent, and nothing when access is refused', async () => {
-        const { POST } = await import('../../../routes/api/agents/[agentId]/chat/+server')
-        const agent = await insertAgent(owner.id)
-        const params = { agentId: agent.id }
-
-        expect(await emittedBy(() => POST(request({ params })))).toMatchObject([
-            { name: 'chat.created', payload: { agentId: agent.id, projectId: null } },
-        ])
-        expect(await emittedBy(() => POST(request({ params, user: other })))).toEqual([])
     })
 })
 

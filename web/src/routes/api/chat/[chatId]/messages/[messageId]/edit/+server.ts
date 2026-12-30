@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { chatRepository, chatMessageRepository } from '$lib/server/db/chats'
-import { getAgent } from '$lib/server/db/agents.js'
 import { getChatStreamStatus } from '$lib/server/ai-stream-status.js'
 import type { OmniMentionBlock, OmniQuoteBlock, OmniUploadBlock } from '$lib/types/message'
 import type { MessageParam, TextBlockParam } from '@anthropic-ai/sdk/resources/messages'
@@ -119,18 +118,6 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
         }
         if (chat.userId !== locals.user.id) {
             return json({ error: 'Forbidden' }, { status: 403 })
-        }
-        if (chat.agentId) {
-            const agent = await getAgent(chat.agentId)
-            if (!agent) {
-                return json({ error: 'Chat agent not found' }, { status: 404 })
-            }
-            if (agent.agentType === 'org' && locals.user.role !== 'admin') {
-                return json({ error: 'Forbidden' }, { status: 403 })
-            }
-            if (agent.agentType === 'user' && agent.userId !== locals.user.id) {
-                return json({ error: 'Forbidden' }, { status: 403 })
-            }
         }
 
         try {

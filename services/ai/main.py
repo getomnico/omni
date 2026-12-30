@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import os
 
 import uvicorn
 from fastapi import FastAPI
@@ -15,7 +14,6 @@ from extraction.service import ExtractionService, extraction_settings
 from logger import setup_logging
 from outbound import RefuseOutbound
 from routers import (
-    agents_router,
     chat_router,
     embeddings_router,
     extraction_router,
@@ -65,7 +63,6 @@ app.include_router(extraction_router)
 app.include_router(prompts_router)
 app.include_router(chat_router)
 app.include_router(model_providers_router)
-app.include_router(agents_router)
 app.include_router(uploads_router)
 app.include_router(usage_router)
 app.include_router(internal_router)
@@ -93,13 +90,6 @@ async def startup_event():
         )
 
         asyncio.create_task(run_scheduled_tasks(app.state))
-
-        if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
-            from agents.queue_worker import run_agent_queue_worker
-            from agents.scheduler import run_agent_schedule_materializer
-
-            asyncio.create_task(run_agent_schedule_materializer(app.state))
-            asyncio.create_task(run_agent_queue_worker(app.state))
     except Exception as e:
         logger.error(f"Failed to initialize services: {e}")
         raise e

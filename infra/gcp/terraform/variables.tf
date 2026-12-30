@@ -264,12 +264,6 @@ variable "ai_answer_enabled" {
   default     = "true"
 }
 
-variable "agents_enabled" {
-  description = "Enable background/scheduled agents feature"
-  type        = string
-  default     = "false"
-}
-
 variable "enabled_connectors" {
   description = "List of connectors to deploy (e.g. [\"google\", \"google_ads\", \"slack\", \"web\"])"
   type        = list(string)

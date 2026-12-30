@@ -1,5 +1,4 @@
 import { redirect } from '@sveltejs/kit'
-import { env } from '$env/dynamic/private'
 import type { LayoutServerLoad } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
 import { scheduledTasksEnabled } from '$lib/server/db/configuration.js'
@@ -38,6 +37,5 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
         recentChats,
         recentChatsHasMore,
         scheduledTasksEnabled: scheduledEnabled,
-        agentsEnabled: env.AGENTS_ENABLED === 'true',
     }
 }

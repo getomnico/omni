@@ -1,7 +1,7 @@
 """Read-only access to projects for the chat stream.
 
 Projects and their attachments are written by omni-web (drizzle) — the
-established pattern for user-owned resources (chats, agents, skills).
+established pattern for user-owned resources (chats, skills).
 omni-ai only reads them to enrich chat system prompts.
 """
 

@@ -18,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from db.models import Source, filter_sources_for_user
 from tools.connector_handler import (
     ConnectorCatalog,
-    SourceFilter,
     sources_from_sync_overview_response,
 )
 from tools.omni_tool_result import OAuthRequiredPayload, encode_oauth_required
@@ -144,7 +143,6 @@ class McpCapabilityHandler:
         searcher_client: SearcherClient | None = None,
         prefetched_sources: list[Source] | None = None,
         prefetched_connectors: ConnectorCatalog | None = None,
-        source_filter: SourceFilter | None = None,
         user_id: str | None = None,
     ) -> None:
         self._connector_manager_url = connector_manager_url.rstrip("/")
@@ -152,7 +150,6 @@ class McpCapabilityHandler:
         self._prefetched_sources = prefetched_sources
         self._user_id = user_id
         self._prefetched_connectors = prefetched_connectors
-        self._source_filter = source_filter
         self._resources: dict[str, McpResourceRecord] = {}
         self._prompts: dict[str, McpPromptRecord] = {}
         self._publisher_source_ids: set[str] = set()
@@ -201,8 +198,6 @@ class McpCapabilityHandler:
         active_sources_by_identity: dict[tuple[str, str], list[Source]] = {}
         for source in sources:
             if not source.is_active or source.is_deleted:
-                continue
-            if not self._source_allows_read(source.id):
                 continue
             active_sources_by_identity.setdefault(
                 (source.integration_type, source.source_type), []
@@ -857,14 +852,6 @@ class McpCapabilityHandler:
             name=prompt_def.name,
             description=prompt_def.description or "",
             arguments=prompt_def.arguments,
-        )
-
-    def _source_allows_read(self, source_id: str) -> bool:
-        if self._source_filter is None:
-            return True
-        return (
-            source_id in self._source_filter
-            and "read" in self._source_filter[source_id]
         )
 
     @staticmethod

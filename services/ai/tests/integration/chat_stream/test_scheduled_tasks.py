@@ -157,6 +157,32 @@ async def test_a_task_that_runs_once_is_not_due_again(owner, redis_client):
     assert (await ScheduledTasksRepository().get(task.id)).next_run_at is None
 
 
+@pytest.mark.parametrize(
+    ("cron", "expected"),
+    [("30 * * * *", TaskStatus.ACTIVE), ("0 99 * * *", TaskStatus.PAUSED)],
+)
+async def test_a_task_made_from_an_agent_gets_its_first_run_in_the_future(
+    owner, redis_client, db_pool, cron, expected
+):
+    task = await add_task(owner, due=this_hour())
+    await db_pool.execute(
+        "UPDATE scheduled_tasks SET cron = $2, next_run_at = NULL WHERE id = $1",
+        task.id,
+        cron,
+    )
+    worker, _ = make_worker(GatedRecordingLLM([], owner.model_id), redis_client, owner)
+    now = this_hour()
+
+    await run_due(worker, now)
+
+    moved = await ScheduledTasksRepository().get(task.id)
+    assert moved.status is expected
+    assert moved.next_run_at == (
+        now + timedelta(minutes=30) if expected is TaskStatus.ACTIVE else None
+    )
+    assert await runs_of(task) == []
+
+
 async def test_nothing_runs_while_scheduling_is_off(owner, redis_client, db_pool):
     task = await add_task(owner, due=this_hour())
     worker, _ = make_worker(GatedRecordingLLM([], owner.model_id), redis_client, owner)

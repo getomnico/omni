@@ -55,7 +55,6 @@ describe('POST /api/chat', () => {
             undefined,
             undefined,
             undefined,
-            undefined,
         )
     })
 
@@ -90,12 +89,6 @@ describe('POST /api/chat', () => {
         const response = await createChat({ modelId: 'm1' })
 
         expect(response.status).toBe(200)
-        expect(chatRepository.create).toHaveBeenCalledWith(
-            'user-1',
-            undefined,
-            'm1',
-            undefined,
-            undefined,
-        )
+        expect(chatRepository.create).toHaveBeenCalledWith('user-1', undefined, 'm1', undefined)
     })
 })

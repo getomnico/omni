@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('$env/dynamic/private', () => ({ env: { AI_SERVICE_URL: 'http://omni-ai.test' } }))
 vi.mock('$lib/server/limits.js', () => ({ enforceLimit: vi.fn(async () => null), LIMITS: {} }))
-vi.mock('$lib/server/db/agents.js', () => ({ getAgent: vi.fn() }))
 vi.mock('$lib/server/db/chats', () => ({
     chatRepository: { get: vi.fn(async () => ({ id: 'chat-1', userId: 'user-1' })) },
     chatMessageRepository: {

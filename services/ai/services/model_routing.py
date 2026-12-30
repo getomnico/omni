@@ -11,7 +11,6 @@ from anthropic.types import ContentBlockParam
 from attachments import (
     IMAGE_MEDIA_TYPES,
     as_omni_mention,
-    as_omni_quote,
     as_omni_upload,
     is_textual_content_type,
 )
@@ -21,6 +20,7 @@ from db.model_providers import ModelsRepository
 from db.models import Chat, ChatMessage, filter_sources_for_user
 from db.uploads import UploadsRepository
 from extensions import UsageDeniedError, enforce_usage_gates, extension_router
+from message_types import as_omni_quote
 from prompts import SOURCE_DISPLAY_NAMES
 from provider_cache import ProviderCache
 from provider_health import ProviderHealth, provider_health, wait_for_probes

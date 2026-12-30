@@ -2,7 +2,7 @@
 
 Verifies that ``expand_mentions`` correctly resolves ``omni_mention`` blocks
 in user messages by reusing the ``read_document`` tool path, with permission
-checks, error tolerance, correct propagation of user_id / skip_permission_check,
+checks, error tolerance, correct propagation of user_id,
 cache behavior (label per occurrence), cross-turn sandbox reuse paths,
 and real PostgresContentStorage instantiation.
 """
@@ -68,7 +68,6 @@ class RecordingDocumentHandler:
                 "tool_name": tool_name,
                 "tool_input": tool_input,
                 "context_user_id": context.user_id,
-                "context_skip_perm": context.skip_permission_check,
                 "kwargs": kwargs,
             }
         )
@@ -107,13 +106,16 @@ class TestExpandMentionsRealStorage:
         )
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [
-                    _mention_block(doc_id, "Q3 Report"),
-                    {"type": "text", "text": "What were the key results?"},
-                ],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [
+                        _mention_block(doc_id, "Q3 Report"),
+                        {"type": "text", "text": "What were the key results?"},
+                    ],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -131,47 +133,6 @@ class TestExpandMentionsRealStorage:
         assert any(text in t for t in texts)
         assert any("key results" in t for t in texts)
         mock_storage.get_text.assert_awaited_once_with(content_id)
-
-    @pytest.mark.asyncio
-    async def test_skip_permission_check_propagated(self, db_pool, test_user_id):
-        source_id = await create_test_source(db_pool, test_user_id, "google_drive")
-        doc_id = await create_test_document(
-            db_pool,
-            source_id,
-            "secret.txt",
-            "content",
-            permissions={
-                "public": False,
-                "users": ["alice@co.com"],
-                "groups": [],
-            },
-            content_type="text/plain",
-            content_id=None,
-        )
-
-        inner = DocumentToolHandler(
-            documents_repo=DocumentsRepository(db_pool),
-        )
-        recorder = RecordingDocumentHandler(inner)
-
-        messages: list[MessageParam] = [
-            cast(MessageParam, {"role": "user", "content": [_mention_block(doc_id, "Secret")]})
-        ]
-
-        await expand_mentions(
-            messages,
-            chat_id="test-chat",
-            doc_handler=recorder,
-            user_id="org-agent",
-            user_email="anyone@co.com",
-            skip_permission_check=True,
-        )
-
-        assert len(recorder.calls) == 1
-        call = recorder.calls[0]
-        assert call["context_user_id"] == "org-agent"
-        assert call["context_skip_perm"] is True
-        assert call["kwargs"] == {}
 
     @pytest.mark.asyncio
     async def test_user_id_propagated(self, db_pool, test_user_id):
@@ -193,7 +154,10 @@ class TestExpandMentionsRealStorage:
         recorder = RecordingDocumentHandler(inner)
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {"role": "user", "content": [_mention_block(doc_id, "Doc")]})
+            cast(
+                MessageParam,
+                {"role": "user", "content": [_mention_block(doc_id, "Doc")]},
+            )
         ]
 
         await expand_mentions(
@@ -234,14 +198,17 @@ class TestExpandMentionsRealStorage:
         recorder = RecordingDocumentHandler(inner)
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [
-                    _mention_block(doc_id, "First Title"),
-                    {"type": "text", "text": " and "},
-                    _mention_block(doc_id, "Second Title"),
-                ],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [
+                        _mention_block(doc_id, "First Title"),
+                        {"type": "text", "text": " and "},
+                        _mention_block(doc_id, "Second Title"),
+                    ],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -268,6 +235,7 @@ class TestExpandMentionsRealStorage:
         assert any('Mentioned document: "Second Title"' in t for t in texts)
         assert any(text in t for t in texts)
 
+
 class TestExpandMentionsPermissions:
     """Permission boundary tests."""
 
@@ -292,7 +260,10 @@ class TestExpandMentionsPermissions:
         )
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {"role": "user", "content": [_mention_block(doc_id, "Doc")]})
+            cast(
+                MessageParam,
+                {"role": "user", "content": [_mention_block(doc_id, "Doc")]},
+            )
         ]
 
         result = await expand_mentions(
@@ -332,13 +303,16 @@ class TestExpandMentionsPermissions:
         )
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [
-                    _mention_block(doc_id, "Confidential Doc"),
-                    {"type": "text", "text": "Read this?"},
-                ],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [
+                        _mention_block(doc_id, "Confidential Doc"),
+                        {"type": "text", "text": "Read this?"},
+                    ],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -355,48 +329,6 @@ class TestExpandMentionsPermissions:
         assert any("could not be loaded" in t for t in texts)
         assert any("Read this" in t for t in texts)
 
-    @pytest.mark.asyncio
-    async def test_skip_permission_bypasses_denial(self, db_pool, test_user_id):
-        source_id = await create_test_source(db_pool, test_user_id, "google_drive")
-        mock_storage = AsyncMock()
-        mock_storage.get_text.return_value = "Secret content."
-        doc_id = await create_test_document(
-            db_pool,
-            source_id,
-            "secret.txt",
-            "content",
-            permissions={
-                "public": False,
-                "users": ["alice@co.com"],
-                "groups": [],
-            },
-            content_type="text/plain",
-            content_id=str(ULID()),
-        )
-
-        handler = DocumentToolHandler(
-            content_storage=mock_storage,
-            documents_repo=DocumentsRepository(db_pool),
-        )
-
-        messages: list[MessageParam] = [
-            cast(MessageParam, {"role": "user", "content": [_mention_block(doc_id, "Secret")]})
-        ]
-
-        result = await expand_mentions(
-            messages,
-            chat_id="test-chat",
-            doc_handler=handler,
-            user_id="org-agent",
-            user_email="bob@co.com",
-            skip_permission_check=True,
-        )
-
-        blocks = result[0]["content"]
-        assert isinstance(blocks, list)
-        texts = _block_texts(cast(list[dict[str, Any]], blocks))
-        assert any("Secret content" in t for t in texts)
-
 
 class TestExpandMentionsEdgeCases:
     """Edge cases: nonexistent docs, plain strings, assistant messages."""
@@ -409,10 +341,13 @@ class TestExpandMentionsEdgeCases:
         fake_doc_id = str(ULID())
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [_mention_block(fake_doc_id, "Missing Doc")],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [_mention_block(fake_doc_id, "Missing Doc")],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -435,7 +370,9 @@ class TestExpandMentionsEdgeCases:
         )
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {"role": "user", "content": "Just a plain text message."})
+            cast(
+                MessageParam, {"role": "user", "content": "Just a plain text message."}
+            )
         ]
 
         result = await expand_mentions(
@@ -471,10 +408,13 @@ class TestExpandMentionsEdgeCases:
 
         mention = _mention_block(doc_id, "Test")
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [mention, {"type": "text", "text": "Read?"}],
-            }),
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [mention, {"type": "text", "text": "Read?"}],
+                },
+            ),
             cast(MessageParam, {"role": "assistant", "content": [mention]}),
         ]
 
@@ -494,14 +434,16 @@ class TestExpandMentionsEdgeCases:
         assistant_blocks = result[1]["content"]
         assert isinstance(assistant_blocks, list)
         texts = _block_texts(cast(list[dict[str, Any]], assistant_blocks))
-        assert any("Invalid document mention omitted" in t for t in texts), (
-            "Non-user omni_mention blocks should be replaced with safe text"
-        )
+        assert any(
+            "Invalid document mention omitted" in t for t in texts
+        ), "Non-user omni_mention blocks should be replaced with safe text"
         # Verify no omni_mention blocks pass through unsanitized
-        raw_sources = [b.get("source", {}) for b in assistant_blocks if isinstance(b, dict)]
-        assert not any(s.get("type") == "omni_mention" for s in raw_sources), (
-            "Non-user omni_mention blocks must not reach provider"
-        )
+        raw_sources = [
+            b.get("source", {}) for b in assistant_blocks if isinstance(b, dict)
+        ]
+        assert not any(
+            s.get("type") == "omni_mention" for s in raw_sources
+        ), "Non-user omni_mention blocks must not reach provider"
 
     @pytest.mark.asyncio
     async def test_cache_hit_on_error_then_success(self, db_pool, test_user_id):
@@ -527,10 +469,13 @@ class TestExpandMentionsEdgeCases:
         bad_doc = _mention_block(str(ULID()), "Bad Doc")
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [bad_doc, {"type": "text", "text": " "}, good_doc],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [bad_doc, {"type": "text", "text": " "}, good_doc],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -574,22 +519,29 @@ class TestExpandMentionsEdgeCases:
         # Block with non-string document_id
         nonstring_id_block = {
             "type": "document",
-            "source": {"type": "omni_mention", "document_id": 12345, "title": "Numeric"},
+            "source": {
+                "type": "omni_mention",
+                "document_id": 12345,
+                "title": "Numeric",
+            },
         }
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "user",
-                "content": [
-                    wrong_type_block,
-                    {"type": "text", "text": " "},
-                    missing_id_block,
-                    {"type": "text", "text": " "},
-                    missing_title_block,
-                    {"type": "text", "text": " "},
-                    nonstring_id_block,
-                ],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "user",
+                    "content": [
+                        wrong_type_block,
+                        {"type": "text", "text": " "},
+                        missing_id_block,
+                        {"type": "text", "text": " "},
+                        missing_title_block,
+                        {"type": "text", "text": " "},
+                        nonstring_id_block,
+                    ],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -603,12 +555,16 @@ class TestExpandMentionsEdgeCases:
         blocks = result[0]["content"]
         assert isinstance(blocks, list)
         texts = _block_texts(cast(list[dict[str, Any]], blocks))
-        omission_count = sum(1 for t in texts if "Invalid document mention omitted" in t)
-        assert omission_count == 4, (
-            f"Expected all 4 malformed mentions to be replaced, got {omission_count} omissions"
+        omission_count = sum(
+            1 for t in texts if "Invalid document mention omitted" in t
         )
+        assert (
+            omission_count == 4
+        ), f"Expected all 4 malformed mentions to be replaced, got {omission_count} omissions"
         # No omni_mention sources should survive
-        raw_sources = [cast(dict, b).get("source", {}) for b in blocks if isinstance(b, dict)]
+        raw_sources = [
+            cast(dict, b).get("source", {}) for b in blocks if isinstance(b, dict)
+        ]
         assert not any(s.get("type") == "omni_mention" for s in raw_sources)
 
     @pytest.mark.asyncio
@@ -629,10 +585,17 @@ class TestExpandMentionsEdgeCases:
         }
 
         messages: list[MessageParam] = [
-            cast(MessageParam, {
-                "role": "assistant",
-                "content": [wrong_type_block, {"type": "text", "text": " "}, valid_form_block],
-            })
+            cast(
+                MessageParam,
+                {
+                    "role": "assistant",
+                    "content": [
+                        wrong_type_block,
+                        {"type": "text", "text": " "},
+                        valid_form_block,
+                    ],
+                },
+            )
         ]
 
         result = await expand_mentions(
@@ -646,14 +609,19 @@ class TestExpandMentionsEdgeCases:
         blocks = result[0]["content"]
         assert isinstance(blocks, list)
         texts = _block_texts(cast(list[dict[str, Any]], blocks))
-        omission_count = sum(1 for t in texts if "Invalid document mention omitted" in t)
-        assert omission_count == 2, (
-            f"Expected all 2 assistant mention blocks to be replaced, got {omission_count}"
+        omission_count = sum(
+            1 for t in texts if "Invalid document mention omitted" in t
         )
+        assert (
+            omission_count == 2
+        ), f"Expected all 2 assistant mention blocks to be replaced, got {omission_count}"
+
     """Tests for deterministic sandbox paths and stat-before-read."""
 
     @pytest.mark.asyncio
-    async def test_binary_uses_authoritative_workspace_path(self, db_pool, test_user_id):
+    async def test_binary_uses_authoritative_workspace_path(
+        self, db_pool, test_user_id
+    ):
         source_id = await create_test_source(db_pool, test_user_id, "google_drive")
         doc_id = await create_test_document(
             db_pool,
@@ -686,7 +654,9 @@ class TestExpandMentionsEdgeCases:
 
         with (
             patch("tools.document_handler.httpx.AsyncClient") as mock_client_cls,
-            patch("tools.document_handler.write_binary_to_sandbox", new=_fake_write_binary),
+            patch(
+                "tools.document_handler.write_binary_to_sandbox", new=_fake_write_binary
+            ),
         ):
             mock_client = AsyncMock()
             mock_client_cls.return_value.__aenter__.return_value = mock_client
@@ -701,7 +671,9 @@ class TestExpandMentionsEdgeCases:
             result = await handler.execute(
                 "read_document",
                 {"id": doc_id, "name": "original.xlsx"},
-                ToolContext(chat_id="test-chat", user_id="test-user", user_email="anyone@co.com"),
+                ToolContext(
+                    chat_id="test-chat", user_id="test-user", user_email="anyone@co.com"
+                ),
             )
 
         assert recorded_path is not None
@@ -710,7 +682,9 @@ class TestExpandMentionsEdgeCases:
         assert not result.is_error
 
     @pytest.mark.asyncio
-    async def test_workspace_path_uses_authoritative_document(self, db_pool, test_user_id):
+    async def test_workspace_path_uses_authoritative_document(
+        self, db_pool, test_user_id
+    ):
         source_id = await create_test_source(db_pool, test_user_id, "google_drive")
         doc_id = await create_test_document(
             db_pool,
@@ -754,6 +728,6 @@ class TestExpandMentionsEdgeCases:
         assert not result.is_error
         posted_path = mock_client.post.call_args[1]["json"]["path"]
         assert doc_id in posted_path, f"Expected doc.id in path, got {posted_path}"
-        assert "AuthTitle" in posted_path, (
-            f"Expected authoritative title in path, got {posted_path}"
-        )
+        assert (
+            "AuthTitle" in posted_path
+        ), f"Expected authoritative title in path, got {posted_path}"
