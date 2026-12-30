@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use redis::Client as RedisClient;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{ContainerPort, WaitFor},
@@ -27,6 +27,7 @@ const SERVICE_PASSWORD: &str = "omni_service_password";
 /// Test environment that manages all external dependencies via testcontainers
 pub struct TestEnvironment {
     pub db_pool: DatabasePool,
+    admin_database_url: String,
     pub redis_client: RedisClient,
     pub mock_ai_server: MockAIServer,
     pub s3_endpoint: String,
@@ -192,12 +193,13 @@ impl TestEnvironment {
         let (migrator_host, migrator_port) = migrator_postgres_address(pg_ip, pg_port);
         run_migrator_container(&migrator_host, migrator_port)?;
 
-        // Connect as the services do, so that the tests catch missing rights.
-        // ParadeDB restarts once after loading
-        // extensions, so use a generous acquire timeout instead of the
+        // Connect as the services do, so that the tests catch missing rights. ParadeDB restarts
+        // once after loading extensions, so use a generous acquire timeout instead of the
         // 3-second default.
         let database_url =
             format!("postgresql://omni_service:{SERVICE_PASSWORD}@{pg_host}:{pg_port}/omni_test");
+        let admin_database_url =
+            format!("postgresql://omni:omni_password@{pg_host}:{pg_port}/omni_test");
         let db_pool = DatabasePool::new(&database_url).await?;
 
         // Seed test data
@@ -224,6 +226,7 @@ impl TestEnvironment {
 
         Ok(Self {
             db_pool,
+            admin_database_url,
             redis_client,
             mock_ai_server,
             s3_endpoint,
@@ -232,6 +235,11 @@ impl TestEnvironment {
             _redis_container: redis_container,
             _localstack_container: localstack_container,
         })
+    }
+
+    /// Connect as the database admin, for tests that change the schema. `db_pool` can't.
+    pub async fn admin_connection(&self) -> Result<PgConnection> {
+        Ok(PgConnection::connect(&self.admin_database_url).await?)
     }
 
     /// Get database configuration for services

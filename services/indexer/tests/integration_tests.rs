@@ -1803,14 +1803,15 @@ async fn directory_tier_migration_backfills_existing_people() {
         .unwrap();
     }
 
+    let mut admin = fixture.test_env.admin_connection().await.unwrap();
     sqlx::query("ALTER TABLE people DROP COLUMN directory_tier")
-        .execute(pool)
+        .execute(&mut admin)
         .await
         .unwrap();
     sqlx::raw_sql(include_str!(
         "../../migrations/127_add_people_directory_tier.sql"
     ))
-    .execute(pool)
+    .execute(&mut admin)
     .await
     .unwrap();
 
