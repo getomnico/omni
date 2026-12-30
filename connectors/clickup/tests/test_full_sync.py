@@ -14,22 +14,24 @@ async def test_full_sync_creates_task_documents(
     mock_clickup_api.add_workspace("team_1", "Test Workspace")
     mock_clickup_api.add_space("team_1", "space_1", "Engineering")
     mock_clickup_api.add_folderless_list("space_1", "list_1", "Backlog")
-    mock_clickup_api.add_task("team_1", task_id="task_1", name="Fix login bug", list_id="list_1")
+    mock_clickup_api.add_task(
+        "team_1", task_id="task_1", name="Fix login bug", list_id="list_1"
+    )
     mock_clickup_api.add_task(
         "team_1", task_id="task_2", name="Add search feature", list_id="list_1"
     )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
 
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
-    assert row["status"] == "completed", (
-        f"Sync ended with status={row['status']}, error={row.get('error_message')}"
-    )
+    assert (
+        row["status"] == "completed"
+    ), f"Sync ended with status={row['status']}, error={row.get('error_message')}"
 
     n_events = await count_events(harness.db_pool, source_id, "document_created")
     assert n_events >= 2, f"Expected >=2 document_created events, got {n_events}"
@@ -68,7 +70,7 @@ async def test_full_sync_respects_space_filters(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": filtered_source_id, "sync_type": "full"},
+        json={"source_id": filtered_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -76,7 +78,9 @@ async def test_full_sync_respects_space_filters(
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
     assert row["status"] == "completed"
 
-    n_events = await count_events(harness.db_pool, filtered_source_id, "document_created")
+    n_events = await count_events(
+        harness.db_pool, filtered_source_id, "document_created"
+    )
     assert n_events == 1, f"Expected 1 selected-space document, got {n_events}"
 
 
@@ -104,12 +108,16 @@ async def test_full_sync_empty_space_filters_indexes_everything(
     mock_clickup_api.add_space("team_1", "space_2", "Marketing")
     mock_clickup_api.add_folderless_list("space_1", "list_1", "Backlog")
     mock_clickup_api.add_folderless_list("space_2", "list_2", "Campaigns")
-    mock_clickup_api.add_task("team_1", task_id="task_1", name="Task 1", list_id="list_1")
-    mock_clickup_api.add_task("team_1", task_id="task_2", name="Task 2", list_id="list_2")
+    mock_clickup_api.add_task(
+        "team_1", task_id="task_1", name="Task 1", list_id="list_1"
+    )
+    mock_clickup_api.add_task(
+        "team_1", task_id="task_2", name="Task 2", list_id="list_2"
+    )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": unfiltered_source_id, "sync_type": "full"},
+        json={"source_id": unfiltered_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -117,7 +125,9 @@ async def test_full_sync_empty_space_filters_indexes_everything(
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
     assert row["status"] == "completed"
 
-    n_events = await count_events(harness.db_pool, unfiltered_source_id, "document_created")
+    n_events = await count_events(
+        harness.db_pool, unfiltered_source_id, "document_created"
+    )
     assert n_events == 2, f"Expected 2 unfiltered documents, got {n_events}"
 
 
@@ -127,7 +137,9 @@ async def test_full_sync_includes_subtasks(
     mock_clickup_api.add_workspace("team_1", "Test Workspace")
     mock_clickup_api.add_space("team_1", "space_1", "Engineering")
     mock_clickup_api.add_folderless_list("space_1", "list_1", "Backlog")
-    mock_clickup_api.add_task("team_1", task_id="task_parent", name="Parent task", list_id="list_1")
+    mock_clickup_api.add_task(
+        "team_1", task_id="task_parent", name="Parent task", list_id="list_1"
+    )
     mock_clickup_api.add_task(
         "team_1",
         task_id="task_child",
@@ -138,7 +150,7 @@ async def test_full_sync_includes_subtasks(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -158,11 +170,13 @@ async def test_full_sync_includes_comments_in_content(
         "team_1", task_id="task_1", name="Bug with comments", list_id="list_1"
     )
     mock_clickup_api.add_comment("task_1", comment_id="c1", text="I can reproduce this")
-    mock_clickup_api.add_comment("task_1", comment_id="c2", text="Fixed in latest commit")
+    mock_clickup_api.add_comment(
+        "task_1", comment_id="c2", text="Fixed in latest commit"
+    )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -178,11 +192,13 @@ async def test_full_sync_saves_checkpoint(
     mock_clickup_api.add_workspace("team_1", "Test Workspace")
     mock_clickup_api.add_space("team_1", "space_1", "Engineering")
     mock_clickup_api.add_folderless_list("space_1", "list_1", "Backlog")
-    mock_clickup_api.add_task("team_1", task_id="task_1", name="Some task", list_id="list_1")
+    mock_clickup_api.add_task(
+        "team_1", task_id="task_1", name="Some task", list_id="list_1"
+    )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -205,12 +221,12 @@ async def test_full_sync_scanned_count(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
 
     assert row["status"] == "completed"
-    assert row["documents_scanned"] >= 3, (
-        f"Expected >=3 documents_scanned, got {row['documents_scanned']}"
-    )
+    assert (
+        row["documents_scanned"] >= 3
+    ), f"Expected >=3 documents_scanned, got {row['documents_scanned']}"

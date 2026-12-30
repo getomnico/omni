@@ -6,6 +6,7 @@ Function-scoped: seed helper, source_id, httpx client.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 import threading
@@ -150,6 +151,7 @@ class MockClickUpAPI:
         self.tasks: dict[str, list[dict[str, Any]]] = {}
         self.comments: dict[str, list[dict[str, Any]]] = {}
         self.should_fail_auth: bool = False
+        self.comments_delay_seconds: float = 0
 
     def reset(self) -> None:
         self.workspaces.clear()
@@ -160,6 +162,7 @@ class MockClickUpAPI:
         self.tasks.clear()
         self.comments.clear()
         self.should_fail_auth = False
+        self.comments_delay_seconds = 0
 
     def add_workspace(
         self,
@@ -257,6 +260,7 @@ class MockClickUpAPI:
             return JSONResponse({"tasks": all_tasks[start:end]})
 
         async def get_task_comments(request: Request) -> JSONResponse:
+            await asyncio.sleep(mock.comments_delay_seconds)
             if mock.should_fail_auth:
                 return JSONResponse({"err": "Token invalid"}, status_code=401)
             task_id = request.path_params["task_id"]
@@ -332,7 +336,7 @@ def connector_server(connector_port: int) -> str:
     import os
 
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
-    os.environ.setdefault("CONNECTOR_HOST_NAME", "localhost")
+    os.environ.setdefault("CONNECTOR_HOST_NAME", "host.docker.internal")
     os.environ.setdefault("PORT", str(connector_port))
     os.environ["CONNECTOR_SECRET"] = connector_secret("clickup")
 

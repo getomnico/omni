@@ -450,7 +450,7 @@ async def harness() -> OmniTestHarness:
     """
     h = OmniTestHarness()
     await h.start_infra()
-    await h.start_connector_manager()
+    await h.start_connector_manager(wait_for_connector=False)
 
     yield h
     await h.teardown()

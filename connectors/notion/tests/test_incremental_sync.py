@@ -52,7 +52,7 @@ async def test_incremental_sync_only_emits_modified_items(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "incremental"},
+        json={"source_id": source_id, "sync_mode": "incremental"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
