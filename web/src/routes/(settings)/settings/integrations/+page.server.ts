@@ -21,6 +21,13 @@ import {
     type ConnectorRunState,
 } from '$lib/server/connector-catalog'
 import type { ConnectorDeployment } from '$lib/connector-enablement'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
+import {
+    listAlwaysAllowedActions,
+    removeAlwaysAllowedAction,
+} from '$lib/server/db/always-allowed-actions'
+import type { AlwaysAllowedActionView } from '$lib/types/approvals'
+import { connectorActionTitle, exampleText } from '$lib/utils/approval-display'
 import type { PageServerLoad, Actions } from './$types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
@@ -118,6 +125,15 @@ export const load: PageServerLoad = async ({ locals }) => {
         availableToConnect,
         providedByOrg,
         duplicateSourceIds,
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
+        alwaysAllowedActions: (await listAlwaysAllowedActions(locals.user.id)).map(
+            (action): AlwaysAllowedActionView => ({
+                id: action.id,
+                sourceType: action.source_type,
+                title: connectorActionTitle(`${action.source_type}__${action.action_name}`),
+                example: exampleText(action.example),
+            }),
+        ),
         connectorNameBySourceType: Object.fromEntries(connectorNameBySourceType),
     }
 }
@@ -193,6 +209,18 @@ function parsePersonalDriveScope(formData: FormData): {
 }
 
 export const actions: Actions = {
+    removeAlwaysAllowed: async ({ request, locals }) => {
+        if (!locals.user) {
+            throw redirect(302, '/login')
+        }
+        const id = (await request.formData()).get('id')
+        if (typeof id !== 'string' || !id) {
+            return fail(400, { error: 'Action ID is required' })
+        }
+        await removeAlwaysAllowedAction(locals.user.id, id)
+        return { success: true }
+    },
+
     disable: async (event) => {
         const { request, locals } = event
         if (!locals.user) {

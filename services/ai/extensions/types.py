@@ -53,6 +53,7 @@ class UsageEnricher(Protocol):
 
 
 ToolCallOutcome = Literal["success", "error", "cancelled"]
+ToolApprovalSource = Literal["person", "model_check", "always_allowed"]
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,8 @@ class ToolCallEvent:
     tool_call_id: str | None
     # The approval that let the call run, when it needed one.
     approval_id: str | None
+    # Who approved it. None for approvals older than the record of it.
+    approval_source: ToolApprovalSource | None
     # The source and action of a connector tool; all None for other tools.
     source_id: str | None
     source_type: str | None

@@ -3,9 +3,9 @@
 A worker holds a run only until its chat stops. If the chat stops to ask the owner
 something, the run waits, and the chat goes on like any other once they answer.
 
-A failed attempt is tried again in a new chat. That is safe only while an attempt can't
-change anything without the owner's approval, which ends the attempt. Whatever lets a
-run act without asking has to stop the retry of an attempt that did.
+A failed attempt is tried again in a new chat, unless it ran an action the owner always
+allows. Trying that again could make the same change twice. Any other change needs the
+owner's approval, which ends the attempt.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from db import (
     MessagesRepository,
     Task,
     TaskQueueRepository,
+    ToolApprovalsRepository,
     UsersRepository,
 )
 from db.messages import owner_replied
@@ -144,6 +145,18 @@ class ScheduledTaskWorker:
             await self.queue.complete([queued.id], claim_token)
             return
 
+        if await self._made_changes(run.id):
+            await self.runs.set_status(
+                run.id,
+                RunStatus.FAILED,
+                "Omni stopped before the run was finished. It wasn't tried again, "
+                "because it may have made changes already.",
+            )
+            await self._count_failure(run)
+            await self.queue.complete([queued.id], claim_token)
+            await self._report(run.id)
+            return
+
         try:
             result = await self._run_chat(task, run)
             retryable = result.error is not None and _is_retryable(result.error)
@@ -164,7 +177,11 @@ class ScheduledTaskWorker:
 
         error = result.error["message"] if result.error is not None else "Unknown error"
         logger.warning("Scheduled run %s failed: %s", run.id, error)
-        will_retry = retryable and queued.attempt_count < MAX_ATTEMPTS
+        will_retry = (
+            retryable
+            and queued.attempt_count < MAX_ATTEMPTS
+            and not await self._made_changes(run.id)
+        )
         await self.runs.set_status(
             run.id, RunStatus.QUEUED if will_retry else RunStatus.FAILED, error
         )
@@ -200,6 +217,15 @@ class ScheduledTaskWorker:
             await email_owner(task, run)
         except Exception:
             logger.exception("No email could be sent about scheduled run %s", run.id)
+
+    async def _made_changes(self, run_id: str) -> bool:
+        """Whether the run's latest attempt acted without asking."""
+        run = await self.runs.get(run_id)
+        return (
+            run is not None
+            and run.chat_id is not None
+            and await ToolApprovalsRepository().ran_without_asking(run.chat_id)
+        )
 
     async def _may_run(self, task: ScheduledTask, run: ScheduledTaskRun) -> bool:
         owner = await UsersRepository().find_by_id(task.user_id)

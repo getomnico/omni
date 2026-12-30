@@ -3,13 +3,16 @@ import { z } from 'zod'
 import type { RequestHandler } from './$types.js'
 import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
 import { chatRepository } from '$lib/server/db/chats'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
 import { ProjectRepository } from '$lib/server/db/projects.js'
 import { emitRequestEvent } from '$lib/server/extensions/events'
+import { APPROVAL_MODES } from '$lib/types/approvals'
 
 const createChatSchema = z.object({
     modelId: z.string().nullish(),
     projectId: z.string().nullish(),
     modelSelection: z.enum(['manual', 'auto']).default('manual'),
+    approvalMode: z.enum(APPROVAL_MODES).default('ask'),
 })
 
 export const POST: RequestHandler = async (event) => {
@@ -57,7 +60,14 @@ export const POST: RequestHandler = async (event) => {
 
     try {
         // An Auto chat is stored without a model; omni-ai picks one on its first message.
-        const chat = await chatRepository.create(userId, undefined, modelId, projectId)
+        const approvalMode = (await skipApprovalsEnabled()) ? parsed.data.approvalMode : 'ask'
+        const chat = await chatRepository.create(
+            userId,
+            undefined,
+            modelId,
+            projectId,
+            approvalMode,
+        )
 
         logger.info('Chat created successfully', {
             userId,

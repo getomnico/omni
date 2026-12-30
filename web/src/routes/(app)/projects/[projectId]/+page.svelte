@@ -358,6 +358,7 @@
                         projectId={data.project.id}
                         models={data.models}
                         autoAvailable={data.autoAvailable}
+                        skipApprovalsEnabled={data.skipApprovalsEnabled}
                         disabled={data.project.isArchived} />
                 {/key}
             </div>

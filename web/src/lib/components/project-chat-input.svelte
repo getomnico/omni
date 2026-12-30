@@ -6,6 +6,7 @@
     import { toast } from 'svelte-sonner'
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
+    import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
     import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
     import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
@@ -16,7 +17,7 @@
         setProjectDefaultRootId,
         type ChatFolder,
     } from '$lib/desktop/folders'
-    import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
+    import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
     import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
     import {
         isModelImage,
@@ -31,11 +32,13 @@
         projectId,
         models,
         autoAvailable,
+        skipApprovalsEnabled,
         disabled = false,
     }: {
         projectId: string
         models: ModelOption[]
         autoAvailable: boolean
+        skipApprovalsEnabled: boolean
         disabled?: boolean
     } = $props()
 
@@ -150,7 +153,11 @@
                 const response = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ projectId, ...newChatModelFields(selectedModelId) }),
+                    body: JSON.stringify({
+                        projectId,
+                        approvalMode: userPreferences.get('approvalMode'),
+                        ...newChatModelFields(selectedModelId),
+                    }),
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
@@ -237,15 +244,21 @@
     {#snippet folderMenuItems({ close }: { close: () => void })}
         <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
     {/snippet}
-    {#if canUseFolders && pendingFolder}
-        <div class="mt-2 flex">
+    <div class="mt-1 flex items-center gap-2">
+        {#if canUseFolders && pendingFolder}
             <ChatFolderMenu
-                class="max-w-full"
+                class="min-w-0"
                 folder={pendingFolder}
                 emptyLabel="Work in a folder"
                 onChoose={chooseFolder} />
-        </div>
-    {/if}
+        {/if}
+        <ApprovalModeMenu
+            class="ml-auto"
+            mode={userPreferences.get('approvalMode')}
+            autoAllowed={skipApprovalsEnabled}
+            hasLocalFolder={pendingFolder !== null}
+            onChange={(mode) => userPreferences.set('approvalMode', mode)} />
+    </div>
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"

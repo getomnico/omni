@@ -136,6 +136,7 @@ async def test_a_resumed_sub_agent_still_offers_the_tools_it_loaded():
             runs_repo=None,
             compactor=None,
             approvals_repo=None,
+            approval_reviewer=None,
             redis_client=None,
         ),
     )

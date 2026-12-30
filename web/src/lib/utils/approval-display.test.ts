@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalSourceType, compactApproval, startsOpen } from './approval-display'
+import { approvalSourceType, compactApproval, exampleText, startsOpen } from './approval-display'
 
 describe('compactApproval', () => {
     it('keeps short inputs inline and the main text apart', () => {
@@ -21,6 +21,14 @@ describe('compactApproval', () => {
     })
 })
 
+describe('exampleText', () => {
+    it('puts the short inputs first, on one line', () => {
+        expect(exampleText({ body: 'Hi\nthere', project: 'SCRUM' })).toBe(
+            'Project: SCRUM · Body: Hi there',
+        )
+    })
+})
+
 describe('startsOpen', () => {
     it('opens text of up to four short lines', () => {
         expect(startsOpen('one\ntwo\nthree\nfour')).toBe(true)
@@ -30,7 +38,13 @@ describe('startsOpen', () => {
 })
 
 describe('approvalSourceType', () => {
-    const base = { approval_id: 'a', tool_input: {}, tool_call_id: 't' }
+    const base = {
+        approval_id: 'a',
+        tool_input: {},
+        tool_call_id: 't',
+        review_reason: null,
+        can_always_allow: false,
+    }
     it('prefers the source type, then the tool name prefix', () => {
         expect(
             approvalSourceType({ ...base, tool_name: 'jira__x', source_type: 'confluence' }),

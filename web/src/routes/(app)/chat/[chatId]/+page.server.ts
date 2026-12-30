@@ -4,6 +4,7 @@ import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
 import { AUTO_MODEL_ID, imageSupportFor, type ImageSupport } from '$lib/model-selection.js'
 import { getRunOfChat } from '$lib/server/db/scheduled-tasks.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration.js'
 import { ProjectRepository } from '$lib/server/db/projects.js'
 import { SourcesRepository } from '$lib/server/repositories/sources.js'
 import { serverExtensions } from '$lib/server/extensions/registry.js'
@@ -168,6 +169,9 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
             ? [{ toolCallId: approval.toolCallId, approvalId: approval.id }]
             : [],
     )
+    const automaticApprovals = (await toolApprovalRepository.getAutomaticForChat(chat.id)).filter(
+        ({ agentRunId }) => agentRunId === null,
+    )
     const pendingOAuth = activeOAuth.find((approval) => approval.status === 'pending') ?? null
     const approvedOAuth = activeOAuth.find((approval) => approval.status === 'approved') ?? null
 
@@ -186,6 +190,8 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         uploadContentTypes,
         pendingApprovals,
         deniedApprovals,
+        automaticApprovals,
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
         pendingOAuth,
         approvedOAuth,
         projects,

@@ -151,10 +151,22 @@ class ApprovalRequiredEventItem(TypedDict):
     source_type: str | None
     agent_run_id: str | None
     subagent_title: str | None
+    # Why the user is asked although this chat can skip some approvals.
+    review_reason: str | None
+    can_always_allow: bool
 
 
 class ApprovalRequiredEvent(ApprovalRequiredEventItem):
     approvals: list[ApprovalRequiredEventItem]
+
+
+class AutomaticApprovalEvent(TypedDict):
+    """A call that ran without asking the user."""
+
+    tool_call_id: str
+    approval_source: str
+    review_reason: str | None
+    agent_run_id: str | None
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +263,17 @@ def oauth_event(
     }
 
 
+def automatic_approval_event(approval: ToolApproval) -> AutomaticApprovalEvent:
+    if approval.tool_call_id is None or approval.approval_source is None:
+        raise ValueError(f"Approval {approval.id} was not made automatically")
+    return {
+        "tool_call_id": approval.tool_call_id,
+        "approval_source": approval.approval_source.value,
+        "review_reason": approval.review_reason,
+        "agent_run_id": approval.agent_run_id,
+    }
+
+
 def approval_required_event(
     approvals: list[ToolApproval],
     tool_use_blocks_fn,  # callable: list[MessageParam] -> list[ToolUseBlockParam]
@@ -270,6 +293,8 @@ def approval_required_event(
             "source_type": approval.source_type,
             "agent_run_id": approval.agent_run_id,
             "subagent_title": approval.subagent_title,
+            "review_reason": approval.review_reason,
+            "can_always_allow": approval.action_name is not None,
         }
         for approval in approvals
     ]

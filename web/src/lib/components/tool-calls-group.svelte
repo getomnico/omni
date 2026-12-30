@@ -125,6 +125,13 @@
     let streamingPartition = $derived(partitionStreamingWork(workItems, isStreaming || isPaused))
     let duration = $derived(formatDuration(startedAt, completedAt))
     let failedSteps = $derived(toolBlocks.filter(isToolCallFailed).length)
+    let automaticChanges = $derived.by(() => {
+        const ids = new Set(toolBlocks.map((block) => block.toolUse.id))
+        const subagentSteps = subagentRuns
+            .filter((run) => ids.has(run.toolCallId))
+            .flatMap((run) => run.steps)
+        return [...toolBlocks, ...subagentSteps].filter((block) => block.automaticApproval).length
+    })
 
     function hasVisibleResponse(block: (typeof finalResponseBlocks)[number]): boolean {
         // A memory line alone is not the answer; the model is still to reply.
@@ -271,7 +278,9 @@
             <Accordion.Item value="work" class="border-0 [&>h3]:m-0">
                 <Accordion.Trigger
                     class="text-muted-foreground hover:text-foreground inline-flex !h-8 !w-fit max-w-full flex-none cursor-pointer !items-center justify-start !gap-1.5 border-0 px-0 !py-1.5 text-sm font-normal whitespace-nowrap hover:no-underline">
-                    Worked for {duration}{failedSteps > 0
+                    Worked for {duration}{automaticChanges > 0
+                        ? ` · ${automaticChanges} ${automaticChanges === 1 ? 'change' : 'changes'} auto-approved`
+                        : ''}{failedSteps > 0
                         ? ` · ${failedSteps} ${failedSteps === 1 ? 'step' : 'steps'} failed`
                         : ''}
                 </Accordion.Trigger>

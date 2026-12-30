@@ -6,6 +6,7 @@ import { env } from '$env/dynamic/private'
 import { logger } from '$lib/server/logger.js'
 import type { SuggestedQuestion, SuggestedQuestionsResponse } from '$lib/types/search.js'
 import { listAllActiveModels } from '$lib/server/db/model-providers'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
 import { unfinishedSetup } from '$lib/server/setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { buildHomeSuggestions } from '$lib/home-suggestions'
@@ -121,5 +122,6 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         ),
         models,
         autoAvailable: isAutoAvailable(aiModels),
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
     }
 }

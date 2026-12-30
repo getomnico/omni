@@ -7,6 +7,8 @@ const call = (tool_name: string, tool_input: Record<string, unknown>) => ({
     tool_call_id: 't',
     tool_name,
     tool_input,
+    review_reason: null,
+    can_always_allow: false,
 })
 const describeCall = (
     name: string,

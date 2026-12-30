@@ -29,6 +29,7 @@
     import { sourceRowState } from '$lib/utils/source-status'
     import { SourceType } from '$lib/types'
     import { invalidateAll } from '$app/navigation'
+    import { postFormAction } from '$lib/utils/form-action'
     import { deserialize } from '$app/forms'
     import { toast } from 'svelte-sonner'
     import { onMount, onDestroy } from 'svelte'
@@ -47,6 +48,15 @@
 
     let sourceToDisconnect = $state<UserSource | null>(null)
     let togglingSourceId = $state<string | null>(null)
+    let removingActionId = $state<string | null>(null)
+
+    async function removeAlwaysAllowed(id: string) {
+        removingActionId = id
+        const outcome = await postFormAction('removeAlwaysAllowed', { id })
+        removingActionId = null
+        if (outcome.ok) toast.success('Omni will ask before this again')
+        else toast.error(outcome.error)
+    }
 
     type SourceId = string
     // Sources that have never synced come back from the status stream with every run field null.
@@ -440,6 +450,36 @@
                                         getSourceIconPath(connector.sourceType),
                                     Plug,
                                 )}
+                            {/snippet}
+                        </ListRow>
+                    {/each}
+                </List>
+            </Section>
+        {/if}
+
+        {#if data.alwaysAllowedActions.length > 0}
+            <Section
+                title="Actions you always allow"
+                description={data.skipApprovalsEnabled
+                    ? "Omni doesn't ask before it does the same kind of action as these."
+                    : 'Your admin has turned this off, so Omni asks before these for now.'}>
+                <List label="Actions you always allow">
+                    {#each data.alwaysAllowedActions as action (action.id)}
+                        <ListRow
+                            title={action.title}
+                            meta={action.example}
+                            muted={!data.skipApprovalsEnabled}>
+                            {#snippet icon()}
+                                {@render connectorLogo(getSourceIconPath(action.sourceType), Plug)}
+                            {/snippet}
+                            {#snippet trailing()}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    class="cursor-pointer"
+                                    aria-label={`Remove ${action.title}`}
+                                    disabled={removingActionId !== null}
+                                    onclick={() => removeAlwaysAllowed(action.id)}>Remove</Button>
                             {/snippet}
                         </ListRow>
                     {/each}

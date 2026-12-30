@@ -36,6 +36,11 @@ from tests.integration.chat_stream.support import (
     _client,
     _install_scripted_registry,
 )
+from tests.integration.chat_stream.test_stream_auto_approve import (
+    SourceActionHandler,
+    always_allow,
+    one_call,
+)
 from tools import ToolResult
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -401,6 +406,58 @@ async def test_a_run_whose_worker_died_too_often_fails(owner, redis_client, db_p
     [run] = await runs_of(task)
     assert run.status is RunStatus.FAILED
     assert (await ScheduledTasksRepository().get(task.id)).consecutive_failures == 1
+
+
+async def test_a_run_that_acted_without_asking_is_not_tried_again(
+    owner, redis_client, db_pool, monkeypatch
+):
+    await always_allow(db_pool, owner.user_id)
+    handler = SourceActionHandler()
+    _install_scripted_registry(monkeypatch, handler)
+    task = await add_task(owner, due=this_hour())
+    replies = [{"same_kind": True}, {"same_kind": True}]
+    llm = one_call(owner.model_id, replies, fail_on_call=1)
+    worker, _ = make_worker(llm, redis_client, owner)
+
+    await run_due(worker)
+    await make_retry_due(db_pool)
+    await run_due(worker)
+
+    assert len(handler.executions) == 1
+    [run] = await runs_of(task)
+    assert run.status is RunStatus.FAILED
+
+
+async def test_a_run_that_acted_before_its_worker_died_is_not_tried_again(
+    owner, redis_client, db_pool, monkeypatch, sent_emails
+):
+    await always_allow(db_pool, owner.user_id)
+    handler = SourceActionHandler()
+    _install_scripted_registry(monkeypatch, handler)
+    task = await add_task(owner, due=this_hour())
+    worker, _ = make_worker(
+        one_call(owner.model_id, [{"same_kind": True}]), redis_client, owner
+    )
+    await run_due(worker)
+    # As a worker that died after the action would have left it.
+    await db_pool.execute(
+        "UPDATE scheduled_task_runs SET status = 'running' WHERE task_id = $1", task.id
+    )
+    await db_pool.execute(
+        """
+        UPDATE tasks SET status = 'pending', available_at = NOW(),
+            completed_at = NULL, claim_token = NULL
+        WHERE task_type = 'scheduled_task_run'
+        """
+    )
+
+    await run_due(worker)
+
+    assert len(handler.executions) == 1
+    [run] = await runs_of(task)
+    assert run.status is RunStatus.FAILED
+    assert "may have made changes" in run.error
+    assert [subject for subject, _ in sent_emails] == ["Morning brief failed"]
 
 
 @pytest.mark.parametrize(
