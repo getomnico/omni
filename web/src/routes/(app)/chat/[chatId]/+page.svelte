@@ -21,6 +21,8 @@
         RotateCcw,
         ArrowDown,
         ChevronsUpDown,
+        Reply,
+        X,
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
     import { onDestroy, onMount, untrack } from 'svelte'
@@ -39,10 +41,13 @@
         OAuthRequiredEvent,
         OmniUploadBlock,
         OmniMentionBlock,
+        OmniQuoteBlock,
+        QuoteMessageContent,
         ChatStreamError,
     } from '$lib/types/message'
     import { ToolApprovalStatus } from '$lib/types/message'
-    import type { MentionedDocument } from '$lib/types/message'
+    import { MAX_QUOTE_LENGTH, type MentionedDocument } from '$lib/types/message'
+    import QuoteSelection from '$lib/components/quote-selection.svelte'
     import { OmniToolResultKind, tryParseOmniEnvelope } from '$lib/types/omni-tool-result'
     import type { ArtifactData } from '$lib/utils/artifacts'
     import { collectPanelArtifacts } from '$lib/utils/artifacts'
@@ -231,12 +236,14 @@
     let composerChatId: string | null = null
 
     const draftKey = (chatId: string) => `omni-chat-draft:${chatId}`
+    const quoteKey = (chatId: string) => `omni-chat-quote:${chatId}`
 
     // Switching chats takes the composer's text along only as that chat's draft.
     // Drafts live in sessionStorage, which survives a reload or a discarded tab.
     function loadComposerFor(chatId: string) {
         composerChatId = chatId
         userMessage = sessionStorage.getItem(draftKey(chatId)) ?? ''
+        quote = sessionStorage.getItem(quoteKey(chatId))
         mentionedDocs = []
         pendingUploads.forEach(revokePreview)
         pendingUploads = []
@@ -250,12 +257,20 @@
         else sessionStorage.removeItem(draftKey(composerChatId))
     })
 
+    $effect(() => {
+        const text = quote
+        if (composerChatId === null) return
+        if (text) sessionStorage.setItem(quoteKey(composerChatId), text)
+        else sessionStorage.removeItem(quoteKey(composerChatId))
+    })
+
     let userMessage = $state('')
+    let quote = $state<string | null>(null)
     let mentionedDocs = $state<MentionedDocument[]>([])
     let isSending = $state(false)
     let pendingSteeringMessages = $state<PendingSteeringMessage[]>([])
 
-    type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | TextBlockParam
+    type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | OmniQuoteBlock | TextBlockParam
     type PendingSteeringMessage = {
         message: ChatMessage
         processed: ProcessedMessage
@@ -1298,7 +1313,10 @@
                         ? [{ id: 0, type: 'text', text: message.content }]
                         : (
                               message.content as Array<
-                                  ContentBlockParam | OmniUploadBlock | OmniMentionBlock
+                                  | ContentBlockParam
+                                  | OmniUploadBlock
+                                  | OmniMentionBlock
+                                  | OmniQuoteBlock
                               >
                           )
                               .map((b, bi): MessageContent[number] | null => {
@@ -1315,6 +1333,13 @@
                                           type: 'upload',
                                           uploadId: b.source.upload_id,
                                       }
+                                  }
+                                  if (
+                                      b.type === 'document' &&
+                                      'source' in b &&
+                                      b.source.type === 'omni_quote'
+                                  ) {
+                                      return { id: bi, type: 'quote', text: b.source.text }
                                   }
                                   if (
                                       b.type === 'document' &&
@@ -2746,8 +2771,10 @@
         ).find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)
         const typedAnswer = userMessage.trim()
         if (widgetText === null && pendingQuestion && typedAnswer) {
+            const text = quote ? `${quote.replace(/^/gm, '> ')}\n\n${typedAnswer}` : typedAnswer
             userMessage = ''
-            await handleQuestionAnswer(pendingQuestion, { selected: [], text: typedAnswer })
+            quote = null
+            await handleQuestionAnswer(pendingQuestion, { selected: [], text })
             return true
         }
 
@@ -2767,6 +2794,7 @@
             return false
         }
         const submitMentionedDocs = fromComposer ? [...mentionedDocs] : []
+        const submitQuote = fromComposer ? quote : null
         if (!userMsg && readyAttachments.length === 0 && submitMentionedDocs.length === 0) {
             return false
         }
@@ -2782,6 +2810,7 @@
                     userMsg,
                     attachmentIds,
                     submitMentionedDocs.map((doc) => doc.document_id),
+                    submitQuote,
                 ]),
             )
 
@@ -2802,6 +2831,7 @@
                     parentId,
                     attachmentIds,
                     mentionedDocuments: submitMentionedDocs,
+                    quote: submitQuote ?? undefined,
                     clientMessageId: requestMessageId,
                 }),
             })
@@ -2847,6 +2877,7 @@
         if (responseBody.persisted) {
             if (fromComposer) {
                 userMessage = ''
+                quote = null
                 mentionedDocs = []
                 pendingUploads.forEach(revokePreview)
                 pendingUploads = []
@@ -2870,7 +2901,11 @@
                 ...(doc.content_type ? { content_type: doc.content_type } : {}),
             },
         }))
-        const hasRichBlocks = mentionBlocks.length > 0 || attachmentIds.length > 0
+        const quoteBlocks: UserMessageBlock[] = submitQuote
+            ? [{ type: 'document', source: { type: 'omni_quote', text: submitQuote } }]
+            : []
+        const hasRichBlocks =
+            quoteBlocks.length > 0 || mentionBlocks.length > 0 || attachmentIds.length > 0
         if (hasRichBlocks) {
             for (const up of pendingUploads) {
                 uploadFilenames[up.id] = up.filename
@@ -2884,7 +2919,7 @@
                     source: { type: 'omni_upload', upload_id: id },
                 }
             })
-            const blocks: UserMessageBlock[] = [...mentionBlocks, ...uploadBlocks]
+            const blocks: UserMessageBlock[] = [...quoteBlocks, ...mentionBlocks, ...uploadBlocks]
             if (userMsg) blocks.push({ type: 'text', text: userMsg })
             messageContent = blocks
         } else {
@@ -2908,6 +2943,7 @@
         // Clear composer state only on success. Failure leaves DOM intact.
         if (fromComposer) {
             userMessage = ''
+            quote = null
             mentionedDocs = []
             pendingUploads.forEach(revokePreview)
             pendingUploads = []
@@ -3012,9 +3048,27 @@
     {/if}
 {/snippet}
 
+{#snippet quoteText(text: string, className: string)}
+    <blockquote
+        data-testid="message-quote"
+        title={text}
+        class={cn(
+            'border-input text-muted-foreground line-clamp-4 border-l-2 pl-2.5 text-sm leading-5 break-words whitespace-pre-wrap',
+            className,
+        )}>
+        {text}
+    </blockquote>
+{/snippet}
+
 {#snippet userMessageContent(message: ProcessedMessage, queued = false)}
     {#if editingMessageId === message.origMessageId}
+        {@const editedQuote = message.content.find(
+            (b): b is QuoteMessageContent => b.type === 'quote',
+        )}
         <div class="w-full sm:max-w-[80%]">
+            {#if editedQuote}
+                {@render quoteText(editedQuote.text, 'mb-2')}
+            {/if}
             <!-- 16px on phones: iOS zooms into smaller text fields. -->
             <textarea
                 class="border-border bg-card w-full resize-none rounded-2xl border px-4 py-3 text-base focus:outline-none sm:px-6 sm:py-4 sm:text-sm"
@@ -3051,6 +3105,7 @@
         {@const mentions = message.content.filter(
             (b): b is MentionMessageContent => b.type === 'mention',
         )}
+        {@const quoted = message.content.find((b): b is QuoteMessageContent => b.type === 'quote')}
         {@const widgetResponse = firstText ? parseWidgetResponse(firstText.text) : null}
         <div class="flex max-w-xl flex-col items-end gap-2">
             {#if mentions.length > 0}
@@ -3092,15 +3147,20 @@
                         widgetFormKey(widgetResponse.widgetId, widgetResponse.formId),
                     ) ?? null}
                     {queued} />
-            {:else if firstText}
+            {:else if firstText || quoted}
                 <!-- Shown as typed: as markdown, single line breaks would vanish and
                      a "#" or "_" in plain text would change its look. -->
                 <div
                     class={cn(
                         queued ? 'bg-chat-queued-message/40' : 'bg-muted',
-                        'text-foreground w-fit max-w-full rounded-xl px-4 py-2.5 text-base leading-7 break-words whitespace-pre-wrap',
+                        'text-foreground w-fit max-w-full rounded-xl px-4 py-2.5 text-base leading-7 break-words',
                     )}>
-                    {firstText.text}
+                    {#if quoted}
+                        {@render quoteText(quoted.text, firstText ? 'mt-0.5 mb-1.5' : 'my-0.5')}
+                    {/if}
+                    {#if firstText}
+                        <div class="whitespace-pre-wrap">{firstText.text}</div>
+                    {/if}
                 </div>
             {/if}
             <div
@@ -3577,7 +3637,45 @@
                     }} />
             </div>
 
+            <QuoteSelection
+                content={chatContentRef}
+                scroller={chatContainerRef}
+                composer={composerRef}
+                onReply={(text) => {
+                    if (text.length > MAX_QUOTE_LENGTH) {
+                        toast.error('That selection is too long to quote', {
+                            description: 'Select a shorter part of the text.',
+                        })
+                        return
+                    }
+                    quote = text
+                    userInputRef?.focusAtEnd()
+                }} />
+
             {#snippet uploadChips()}
+                {#if quote}
+                    <div
+                        data-testid="composer-quote"
+                        class="bg-accent text-muted-foreground mb-1 flex items-start gap-2 rounded-lg py-1.5 pr-1.5 pl-3 text-sm leading-5">
+                        <Reply class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span class="sr-only">Replying to</span>
+                        <div class="line-clamp-2 min-w-0 flex-1 py-px break-words" title={quote}>
+                            {quote}
+                        </div>
+                        <!-- Enter on this button must not reach the composer, which would send. -->
+                        <button
+                            type="button"
+                            aria-label="Remove quote"
+                            class="hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none focus-visible:ring-2 pointer-coarse:size-8"
+                            onkeydown={(e) => e.stopPropagation()}
+                            onclick={() => {
+                                quote = null
+                                userInputRef?.focus()
+                            }}>
+                            <X class="size-4" />
+                        </button>
+                    </div>
+                {/if}
                 {#if pendingUploads.length > 0}
                     <div class="flex flex-wrap items-center gap-2">
                         {#each pendingUploads as up (up.id)}

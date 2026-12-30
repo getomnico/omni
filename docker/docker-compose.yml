@@ -1,9 +1,10 @@
+# The services read their username and password from DATABASE_LOGIN_DIR, where the migrator saves
+# them. DATABASE_USERNAME and DATABASE_PASSWORD are the admin login that only the migrator uses.
 x-db-config: &db-config
   DATABASE_HOST: ${DATABASE_HOST}
   DATABASE_PORT: ${DATABASE_PORT}
-  DATABASE_USERNAME: ${DATABASE_USERNAME}
-  DATABASE_PASSWORD: ${DATABASE_PASSWORD}
   DATABASE_NAME: ${DATABASE_NAME}
+  DATABASE_LOGIN_DIR: /run/omni-database
 
 x-db-pool-config: &db-pool-config
   DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-10}
@@ -183,6 +184,12 @@ services:
     container_name: omni-migrator
     environment:
       <<: *db-config
+      DATABASE_USERNAME: ${DATABASE_USERNAME}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      DATABASE_SERVICE_USERNAME: ${DATABASE_SERVICE_USERNAME:-}
+      DATABASE_SERVICE_PASSWORD: ${DATABASE_SERVICE_PASSWORD:-}
+    volumes:
+      - database_login:/run/omni-database
     networks:
       - omni-network
     depends_on:
@@ -208,6 +215,7 @@ services:
       SEMANTIC_SEARCH_TIMEOUT_MS: ${SEMANTIC_SEARCH_TIMEOUT_MS}
     volumes:
       - searcher_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
@@ -237,6 +245,8 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
+    volumes:
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
@@ -295,6 +305,7 @@ services:
       - sandbox-net
     volumes:
       - ai_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
       - ai_models:/models
     depends_on:
       service-secrets:
@@ -372,6 +383,7 @@ services:
       CONNECTOR_DEMAND_URL: ${CONNECTOR_DEMAND_URL:-}
     volumes:
       - connector_manager_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
       - connector-net
@@ -1062,6 +1074,7 @@ services:
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
     volumes:
       - web_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
@@ -1135,6 +1148,8 @@ volumes:
     name: omni-searcher-secrets
   connector_manager_secrets:
     name: omni-connector-manager-secrets
+  database_login:
+    name: omni-database-login
   google_connector_secret:
     name: omni-google-connector-secret
   slack_connector_secret:

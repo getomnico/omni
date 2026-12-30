@@ -1,4 +1,6 @@
 locals {
+  database_service_username = "${var.database_username}_service"
+
   database_url = "postgresql://${var.database_username}@${var.database_endpoint}:${var.database_port}/${var.database_name}?sslmode=disable"
   redis_url    = "redis://${var.redis_endpoint}:${var.redis_port}"
 
@@ -20,7 +22,7 @@ locals {
     { name = "DATABASE_HOST", value = var.database_endpoint },
     { name = "DATABASE_PORT", value = tostring(var.database_port) },
     { name = "DATABASE_NAME", value = var.database_name },
-    { name = "DATABASE_USERNAME", value = var.database_username },
+    { name = "DATABASE_USERNAME", value = local.database_service_username },
     { name = "DATABASE_SSL", value = "false" },
     { name = "DB_MAX_CONNECTIONS", value = var.db_max_connections },
     { name = "DB_ACQUIRE_TIMEOUT_SECONDS", value = var.db_acquire_timeout_seconds }
@@ -33,7 +35,7 @@ locals {
   }
 
   common_secrets = [
-    { name = "DATABASE_PASSWORD", valueFrom = "${var.database_password_arn}:password::" }
+    { name = "DATABASE_PASSWORD", valueFrom = var.database_service_password_arn }
   ]
 
   connector_base_environment = concat(local.otel_environment, [
@@ -65,8 +67,15 @@ resource "aws_ecs_task_definition" "migrator" {
       }
     }
 
-    environment = local.common_environment
-    secrets     = local.common_secrets
+    # The migrator uses the admin login, and creates the one that the services use.
+    environment = concat([for e in local.common_environment : e if e.name != "DATABASE_USERNAME"], [
+      { name = "DATABASE_USERNAME", value = var.database_username },
+      { name = "DATABASE_SERVICE_USERNAME", value = local.database_service_username }
+    ])
+    secrets = [
+      { name = "DATABASE_PASSWORD", valueFrom = "${var.database_password_arn}:password::" },
+      { name = "DATABASE_SERVICE_PASSWORD", valueFrom = var.database_service_password_arn }
+    ]
   }])
 
   tags = merge(local.common_tags, {
