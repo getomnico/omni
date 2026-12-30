@@ -25,6 +25,9 @@ use crate::{
 
 const TEMPLATE_DATABASE: &str = "omni_test";
 const REDIS_DATABASES: usize = 1024;
+const ADMIN_LOGIN: &str = "omni:omni_password";
+/// Password of the database login that the migrator creates for the services.
+const SERVICE_PASSWORD: &str = "omni_service_password";
 
 /// One test's own database, Redis database and mock AI server.
 ///
@@ -33,6 +36,7 @@ const REDIS_DATABASES: usize = 1024;
 /// Redis database number of its own, so tests can run in parallel.
 pub struct TestEnvironment {
     pub db_pool: DatabasePool,
+    admin_database_url: String,
     pub redis_client: RedisClient,
     pub mock_ai_server: MockAIServer,
     redis_url: String,
@@ -170,6 +174,8 @@ fn run_migrator_container(postgres_host: &str, postgres_port: u16) -> Result<()>
             "-e",
             "DATABASE_PASSWORD=omni_password",
             "-e",
+            &format!("DATABASE_SERVICE_PASSWORD={SERVICE_PASSWORD}"),
+            "-e",
             "DATABASE_NAME=omni_test",
             "-e",
             "DATABASE_SSL=false",
@@ -244,7 +250,7 @@ impl SharedServices {
         let (migrator_host, migrator_port) = migrator_postgres_address(postgres_ip, postgres_port);
         run_migrator_container(&migrator_host, migrator_port)?;
 
-        let template = DatabasePool::new(&services.database_url(TEMPLATE_DATABASE)).await?;
+        let template = DatabasePool::new(&services.service_url(TEMPLATE_DATABASE)).await?;
         TestEnvironment::seed_database(template.pool()).await?;
         // Postgres can't copy a database that has open connections.
         template.close().await;
@@ -252,22 +258,31 @@ impl SharedServices {
         Ok(services)
     }
 
-    fn database_url(&self, database: &str) -> String {
+    fn admin_url(&self, database: &str) -> String {
+        self.database_url(ADMIN_LOGIN, database)
+    }
+
+    /// Tests connect as the services do, so that they catch missing rights.
+    fn service_url(&self, database: &str) -> String {
+        self.database_url(&format!("omni_service:{SERVICE_PASSWORD}"), database)
+    }
+
+    fn database_url(&self, login: &str, database: &str) -> String {
         format!(
-            "postgresql://omni:omni_password@{}:{}/{database}",
+            "postgresql://{login}@{}:{}/{database}",
             self.postgres_host, self.postgres_port
         )
     }
 
     async fn create_database(&self, name: &str) -> Result<DatabasePool> {
-        let mut admin = PgConnection::connect(&self.database_url("postgres")).await?;
+        let mut admin = PgConnection::connect(&self.admin_url("postgres")).await?;
         sqlx::query(&format!(
             "CREATE DATABASE {name} TEMPLATE {TEMPLATE_DATABASE}"
         ))
         .execute(&mut admin)
         .await?;
         admin.close().await?;
-        Ok(DatabasePool::new_with_options(&self.database_url(name), 10, 30).await?)
+        Ok(DatabasePool::new_with_options(&self.service_url(name), 10, 30).await?)
     }
 }
 
@@ -283,9 +298,8 @@ impl TestEnvironment {
             "one test binary can create at most {REDIS_DATABASES} test environments"
         );
 
-        let db_pool = services
-            .create_database(&format!("{TEMPLATE_DATABASE}_{number}"))
-            .await?;
+        let database = format!("{TEMPLATE_DATABASE}_{number}");
+        let db_pool = services.create_database(&database).await?;
 
         let redis_url = format!(
             "redis://{}:{}/{number}",
@@ -297,10 +311,16 @@ impl TestEnvironment {
 
         Ok(Self {
             db_pool,
+            admin_database_url: services.admin_url(&database),
             redis_client,
             mock_ai_server,
             redis_url,
         })
+    }
+
+    /// Connect as the database admin, for tests that change the schema. `db_pool` can't.
+    pub async fn admin_connection(&self) -> Result<PgConnection> {
+        Ok(PgConnection::connect(&self.admin_database_url).await?)
     }
 
     /// Get database configuration for services

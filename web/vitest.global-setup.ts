@@ -11,6 +11,8 @@ const MIGRATIONS_DIR = path.resolve(__dirname, '../services/migrations')
 // Upgrades old ParadeDB versions and rejects newer ones, so run-migrations.sh
 // skips it for new databases too.
 const PARADEDB_UPGRADE = '085_upgrade_paradedb_to_0.23.1.sql'
+// The database login that the migrator creates for the services.
+const SERVICE_LOGIN = { username: 'omni_service', password: 'service-password' }
 const TEMPLATE_DATABASE = 'omni_template'
 const REDIS_DATABASES = 256
 
@@ -35,7 +37,11 @@ export default async function setup(project: TestProject) {
         } finally {
             await admin.end()
         }
-        return databaseUri(container, name)
+        // Connect as the web app does, so that the tests catch missing rights.
+        const uri = new URL(databaseUri(container, name))
+        uri.username = SERVICE_LOGIN.username
+        uri.password = SERVICE_LOGIN.password
+        return uri.toString()
     }
 
     async function createRedisDatabase(): Promise<string> {
@@ -104,7 +110,38 @@ async function startPostgres(): Promise<StartedPostgreSqlContainer> {
         // Postgres can't copy a database that has open connections.
         await template.end()
     }
+    await createServiceLogin(container)
     return container
+}
+
+async function createServiceLogin(container: StartedPostgreSqlContainer): Promise<void> {
+    const script = 'create-service-login.sh'
+    await container.copyFilesToContainer([
+        { source: path.join(MIGRATIONS_DIR, script), target: `/tmp/${script}` },
+    ])
+    const adminUrl = new URL(databaseUri(container, TEMPLATE_DATABASE))
+    adminUrl.hostname = 'localhost'
+    adminUrl.port = '5432'
+    const result = await container.exec(
+        // The script expects the history that sqlx keeps, which startPostgres doesn't.
+        [
+            'bash',
+            '-c',
+            `psql "$DATABASE_URL" -c 'CREATE TABLE _sqlx_migrations (version bigint)' && bash /tmp/${script}`,
+        ],
+        {
+            env: {
+                DATABASE_URL: adminUrl.toString(),
+                DATABASE_HOST: 'localhost',
+                DATABASE_PORT: '5432',
+                DATABASE_NAME: TEMPLATE_DATABASE,
+                DATABASE_USERNAME: container.getUsername(),
+                DATABASE_SERVICE_USERNAME: SERVICE_LOGIN.username,
+                DATABASE_SERVICE_PASSWORD: SERVICE_LOGIN.password,
+            },
+        },
+    )
+    if (result.exitCode !== 0) throw new Error(`${script} failed: ${result.output}`)
 }
 
 function databaseUri(container: StartedPostgreSqlContainer, database: string): string {

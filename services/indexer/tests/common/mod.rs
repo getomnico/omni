@@ -17,7 +17,7 @@ pub struct TestFixture {
     #[allow(dead_code)]
     pub app: axum::Router,
     #[allow(dead_code)]
-    test_env: TestEnvironment,
+    pub test_env: TestEnvironment,
 }
 
 impl TestFixture {
