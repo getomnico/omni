@@ -101,6 +101,7 @@ async function testProviderConfig(
     config: ModelProviderConfig,
 ): Promise<{
     error: string
+    detail?: string | null
     provider?: string | null
     statusCode?: number | null
     model?: string | null
@@ -111,6 +112,7 @@ async function testProviderConfig(
             if (body.ok) return null
             return {
                 error: body.error || 'Connection failed',
+                detail: body.detail,
                 provider: body.provider,
                 statusCode: body.status_code,
                 model: body.model,
@@ -123,8 +125,8 @@ async function testProviderConfig(
 }
 
 interface ConnectionFailure {
-    detail: string
-    statusCode: number | null
+    message: string
+    detail: string | null
 }
 
 /** The failure for each saved provider that can't list its models, keyed by provider id. */
@@ -140,7 +142,7 @@ async function checkProviderConnections(
                 if (body.ok) return null
                 return [
                     provider.id,
-                    { detail: body.error || 'Connection failed', statusCode: body.status_code },
+                    { message: body.error || 'Connection failed', detail: body.detail },
                 ]
             } catch (err) {
                 // An AI service outage says nothing about the provider itself.
