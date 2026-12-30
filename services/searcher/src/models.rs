@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use shared::db::DocumentAccess;
 use shared::models::{AttributeFilter, DateFilter, Document, Facet, UserConfiguration};
 use std::collections::HashMap;
 
@@ -77,6 +78,15 @@ impl SearchRequest {
 
     pub fn user_email(&self) -> Option<&String> {
         self.user_email.as_ref()
+    }
+
+    /// Only valid once the request's identity was checked, because a request without a user
+    /// is unrestricted.
+    pub fn document_access(&self) -> DocumentAccess<'_> {
+        match &self.user_email {
+            Some(email) => DocumentAccess::User(email),
+            None => DocumentAccess::Unrestricted,
+        }
     }
 }
 

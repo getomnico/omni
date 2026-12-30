@@ -612,7 +612,6 @@ class ConnectorToolHandler:
             doc = await self._documents_repo.get_by_id(
                 document_id,
                 user_email=user_email,
-                user_groups=context.user_groups,
             )
             if doc is None:
                 return ToolResult(

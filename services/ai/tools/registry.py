@@ -39,7 +39,6 @@ class ToolContext:
     chat_id: str
     user_id: str | None
     user_email: str | None = None
-    user_groups: list[str] | None = None
     user_configuration: UserConfiguration | None = None
     # The project the chat belongs to, if any.
     project_id: str | None = None
