@@ -59,7 +59,7 @@ async def owner(seeded_chat, db_pool, redis_keys):
                 "DELETE FROM token_usage_events WHERE user_id = $1", user_id
             )
             await db_pool.execute(
-                "DELETE FROM chats WHERE user_id = $1 AND scheduled_task_id IS NOT NULL",
+                "DELETE FROM chats WHERE user_id = $1 AND scheduled_run_id IS NOT NULL",
                 user_id,
             )
             break
@@ -115,7 +115,7 @@ async def test_a_due_task_runs_as_a_chat_of_its_owner(owner, redis_client):
     assert run.scheduled_for == this_hour()
     chat = await ChatsRepository().get(run.chat_id)
     assert (chat.user_id, chat.title) == (owner.user_id, "Morning brief")
-    assert chat.scheduled_task_id == task.id
+    assert chat.scheduled_run_id == run.id
     messages = await MessagesRepository().get_active_path(chat.id)
     assert [m.message["role"] for m in messages] == ["user", "assistant"]
     assert messages[0].message["content"] == "Summarise what's new."
@@ -203,6 +203,12 @@ async def test_a_failed_attempt_is_tried_again_in_a_new_chat(
     assert (run.status, run.error) == (RunStatus.COMPLETED, None)
     assert run.chat_id != failed.chat_id
     assert await ChatsRepository().get(failed.chat_id) is None
+    # The log of the failed try stays with the run.
+    tries = await db_pool.fetch(
+        "SELECT id FROM chats WHERE scheduled_run_id = $1 ORDER BY id", run.id
+    )
+    assert [row["id"] for row in tries] == [failed.chat_id, run.chat_id]
+    assert await MessagesRepository().get_active_path(failed.chat_id)
 
 
 async def test_a_retry_keeps_a_chat_the_owner_replied_in(owner, redis_client, db_pool):

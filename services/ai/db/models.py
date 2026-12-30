@@ -419,8 +419,8 @@ class Chat:
     updated_at: datetime
     agent_id: str | None = None
     project_id: str | None = None
-    # The scheduled task that started this chat, if any.
-    scheduled_task_id: str | None = None
+    # The run of a scheduled task that started this chat, if any.
+    scheduled_run_id: str | None = None
 
     @property
     def needs_routing(self) -> bool:
@@ -442,7 +442,7 @@ class Chat:
             updated_at=row["updated_at"],
             agent_id=row.get("agent_id"),
             project_id=row.get("project_id"),
-            scheduled_task_id=row.get("scheduled_task_id"),
+            scheduled_run_id=row.get("scheduled_run_id"),
         )
 
     def to_dict(self) -> dict:
