@@ -103,9 +103,10 @@ migrate "$IMAGE" omni omni admin-password -e DATABASE_SERVICE_USERNAME="My app" 
 check_login omni "My app" "it's:a/pass word"
 
 echo "== Nothing set: no login is created"
-before=$(admin omni "SELECT count(*) FROM pg_roles")
-migrate "$IMAGE" omni omni admin-password | grep -q "WARNING: no separate database login" || fail "no warning"
-[[ "$(admin omni "SELECT count(*) FROM pg_roles")" == "$before" ]] || fail "a login was created"
+before=$(admin omni "SELECT count(*) FROM pg_roles WHERE rolcanlogin")
+output=$(migrate "$IMAGE" omni omni admin-password) || fail "$output"
+grep -q "WARNING: no separate database login" <<<"$output" || fail "no warning: $output"
+[[ "$(admin omni "SELECT count(*) FROM pg_roles WHERE rolcanlogin")" == "$before" ]] || fail "a login was created"
 
 echo "== An existing admin login is refused"
 admin omni "CREATE ROLE boss SUPERUSER LOGIN PASSWORD 'boss-password'"

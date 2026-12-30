@@ -68,6 +68,7 @@ Some core development principles that should be kept in mind when developing Omn
 
 - One Writer Per Table: only one service should be responsible for writing to a table, but there can be multiple readers
 - Connectors must never directly interact with *any* omni service. Everything goes through the connector manager, via the appropriate SDK method/API.
+- Reading documents for a user always goes through `DocumentRead` (Rust), `document_read` (Python) or `readDocumentsAs` (TypeScript). They call the `begin_document_read` database function, which decides what the user can read, and Postgres enforces it with row level security. Add the condition they return to every query on `documents`, and never build permission terms anywhere else.
 
 ## Coding/Testing Principles
 

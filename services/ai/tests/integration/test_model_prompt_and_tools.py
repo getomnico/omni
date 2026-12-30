@@ -248,7 +248,7 @@ async def connector_state(
         "display_name": "Gmail Test",
         "version": "1.0.0",
         "sync_modes": ["full"],
-        "connector_id": "gmail_test",
+        "connector_id": "google",
         "connector_url": healthy_connector_url,
         "source_types": ["gmail"],
         "description": None,
@@ -291,7 +291,7 @@ async def connector_state(
     try:
         yield
     finally:
-        await redis_client.delete("connector:manifest:gmail_test")
+        await redis_client.delete("connector:manifest:google")
         async with db_pool.acquire() as conn:
             await conn.execute("DELETE FROM sources WHERE id = $1", SOURCE_ID)
 

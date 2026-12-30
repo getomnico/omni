@@ -18,6 +18,8 @@ config:
   sessionCookieName: auth-session
   sessionDurationDays: 7
   aiAnswerEnabled: false
+  # Tell admins when a newer Omni release is out. web asks GitHub for the list of releases.
+  updateCheckEnabled: true
   # Set to true to show the Document Conversion settings when you run Docling
   # outside this chart (set config.docling.url too). It is turned on for you
   # when docling.enabled is true.
