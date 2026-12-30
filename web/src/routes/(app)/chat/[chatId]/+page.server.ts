@@ -114,7 +114,7 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         agent = { id: agentRecord.id, name: agentRecord.name, agentType: agentRecord.agentType }
     }
 
-    const scheduledRun = chat.scheduledTaskId ? await getRunOfChat(chat.id) : null
+    const scheduledRun = chat.scheduledRunId ? await getRunOfChat(chat.id) : null
     const messages = await chatMessageRepository.getByChatId(chat.id)
     const extensionsPromise = loadChatPageExtensionData(
         serverExtensions,

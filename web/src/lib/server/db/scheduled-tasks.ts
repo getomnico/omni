@@ -142,9 +142,10 @@ export async function getRunOfChat(chatId: string): Promise<ChatPageRun | null> 
             timezone: scheduledTasks.timezone,
             scheduledFor: scheduledTaskRuns.scheduledFor,
         })
-        .from(scheduledTaskRuns)
+        .from(chats)
+        .innerJoin(scheduledTaskRuns, eq(scheduledTaskRuns.id, chats.scheduledRunId))
         .innerJoin(scheduledTasks, eq(scheduledTasks.id, scheduledTaskRuns.taskId))
-        .where(and(eq(scheduledTaskRuns.chatId, chatId), eq(scheduledTasks.isDeleted, false)))
+        .where(and(eq(chats.id, chatId), eq(scheduledTasks.isDeleted, false)))
         .limit(1)
     return run ?? null
 }
@@ -158,7 +159,8 @@ export async function findScheduledChats(
     return await db
         .select({ chatId: chats.id, taskId: scheduledTasks.id })
         .from(chats)
-        .innerJoin(scheduledTasks, eq(scheduledTasks.id, chats.scheduledTaskId))
+        .innerJoin(scheduledTaskRuns, eq(scheduledTaskRuns.id, chats.scheduledRunId))
+        .innerJoin(scheduledTasks, eq(scheduledTasks.id, scheduledTaskRuns.taskId))
         .where(
             and(
                 inArray(chats.id, chatIds),

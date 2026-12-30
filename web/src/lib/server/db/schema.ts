@@ -9,6 +9,7 @@ import {
     bigint,
     integer,
     index,
+    type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
 import type { ChatStreamError } from '$lib/types/message.js'
@@ -298,8 +299,8 @@ export const chats = pgTable('chats', {
     }),
     agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
-    /** Set on the chats Omni starts for a scheduled task. */
-    scheduledTaskId: text('scheduled_task_id').references(() => scheduledTasks.id, {
+    /** The run of a scheduled task that started this chat. */
+    scheduledRunId: text('scheduled_run_id').references((): AnyPgColumn => scheduledTaskRuns.id, {
         onDelete: 'set null',
     }),
     isDeleted: boolean('is_deleted').notNull().default(false),

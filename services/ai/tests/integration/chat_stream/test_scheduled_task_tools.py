@@ -224,7 +224,7 @@ async def test_a_scheduled_run_has_no_tools_for_tasks(chat, redis_client, db_poo
         await asyncio.sleep(0.1)
     await db_pool.execute("DELETE FROM token_usage_events WHERE user_id = $1", user_id)
     await db_pool.execute(
-        "DELETE FROM chats WHERE user_id = $1 AND scheduled_task_id = $2",
+        "DELETE FROM chats WHERE user_id = $1 AND scheduled_run_id = $2",
         user_id,
-        task.id,
+        scheduled.id,
     )

@@ -54,6 +54,8 @@ CREATE TABLE scheduled_task_runs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+COMMENT ON COLUMN scheduled_task_runs.chat_id IS
+    'The chat of the latest try. Its messages and tool calls are the log of the run';
 COMMENT ON COLUMN scheduled_task_runs.status IS
     'waiting: needs the owner. expired: was waiting when the next run started. skipped: the run before was still going, or the task could not run any more. missed: Omni was down';
 
@@ -62,5 +64,6 @@ CREATE INDEX idx_scheduled_task_runs_chat_id ON scheduled_task_runs(chat_id) WHE
 CREATE UNIQUE INDEX idx_scheduled_task_runs_one_active ON scheduled_task_runs(task_id)
     WHERE status IN ('queued', 'running');
 
-ALTER TABLE chats ADD COLUMN scheduled_task_id CHAR(26) REFERENCES scheduled_tasks(id) ON DELETE SET NULL;
-CREATE INDEX idx_chats_scheduled_task_id ON chats(scheduled_task_id) WHERE scheduled_task_id IS NOT NULL;
+-- A run has one chat for each try, and scheduled_task_runs.chat_id is the latest.
+ALTER TABLE chats ADD COLUMN scheduled_run_id CHAR(26) REFERENCES scheduled_task_runs(id) ON DELETE SET NULL;
+CREATE INDEX idx_chats_scheduled_run_id ON chats(scheduled_run_id) WHERE scheduled_run_id IS NOT NULL;

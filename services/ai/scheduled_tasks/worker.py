@@ -223,7 +223,7 @@ class ScheduledTaskWorker:
             title=task.name,
             model_id=await self._usable_model(task),
             project_id=task.project_id,
-            scheduled_task_id=task.id,
+            scheduled_run_id=run.id,
         )
         await MessagesRepository().create(
             chat.id, {"role": "user", "content": task.instructions}

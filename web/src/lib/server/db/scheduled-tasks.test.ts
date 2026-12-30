@@ -60,10 +60,6 @@ async function addRun(
     scheduledFor: string,
 ): Promise<{ runId: string; chatId: string; answerId: string }> {
     const chatId = await createTestChat(db, userId, 'Morning brief')
-    await db
-        .update(schema.chats)
-        .set({ scheduledTaskId: taskId })
-        .where(eq(schema.chats.id, chatId))
     const asked = await messages.create(chatId, { role: 'user', content: 'Go through it.' })
     const answer = await messages.create(
         chatId,
@@ -80,6 +76,7 @@ async function addRun(
         scheduledFor: new Date(scheduledFor),
         finishedAt: status === 'waiting' ? null : new Date(),
     })
+    await db.update(schema.chats).set({ scheduledRunId: runId }).where(eq(schema.chats.id, chatId))
     return { runId, chatId, answerId: answer.id }
 }
 

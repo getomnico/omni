@@ -59,7 +59,7 @@ async def notify_turn_started(
             # The first message of a scheduled run is the task's instructions, which
             # would otherwise be reviewed again on every run.
             is_instructions = (
-                chat.scheduled_task_id is not None and len(chat_messages) == 1
+                chat.scheduled_run_id is not None and len(chat_messages) == 1
             )
             await provider.on_turn_started(
                 chat.user_id,

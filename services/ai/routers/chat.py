@@ -1125,7 +1125,7 @@ async def prepare_run(
         # A run nobody is watching could be talked into scheduling more of them by
         # something it reads.
         can_schedule = global_configuration.scheduled_tasks_enabled and (
-            chat.scheduled_task_id is None or owner_replied(chat_messages)
+            chat.scheduled_run_id is None or owner_replied(chat_messages)
         )
         loaded_toolsets = set()
 
@@ -1231,7 +1231,7 @@ async def prepare_run(
                 else None
             ),
             project_id=chat.project_id,
-            scheduled=chat.scheduled_task_id is not None,
+            scheduled=chat.scheduled_run_id is not None,
             can_schedule=can_schedule,
         )
 
@@ -1513,7 +1513,7 @@ async def _produce(redis_client: Redis, run: PreparedRun) -> RunResult:
         outcome, error = result.outcome, result.error
         return result
     finally:
-        if chat.scheduled_task_id is not None:
+        if chat.scheduled_run_id is not None:
             await ScheduledTaskRunsRepository().settle_waiting(
                 chat.id, outcome, error["message"] if error is not None else None
             )

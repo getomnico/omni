@@ -52,7 +52,7 @@ const firstUserTextColumn = sql<string | null>`(
 // owner stars it or replies in it. The task's instructions are the message without a parent,
 // and tool results have no text.
 const belongsInChatList = sql`(
-    "chats"."scheduled_task_id" IS NULL
+    "chats"."scheduled_run_id" IS NULL
     OR "chats"."is_starred"
     OR EXISTS (
         SELECT 1

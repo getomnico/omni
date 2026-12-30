@@ -8,7 +8,7 @@ from .models import Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
-    "id, user_id, title, model_id, agent_id, project_id, scheduled_task_id, "
+    "id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, "
     "created_at, updated_at"
 )
 
@@ -70,7 +70,7 @@ class ChatsRepository:
         model_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         project_id: Optional[str] = None,
-        scheduled_task_id: Optional[str] = None,
+        scheduled_run_id: Optional[str] = None,
     ) -> Chat:
         """Create a new chat"""
         pool = await self._get_pool()
@@ -78,7 +78,7 @@ class ChatsRepository:
         chat_id = str(ULID())
 
         query = f"""
-            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, scheduled_task_id, created_at, updated_at)
+            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
             RETURNING {_CHAT_COLUMNS}
         """
@@ -92,7 +92,7 @@ class ChatsRepository:
                 model_id,
                 agent_id,
                 project_id,
-                scheduled_task_id,
+                scheduled_run_id,
             )
 
         return Chat.from_row(dict(row))
