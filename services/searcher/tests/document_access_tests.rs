@@ -365,6 +365,92 @@ async fn everyone_sees_only_their_documents_when_the_queries_check() -> Result<(
     check_every_endpoint(false).await
 }
 
+impl Orchard {
+    /// What someone gets for the same requests each time, so a cached result would show up.
+    async fn found_everywhere(&self, email: &str) -> Result<BTreeSet<&'static str>> {
+        let found = self.typeahead(email).await?;
+        for mode in ["fulltext", "semantic", "hybrid"] {
+            let body = json!({"query": "orchard harvest notes", "mode": mode});
+            let results = self.search(email, body).await?;
+            assert_eq!(self.names_in(&results["results"]), found, "{mode}, {email}");
+        }
+        let mut opened = BTreeSet::new();
+        for (id, name) in &self.names {
+            if self.open(email, id, json!({})).await?.0 == StatusCode::OK {
+                opened.insert(*name);
+            }
+        }
+        assert_eq!(opened, found, "opening documents, {email}");
+        Ok(found)
+    }
+}
+
+/// Joining or leaving a group applies to the very next request.
+async fn check_group_changes(checked_by_postgres: bool) -> Result<()> {
+    let orchard = Orchard::new(checked_by_postgres).await?;
+    let pool = orchard.fixture.test_env.db_pool.pool();
+    let groups = GroupRepository::new(pool);
+    let group = groups
+        .upsert_group(SOURCE_ID, "team \"a\" OR b@orchard.test", None, None)
+        .await?;
+    let without_group = orchard.readable_by(BOB);
+    let mut with_group = without_group.clone();
+    with_group.insert("anngroup");
+    assert_eq!(orchard.found_everywhere(BOB).await?, without_group);
+
+    // Connectors pass on addresses as the app spells them.
+    groups
+        .sync_group_members(
+            &group.id,
+            &[ANN.to_string(), "Bob@Orchard.TEST".to_string()],
+        )
+        .await?;
+    assert_eq!(orchard.found_everywhere(BOB).await?, with_group);
+    assert_eq!(
+        orchard.found_everywhere(ANN).await?,
+        orchard.readable_by(ANN)
+    );
+    assert_eq!(
+        orchard.found_everywhere(JOANN).await?,
+        orchard.readable_by(JOANN)
+    );
+
+    groups
+        .sync_group_members(&group.id, &[ANN.to_string()])
+        .await?;
+    assert_eq!(orchard.found_everywhere(BOB).await?, without_group);
+
+    // A group listed as a member doesn't bring its own members along.
+    groups
+        .sync_group_members(
+            &group.id,
+            &[ANN.to_string(), "bob-team@orchard.test".to_string()],
+        )
+        .await?;
+    assert_eq!(orchard.found_everywhere(BOB).await?, without_group);
+
+    groups.delete_by_source(SOURCE_ID).await?;
+    assert_eq!(
+        orchard.found_everywhere(ANN).await?,
+        BTreeSet::from(["annonly", "domainwide", "everyone"])
+    );
+    assert_eq!(
+        orchard.found_everywhere(BOB).await?,
+        BTreeSet::from(["bobonly", "domainwide", "everyone"])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn group_changes_apply_to_the_next_request_when_postgres_checks() -> Result<()> {
+    check_group_changes(true).await
+}
+
+#[tokio::test]
+async fn group_changes_apply_to_the_next_request_when_the_queries_check() -> Result<()> {
+    check_group_changes(false).await
+}
+
 /// Requests of different people share database connections, so nothing of one person's access may
 /// be left on a connection for the next request.
 async fn check_shared_connections(checked_by_postgres: bool) -> Result<()> {

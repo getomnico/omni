@@ -148,6 +148,31 @@ async def test_repository(orchard: Orchard):
                 assert (doc is not None) == (person in readers), (person, name)
 
 
+async def test_group_changes_apply_to_the_next_read(orchard: Orchard):
+    tool = _document_tool(orchard.pool)
+    document_id = next(id for id, _, name, _ in orchard.documents if name == "anngroup")
+
+    async def bob_can_open() -> bool:
+        result = await tool.execute(
+            "read_document", {"id": document_id, "name": "anngroup"}, _context(BOB)
+        )
+        return not result.is_error
+
+    assert not await bob_can_open()
+    # Connectors pass on addresses as the app spells them.
+    await orchard.pool.execute(
+        """INSERT INTO group_memberships (id, group_id, member_email)
+           SELECT $1, id, 'Bob@Orchard.TEST' FROM groups WHERE source_id = $2""",
+        str(ULID()),
+        orchard.source_id,
+    )
+    assert await bob_can_open()
+    await orchard.pool.execute(
+        "DELETE FROM group_memberships WHERE member_email = 'Bob@Orchard.TEST'"
+    )
+    assert not await bob_can_open()
+
+
 async def test_an_empty_email_is_refused(orchard: Orchard):
     repo = DocumentsRepository(orchard.pool)
     document_id, external_id, _, _ = orchard.documents[0]

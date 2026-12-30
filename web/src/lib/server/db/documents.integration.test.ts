@@ -96,6 +96,17 @@ describe('getReadableDocumentTitles', () => {
         }
     })
 
+    it('applies joining and leaving a group right away', async () => {
+        await db.execute(
+            sql`INSERT INTO group_memberships (id, group_id, member_email)
+                SELECT ${ulid()}, id, 'Bob@Orchard.TEST' FROM groups`,
+        )
+        expect(await titlesFor(BOB)).toEqual([...expectedFor(BOB), 'anngroup'].sort())
+
+        await db.execute(sql`DELETE FROM group_memberships WHERE member_email = 'Bob@Orchard.TEST'`)
+        expect(await titlesFor(BOB)).toEqual(expectedFor(BOB).sort())
+    })
+
     it('refuses an empty email', async () => {
         await expect(getReadableDocumentTitles('', ids)).rejects.toThrow()
     })
