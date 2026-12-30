@@ -6,6 +6,7 @@ import * as schema from './schema'
 import { parseSubagentStatus, type SubagentRunView } from '$lib/types/subagent'
 import { ToolApprovalStatus } from '$lib/types/message'
 import { readSubagentTranscript } from '$lib/utils/subagents'
+import { ToolApprovalRepository } from './tool-approvals'
 
 export class SubagentRunRepository {
     private db: PostgresJsDatabase<typeof schema>
@@ -34,6 +35,13 @@ export class SubagentRunRepository {
             .where(and(eq(agentRuns.chatId, chatId), eq(agentRuns.triggerType, 'subagent')))
             .orderBy(asc(chatMessages.messageSeqNum))
 
+        const automaticApprovals = new Map(
+            (await new ToolApprovalRepository(this.db).getAutomaticForChat(chatId)).flatMap(
+                ({ toolCallId, agentRunId, approval }) =>
+                    agentRunId === null ? [] : [[`${agentRunId}:${toolCallId}`, approval]],
+            ),
+        )
+
         return rows.map(({ run, modelDisplayName }) => {
             const { toolCallId, taskIndex, title, startedAt } = run
             if (toolCallId === null || taskIndex === null || title === null || !startedAt) {
@@ -41,9 +49,13 @@ export class SubagentRunRepository {
             }
             const status = parseSubagentStatus(run.status)
             const transcript = messages.filter((row) => row.chatId === run.transcriptChatId)
-            const { steps, sourceCount } = readSubagentTranscript(
+            const { steps: toolSteps, sourceCount } = readSubagentTranscript(
                 transcript.map((row) => row.message),
             )
+            const steps = toolSteps.map((step) => ({
+                ...step,
+                automaticApproval: automaticApprovals.get(`${run.id}:${step.toolUse.id}`),
+            }))
             // A paused run has no end time; it stopped when it saved its last message.
             const pausedAt =
                 status === 'waiting_for_approval'
@@ -68,7 +80,7 @@ export class SubagentRunRepository {
                 steps:
                     status === 'waiting_for_approval'
                         ? steps.map((step) =>
-                              step.status === 'running'
+                              step.status === 'running' && !step.automaticApproval
                                   ? {
                                         ...step,
                                         approval: {

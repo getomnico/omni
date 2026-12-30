@@ -27,6 +27,7 @@ class UsagePurpose(StrEnum):
     SUBAGENT = "subagent"
     MODEL_ROUTING = "model_routing"
     MEMORY_REVIEW = "memory_review"
+    APPROVAL_CHECK = "approval_check"
 
 
 @dataclass
@@ -68,7 +69,6 @@ async def _persist_usage(
                 provider_type=ctx.provider_type,
                 user_id=ctx.user_id,
                 chat_id=ctx.chat_id,
-                agent_id=ctx.agent_id,
                 agent_run_id=ctx.agent_run_id,
                 team_id=await usage_team_id(ctx),
                 model_id=ctx.model_id,

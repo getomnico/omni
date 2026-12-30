@@ -443,7 +443,10 @@ class ConnectorToolHandler:
             source_type=action.source_type,
             source_name=action.source_name,
             action_name=action.action_name,
+            description=action.description,
             is_write=action.mode == "write",
+            uses_shared_account=action.admin_only
+            or not (action.supports_user_oauth or action.actor_scoped),
         )
 
     async def check_oauth_required(

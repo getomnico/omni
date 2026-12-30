@@ -37,6 +37,28 @@ describe('ToolCallsGroup SSR', () => {
         expect(body).toContain('Here is the answer.')
     })
 
+    it('counts and labels changes that ran without asking', () => {
+        const { body } = render(ToolCallsGroup, {
+            props: {
+                content: [
+                    {
+                        id: 0,
+                        type: 'tool',
+                        status: 'completed',
+                        batchId: 'assistant-1',
+                        toolUse: { id: 'tool-1', name: 'jira__create_issue', input: {} },
+                        automaticApproval: { source: 'model_check', reason: 'You asked for it.' },
+                    },
+                    { id: 1, type: 'text', text: 'Done.' },
+                ],
+                isStreaming: false,
+                stripThinkingContent: (text: string) => text,
+            },
+        })
+
+        expect(body).toContain('1 change auto-approved')
+    })
+
     function artifactContent(artifactJson: string): MessageContent {
         return [
             {

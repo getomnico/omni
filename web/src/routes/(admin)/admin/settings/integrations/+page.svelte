@@ -8,10 +8,14 @@
         PageContainer,
         PageHeader,
         Section,
+        SettingRow,
+        SettingRows,
         SourceLogo,
         StatusBadge,
     } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
+    import { Switch } from '$lib/components/ui/switch'
+    import { postFormAction } from '$lib/utils/form-action'
     import * as Tooltip from '$lib/components/ui/tooltip'
     import type { PageProps } from './$types'
     import googleLogo from '$lib/images/icons/google.svg'
@@ -76,6 +80,20 @@
     }
 
     let mcpAddOpen = $state(false)
+    let skipApprovals = $derived(data.skipApprovalsEnabled)
+    let savingSkipApprovals = $state(false)
+
+    async function setSkipApprovals(next: boolean) {
+        skipApprovals = next
+        savingSkipApprovals = true
+        const outcome = await postFormAction('setSkipApprovals', { enabled: String(next) })
+        savingSkipApprovals = false
+        if (outcome.ok) toast.success('Saved')
+        else {
+            skipApprovals = data.skipApprovalsEnabled
+            toast.error(outcome.error)
+        }
+    }
     let latestSyncRuns = $state<Map<SourceId, SyncRun>>(data.latestSyncRuns)
     let sourceHealth = $state<Map<SourceId, 'healthy' | 'unhealthy'>>(data.sourceHealth)
     let documentCounts = $state<Record<SourceId, number>>({})
@@ -279,6 +297,19 @@
 
     {#if activeTab === 'sources'}
         <div class="space-y-10">
+            <SettingRows>
+                <SettingRow
+                    label="Let people skip approvals"
+                    for="skip-approvals"
+                    description="When on, people can use auto-approve mode and always allow actions they choose. It only applies to sources where you allow write tools.">
+                    <Switch
+                        id="skip-approvals"
+                        class="cursor-pointer"
+                        checked={skipApprovals}
+                        disabled={savingSkipApprovals}
+                        onCheckedChange={setSkipApprovals} />
+                </SettingRow>
+            </SettingRows>
             <Section title="Connected sources">
                 {#if data.connectedSources.length > 0}
                     <List label="Connected sources">

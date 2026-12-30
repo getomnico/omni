@@ -4,6 +4,8 @@ import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
 import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
+import { addAlwaysAllowedActions, allowedActionFrom } from '$lib/server/db/always-allowed-actions'
 import { emitRequestEvent } from '$lib/server/extensions/events'
 import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
 
@@ -53,11 +55,12 @@ export const POST: RequestHandler = async (event) => {
 
     try {
         const body = await request.json()
-        const { approvalId, approvalIds, decision, answer } = body as {
+        const { approvalId, approvalIds, decision, answer, alwaysAllow } = body as {
             approvalId?: string
             approvalIds?: string[]
             decision: 'approved' | 'denied'
             answer?: unknown
+            alwaysAllow?: boolean
         }
         const ids = approvalIds ?? (approvalId ? [approvalId] : [])
 
@@ -92,6 +95,16 @@ export const POST: RequestHandler = async (event) => {
                     { error: 'A question is answered on its own, with a non-empty answer' },
                     { status: 400 },
                 )
+            }
+        }
+
+        const allowedActions = alwaysAllow === true ? approvals.map(allowedActionFrom) : []
+        if (alwaysAllow === true) {
+            if (decision !== 'approved' || allowedActions.includes(null)) {
+                return json({ error: 'This action always needs your approval' }, { status: 400 })
+            }
+            if (!(await skipApprovalsEnabled())) {
+                return json({ error: 'Your admin has turned off always allow' }, { status: 403 })
             }
         }
 
@@ -162,10 +175,18 @@ export const POST: RequestHandler = async (event) => {
             decision === 'approved' && questionAnswer ? questionAnswer : undefined,
         )
 
+        if (alwaysAllow === true) {
+            await addAlwaysAllowedActions(
+                locals.user.id,
+                allowedActions.filter((action) => action !== null),
+            )
+        }
+
         logger.info('Tool approval resolved', {
             chatId,
             approvalIds: ids,
             decision,
+            alwaysAllow: alwaysAllow === true,
             toolNames: approvals.map((approval) => approval.toolName),
             denialMessageId,
         })
@@ -191,6 +212,7 @@ export const POST: RequestHandler = async (event) => {
                     toolName: approval.toolName,
                     decision,
                     subagentRunId: approval.agentRunId,
+                    alwaysAllow: alwaysAllow === true,
                 }),
             ),
         )

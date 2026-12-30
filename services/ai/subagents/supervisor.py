@@ -556,6 +556,7 @@ class SubagentSupervisor:
             redis_client=deps.redis_client,
             channel=channel,
             pending_interventions=item.interventions,
+            approval_reviewer=deps.approval_reviewer,
         )
 
     async def _finish_without_running(

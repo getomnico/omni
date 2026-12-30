@@ -27,6 +27,9 @@ export default defineConfig({
         },
     },
     testDir: 'e2e',
+    // Chromium drops its connections when a Docker container starts or stops on
+    // the same machine (ERR_NETWORK_CHANGED).
+    retries: 2,
     use: process.env.PLAYWRIGHT_EXECUTABLE_PATH
         ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } }
         : undefined,

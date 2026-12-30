@@ -97,6 +97,19 @@ describe('SubagentRunRepository', () => {
             }),
         ])
 
+        await db.insert(schema.toolApprovals).values({
+            id: ulid(),
+            chatId,
+            userId,
+            toolName: 'search',
+            toolInput: {},
+            toolCallId: 't1',
+            agentRunId: done.id,
+            status: 'completed',
+            approvalSource: 'model_check',
+            reviewReason: 'A small change.',
+        })
+
         const runs = await repo.listForChat(chatId)
 
         expect(runs.map((r) => r.title)).toEqual(['Task 0', 'Task 1'])
@@ -110,6 +123,10 @@ describe('SubagentRunRepository', () => {
         })
         expect(runs[0].steps).toHaveLength(1)
         expect(runs[0].steps[0].status).toBe('completed')
+        expect(runs[0].steps[0].automaticApproval).toEqual({
+            source: 'model_check',
+            reason: 'A small change.',
+        })
         expect(runs[1].endedAt).toBe(pausedAt.toISOString())
         expect(runs[1].steps[0].approval?.status).toBe('pending')
 

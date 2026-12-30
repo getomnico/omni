@@ -29,6 +29,11 @@ from anthropic.types import (
 )
 from anthropic.types.message_stream_event import MessageStreamEvent
 
+from approvals.reviewer import (
+    ApprovalDecision,
+    ApprovalReviewer,
+    can_skip_approval,
+)
 from config import AGENT_MAX_ITERATIONS
 from db.compactions import CompactionsRepository
 from db.models import ChatMessage, UserConfiguration
@@ -52,6 +57,7 @@ from streaming.persist import (
     OAuthRequiredEvent,
     OutputLimitError,
     approval_required_event,
+    automatic_approval_event,
     end_of_stream,
     oauth_event,
     parse_tool_call_inputs,
@@ -823,6 +829,7 @@ async def prepare_and_stream_chat(
     output_reserve_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
     transform_steering_message=None,
     subagents: SubagentSupervisor | None = None,
+    approval_reviewer: ApprovalReviewer | None = None,
 ) -> AsyncGenerator[str, None]:
     compaction_started = asyncio.Event()
     continue_compaction = asyncio.Event()
@@ -929,6 +936,7 @@ async def prepare_and_stream_chat(
                 model_name=model_name,
                 transform_steering_message=transform_steering_message,
                 subagents=subagents,
+                approval_reviewer=approval_reviewer,
             )
         ) as events:
             async for event in events:
@@ -994,6 +1002,7 @@ async def stream_generator(
     agent_run_id: str | None = None,
     subagents: SubagentSupervisor | None = None,
     inbox: Callable[[], list[MessageParam]] | None = None,
+    approval_reviewer: ApprovalReviewer | None = None,
 ) -> AsyncGenerator[str, None]:
     """Core agent loop: yields SSE event strings.
 
@@ -1007,6 +1016,9 @@ async def stream_generator(
 
     ``inbox`` gives a sub-agent the main agent's messages, which the loop adds
     to the conversation before each model call.
+
+    ``approval_reviewer`` may let a call that needs approval run without asking.
+    Without one, every such call asks.
     """
     steering_redis = redis_client if accept_steering else None
     # Paused sub-agents stay paused only when the run ends to wait for the
@@ -1774,6 +1786,7 @@ async def stream_generator(
             # Preflight approval for credentials-ready tools. Existing
             # approved/denied interventions are reused on resume.
             approval_required: list[ToolApproval] = []
+            to_review: list[ToolUseBlockParam] = []
             for tool_call in tool_calls:
                 if tool_call["id"] in parse_errors_by_tool_call_id:
                     continue
@@ -1783,9 +1796,8 @@ async def stream_generator(
                     continue
                 approval = approval_interventions_by_tool_call_id.get(tool_call["id"])
                 if approval is None:
-                    tool_input = tool_call["input"]
                     problem = await registry.input_problem(
-                        tool_call["name"], tool_input, context
+                        tool_call["name"], tool_call["input"], context
                     )
                     if problem is not None:
                         parse_errors_by_tool_call_id[tool_call["id"]] = (
@@ -1797,20 +1809,63 @@ async def stream_generator(
                             )
                         )
                         continue
+                    to_review.append(tool_call)
+                elif approval.status == ToolApprovalStatus.PENDING:
+                    approval_required.append(approval)
+
+            decisions: dict[str, ApprovalDecision] = {}
+            if to_review and approval_reviewer is not None:
+                decisions = await approval_reviewer.review(to_review, registry)
+                if await is_run_cancelled(redis_client, chat_id):
+                    logger.info(f"Run cancelled during approval review for {chat_id}")
+                    break
+
+            automatically_approved: set[str] = set()
+            for tool_call in to_review:
+                decision = decisions.get(tool_call["id"])
+                source = registry.tool_call_source(tool_call["name"])
+                if (
+                    decision is not None
+                    and decision.approved_by is not None
+                    and source is not None
+                ):
+                    approval = await approvals_repo.create_automatic(
+                        chat_id=chat_id,
+                        user_id=chat_user_id,
+                        tool_name=tool_call["name"],
+                        tool_input=tool_call["input"],
+                        tool_call_id=tool_call["id"],
+                        source_id=source.source_id,
+                        source_type=source.source_type,
+                        action_name=source.action_name,
+                        agent_run_id=agent_run_id,
+                        approval_source=decision.approved_by,
+                        review_reason=decision.reason,
+                    )
+                    automatically_approved.add(approval.id)
+                    yield sse_event("tool_approved", automatic_approval_event(approval))
+                else:
                     approval = await approvals_repo.create_pending(
                         chat_id=chat_id,
                         user_id=chat_user_id,
                         tool_name=tool_call["name"],
-                        tool_input=tool_input,
+                        tool_input=tool_call["input"],
                         tool_call_id=tool_call["id"],
                         approval_type=ToolApprovalType.APPROVAL,
-                        source_id=tool_input.get("source_id"),
-                        source_type=tool_input.get("source_type"),
+                        source_id=source.source_id if source is not None else None,
+                        source_type=source.source_type if source is not None else None,
                         agent_run_id=agent_run_id,
+                        action_name=(
+                            source.action_name
+                            if source is not None
+                            and approval_reviewer is not None
+                            and can_skip_approval(source)
+                            else None
+                        ),
+                        review_reason=decision.reason if decision is not None else None,
                     )
-                    approval_interventions_by_tool_call_id[tool_call["id"]] = approval
-                if approval.status == ToolApprovalStatus.PENDING:
                     approval_required.append(approval)
+                approval_interventions_by_tool_call_id[tool_call["id"]] = approval
 
             tool_results: list[ToolResultBlockParam] = []
             completed_intervention_ids: set[str] = set()
@@ -1913,7 +1968,10 @@ async def stream_generator(
                         is_error=result.is_error,
                     )
                 )
-                if normal_intervention is not None:
+                if (
+                    normal_intervention is not None
+                    and normal_intervention.id not in automatically_approved
+                ):
                     completed_intervention_ids.add(normal_intervention.id)
                 oauth_intervention = oauth_interventions_by_tool_call_id.get(
                     tool_call["id"]

@@ -105,7 +105,7 @@ async function cleanupHistory(seeded: SeededHistory | null): Promise<void> {
     await sql.end()
 }
 
-test('sidebar loads older recent chats and spotlight searches starred chats', async ({ page }) => {
+test('sidebar loads older recent chats and search finds starred chats', async ({ page }) => {
     let seeded: SeededHistory | null = null
 
     try {
@@ -120,33 +120,19 @@ test('sidebar loads older recent chats and spotlight searches starred chats', as
         await oldestChat.scrollIntoViewIfNeeded()
         await expect(oldestChat).toBeVisible()
 
-        await page.getByRole('button', { name: 'Search chats' }).click()
-        await expect(page.getByPlaceholder('Search chats...')).toBeFocused()
+        await page.keyboard.press('ControlOrMeta+k')
+        const palette = page.getByRole('dialog', { name: 'Search' })
+        const searchBox = palette.getByPlaceholder('Search chats, projects and skills')
+        await expect(searchBox).toBeFocused()
+        await expect(palette.getByRole('option', { name: /^History Chat 1\b/ })).toBeVisible()
 
-        const searchPopover = page.getByTestId('chat-history-search-popover')
-        await expect(searchPopover).toBeVisible()
-        const popoverBox = await searchPopover.boundingBox()
-        const viewport = page.viewportSize()
-        expect(popoverBox).not.toBeNull()
-        expect(viewport).not.toBeNull()
-        expect(
-            Math.abs(popoverBox!.x + popoverBox!.width / 2 - viewport!.width / 2),
-        ).toBeLessThanOrEqual(2)
-        expect(
-            Math.abs(popoverBox!.y + popoverBox!.height / 2 - viewport!.height / 2),
-        ).toBeLessThanOrEqual(2)
-        expect(Math.abs(popoverBox!.height - viewport!.height / 3)).toBeLessThanOrEqual(2)
-        await expect(page.getByRole('option', { name: /^History Chat 1\b/i })).toBeVisible()
-        await expect(page.getByText('Start typing to search chats.')).toHaveCount(0)
+        await searchBox.fill('spotlightstar')
+        const starredChat = palette.getByRole('option', { name: /Starred Spotlightstar Chat/ })
+        await expect(starredChat).toBeVisible()
+        await expect(palette.getByRole('option', { name: /History Chat/ })).toHaveCount(0)
 
-        await page.getByPlaceholder('Search chats...').fill('spotlightstar')
-        await expect(
-            page.getByRole('option', { name: /Starred Spotlightstar Chat/i }),
-        ).toBeVisible()
-        const populatedPopoverBox = await searchPopover.boundingBox()
-        expect(populatedPopoverBox).not.toBeNull()
-        expect(Math.abs(populatedPopoverBox!.height - viewport!.height / 3)).toBeLessThanOrEqual(2)
-        await expect(page.getByRole('button', { name: /Load more/i })).toHaveCount(0)
+        await starredChat.click()
+        await expect(page).toHaveURL(`/chat/${seeded.chatIds[1]}`)
     } finally {
         await cleanupHistory(seeded)
     }

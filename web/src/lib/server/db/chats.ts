@@ -7,6 +7,7 @@ import { chats, chatMessages, listedChats } from './schema'
 import type { Chat, ChatMessage } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
+import type { ApprovalMode } from '$lib/types/approvals'
 
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -76,6 +77,7 @@ export class ChatRepository {
         title?: string,
         modelId?: string,
         projectId?: string,
+        approvalMode: ApprovalMode = 'ask',
     ): Promise<Chat> {
         const chatId = ulid()
         const [newChat] = await this.db
@@ -86,6 +88,7 @@ export class ChatRepository {
                 title,
                 modelId: modelId || null,
                 projectId: projectId || null,
+                approvalMode,
             })
             .returning()
 
@@ -173,6 +176,17 @@ export class ChatRepository {
                 updatedAt: new Date(),
             })
             .where(and(eq(chats.id, chatId), eq(chats.isDeleted, false)))
+            .returning()
+
+        return updatedChat || null
+    }
+
+    // Leaves updatedAt alone, so the chat keeps its place in the list.
+    async setApprovalMode(chatId: string, approvalMode: ApprovalMode): Promise<Chat | null> {
+        const [updatedChat] = await this.db
+            .update(chats)
+            .set({ approvalMode })
+            .where(eq(chats.id, chatId))
             .returning()
 
         return updatedChat || null

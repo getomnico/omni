@@ -4,7 +4,7 @@ from typing import Optional
 from ulid import ULID
 from asyncpg import Pool
 
-from .models import Chat, ChatListItem
+from .models import ApprovalMode, Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
@@ -111,6 +111,13 @@ class ChatsRepository:
         if row:
             return Chat.from_row(dict(row))
         return None
+
+    async def get_approval_mode(self, chat_id: str) -> ApprovalMode:
+        pool = await self._get_pool()
+        mode = await pool.fetchval(
+            "SELECT approval_mode FROM chats WHERE id = $1", chat_id
+        )
+        return ApprovalMode(mode)
 
     async def list_recent(
         self,

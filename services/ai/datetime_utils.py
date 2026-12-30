@@ -1,8 +1,13 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from db.models import UserConfiguration
+# db imports this module, so importing db here when it runs would be circular.
+if TYPE_CHECKING:
+    from db.models import UserConfiguration
 
 
 def resolve_zone(user_configuration: UserConfiguration | None = None) -> ZoneInfo:

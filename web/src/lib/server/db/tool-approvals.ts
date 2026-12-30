@@ -7,6 +7,7 @@ import type { ToolApproval } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
 import type { QuestionAnswer } from '$lib/types/question'
+import { parseAutomaticApprovalSource, type AutomaticApproval } from '$lib/types/approvals'
 
 type CreateToolApprovalOptions = {
     approvalType?: 'approval' | 'oauth'
@@ -182,6 +183,7 @@ export class ToolApprovalRepository {
             .update(toolApprovals)
             .set({
                 status,
+                approvalSource: status === 'approved' ? 'person' : null,
                 resolvedAt: new Date(),
                 resolvedBy,
                 ...(answer ? { answer } : {}),
@@ -223,6 +225,35 @@ export class ToolApprovalRepository {
             .limit(1)
 
         return approval || null
+    }
+
+    /** Calls that ran without asking, including those of the chat's sub-agents. */
+    async getAutomaticForChat(
+        chatId: string,
+    ): Promise<{ toolCallId: string; agentRunId: string | null; approval: AutomaticApproval }[]> {
+        const rows = await this.db
+            .select()
+            .from(toolApprovals)
+            .where(
+                and(
+                    eq(toolApprovals.chatId, chatId),
+                    inArray(toolApprovals.approvalSource, ['model_check', 'always_allowed']),
+                ),
+            )
+        return rows.flatMap((row) =>
+            row.toolCallId === null
+                ? []
+                : [
+                      {
+                          toolCallId: row.toolCallId,
+                          agentRunId: row.agentRunId,
+                          approval: {
+                              source: parseAutomaticApprovalSource(row.approvalSource),
+                              reason: row.reviewReason,
+                          },
+                      },
+                  ],
+        )
     }
 
     async getPendingForChatAll(
