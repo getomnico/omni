@@ -119,11 +119,6 @@ def _manifest() -> dict:
     }
 
 
-@pytest.fixture(autouse=True)
-def _clear_publish_cache():
-    McpCapabilityHandler._published_capability_keys.clear()
-
-
 @pytest.mark.asyncio
 @respx.mock
 async def test_publishes_resource_and_prompt_capabilities() -> None:
@@ -283,21 +278,31 @@ async def test_source_group_keeps_nonconflicting_legacy_resources_and_prompts() 
         for cap in request.capabilities
         if cap.capability_type == "prompt"
     ]
-    assert resources == ["docs://guide", "docs://source-only", "docs://tickets/{ticket_id}"]
+    assert resources == [
+        "docs://guide",
+        "docs://source-only",
+        "docs://tickets/{ticket_id}",
+    ]
     assert prompts == ["debug_error", "source-only"]
-    assert next(
-        cap.data["name"]
-        for request in searcher.upserts
-        for cap in request.capabilities
-        if cap.capability_type == "resource"
-        and cap.data["uri_template"] == "docs://guide"
-    ) == "Source guide"
-    assert next(
-        cap.data["description"]
-        for request in searcher.upserts
-        for cap in request.capabilities
-        if cap.capability_type == "prompt" and cap.data["name"] == "debug_error"
-    ) == "Source debug"
+    assert (
+        next(
+            cap.data["name"]
+            for request in searcher.upserts
+            for cap in request.capabilities
+            if cap.capability_type == "resource"
+            and cap.data["uri_template"] == "docs://guide"
+        )
+        == "Source guide"
+    )
+    assert (
+        next(
+            cap.data["description"]
+            for request in searcher.upserts
+            for cap in request.capabilities
+            if cap.capability_type == "prompt" and cap.data["name"] == "debug_error"
+        )
+        == "Source debug"
+    )
 
 
 @pytest.mark.asyncio

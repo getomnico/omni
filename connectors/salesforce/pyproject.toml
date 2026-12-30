@@ -40,6 +40,7 @@ dev = [
     "asyncpg>=0.29.0",
     "docker>=7.0.0",
     "python-ulid>=3.0.0",
+    "python-multipart>=0.0.20",
     "starlette>=0.36.0",
 ]
 

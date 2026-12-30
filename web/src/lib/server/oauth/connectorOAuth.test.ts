@@ -91,29 +91,34 @@ describe('OAuth connector helpers', () => {
             'fetch',
             vi.fn().mockResolvedValue({
                 ok: true,
-                json: async () => [
-                    {
-                        source_type: 'snowflake',
-                        manifest: {
-                            oauth: {
-                                provider: 'snowflake',
-                                auth_endpoint: 'https://login.snowflake.com/oauth/authorize',
-                                token_endpoint: 'https://login.snowflake.com/oauth/token-request',
-                                identity_scopes: ['session:role:all', 'refresh_token'],
-                                scopes: {
-                                    snowflake: {
-                                        read: ['session:role:all', 'refresh_token'],
-                                        write: ['session:role:all', 'refresh_token'],
+                json: async () => ({
+                    starts_on_demand: false,
+                    connectors: [
+                        {
+                            running: true,
+                            source_type: 'snowflake',
+                            manifest: {
+                                oauth: {
+                                    provider: 'snowflake',
+                                    auth_endpoint: 'https://login.snowflake.com/oauth/authorize',
+                                    token_endpoint:
+                                        'https://login.snowflake.com/oauth/token-request',
+                                    identity_scopes: ['session:role:all', 'refresh_token'],
+                                    scopes: {
+                                        snowflake: {
+                                            read: ['session:role:all', 'refresh_token'],
+                                            write: ['session:role:all', 'refresh_token'],
+                                        },
                                     },
+                                    issuer_source_config_key: 'oauth_issuer_url',
+                                    client_config_provider_template: 'snowflake:{source_id}',
+                                    pkce_required: true,
+                                    validate_endpoint_urls: true,
                                 },
-                                issuer_source_config_key: 'oauth_issuer_url',
-                                client_config_provider_template: 'snowflake:{source_id}',
-                                pkce_required: true,
-                                validate_endpoint_urls: true,
                             },
                         },
-                    },
-                ],
+                    ],
+                }),
             }),
         )
 

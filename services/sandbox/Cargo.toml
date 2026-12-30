@@ -36,6 +36,7 @@ nix = { version = "0.29", features = ["process", "fs"] }
 landlock = "0.4"
 
 [dev-dependencies]
+shared = { path = "../../shared" }
 axum-test = { workspace = true }
 testcontainers = { workspace = true }
 reqwest = { workspace = true }

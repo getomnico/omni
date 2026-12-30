@@ -20,6 +20,9 @@ jobs:
     outputs:
       is-tag: ${{ steps.check-tag.outputs.is-tag }}
       ai: ${{ steps.filter.outputs.ai }}
+      rust: ${{ steps.filter.outputs.rust }}
+      python-connectors: ${{ steps.filter.outputs.python-connectors }}
+      typescript-connectors: ${{ steps.filter.outputs.typescript-connectors }}
       web: ${{ steps.filter.outputs.web }}
       searcher: ${{ steps.filter.outputs.searcher }}
       indexer: ${{ steps.filter.outputs.indexer }}
@@ -68,6 +71,28 @@ jobs:
         uses: dorny/paths-filter@v4
         with:
           filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'shared/**'
+              - 'sdk/rust/**'
+              - 'services/*/Cargo.toml'
+              - 'services/*/src/**'
+              - 'connectors/*/Cargo.toml'
+              - 'connectors/*/src/**/*.rs'
+              - 'cli/**'
+              - 'benchmarks/**'
+              - '.github/workflows/ci.yml'
+            python-connectors:
+              - 'connectors/*/pyproject.toml'
+              - 'connectors/*/uv.lock'
+              - 'connectors/**/*.py'
+              - 'sdk/python/**'
+              - '.github/workflows/ci.yml'
+            typescript-connectors:
+              - 'connectors/windshift/**'
+              - 'sdk/typescript/**'
+              - '.github/workflows/ci.yml'
             ai:
               - 'services/ai/**'
               - '.github/workflows/ci.yml'
@@ -263,6 +288,123 @@ jobs:
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
               - '.github/workflows/build-cli.yml'
+
+  # ---------------------------------------------------------------------------
+  # Fast tests: no Docker, so they finish while the images build. Docker is
+  # turned off so that a container test put here by mistake fails. The full
+  # suites need containers and run locally; see CONTRIBUTING.md.
+  # ---------------------------------------------------------------------------
+  test-rust:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: 0
+      # Backtraces keep line numbers, but the build and its cache are much smaller.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo test --workspace --lib --bins --locked
+
+  test-ai:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ai == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: services/ai
+    steps:
+      - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
+      # The Python version matches the service's image.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
+      - run: uv run --frozen pytest tests/unit -q
+
+  test-web:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run test:unit
+
+  test-python-connectors:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.python-connectors == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
+      # The Python version matches the connector images.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.11'
+      - name: Test the SDK and every Python connector
+        run: |
+          failed=()
+          for package in sdk/python connectors/*/; do
+            [ -f "$package/pyproject.toml" ] || continue
+            echo "::group::$package"
+            (cd "$package" && uv run --all-extras pytest -q -m "not integration") || failed+=("$package")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Tests failed in ${failed[*]}"
+            exit 1
+          fi
+
+  test-typescript-connectors:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.typescript-connectors == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            sdk/typescript/package-lock.json
+            connectors/windshift/package-lock.json
+      - name: Test the SDK
+        working-directory: sdk/typescript
+        run: npm ci && npm run build && npm test
+      - name: Test the Windshift connector
+        working-directory: connectors/windshift
+        run: npm ci --install-links && npm test
 
   # ---------------------------------------------------------------------------
   # Core services
