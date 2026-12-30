@@ -26,6 +26,10 @@ const ATTRIBUTE_VALUES_WINDOW: i64 = 50_000;
 /// vector index instead of comparing the query with every chunk.
 const EXACT_VECTOR_SEARCH_DOCUMENTS: i64 = 100_000;
 
+/// How widely the vector index searches when it stands in for comparing every chunk. The
+/// default of 40 missed about 1 in 250 of the closest documents; 400 missed none and was no slower.
+const VECTOR_INDEX_SEARCH_WIDTH: i64 = 400;
+
 /// Drop weak fulltext matches relative to the strongest recency-adjusted score.
 /// Keep this in SQL so `total_count` and pagination use the same row universe
 /// as displayed fulltext hits.
@@ -658,6 +662,13 @@ impl SearchDocumentRepository {
             sqlx::query("SET LOCAL hnsw.iterative_scan = strict_order")
                 .execute(read.connection())
                 .await?;
+        }
+        if use_index {
+            sqlx::query(&format!(
+                "SET LOCAL hnsw.ef_search = {VECTOR_INDEX_SEARCH_WIDTH}"
+            ))
+            .execute(read.connection())
+            .await?;
         }
         let results = query.fetch_all(read.connection()).await?;
         read.finish().await?;
