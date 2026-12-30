@@ -6,6 +6,8 @@ export const chatActivitySnapshotSchema = z.object({
     running: z.array(z.string()),
     unread: z.array(z.string()),
     waiting: z.array(z.string()),
+    /** Which of the unread and waiting chats are runs of a scheduled task. */
+    scheduled: z.array(z.object({ chatId: z.string(), taskId: z.string() })),
 })
 
 export const chatRunFinishedSchema = z.object({

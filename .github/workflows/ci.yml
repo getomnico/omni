@@ -90,7 +90,9 @@ jobs:
               - 'sdk/python/**'
               - '.github/workflows/ci.yml'
             typescript-connectors:
-              - 'connectors/windshift/**'
+              - 'connectors/*/package.json'
+              - 'connectors/*/package-lock.json'
+              - 'connectors/**/*.ts'
               - 'sdk/typescript/**'
               - '.github/workflows/ci.yml'
             ai:
@@ -398,13 +400,24 @@ jobs:
           cache: npm
           cache-dependency-path: |
             sdk/typescript/package-lock.json
-            connectors/windshift/package-lock.json
+            connectors/*/package-lock.json
       - name: Test the SDK
         working-directory: sdk/typescript
         run: npm ci && npm run build && npm test
-      - name: Test the Windshift connector
-        working-directory: connectors/windshift
-        run: npm ci --install-links && npm test
+      - name: Test every TypeScript connector that has tests
+        run: |
+          failed=()
+          for package in connectors/*/; do
+            [ -f "$package/package.json" ] || continue
+            jq -e '.scripts.test' "$package/package.json" > /dev/null || continue
+            echo "::group::$package"
+            (cd "$package" && npm ci --install-links && npm test) || failed+=("$package")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Tests failed in ${failed[*]}"
+            exit 1
+          fi
 
   # ---------------------------------------------------------------------------
   # Core services

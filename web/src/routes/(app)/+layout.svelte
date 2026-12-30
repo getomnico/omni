@@ -28,6 +28,7 @@
         Trash2,
         Bot,
         BookOpen,
+        Clock,
         Folder,
         Search,
     } from '@lucide/svelte'
@@ -48,6 +49,8 @@
     import { groupChatsByDate, mergeChatPages } from '$lib/utils/chat-groups'
     import type { Chat, Project } from '$lib/server/db/schema'
     import type { ChatSummary } from '$lib/server/db/chats'
+    import type { ChatPageRun } from '$lib/types/scheduled-task'
+    import { describeRunTime } from '$lib/utils/task-schedule'
     import { chatDisplayTitle } from '$lib/utils/chat-title'
 
     import { themeStore } from '$lib/themes/store.svelte'
@@ -152,6 +155,15 @@
         }
     }
 
+    let currentRun = $derived(
+        page.url.pathname.startsWith('/chat')
+            ? ((page.data as { scheduledRun?: ChatPageRun | null }).scheduledRun ?? null)
+            : null,
+    )
+    const scheduledCount = $derived(
+        chatActivity.scheduledNeedingAttention(page.params.chatId).length,
+    )
+
     let currentProject = $derived.by(() => {
         const chatData = page.data as { chat?: Chat; projects?: Project[] }
         const projectId = currentChat?.projectId
@@ -171,6 +183,10 @@
     // Until a title is generated, label the chat the way the sidebar does.
     let headerLabel = $derived.by(() => {
         if (!currentChat) return null
+        // A run's chat is named after its task, which the header already shows before it.
+        if (currentRun && currentChatTitle === currentRun.taskName) {
+            return describeRunTime(currentRun.scheduledFor, currentRun.timezone)
+        }
         if (currentChatTitle) return currentChatTitle
         const summary = recentChats.find((chat) => chat.id === currentChat?.id)
         return chatDisplayTitle(null, summary?.firstUserText ?? null)
@@ -533,6 +549,9 @@
                     {#if data.agentsEnabled}
                         {@render navItem('/agents', 'Agents', Bot)}
                     {/if}
+                    {#if data.scheduledTasksEnabled}
+                        {@render navItem('/scheduled', 'Scheduled', Clock, scheduledCount)}
+                    {/if}
                     {@render navItem('/projects', 'Projects', Folder)}
                     {@render navItem('/skills', 'Skills', BookOpen)}
                 </SidebarMenu>
@@ -601,7 +620,16 @@
                                 <div
                                     class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm font-medium">
                                     {#if headerLabel}
-                                        {#if currentProject}
+                                        {#if currentRun}
+                                            <a
+                                                href={resolve(`/scheduled/${currentRun.taskId}`)}
+                                                class="text-muted-foreground hover:text-foreground max-w-48 shrink-0 truncate transition-colors duration-150">
+                                                {currentRun.taskName}
+                                            </a>
+                                            <span
+                                                class="text-muted-foreground shrink-0"
+                                                aria-hidden="true">/</span>
+                                        {:else if currentProject}
                                             <a
                                                 href={resolve(`/projects/${currentProject.id}`)}
                                                 class="text-muted-foreground hover:text-foreground max-w-48 shrink-0 truncate transition-colors duration-150">
@@ -735,7 +763,7 @@
     {/if}
 {/snippet}
 
-{#snippet navItem(href: string, label: string, Icon: Component)}
+{#snippet navItem(href: string, label: string, Icon: Component, count = 0)}
     <SidebarMenuItem>
         <SidebarMenuButton isActive={page.url.pathname.startsWith(href)}>
             {#snippet child({ props })}
@@ -744,7 +772,13 @@
                     {...props}
                     aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}>
                     <Icon />
-                    <span>{label}</span>
+                    <span class="flex-1">{label}</span>
+                    {#if count > 0}
+                        <span class="text-muted-foreground text-xs tabular-nums">
+                            {count}
+                            <span class="sr-only">to look at</span>
+                        </span>
+                    {/if}
                 </a>
             {/snippet}
         </SidebarMenuButton>

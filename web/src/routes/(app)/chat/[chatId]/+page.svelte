@@ -560,6 +560,9 @@
         present_artifact: ['Preparing result', 'Finalizing'],
         render_widget: ['Building widget', 'Laying it out'],
         send_email: ['Sending email', 'Preparing email'],
+        list_scheduled_tasks: ['Checking scheduled tasks'],
+        create_scheduled_task: ['Scheduling the task'],
+        update_scheduled_task: ['Changing the task'],
     }
 
     let thinkingText = $state(defaultVerbs[0])
@@ -1636,8 +1639,7 @@
      *
      * A row's inputs are its source messages and its branch position. Tool
      * results can update a row other than their own, and OAuth and approval state
-     * feed every row, so any change to those starts all rows afresh; none of them
-     * happens per token.
+     * feeds every row, so any change to those starts all rows afresh; neither happens per token.
      */
     function processMessagesStable(messages: ChatMessage[]): ProcessedMessage[] {
         const fresh = processMessages(messages)
@@ -1645,12 +1647,12 @@
         const context: unknown[] = [
             oauthEventByToolCallId,
             data.pendingOAuth,
+            pendingApproval,
+            data.deniedApprovals,
+            deniedThisVisit.size,
             data.chat.id,
             data.automaticApprovals,
             liveAutomaticApprovals,
-            data.deniedApprovals,
-            ...actionApprovals(),
-            ...deniedThisVisit.values(),
             ...messages.filter(hasToolResult),
         ]
         const contextUnchanged = sameItems(context, processedRowContext)
@@ -3111,7 +3113,8 @@
         <ToolApprovalCard
             approvals={actions}
             canAlwaysAllow={data.skipApprovalsEnabled}
-            onDecide={handleApproval} />
+            onDecide={handleApproval}
+            timezone={data.user.configuration.timezone ?? 'UTC'} />
     {/if}
 {/snippet}
 

@@ -1812,6 +1812,19 @@ async def stream_generator(
                     continue
                 approval = approval_interventions_by_tool_call_id.get(tool_call["id"])
                 if approval is None:
+                    problem = await registry.input_problem(
+                        tool_call["name"], tool_call["input"], context
+                    )
+                    if problem is not None:
+                        parse_errors_by_tool_call_id[tool_call["id"]] = (
+                            ToolResultBlockParam(
+                                type="tool_result",
+                                tool_use_id=tool_call["id"],
+                                content=[{"type": "text", "text": problem}],
+                                is_error=True,
+                            )
+                        )
+                        continue
                     to_review.append(tool_call)
                 elif approval.status == ToolApprovalStatus.PENDING:
                     approval_required.append(approval)

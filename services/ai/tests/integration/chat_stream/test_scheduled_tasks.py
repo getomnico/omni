@@ -11,8 +11,10 @@ import pytest
 
 from db import ChatsRepository, MessagesRepository, ToolApprovalsRepository
 from db.tool_approvals import ToolApprovalStatus
+from email_service.sender import EmailSender, SendResult
 from extensions import Deny, UsageDeniedError
 from scheduled_tasks.models import (
+    EmailWhen,
     Once,
     Recurring,
     RunStatus,
@@ -24,6 +26,7 @@ from scheduled_tasks.repository import (
     ScheduledTaskRunsRepository,
     ScheduledTasksRepository,
 )
+from scheduled_tasks.service import ScheduledTaskService
 from scheduled_tasks.worker import ScheduledTaskWorker
 from streaming.run import get_producer_task
 from tests.helpers import GatedRecordingLLM, collect_sse_events
@@ -73,7 +76,25 @@ async def owner(seeded_chat, db_pool, redis_keys):
     await db_pool.execute("DELETE FROM scheduled_tasks WHERE user_id = $1", user_id)
 
 
-async def add_task(owner: Owner, *, due: datetime, schedule=HOURLY) -> ScheduledTask:
+@pytest.fixture
+def sent_emails(monkeypatch) -> list[tuple[str, str]]:
+    sent: list[tuple[str, str]] = []
+
+    async def send(self, to, subject, html, text=None):
+        sent.append((subject, text))
+        return SendResult(success=True)
+
+    monkeypatch.setattr(EmailSender, "send", send)
+    return sent
+
+
+async def add_task(
+    owner: Owner,
+    *,
+    due: datetime,
+    schedule=HOURLY,
+    email_when: EmailWhen = EmailWhen.ATTENTION,
+) -> ScheduledTask:
     return await ScheduledTasksRepository().create(
         owner.user_id,
         "Morning brief",
@@ -81,6 +102,7 @@ async def add_task(owner: Owner, *, due: datetime, schedule=HOURLY) -> Scheduled
         schedule,
         now=due - timedelta(seconds=1),
         model_id=owner.model_id,
+        email_when=email_when,
     )
 
 
@@ -381,7 +403,7 @@ async def test_a_run_that_acted_without_asking_is_not_tried_again(
 
 
 async def test_a_run_that_acted_before_its_worker_died_is_not_tried_again(
-    owner, redis_client, db_pool, monkeypatch
+    owner, redis_client, db_pool, monkeypatch, sent_emails
 ):
     await always_allow(db_pool, owner.user_id)
     handler = SourceActionHandler()
@@ -409,3 +431,53 @@ async def test_a_run_that_acted_before_its_worker_died_is_not_tried_again(
     [run] = await runs_of(task)
     assert run.status is RunStatus.FAILED
     assert "may have made changes" in run.error
+    assert [subject for subject, _ in sent_emails] == ["Morning brief failed"]
+
+
+@pytest.mark.parametrize(
+    ("email_when", "expected"),
+    [
+        (EmailWhen.ATTENTION, []),
+        (EmailWhen.NEVER, []),
+        (EmailWhen.EVERY_RUN, [("Morning brief", "Two meetings.")]),
+    ],
+)
+async def test_emails_about_a_run_that_worked(
+    owner, redis_client, sent_emails, monkeypatch, email_when, expected
+):
+    monkeypatch.delenv("APP_URL", raising=False)
+    await add_task(owner, due=this_hour(), email_when=email_when)
+    llm = GatedRecordingLLM([("text", "Two meetings.")], owner.model_id)
+    worker, _ = make_worker(llm, redis_client, owner)
+    await run_due(worker)
+    assert sent_emails == expected
+
+
+async def test_an_email_is_sent_only_after_the_last_attempt(
+    owner, redis_client, db_pool, sent_emails
+):
+    await add_task(owner, due=this_hour())
+    worker, _ = make_worker(GatedRecordingLLM([], owner.model_id), redis_client, owner)
+    for sent_so_far in (0, 0, 1):
+        await run_due(worker)
+        assert len(sent_emails) == sent_so_far
+        await make_retry_due(db_pool)
+    assert sent_emails[0][0] == "Morning brief failed"
+
+
+async def test_a_run_that_waits_emails_and_deleting_the_task_closes_it(
+    owner, redis_client, sent_emails, monkeypatch
+):
+    handler = ScriptedActionHandler(requires_approval=True, results=[])
+    _install_scripted_registry(monkeypatch, handler)
+    task = await add_task(owner, due=this_hour())
+    worker, app = make_worker(
+        GatedRecordingLLM([SEND_EMAIL], owner.model_id), redis_client, owner
+    )
+    await run_due(worker)
+    assert [subject for subject, _ in sent_emails] == ["Morning brief needs you"]
+
+    service = ScheduledTaskService(app.state.provider_cache, redis_client)
+    await service.delete(owner.user_id, task.id)
+    [run] = await runs_of(task)
+    assert run.status is RunStatus.EXPIRED

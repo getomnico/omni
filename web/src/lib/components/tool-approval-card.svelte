@@ -3,8 +3,16 @@
 </script>
 
 <script lang="ts">
-    import { SvelteSet } from 'svelte/reactivity'
-    import { ChevronDown, ChevronRight, CornerDownRight, LoaderCircle, Plug } from '@lucide/svelte'
+    import { untrack } from 'svelte'
+    import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+    import {
+        ChevronDown,
+        ChevronRight,
+        Clock,
+        CornerDownRight,
+        LoaderCircle,
+        Plug,
+    } from '@lucide/svelte'
     import { Button } from '$lib/components/ui/button'
     import { ButtonGroup } from '$lib/components/ui/button-group'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
@@ -17,29 +25,61 @@
         type ApprovalInputDisplayField,
     } from '$lib/utils/approval-display'
     import { getSourceIconPath } from '$lib/utils/icons'
+    import {
+        describeTaskApproval,
+        isScheduledTaskTool,
+        scheduledTaskId,
+        type TaskInApproval,
+    } from '$lib/utils/scheduled-task-tool'
 
     type Props = {
         approvals: ApprovalRequiredItem[]
         /** Whether the workspace lets people always allow actions. */
         canAlwaysAllow: boolean
         onDecide: (decision: ApprovalDecision) => Promise<void> | void
+        /** The one a new scheduled task gets if the call names none. */
+        timezone: string
     }
 
-    let { approvals, canAlwaysAllow, onDecide }: Props = $props()
+    let { approvals, canAlwaysAllow, onDecide, timezone }: Props = $props()
 
     let sending = $state<ApprovalDecision | null>(null)
     const offersAlwaysAllow = $derived(
         canAlwaysAllow && approvals.every((approval) => approval.can_always_allow),
     )
 
+    // Calls name a scheduled task by its id. Its name has to come from us, since the model
+    // could give a wrong one.
+    const tasks = new SvelteMap<string, TaskInApproval>()
+    $effect(() => {
+        for (const approval of approvals) {
+            const id = scheduledTaskId(approval)
+            if (id && !untrack(() => tasks.has(id))) void loadTask(id)
+        }
+    })
+    async function loadTask(id: string) {
+        const response = await fetch(`/api/scheduled-tasks/${encodeURIComponent(id)}`)
+        if (response.ok) tasks.set(id, (await response.json()) as TaskInApproval)
+    }
+
     const items = $derived(
         approvals.map((approval) => {
+            if (isScheduledTaskTool(approval.tool_name)) {
+                const task = tasks.get(scheduledTaskId(approval) ?? '') ?? null
+                return {
+                    approval,
+                    ...describeTaskApproval(approval, task, timezone),
+                    icon: null,
+                    scheduled: true,
+                }
+            }
             const sourceType = approvalSourceType(approval)
             return {
                 approval,
                 details: compactApproval(approval.tool_input),
                 action: approvalActionLabel(approval.tool_name),
                 icon: sourceType ? getSourceIconPath(sourceType) : null,
+                scheduled: false,
             }
         }),
     )
@@ -65,10 +105,15 @@
         }
     }
 
-    const expandedRows = new SvelteSet<string>()
+    // Several at once are rows that open on a click. A task's instructions have to be seen
+    // before they are approved, so its row starts open.
+    const toggledRows = new SvelteSet<string>()
+    const isExpanded = (item: (typeof items)[number]) =>
+        toggledRows.has(item.approval.approval_id) !==
+        item.details.long.some((field) => field.alwaysOpen)
     function toggleRow(key: string) {
-        if (expandedRows.has(key)) expandedRows.delete(key)
-        else expandedRows.add(key)
+        if (toggledRows.has(key)) toggledRows.delete(key)
+        else toggledRows.add(key)
     }
 
     async function decide(decision: ApprovalDecision) {
@@ -93,8 +138,10 @@
     {/if}
 {/snippet}
 
-{#snippet appIcon(icon: string | null, size: string)}
-    {#if icon}
+{#snippet appIcon(icon: string | null, size: string, scheduled: boolean)}
+    {#if scheduled}
+        <Clock class="{size} text-muted-foreground shrink-0" />
+    {:else if icon}
         <img src={icon} alt="" class="{size} shrink-0" />
     {:else}
         <Plug class="{size} text-muted-foreground shrink-0" />
@@ -178,23 +225,27 @@
 
 {#snippet peek(key: string, field: ApprovalInputDisplayField)}
     {@const open = isOpen(key, field.value)}
-    <button
-        type="button"
-        class="text-muted-foreground hover:text-foreground flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[12.5px] leading-[18px]"
-        aria-expanded={open}
-        onclick={() => toggle(key, field.value)}>
-        <ChevronRight
-            class="-ml-0.5 size-3 shrink-0 transition-transform {open ? 'rotate-90' : ''}" />
-        <span class="shrink-0">{field.label}</span>
-        {#if !open}
-            <span class="text-foreground/80 min-w-0 flex-1 truncate"
-                >{field.value.replace(/\n+/g, ' ')}</span>
-        {/if}
-    </button>
+    {#if field.alwaysOpen}
+        <div class="text-muted-foreground text-[12.5px] leading-[18px]">{field.label}</div>
+    {:else}
+        <button
+            type="button"
+            class="text-muted-foreground hover:text-foreground flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-[12.5px] leading-[18px]"
+            aria-expanded={open}
+            onclick={() => toggle(key, field.value)}>
+            <ChevronRight
+                class="-ml-0.5 size-3 shrink-0 transition-transform {open ? 'rotate-90' : ''}" />
+            <span class="shrink-0">{field.label}</span>
+            {#if !open}
+                <span class="text-foreground/80 min-w-0 flex-1 truncate"
+                    >{field.value.replace(/\n+/g, ' ')}</span>
+            {/if}
+        </button>
+    {/if}
 {/snippet}
 
 {#snippet fullText(key: string, field: ApprovalInputDisplayField, inset: string)}
-    {#if isOpen(key, field.value)}
+    {#if field.alwaysOpen || isOpen(key, field.value)}
         <div
             class="bg-muted text-foreground {inset} max-h-42 overflow-auto rounded-md px-2.5 py-2 text-[12.5px] leading-normal break-words whitespace-pre-wrap">
             {field.value}
@@ -208,7 +259,7 @@
     {#if items.length === 1}
         {@const item = items[0]}
         <div class="flex items-start gap-2.5 py-[9px] pr-2.5 pl-3">
-            <div class="mt-0.5">{@render appIcon(item.icon, 'size-4')}</div>
+            <div class="mt-0.5">{@render appIcon(item.icon, 'size-4', item.scheduled)}</div>
             <div class="min-w-0 flex-1">
                 <div class="truncate text-sm leading-5 font-medium">
                     {@render who()}
@@ -238,13 +289,13 @@
         <div class="border-t py-[3px]">
             {#each items as item, index (item.approval.approval_id)}
                 {@const key = item.approval.approval_id}
-                {@const expanded = expandedRows.has(key)}
+                {@const expanded = isExpanded(item)}
                 <button
                     type="button"
                     class="hover:bg-muted flex h-[30px] w-full cursor-pointer items-center gap-2.5 px-3 text-left text-[13px]"
                     aria-expanded={expanded}
                     onclick={() => toggleRow(key)}>
-                    {@render appIcon(item.icon, 'size-3.5')}
+                    {@render appIcon(item.icon, 'size-3.5', item.scheduled)}
                     <span class="shrink-0 font-medium first-letter:uppercase">{item.action}</span>
                     <span class="text-muted-foreground min-w-0 flex-1 truncate text-[12.5px]"
                         >{item.details.inline.map((field) => field.value).join(' · ')}</span>

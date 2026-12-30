@@ -21,6 +21,7 @@
         Brain,
         Cable,
         ChartColumn,
+        Clock,
         Cpu,
         FileText,
         Laptop,
@@ -133,6 +134,12 @@
               ]
             : []),
         { id: 'memory', href: '/admin/settings/memory', label: 'Memory', icon: Brain },
+        {
+            id: 'scheduled-tasks',
+            href: '/admin/settings/scheduled-tasks',
+            label: 'Scheduled tasks',
+            icon: Clock,
+        },
         ...(agentsEnabled
             ? [{ id: 'agents', href: '/admin/settings/agents', label: 'Org agents', icon: Bot }]
             : []),

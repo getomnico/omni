@@ -26,12 +26,12 @@ from db import (
     Task,
     TaskQueueRepository,
     ToolApprovalsRepository,
-    ToolApprovalStatus,
     UsersRepository,
 )
 from db.messages import owner_replied
 from extensions import UsageDeniedError
 from routers.chat import prepare_run, route_if_needed, start_run
+from scheduled_tasks.emails import email_owner
 from scheduled_tasks.models import (
     RunStatus,
     RunTrigger,
@@ -46,8 +46,9 @@ from scheduled_tasks.repository import (
     ScheduledTaskRunsRepository,
     ScheduledTasksRepository,
 )
+from scheduled_tasks.service import close_waiting_runs
 from state import AppState
-from streaming.activity import RunOutcome, clear_waiting
+from streaming.activity import RunOutcome, publish_scheduled_tasks_changed
 from streaming.persist import StreamErrorEvent, stream_error_event
 from streaming.run import RunResult, run_lock_key
 
@@ -87,11 +88,13 @@ class ScheduledTaskWorker:
         await self.queue.recover_stale(QUEUE_TASK_TYPE, _LEASE_SECONDS)
         for run in await self.runs.fail_abandoned():
             await self._count_failure(run)
+            await self._report(run.id)
 
         configuration = await ConfigurationRepository().get_global_configuration()
         if not configuration.scheduled_tasks_enabled:
             return
-        await self.tasks.queue_due(now)
+        for run in await self.tasks.queue_due(now):
+            await self._announce(run.task_id)
 
         while len(self.active) < _MAX_CONCURRENT_RUNS:
             claim = await self.queue.claim(
@@ -138,6 +141,7 @@ class ScheduledTaskWorker:
 
         if not await self._may_run(task, run):
             await self.runs.set_status(run.id, RunStatus.SKIPPED)
+            await self._announce(task.id)
             await self.queue.complete([queued.id], claim_token)
             return
 
@@ -150,6 +154,7 @@ class ScheduledTaskWorker:
             )
             await self._count_failure(run)
             await self.queue.complete([queued.id], claim_token)
+            await self._report(run.id)
             return
 
         try:
@@ -167,6 +172,7 @@ class ScheduledTaskWorker:
             if result.outcome is not RunOutcome.STOPPED:
                 await self.tasks.record_success(task.id)
             await self.queue.complete([queued.id], claim_token)
+            await self._report(run.id)
             return
 
         error = result.error["message"] if result.error is not None else "Unknown error"
@@ -190,6 +196,27 @@ class ScheduledTaskWorker:
                 _RETRY_DELAYS_SECONDS[queued.attempt_count - 1] if will_retry else 0
             ),
         )
+        if will_retry:
+            await self._announce(task.id)
+        else:
+            await self._report(run.id)
+
+    async def _announce(self, task_id: str) -> None:
+        task = await self.tasks.get(task_id)
+        if task is not None:
+            await publish_scheduled_tasks_changed(self.redis_client, task.user_id)
+
+    async def _report(self, run_id: str) -> None:
+        """Tell the owner how the run ended, once that is settled."""
+        run = await self.runs.get(run_id)
+        task = await self.tasks.get(run.task_id) if run is not None else None
+        if run is None or task is None:
+            return
+        await publish_scheduled_tasks_changed(self.redis_client, task.user_id)
+        try:
+            await email_owner(task, run)
+        except Exception:
+            logger.exception("No email could be sent about scheduled run %s", run.id)
 
     async def _made_changes(self, run_id: str) -> bool:
         """Whether the run's latest attempt acted without asking."""
@@ -212,7 +239,7 @@ class ScheduledTaskWorker:
             await self.tasks.record_failure(run.task_id)
 
     async def _run_chat(self, task: ScheduledTask, run: ScheduledTaskRun) -> RunResult:
-        await self._close_waiting_runs(task)
+        await close_waiting_runs(self.redis_client, task)
 
         chats = ChatsRepository()
         if run.chat_id is not None and not await self._owner_took_over(run.chat_id):
@@ -228,6 +255,7 @@ class ScheduledTaskWorker:
             chat.id, {"role": "user", "content": task.instructions}
         )
         await self.runs.start(run.id, chat.id)
+        await self._announce(task.id)
 
         chat, routed = await route_if_needed(self.state, chat)
         if chat.model_id is None:
@@ -263,23 +291,6 @@ class ScheduledTaskWorker:
             return None
         model = await self.state.provider_cache.resolve_for_model(task.model_id)
         return task.model_id if model is not None else None
-
-    async def _close_waiting_runs(self, task: ScheduledTask) -> None:
-        """Withdraw what earlier runs asked, so one task never has a pile of requests."""
-        approvals = ToolApprovalsRepository()
-        for run in await self.runs.list_waiting(task.id):
-            if run.chat_id is not None:
-                # The owner has just answered it.
-                if await self.redis_client.exists(run_lock_key(run.chat_id)):
-                    continue
-                for approval in await approvals.list_for_chat(
-                    chat_id=run.chat_id, statuses={ToolApprovalStatus.PENDING}
-                ):
-                    await approvals.update_status(
-                        approval.id, ToolApprovalStatus.EXPIRED
-                    )
-                await clear_waiting(self.redis_client, task.user_id, run.chat_id)
-            await self.runs.set_status(run.id, RunStatus.EXPIRED)
 
 
 def _plain_error(error: Exception) -> Exception:

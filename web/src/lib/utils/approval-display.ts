@@ -5,6 +5,8 @@ import { getSourceDisplayName } from '$lib/utils/icons'
 export type ApprovalInputDisplayField = {
     label: string
     value: string
+    /** Can't be folded away, whatever its length. */
+    alwaysOpen?: boolean
 }
 
 const CONTENT_KEYS = new Set(['body', 'comment', 'content', 'description', 'message', 'text'])

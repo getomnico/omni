@@ -153,6 +153,19 @@ class ToolRegistry:
                 return _describe_source(handler, tool_name)
         return None
 
+    async def input_problem(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> str | None:
+        """Why a call can't work, for handlers that can tell before it runs. Checked
+        first so that nobody is asked to approve such a call."""
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                check = getattr(handler, "input_problem", None)
+                if check is None:
+                    return None
+                return await check(tool_name, tool_input, context)
+        return None
+
     async def check_oauth_required(
         self, tool_name: str, tool_input: dict, context: ToolContext
     ) -> OAuthRequiredPayload | None:

@@ -3,6 +3,7 @@ import { getModel, listAllActiveModels } from '$lib/server/db/model-providers.js
 import { fetchAIModels, modelRouting } from '$lib/server/ai-models.js'
 import { AUTO_MODEL_ID, imageSupportFor, type ImageSupport } from '$lib/model-selection.js'
 import { getAgent } from '$lib/server/db/agents.js'
+import { getRunOfChat } from '$lib/server/db/scheduled-tasks.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
 import { skipApprovalsEnabled } from '$lib/server/db/configuration.js'
 import { ProjectRepository } from '$lib/server/db/projects.js'
@@ -114,6 +115,7 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         agent = { id: agentRecord.id, name: agentRecord.name, agentType: agentRecord.agentType }
     }
 
+    const scheduledRun = chat.scheduledRunId ? await getRunOfChat(chat.id) : null
     const messages = await chatMessageRepository.getByChatId(chat.id)
     const extensionsPromise = loadChatPageExtensionData(
         serverExtensions,
@@ -202,6 +204,7 @@ export const load = async ({ params, locals, fetch, depends, url }) => {
         modelDisplayName,
         imageSupport: await imageSupportPromise,
         agent,
+        scheduledRun,
         uploadFilenames,
         uploadContentTypes,
         pendingApprovals,
