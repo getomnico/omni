@@ -717,9 +717,15 @@ async fn test_monitor_marks_failed_when_connector_unregistered() {
         .await
         .unwrap();
 
-    // MAX_RESUME_ATTEMPTS = 3, so 4 monitor passes should exceed the cap
-    // and mark the row failed.
-    for _ in 0..4 {
+    // The first pass is a grace period. After it, MAX_RESUME_ATTEMPTS = 3, so
+    // the fifth pass exceeds the cap and marks the row failed.
+    for pass in 1..=5 {
+        let run = sync_run_repo
+            .find_by_id(&sync_run_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.status, SyncStatus::Running, "before pass {pass}");
         fixture
             .state
             .sync_manager
@@ -2190,6 +2196,12 @@ async fn test_action_user_facing_without_user_id_is_rejected() {
     )
     .await;
     let source_id = seed_source(pool, "gmail", true).await;
+    // On a personal source, the missing user would already fail the owner check.
+    sqlx::query("UPDATE sources SET scope = 'org' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
     seed_org_credential(pool, &source_id).await;
 
     server
