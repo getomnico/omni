@@ -2,13 +2,16 @@ import type { Issue, Project, Document as LinearDocument, ProjectUpdate, Comment
 import type { Document, DocumentMetadata, DocumentPermissions } from '@getomnico/connector';
 import type { LinearAttributes, LinearExtra } from './types.js';
 
-const GROUP_PREFIX = 'linear-team:';
+/** Team keys are only unique within a workspace, so the name also carries the source. */
+export function teamGroup(sourceId: string, teamKey: string): string {
+  return `linear-team:${sourceId}:${teamKey}`;
+}
 
-function teamPermissions(teamKeys: string[]): DocumentPermissions {
-  if (teamKeys.length === 0) {
+function teamPermissions(teamGroups: string[]): DocumentPermissions {
+  if (teamGroups.length === 0) {
     return { public: true, users: [], groups: [] };
   }
-  return { public: false, users: [], groups: teamKeys.map(k => `${GROUP_PREFIX}${k}`) };
+  return { public: false, users: [], groups: teamGroups };
 }
 
 const MAX_CONTENT_LENGTH = 100_000;
@@ -31,7 +34,7 @@ export async function mapIssueToDocument(
   issue: Issue,
   comments: Comment[],
   contentId: string,
-  teamKey: string,
+  group: string,
 ): Promise<Document> {
   const state = await issue.state;
   const assignee = await issue.assignee;
@@ -77,7 +80,7 @@ export async function mapIssueToDocument(
     title: `${issue.identifier} - ${issue.title}`,
     content_id: contentId,
     metadata,
-    permissions: teamPermissions([teamKey]),
+    permissions: teamPermissions([group]),
     attributes,
   };
 }
@@ -133,7 +136,7 @@ export async function mapProjectToDocument(
   project: Project,
   recentUpdates: ProjectUpdate[],
   contentId: string,
-  teamKeys: string[],
+  teamGroups: string[],
 ): Promise<Document> {
   const lead = await project.lead;
   const creator = await project.creator;
@@ -160,7 +163,7 @@ export async function mapProjectToDocument(
     title: project.name,
     content_id: contentId,
     metadata,
-    permissions: teamPermissions(teamKeys),
+    permissions: teamPermissions(teamGroups),
     attributes,
   };
 }
@@ -209,7 +212,7 @@ export async function generateProjectContent(
 export async function mapLinearDocumentToDocument(
   doc: LinearDocument,
   contentId: string,
-  teamKeys: string[],
+  teamGroups: string[],
 ): Promise<Document> {
   const creator = await doc.creator;
   const project = await doc.project;
@@ -236,7 +239,7 @@ export async function mapLinearDocumentToDocument(
     title: doc.title,
     content_id: contentId,
     metadata,
-    permissions: teamPermissions(teamKeys),
+    permissions: teamPermissions(teamGroups),
     attributes,
   };
 }
@@ -261,7 +264,7 @@ export async function mapProjectUpdateToDocument(
   update: ProjectUpdate,
   projectName: string,
   contentId: string,
-  teamKeys: string[],
+  teamGroups: string[],
 ): Promise<Document> {
   const user = await update.user;
   const project = await update.project;
@@ -288,7 +291,7 @@ export async function mapProjectUpdateToDocument(
     title: `Project Update: ${projectName} - ${dateStr}`,
     content_id: contentId,
     metadata,
-    permissions: teamPermissions(teamKeys),
+    permissions: teamPermissions(teamGroups),
     attributes,
   };
 }
