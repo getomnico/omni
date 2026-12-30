@@ -7,7 +7,7 @@
 --
 -- Returns the condition that the caller must add to every query on documents:
 --   * TRUE when Postgres itself now limits documents to what the user can read. The transaction
---     then runs as the "<login>_reader" role that restrict-document-reads.sh sets up.
+--     then runs as the "<login>_document_reader" role that restrict-document-reads.sh sets up.
 --   * Otherwise the check itself. Its terms are spelled out, because the search index can only
 --     estimate how many documents match when it sees them.
 CREATE FUNCTION begin_document_read(user_email text) RETURNS text
@@ -15,6 +15,9 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     terms text;
+    -- What follows the last @, or null without one.
+    email_domain text := substring(user_email from '@([^@]+)$');
+    reader text := current_user || '_document_reader';
     reader_oid oid;
 BEGIN
     IF coalesce(user_email, '') = '' THEN
@@ -27,7 +30,7 @@ BEGIN
     FROM (
         SELECT 'users' AS field, user_email AS value
         UNION ALL
-        SELECT 'groups', split_part(user_email, '@', 2) WHERE split_part(user_email, '@', 2) <> ''
+        SELECT 'groups', email_domain WHERE email_domain IS NOT NULL
         UNION ALL
         SELECT DISTINCT 'groups', g.email
         FROM groups g
@@ -37,11 +40,16 @@ BEGIN
     terms := 'public:true OR ' || terms;
     PERFORM set_config('omni.document_reader', terms, true);
 
+    -- Holds back changes to the policy until this transaction ends. Otherwise the migrator could
+    -- replace it after the check below, and the queries that follow would see every document.
+    LOCK TABLE documents IN ACCESS SHARE MODE;
     SELECT r.oid INTO reader_oid
     FROM pg_roles r
     JOIN pg_policy p ON r.oid = ANY (p.polroles)
     JOIN pg_class c ON c.oid = p.polrelid
-    WHERE r.rolname = current_user || '_reader'
+    WHERE r.rolname = reader
+      AND NOT r.rolsuper
+      AND NOT r.rolbypassrls
       AND p.polrelid = 'documents'::regclass
       AND p.polname = 'readable_by_user'
       AND NOT p.polpermissive
@@ -50,7 +58,7 @@ BEGIN
         RETURN 'permissions @@@ ' || quote_literal(terms);
     END IF;
 
-    PERFORM set_config('role', current_user || '_reader', true);
+    PERFORM set_config('role', reader, true);
     RETURN 'TRUE';
 END;
 $$;

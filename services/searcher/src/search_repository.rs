@@ -22,9 +22,13 @@ pub const LEXICAL_WINDOW: i64 = 10_000;
 /// a very large number of documents.
 const ATTRIBUTE_VALUES_WINDOW: i64 = 50_000;
 
-/// With more matching documents than this, a search made as the reader role uses the approximate
+/// With more matching chunks than this, a search made as the reader role uses the approximate
 /// vector index instead of comparing the query with every chunk.
-const EXACT_VECTOR_SEARCH_DOCUMENTS: i64 = 100_000;
+const EXACT_VECTOR_SEARCH_CHUNKS: i64 = 200_000;
+
+/// The vector index also needs at least this share of all documents to match. It skips the others
+/// as it goes, and with 3% matching it missed 1 in 8 of the closest chunks. With 7% it missed none.
+const VECTOR_INDEX_MIN_SHARE: f64 = 0.05;
 
 /// How widely the vector index searches when it stands in for comparing every chunk. The
 /// default of 40 missed about 1 in 250 of the closest documents; 400 missed none and was no slower.
@@ -515,7 +519,7 @@ impl SearchDocumentRepository {
         // for someone who can read very many documents.
         let use_index = indexed
             && read.enforced_by_postgres()
-            && matches_more_than(read.connection(), request, EXACT_VECTOR_SEARCH_DOCUMENTS).await?;
+            && suits_vector_index(read.connection(), request).await?;
 
         // Recency-boosted vector search (mirrors the FTS approach).
         // First materialize top vector candidates, then rerank by recency and
@@ -1025,13 +1029,18 @@ fn vector_document_conditions(
     conditions.join(" AND ")
 }
 
-async fn matches_more_than(
+/// Counts the matching documents and assumes that each has the average number of chunks. Counting
+/// the chunks themselves would take about as long as the search.
+async fn suits_vector_index(
     connection: &mut PgConnection,
     request: &SearchRequest,
-    documents: i64,
 ) -> Result<bool, DatabaseError> {
     let query = format!(
-        "SELECT count(*) > {documents} FROM documents d WHERE {}",
+        "WITH matching AS (SELECT count(*)::float8 AS documents FROM documents d WHERE {})
+         SELECT m.documents * greatest(e.reltuples, 0) / greatest(d.reltuples, 1) > {EXACT_VECTOR_SEARCH_CHUNKS}
+             AND m.documents > {VECTOR_INDEX_MIN_SHARE} * d.reltuples
+         FROM matching m, pg_class e, pg_class d
+         WHERE e.oid = 'embeddings'::regclass AND d.oid = 'documents'::regclass",
         vector_document_conditions(request, 1, "TRUE")
     );
     let mut query = sqlx::query_scalar(&query);

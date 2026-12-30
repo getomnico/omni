@@ -15,7 +15,7 @@ elif [[ -n "${DATABASE_SERVICE_PASSWORD:-}" ]]; then
 else
     services=$DATABASE_USERNAME
 fi
-reader="${services}_reader"
+reader="${services}_document_reader"
 
 fall_back() {
     echo "WARNING: $1, so Postgres doesn't check document access itself. The services still check it in their queries." >&2
@@ -23,20 +23,21 @@ fall_back() {
 }
 
 # Postgres silently shortens longer names, which could end up as the name of another role.
-(( $(printf '%s' "$reader" | wc -c) <= 63 )) || fall_back "the login name \"$services\" is too long to add \"_reader\""
+(( $(printf '%s' "$reader" | wc -c) <= 63 )) || fall_back "the login name \"$services\" is too long to add \"_document_reader\""
 
 owner_psql() {
     psql "$DATABASE_URL" -X -q -At -v ON_ERROR_STOP=1 -v services="$services" -v reader="$reader" "$@"
 }
 
-privileged=$(owner_psql <<'SQL'
-SELECT rolsuper OR rolbypassrls OR rolcanlogin FROM pg_roles WHERE rolname = :'reader';
+# Other logins that inherit from the role would be limited too, and see no documents at all.
+unsuitable=$(owner_psql <<'SQL'
+SELECT rolsuper OR rolbypassrls OR rolcanlogin OR EXISTS (
+    SELECT 1 FROM pg_auth_members m
+    WHERE m.roleid = r.oid AND m.inherit_option AND m.member <> to_regrole(quote_ident(:'services')))
+FROM pg_roles r WHERE rolname = :'reader';
 SQL
 )
-if [[ "$privileged" == "t" ]]; then
-    echo "ERROR: the database role \"$reader\" already exists and can log in or skip the document checks. Rename or drop it." >&2
-    exit 1
-fi
+[[ "$unsuitable" != "t" ]] || fall_back "the database role \"$reader\" already exists and is used for something else"
 
 # The services must not inherit from the role, or its policy would apply to them all the time.
 set_up_role() {

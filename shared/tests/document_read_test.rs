@@ -114,7 +114,7 @@ async fn reading_without_a_user_fails() {
     // The role without a user, on a connection that had one before and one that didn't.
     for _ in 0..2 {
         let mut tx = pool.begin().await.unwrap();
-        query("SET LOCAL ROLE omni_service_reader")
+        query("SET LOCAL ROLE omni_service_document_reader")
             .execute(&mut *tx)
             .await
             .unwrap();

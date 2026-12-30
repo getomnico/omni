@@ -86,6 +86,9 @@ ann@example.com ann,domain,public,team
 bob@other.com bob,public
 carol@example.com domain,public
 stranger@nowhere.test public
+ann@example.com@nowhere.test public
+ann@nowhere.test@example.com domain,public
+example.com public
 PEOPLE
 }
 
@@ -93,7 +96,7 @@ docker network create "$RUN_ID" >/dev/null
 docker run -d --name "$DB" --network "$RUN_ID" -e POSTGRES_USER=omni -e POSTGRES_PASSWORD=admin-password \
     -e POSTGRES_DB=omni "${PARADEDB_IMAGE:-paradedb/paradedb:0.24.0-pg17}" >/dev/null
 # The image's init server only listens on the Unix socket, so TCP waits for the real one.
-for _ in $(seq 60); do
+for _ in $(seq 50); do
     admin omni "SELECT 1" >/dev/null 2>&1 && break
     sleep 2
 done
@@ -103,7 +106,7 @@ echo "== Fresh install"
 migrate "$IMAGE" omni omni admin-password "${SERVICE[@]}" >/dev/null
 add_documents omni
 check_reads postgres omni_service service-password omni
-[[ "$(admin omni "SELECT rolcanlogin OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = 'omni_service_reader'")" == f ]] \
+[[ "$(admin omni "SELECT rolcanlogin OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = 'omni_service_document_reader'")" == f ]] \
     || fail "the reader role has too many rights"
 
 echo "== Running the migrator again changes nothing"
@@ -126,9 +129,16 @@ admin omni "CREATE ROLE reports LOGIN PASSWORD 'reports-password'; GRANT SELECT 
 [[ "$(sql reports reports-password omni "SELECT count(*) FROM documents")" == 5 ]] || fail "another login is limited"
 [[ "$(admin omni "SELECT count(*) FROM documents")" == 5 ]] || fail "the admin login is limited"
 
-echo "== Another login for the services"
+echo "== Another login for the services, during a read"
+sql omni_service service-password omni "BEGIN; SELECT begin_document_read('bob@other.com'); SELECT pg_sleep(15);
+    SELECT 'during:' || string_agg(title, ',' ORDER BY title) FROM documents; COMMIT" >"/tmp/$RUN_ID" 2>&1 &
+reading=$!
+sleep 1
 migrate "$IMAGE" omni omni admin-password -e DATABASE_SERVICE_USERNAME="My app" -e DATABASE_SERVICE_PASSWORD="it's:a/pass word" >/dev/null
 check_reads postgres "My app" "it's:a/pass word" omni
+wait "$reading" || fail "$(cat "/tmp/$RUN_ID")"
+grep -qx "during:bob,public" "/tmp/$RUN_ID" || fail "the login change exposed documents: $(cat "/tmp/$RUN_ID")"
+rm "/tmp/$RUN_ID"
 # The services that still use the previous login check in their queries until they restart.
 check_reads queries omni_service service-password omni
 
@@ -137,16 +147,29 @@ migrate "$IMAGE" omni omni admin-password >/dev/null
 check_reads postgres omni admin-password omni
 
 echo "== A login name that's too long for a reader role"
-long=$(printf 'n%.0s' $(seq 60))
+long=$(printf 'n%.0s' $(seq 50))
 output=$(migrate "$IMAGE" omni omni admin-password -e DATABASE_SERVICE_USERNAME="$long" -e DATABASE_SERVICE_PASSWORD=x) || fail "$output"
 grep -q "too long" <<<"$output" || fail "no warning: $output"
 check_reads queries "$long" x omni
 
-echo "== A reader role that skips the checks is refused"
-admin omni "CREATE ROLE other LOGIN PASSWORD 'other-password'; CREATE ROLE other_reader BYPASSRLS"
-if migrate "$IMAGE" omni omni admin-password -e DATABASE_SERVICE_USERNAME=other -e DATABASE_SERVICE_PASSWORD=other-password >/dev/null; then
-    fail "a privileged reader role was accepted"
-fi
+echo "== A role that's used for something else isn't touched"
+admin omni "CREATE ROLE other LOGIN PASSWORD 'other-password'; CREATE ROLE other_document_reader"
+for change in "ALTER ROLE other_document_reader BYPASSRLS" \
+    "ALTER ROLE other_document_reader NOBYPASSRLS LOGIN" \
+    "ALTER ROLE other_document_reader NOLOGIN; GRANT other_document_reader TO reports"; do
+    admin omni "$change"
+    output=$(migrate "$IMAGE" omni omni admin-password -e DATABASE_SERVICE_USERNAME=other -e DATABASE_SERVICE_PASSWORD=other-password) || fail "$output"
+    grep -q "used for something else" <<<"$output" || fail "no warning: $output"
+    check_reads queries other other-password omni
+    [[ "$(sql reports reports-password omni "SELECT count(*) FROM documents")" == 5 ]] || fail "another login is limited"
+done
+
+echo "== A role that later gets the right to skip the checks isn't used"
+migrate "$IMAGE" omni omni admin-password "${SERVICE[@]}" >/dev/null
+admin omni "ALTER ROLE omni_service_document_reader BYPASSRLS"
+check_reads queries omni_service service-password omni
+admin omni "ALTER ROLE omni_service_document_reader NOBYPASSRLS"
+check_reads postgres omni_service service-password omni
 
 echo "== A migrator login that can't create roles"
 admin omni "CREATE ROLE limited LOGIN PASSWORD 'limited-password'"
@@ -158,7 +181,7 @@ add_documents limited
 check_reads queries limited limited-password limited
 
 echo "== The same, after an admin created the role"
-admin omni "CREATE ROLE limited_reader NOLOGIN; GRANT limited_reader TO limited WITH INHERIT FALSE, SET TRUE"
+admin omni "CREATE ROLE limited_document_reader NOLOGIN; GRANT limited_document_reader TO limited WITH INHERIT FALSE, SET TRUE"
 output=$(migrate "$IMAGE" limited limited limited-password) || fail "$output"
 check_reads postgres limited limited-password limited
 
@@ -168,13 +191,13 @@ docker exec -e PGPASSWORD=admin-password "$DB" pg_dump -h 127.0.0.1 -U omni -d o
 admin omni "CREATE DATABASE restored"
 admin restored "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_search; CREATE EXTENSION IF NOT EXISTS pg_trgm"
 # A server of its own would lack the role. Renaming it here has the same effect on the restore.
-admin omni "ALTER ROLE omni_service_reader RENAME TO hidden_reader"
+admin omni "ALTER ROLE omni_service_document_reader RENAME TO hidden_document_reader"
 docker exec -e PGPASSWORD=admin-password "$DB" pg_restore -h 127.0.0.1 -U omni -d restored /tmp/backup >/dev/null 2>&1 || true
 # pg_restore skips all grants on a table when one of its roles is missing.
 if output=$(read_as omni_service service-password restored ann@example.com); then
     fail "documents can be read before the migrator ran: $output"
 fi
-admin omni "ALTER ROLE hidden_reader RENAME TO omni_service_reader"
+admin omni "ALTER ROLE hidden_document_reader RENAME TO omni_service_document_reader"
 migrate "$IMAGE" restored omni admin-password "${SERVICE[@]}" >/dev/null
 check_reads postgres omni_service service-password restored
 
