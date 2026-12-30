@@ -46,7 +46,6 @@ from db import (
 from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.model_providers import ModelsRepository
-from db.groups import GroupRepository
 from db.messages import owner_replied
 from db.models import (
     Chat,
@@ -643,7 +642,6 @@ async def _load_project_context(
         documents = await DocumentsRepository().get_readable_by_ids(
             document_ids,
             user_email,
-            await GroupRepository().find_groups_for_user(user_email),
         )
         for document_id in document_ids:
             document = documents.get(document_id)
@@ -1084,21 +1082,6 @@ async def prepare_run(
             supports_vision=llm_provider.supports_vision,
         )
 
-    user_groups = None
-    if user_email:
-        try:
-            user_groups = await GroupRepository().find_groups_for_user(user_email)
-        except Exception as error:
-            logger.error(
-                "Group lookup failed for %s — failing closed. Mentions will not be expanded.",
-                user_email,
-                exc_info=True,
-            )
-            raise HTTPException(
-                status_code=500,
-                detail="Failed to verify permissions for document mentions. Please try again.",
-            ) from error
-
     document_handler = DocumentToolHandler(
         content_storage=state.content_storage,
         documents_repo=DocumentsRepository(),
@@ -1111,7 +1094,6 @@ async def prepare_run(
         doc_handler=document_handler,
         user_id=chat.user_id,
         user_email=user_email,
-        user_groups=user_groups,
     )
 
     async def transform_steering_message(
@@ -1133,7 +1115,6 @@ async def prepare_run(
             doc_handler=document_handler,
             user_id=chat.user_id,
             user_email=user_email,
-            user_groups=user_groups,
         )
         if len(transformed) != 1:
             raise ValueError("Steering message expansion returned an invalid message")
@@ -1214,7 +1195,6 @@ async def prepare_run(
         model_name=llm_provider.model_name,
         chat_user_id=chat.user_id,
         user_email=user_email,
-        user_groups=user_groups,
         user_configuration=user_configuration,
         system_prompt=system_prompt,
         registry=registry,

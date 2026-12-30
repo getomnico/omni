@@ -145,6 +145,25 @@ async def create_test_document(
     return doc_id
 
 
+async def add_group_member(
+    db_pool, source_id: str, group_email: str, member_email: str
+) -> None:
+    """Put a person in a group of a source, as a connector's sync does."""
+    group_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO groups (id, source_id, email) VALUES ($1, $2, $3)",
+        group_id,
+        source_id,
+        group_email,
+    )
+    await db_pool.execute(
+        "INSERT INTO group_memberships (id, group_id, member_email) VALUES ($1, $2, $3)",
+        str(ULID()),
+        group_id,
+        member_email,
+    )
+
+
 async def enqueue_document(db_pool, document_id: str) -> str:
     """Add a document_embedding task. Returns its task ID."""
     item_id = str(ULID())

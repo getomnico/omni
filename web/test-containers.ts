@@ -46,7 +46,7 @@ export async function startPostgres(): Promise<StartedPostgreSqlContainer> {
         // Postgres can't copy a database that has open connections.
         await template.end()
     }
-    await createServiceLogin(container)
+    await runMigratorScripts(container)
     return container
 }
 
@@ -74,20 +74,26 @@ export function startRedis(): Promise<StartedRedisContainer> {
         .start()
 }
 
-async function createServiceLogin(container: StartedPostgreSqlContainer): Promise<void> {
-    const script = 'create-service-login.sh'
-    await container.copyFilesToContainer([
-        { source: path.join(MIGRATIONS_DIR, script), target: `/tmp/${script}` },
-    ])
+async function runMigratorScripts(container: StartedPostgreSqlContainer): Promise<void> {
+    const scripts = ['create-service-login.sh', 'restrict-document-reads.sh']
+    await container.copyFilesToContainer(
+        scripts.map((script) => ({
+            source: path.join(MIGRATIONS_DIR, script),
+            target: `/tmp/${script}`,
+        })),
+    )
     const adminUrl = new URL(databaseUri(container, TEMPLATE_DATABASE))
     adminUrl.hostname = 'localhost'
     adminUrl.port = '5432'
     const result = await container.exec(
-        // The script expects the history that sqlx keeps, which startPostgres doesn't.
+        // The first script expects the history that sqlx keeps, which startPostgres doesn't.
         [
             'bash',
             '-c',
-            `psql "$DATABASE_URL" -c 'CREATE TABLE _sqlx_migrations (version bigint)' && bash /tmp/${script}`,
+            [
+                `psql "$DATABASE_URL" -c 'CREATE TABLE _sqlx_migrations (version bigint)'`,
+                ...scripts.map((script) => `bash /tmp/${script}`),
+            ].join(' && '),
         ],
         {
             env: {
@@ -101,7 +107,7 @@ async function createServiceLogin(container: StartedPostgreSqlContainer): Promis
             },
         },
     )
-    if (result.exitCode !== 0) throw new Error(`${script} failed: ${result.output}`)
+    if (result.exitCode !== 0) throw new Error(`The migrator scripts failed: ${result.output}`)
 }
 
 function databaseUri(container: StartedPostgreSqlContainer, database: string): string {

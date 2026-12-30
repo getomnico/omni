@@ -19,9 +19,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 use shared::clients::ai::PromptPurpose;
+use shared::db::DocumentAccess;
 use shared::{
-    ConfigurationRepository, DocumentRepository, GroupRepository, PersonRepository,
-    PersonSearchFilter, Repository, UserRepository, models::UserConfiguration,
+    ConfigurationRepository, DocumentRepository, PersonRepository, PersonSearchFilter, Repository,
+    UserRepository, models::UserConfiguration,
 };
 use sqlx::types::time::OffsetDateTime;
 use tracing::{debug, error, info};
@@ -283,16 +284,6 @@ pub async fn typeahead(
         })?));
     }
 
-    // Resolve current group memberships. Fail closed on DB error.
-    let group_repo = GroupRepository::new(&state.db_pool.pool());
-    let user_groups = group_repo
-        .find_groups_for_user(&user_email)
-        .await
-        .map_err(|e| {
-            error!("typeahead: group lookup failed: {}", e);
-            SearcherError::Internal(anyhow::anyhow!("Group lookup failed for typeahead"))
-        })?;
-
     // Fetch the full score-ordered candidate set (no cap).
     let candidates = state.title_index.search_candidates(&query.q).await;
 
@@ -317,7 +308,7 @@ pub async fn typeahead(
 
         let ids: Vec<String> = chunk.iter().map(|c| c.document_id.clone()).collect();
         let allowed = doc_repo
-            .filter_accessible_titles(&ids, &user_email, &user_groups)
+            .filter_accessible_titles(&ids, &user_email)
             .await
             .map_err(|e| {
                 error!("typeahead: ACL filter failed: {}", e);
@@ -509,12 +500,9 @@ pub async fn attribute_values(
             ));
         }
     };
-    let user_groups = match &user_email {
-        Some(email) => GroupRepository::new(pool)
-            .find_groups_for_user(email)
-            .await
-            .map_err(anyhow::Error::from)?,
-        None => vec![],
+    let access = match &user_email {
+        Some(email) => DocumentAccess::User(email),
+        None => DocumentAccess::Unrestricted,
     };
     let source_ids = DocumentRepository::new(pool)
         .fetch_active_source_ids(None)
@@ -522,13 +510,7 @@ pub async fn attribute_values(
         .map_err(anyhow::Error::from)?;
 
     let attributes = SearchDocumentRepository::new(pool)
-        .get_distinct_attribute_values(
-            &keys,
-            limit,
-            &source_ids,
-            user_email.as_deref(),
-            &user_groups,
-        )
+        .get_distinct_attribute_values(&keys, limit, &source_ids, access)
         .await
         .map_err(|e| SearcherError::Internal(anyhow!("Failed to fetch attribute values: {}", e)))?;
 
