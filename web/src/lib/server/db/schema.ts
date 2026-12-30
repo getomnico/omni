@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
     pgTable,
+    pgView,
     text,
     timestamp,
     boolean,
@@ -288,7 +289,7 @@ export const scheduledTasks = pgTable('scheduled_tasks', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
-export const chats = pgTable('chats', {
+const chatColumns = {
     id: text('id').primaryKey(),
     userId: text('user_id')
         .notNull()
@@ -304,11 +305,20 @@ export const chats = pgTable('chats', {
     scheduledRunId: text('scheduled_run_id').references((): AnyPgColumn => scheduledTaskRuns.id, {
         onDelete: 'set null',
     }),
+    /** Set on the chat of a sub-agent: the chat that started it. */
+    parentChatId: text('parent_chat_id').references((): AnyPgColumn => chats.id, {
+        onDelete: 'cascade',
+    }),
     isDeleted: boolean('is_deleted').notNull().default(false),
     approvalMode: text('approval_mode').$type<ApprovalMode>().notNull().default('ask'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
-})
+}
+
+export const chats = pgTable('chats', chatColumns)
+
+/** The chats that may be listed, searched or opened: not deleted, and not a sub-agent's. */
+export const listedChats = pgView('listed_chats', chatColumns).existing()
 
 // Written by omni-ai.
 export const scheduledTaskRuns = pgTable('scheduled_task_runs', {
@@ -492,6 +502,10 @@ export const agentRuns = pgTable('agent_runs', {
     errorMessage: text('error_message'),
     // Sub-agent runs: the chat and the `delegate` tool call that started them.
     chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
+    // The chat that holds the sub-agent's own messages.
+    transcriptChatId: text('transcript_chat_id').references(() => chats.id, {
+        onDelete: 'set null',
+    }),
     toolCallId: text('tool_call_id'),
     // The sub-agent `wait` call that ended the chat run while this run
     // waited for the user.

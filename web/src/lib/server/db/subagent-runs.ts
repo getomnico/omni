@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { db } from './index'
-import { agentRunLogs, agentRuns, models } from './schema'
+import { agentRuns, chatMessages, models } from './schema'
 import * as schema from './schema'
 import { parseSubagentStatus, type SubagentRunView } from '$lib/types/subagent'
 import { ToolApprovalStatus } from '$lib/types/message'
@@ -24,16 +24,16 @@ export class SubagentRunRepository {
             .orderBy(asc(agentRuns.startedAt), asc(agentRuns.taskIndex))
         if (rows.length === 0) return []
 
-        const logs = await this.db
-            .select()
-            .from(agentRunLogs)
-            .where(
-                inArray(
-                    agentRunLogs.runId,
-                    rows.map(({ run }) => run.id),
-                ),
-            )
-            .orderBy(asc(agentRunLogs.messageSeqNum))
+        const messages = await this.db
+            .select({
+                chatId: chatMessages.chatId,
+                message: chatMessages.message,
+                createdAt: chatMessages.createdAt,
+            })
+            .from(chatMessages)
+            .innerJoin(agentRuns, eq(agentRuns.transcriptChatId, chatMessages.chatId))
+            .where(and(eq(agentRuns.chatId, chatId), eq(agentRuns.triggerType, 'subagent')))
+            .orderBy(asc(chatMessages.messageSeqNum))
 
         const automaticApprovals = new Map(
             (await new ToolApprovalRepository(this.db).getAutomaticForChat(chatId)).flatMap(
@@ -48,15 +48,19 @@ export class SubagentRunRepository {
                 throw new Error(`Sub-agent run ${run.id} is missing required fields`)
             }
             const status = parseSubagentStatus(run.status)
-            const runLogs = logs.filter((log) => log.runId === run.id)
-            const transcript = readSubagentTranscript(runLogs.map((log) => log.message))
-            const steps = transcript.steps.map((step) => ({
+            const transcript = messages.filter((row) => row.chatId === run.transcriptChatId)
+            const { steps: toolSteps, sourceCount } = readSubagentTranscript(
+                transcript.map((row) => row.message),
+            )
+            const steps = toolSteps.map((step) => ({
                 ...step,
                 automaticApproval: automaticApprovals.get(`${run.id}:${step.toolUse.id}`),
             }))
             // A paused run has no end time; it stopped when it saved its last message.
             const pausedAt =
-                status === 'waiting_for_approval' ? (runLogs.at(-1)?.createdAt ?? startedAt) : null
+                status === 'waiting_for_approval'
+                    ? (transcript.at(-1)?.createdAt ?? startedAt)
+                    : null
 
             return {
                 runId: run.id,
@@ -68,7 +72,7 @@ export class SubagentRunRepository {
                 error: run.errorMessage,
                 report: run.summary,
                 tokens: run.inputTokens + run.outputTokens,
-                sourceCount: transcript.sourceCount,
+                sourceCount,
                 startedAt: startedAt.toISOString(),
                 endedAt: (run.completedAt ?? pausedAt)?.toISOString() ?? null,
                 // While paused, the calls without a result are the ones the

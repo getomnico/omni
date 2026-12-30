@@ -14,7 +14,8 @@ from anthropic.types.message_stream_event import MessageStreamEvent
 from ulid import ULID
 
 import routers.chat as chat_module
-from db import MessagesRepository
+from db import ChatsRepository, MessagesRepository
+from db.chats import OutsideOtherProjects
 from db.models import Source
 from extensions.registry import set_active_extensions
 from providers import SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, ContextWindowInfo, TokenUsage
@@ -465,7 +466,8 @@ class TestDelegate:
         # Sub-agents live in agent_runs, outside the background agents queue.
         async with db_pool.acquire() as conn:
             stored = await conn.fetch(
-                "SELECT trigger_type, agent_id, claim_token, lease_expires_at "
+                "SELECT id, trigger_type, agent_id, claim_token, lease_expires_at, "
+                "transcript_chat_id "
                 "FROM agent_runs "
                 "WHERE chat_id = $1",
                 chat_id,
@@ -476,6 +478,18 @@ class TestDelegate:
             assert row["agent_id"] is None
             assert row["claim_token"] is None
             assert row["lease_expires_at"] is None
+
+        # Each has a chat of its own that nothing lists or opens.
+        transcripts = {run.id: run.transcript for run in runs.values()}
+        chats = ChatsRepository()
+        for row in stored:
+            messages = await MessagesRepository().get_active_path(
+                row["transcript_chat_id"]
+            )
+            assert [m.message for m in messages] == transcripts[row["id"]]
+            assert await chats.get(row["transcript_chat_id"]) is None
+        listed = await chats.list_recent(user_id, 10, OutsideOtherProjects())
+        assert [chat.chat_id for chat in listed] == [chat_id]
 
         run_ids = {run.id for run in runs.values()}
         rows = []
