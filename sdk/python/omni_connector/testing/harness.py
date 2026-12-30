@@ -16,7 +16,6 @@ import asyncpg
 import uvicorn
 from fastapi import FastAPI, Request
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.waiting_utils import wait_for_logs
 from testcontainers.redis import RedisContainer
 
 from .seed import SeedHelper
@@ -137,13 +136,6 @@ class OmniTestHarness:
             .with_env("POSTGRES_PASSWORD", POSTGRES_PASSWORD)
         )
         self._pg_container.start()
-        wait_for_logs(
-            self._pg_container,
-            "database system is ready to accept connections",
-            timeout=60,
-        )
-        # ParadeDB logs the "ready" message twice (once during init, once after restart)
-        time.sleep(5)
         self._pg_port = int(self._pg_container.get_exposed_port(5432))
 
         self._redis_container = RedisContainer()
@@ -154,12 +146,31 @@ class OmniTestHarness:
             f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
             f"@localhost:{self._pg_port}/{POSTGRES_DB}"
         )
-        self._db_pool = await asyncpg.create_pool(
-            dsn, min_size=2, max_size=10, ssl="disable"
-        )
+        self._db_pool = await self._connect_when_ready(dsn)
 
         await self._run_migrations()
         await self._drop_encryption_constraint()
+
+    async def _connect_when_ready(self, dsn: str, timeout: float = 60) -> asyncpg.Pool:
+        """Connect once the database has started.
+
+        ParadeDB restarts during its first start, and only listens on the network
+        after that, so a connection that works means it is ready.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return await asyncpg.create_pool(
+                    dsn, min_size=2, max_size=10, ssl="disable"
+                )
+            except (
+                OSError,
+                asyncpg.ConnectionDoesNotExistError,
+                asyncpg.CannotConnectNowError,
+            ):
+                if time.monotonic() > deadline:
+                    raise
+                await asyncio.sleep(0.5)
 
     async def start_connector_manager(
         self,
