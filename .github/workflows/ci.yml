@@ -290,10 +290,10 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/build-cli.yml'
             desktop:
               - 'desktop/**'
               - '.github/workflows/ci.yml'
-              - '.github/workflows/build-cli.yml'
 
   # ---------------------------------------------------------------------------
   # Fast tests: no Docker, so they finish while the images build. Docker is
