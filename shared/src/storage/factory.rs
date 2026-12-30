@@ -107,9 +107,15 @@ impl StorageFactory {
 mod tests {
     use super::*;
     use crate::test_environment::TestEnvironment;
+    use tokio::sync::Mutex;
+
+    // These tests set the same process-wide variables, so they take turns.
+    static STORAGE_ENV: Mutex<()> = Mutex::const_new(());
 
     #[tokio::test]
     async fn test_factory_postgres() {
+        let _storage_env = STORAGE_ENV.lock().await;
+
         // Set environment to use Postgres
         // TODO: Audit that the environment access only happens in single-threaded code.
         unsafe { std::env::set_var("STORAGE_BACKEND", "postgres") };
@@ -131,6 +137,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_factory_s3_without_config() {
+        let _storage_env = STORAGE_ENV.lock().await;
+
         // Set environment to use S3 without required config
         // TODO: Audit that the environment access only happens in single-threaded code.
         unsafe { std::env::set_var("STORAGE_BACKEND", "s3") };

@@ -3,17 +3,19 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use redis::Client as RedisClient;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt,
+    ContainerAsync, GenericImage, Image, ImageExt,
     core::{ContainerPort, WaitFor},
     runners::AsyncRunner,
 };
 use testcontainers_modules::{localstack::LocalStack, redis::Redis};
+use tokio::sync::OnceCell;
 use tokio::time::{Duration, sleep};
 
 use crate::{
@@ -21,17 +23,58 @@ use crate::{
     db::pool::DatabasePool,
 };
 
-/// Test environment that manages all external dependencies via testcontainers
+const TEMPLATE_DATABASE: &str = "omni_test";
+const REDIS_DATABASES: usize = 1024;
+
+/// One test's own database, Redis database and mock AI server.
+///
+/// Postgres and Redis start once per test binary and are shared by its tests.
+/// Each test gets a copy of a database that was migrated and seeded once, and a
+/// Redis database number of its own, so tests can run in parallel.
 pub struct TestEnvironment {
     pub db_pool: DatabasePool,
     pub redis_client: RedisClient,
     pub mock_ai_server: MockAIServer,
-    pub s3_endpoint: String,
-    #[allow(dead_code)]
     redis_url: String,
-    _postgres_container: ContainerAsync<GenericImage>,
-    _redis_container: ContainerAsync<Redis>,
-    _localstack_container: ContainerAsync<LocalStack>,
+}
+
+/// The containers shared by every test in this binary.
+struct SharedServices {
+    postgres_host: String,
+    postgres_port: u16,
+    redis_host: String,
+    redis_port: u16,
+    environments: AtomicUsize,
+}
+
+static SHARED_SERVICES: OnceCell<SharedServices> = OnceCell::const_new();
+static SHARED_CONTAINER_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Leaves a container running until the test binary exits.
+///
+/// Dropping the handle would remove the container when the first test ends, and
+/// Rust never drops statics, so removal has to happen in an exit handler.
+pub fn keep_until_exit<I: Image>(container: ContainerAsync<I>) {
+    let mut ids = SHARED_CONTAINER_IDS.lock().unwrap();
+    if ids.is_empty() {
+        // SAFETY: the handler is a plain function that lives as long as the program.
+        unsafe { libc::atexit(remove_shared_containers) };
+    }
+    ids.push(container.id().to_string());
+    std::mem::forget(container);
+}
+
+extern "C" fn remove_shared_containers() {
+    let Ok(ids) = SHARED_CONTAINER_IDS.lock() else {
+        return;
+    };
+    let removed = Command::new("docker")
+        .args(["rm", "--force", "--volumes"])
+        .args(ids.iter())
+        .output();
+    if !removed.is_ok_and(|output| output.status.success()) {
+        eprintln!("could not remove test containers: {}", ids.join(" "));
+    }
 }
 
 fn is_direct_bridge_mode() -> bool {
@@ -64,8 +107,8 @@ fn migrator_postgres_address(pg_ip: IpAddr, pg_port: u16) -> (String, u16) {
 /// default-bridge IP rather than localhost:mapped-port. Use the internal
 /// port directly, since cross-container traffic goes over the bridge network
 /// without host port mapping.
-async fn resolve_ip(
-    container: &ContainerAsync<GenericImage>,
+async fn resolve_ip<I: Image>(
+    container: &ContainerAsync<I>,
     internal_port: u16,
 ) -> Result<(IpAddr, u16)> {
     if is_direct_bridge_mode() {
@@ -144,86 +187,119 @@ fn run_migrator_container(postgres_host: &str, postgres_port: u16) -> Result<()>
     Ok(())
 }
 
+impl SharedServices {
+    async fn get() -> Result<&'static Self> {
+        SHARED_SERVICES.get_or_try_init(Self::start).await
+    }
+
+    async fn start() -> Result<Self> {
+        // ParadeDB bundles the pgvector and BM25 extensions. The data is thrown
+        // away, so skip the disk syncs that make it durable.
+        let postgres = GenericImage::new("paradedb/paradedb", "0.24.0-pg17")
+            .with_wait_for(WaitFor::message_on_stderr(
+                "database system is ready to accept connections",
+            ))
+            .with_exposed_port(ContainerPort::Tcp(5432))
+            .with_env_var("POSTGRES_DB", TEMPLATE_DATABASE)
+            .with_env_var("POSTGRES_USER", "omni")
+            .with_env_var("POSTGRES_PASSWORD", "omni_password")
+            .with_cmd([
+                "postgres",
+                "-c",
+                "fsync=off",
+                "-c",
+                "synchronous_commit=off",
+                "-c",
+                "full_page_writes=off",
+                "-c",
+                "max_connections=500",
+            ])
+            .start()
+            .await?;
+        let (postgres_ip, postgres_port) = resolve_ip(&postgres, 5432).await?;
+        keep_until_exit(postgres);
+
+        let redis = Redis::default()
+            .with_cmd([
+                "redis-server".to_string(),
+                "--databases".to_string(),
+                REDIS_DATABASES.to_string(),
+            ])
+            .start()
+            .await?;
+        let (redis_ip, redis_port) = resolve_ip(&redis, 6379).await?;
+        keep_until_exit(redis);
+
+        let services = Self {
+            postgres_host: postgres_ip.to_string(),
+            postgres_port,
+            redis_host: redis_ip.to_string(),
+            redis_port,
+            environments: AtomicUsize::new(0),
+        };
+
+        // The migrator is a separate container: in direct bridge mode it
+        // connects to Postgres's bridge IP, otherwise it uses the Docker host
+        // gateway (never localhost, which would be the migrator itself).
+        let (migrator_host, migrator_port) = migrator_postgres_address(postgres_ip, postgres_port);
+        run_migrator_container(&migrator_host, migrator_port)?;
+
+        let template = DatabasePool::new(&services.database_url(TEMPLATE_DATABASE)).await?;
+        TestEnvironment::seed_database(template.pool()).await?;
+        // Postgres can't copy a database that has open connections.
+        template.close().await;
+
+        Ok(services)
+    }
+
+    fn database_url(&self, database: &str) -> String {
+        format!(
+            "postgresql://omni:omni_password@{}:{}/{database}",
+            self.postgres_host, self.postgres_port
+        )
+    }
+
+    async fn create_database(&self, name: &str) -> Result<DatabasePool> {
+        let mut admin = PgConnection::connect(&self.database_url("postgres")).await?;
+        sqlx::query(&format!(
+            "CREATE DATABASE {name} TEMPLATE {TEMPLATE_DATABASE}"
+        ))
+        .execute(&mut admin)
+        .await?;
+        admin.close().await?;
+        Ok(DatabasePool::new_with_options(&self.database_url(name), 10, 30).await?)
+    }
+}
+
 impl TestEnvironment {
     /// Create a new test environment with all dependencies
     pub async fn new() -> Result<Self> {
         tracing_subscriber::fmt::try_init().ok();
 
-        // Start PostgreSQL with pgvector and pg_bm25 extensions (ParadeDB image)
-        let postgres_image = GenericImage::new("paradedb/paradedb", "0.24.0-pg17")
-            .with_wait_for(WaitFor::message_on_stderr(
-                "database system is ready to accept connections",
-            ))
-            .with_exposed_port(ContainerPort::Tcp(5432))
-            .with_env_var("POSTGRES_DB", "omni_test")
-            .with_env_var("POSTGRES_USER", "omni")
-            .with_env_var("POSTGRES_PASSWORD", "omni_password");
-        let postgres_container = postgres_image.start().await?;
-        let (pg_ip, pg_port) = resolve_ip(&postgres_container, 5432).await?;
+        let services = SharedServices::get().await?;
+        let number = services.environments.fetch_add(1, Ordering::Relaxed);
+        anyhow::ensure!(
+            number < REDIS_DATABASES,
+            "one test binary can create at most {REDIS_DATABASES} test environments"
+        );
 
-        // Start Redis
-        let redis_container = Redis::default().start().await?;
-        let (redis_ip, redis_port) = resolve_ip_raw_redis(&redis_container, 6379).await?;
-
-        // Start LocalStack (S3). Only the s3 service is needed; booting the
-        // full service set is slow enough that the container log wait times
-        // out before the ready banner is emitted.
-        let localstack_container = LocalStack::default()
-            .with_env_var("SERVICES", "s3")
-            .start()
+        let db_pool = services
+            .create_database(&format!("{TEMPLATE_DATABASE}_{number}"))
             .await?;
-        let (ls_ip, ls_port) = resolve_ip_raw_localstack(&localstack_container, 4566).await?;
 
-        let pg_host = pg_ip.to_string();
-        let redis_host = redis_ip.to_string();
-        let ls_host = ls_ip.to_string();
-
-        let s3_endpoint = format!("http://{ls_host}:{ls_port}");
-
-        // Run migrations. The migrator is a separate container: in direct
-        // bridge mode it connects to Postgres's bridge IP, otherwise it uses
-        // the Docker host gateway (never localhost, which would resolve to the
-        // migrator container itself).
-        let (migrator_host, migrator_port) = migrator_postgres_address(pg_ip, pg_port);
-        run_migrator_container(&migrator_host, migrator_port)?;
-
-        // Create database connection. ParadeDB restarts once after loading
-        // extensions, so use a generous acquire timeout instead of the
-        // 3-second default.
-        let database_url = format!("postgresql://omni:omni_password@{pg_host}:{pg_port}/omni_test");
-        let db_pool = DatabasePool::new(&database_url).await?;
-
-        // Seed test data
-        Self::seed_database(db_pool.pool()).await?;
-
-        // Create Redis connection
-        let redis_url = format!("redis://{redis_host}:{redis_port}");
+        let redis_url = format!(
+            "redis://{}:{}/{number}",
+            services.redis_host, services.redis_port
+        );
         let redis_client = RedisClient::open(redis_url.as_str())?;
 
-        // Clear Redis database
-        let mut conn = redis_client.get_multiplexed_async_connection().await?;
-        redis::cmd("FLUSHDB")
-            .query_async::<String>(&mut conn)
-            .await?;
-
-        // Start mock AI server
         let mock_ai_server = MockAIServer::start().await?;
-
-        unsafe {
-            std::env::set_var("AWS_ACCESS_KEY_ID", "test");
-            std::env::set_var("AWS_SECRET_ACCESS_KEY", "test");
-            std::env::set_var("AWS_DEFAULT_REGION", "us-east-1");
-        }
 
         Ok(Self {
             db_pool,
             redis_client,
             mock_ai_server,
-            s3_endpoint,
             redis_url,
-            _postgres_container: postgres_container,
-            _redis_container: redis_container,
-            _localstack_container: localstack_container,
         })
     }
 
@@ -286,35 +362,33 @@ impl TestEnvironment {
     }
 }
 
-/// Resolve bridge or mapped address for a `Redis` container (the module type
-/// is different from `GenericImage` so we need separate helpers).
-async fn resolve_ip_raw_redis(
-    container: &ContainerAsync<Redis>,
-    internal_port: u16,
-) -> Result<(IpAddr, u16)> {
-    if is_direct_bridge_mode() {
-        let ip = container.get_bridge_ip_address().await?;
-        Ok((ip, internal_port))
-    } else {
-        let port = container
-            .get_host_port_ipv4(ContainerPort::Tcp(internal_port))
-            .await?;
-        Ok((IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port))
-    }
+/// An S3 stand-in for the few tests that need one. It is removed on drop.
+pub struct TestS3 {
+    pub endpoint: String,
+    _container: ContainerAsync<LocalStack>,
 }
 
-async fn resolve_ip_raw_localstack(
-    container: &ContainerAsync<LocalStack>,
-    internal_port: u16,
-) -> Result<(IpAddr, u16)> {
-    if is_direct_bridge_mode() {
-        let ip = container.get_bridge_ip_address().await?;
-        Ok((ip, internal_port))
-    } else {
-        let port = container
-            .get_host_port_ipv4(ContainerPort::Tcp(internal_port))
+impl TestS3 {
+    pub async fn start() -> Result<Self> {
+        // Only the s3 service is needed; booting the full service set is slow
+        // enough that waiting for the ready message times out.
+        let container = LocalStack::default()
+            .with_env_var("SERVICES", "s3")
+            .start()
             .await?;
-        Ok((IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port))
+        let (ip, port) = resolve_ip(&container, 4566).await?;
+
+        // SAFETY: test-only, and every test that reads these sets the same values.
+        unsafe {
+            std::env::set_var("AWS_ACCESS_KEY_ID", "test");
+            std::env::set_var("AWS_SECRET_ACCESS_KEY", "test");
+            std::env::set_var("AWS_DEFAULT_REGION", "us-east-1");
+        }
+
+        Ok(Self {
+            endpoint: format!("http://{ip}:{port}"),
+            _container: container,
+        })
     }
 }
 

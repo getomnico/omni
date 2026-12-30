@@ -389,27 +389,28 @@ impl ObjectStorage for S3Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_environment::TestEnvironment;
+    use crate::test_environment::{TestEnvironment, TestS3};
 
-    async fn create_test_storage() -> (S3Storage, TestEnvironment) {
+    async fn create_test_storage() -> (S3Storage, TestEnvironment, TestS3) {
         let env = TestEnvironment::new().await.unwrap();
+        let s3 = TestS3::start().await.unwrap();
         let bucket = "test-omni-content";
         let region = "us-east-1";
         let storage = S3Storage::new(
             bucket.to_string(),
             Some(region.to_string()),
-            Some(env.s3_endpoint.clone()),
+            Some(s3.endpoint.clone()),
             env.db_pool.pool().clone(),
         )
         .await
         .unwrap();
         let _ = storage.client.create_bucket().bucket(bucket).send().await;
-        (storage, env)
+        (storage, env, s3)
     }
 
     #[tokio::test]
     async fn test_s3_storage_basic_operations() {
-        let (storage, _env) = create_test_storage().await;
+        let (storage, _env, _s3) = create_test_storage().await;
 
         // Test storing and retrieving content without prefix
         let test_content = b"Hello, S3! This is a test content.";
@@ -432,7 +433,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_s3_storage_with_content_type() {
-        let (storage, _env) = create_test_storage().await;
+        let (storage, _env, _s3) = create_test_storage().await;
 
         let text_content = "This is a text content";
         let content_id = storage.store_text(text_content, None).await.unwrap();
@@ -450,7 +451,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_s3_batch_get_text() {
-        let (storage, _env) = create_test_storage().await;
+        let (storage, _env, _s3) = create_test_storage().await;
 
         // Store multiple pieces of content
         let content1 = "First document content";
@@ -483,7 +484,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_s3_storage_with_prefix() {
-        let (storage, _env) = create_test_storage().await;
+        let (storage, _env, _s3) = create_test_storage().await;
 
         // Test with hierarchical prefix like {date}/{sync_run_id}
         let prefix = "2025-10/01ABC123DEF456";

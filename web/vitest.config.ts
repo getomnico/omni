@@ -7,6 +7,7 @@ export default defineConfig({
         pool: 'forks',
         testTimeout: 30_000,
         hookTimeout: 120_000,
+        globalSetup: ['./vitest.global-setup.ts'],
         setupFiles: ['./vitest.setup.ts'],
         include: ['src/**/*.test.ts'],
     },

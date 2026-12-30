@@ -91,26 +91,26 @@ omni/
 
 ### Running Tests
 
-**Rust:**
-```bash
-cargo test --workspace
+Each service has one test command. Integration tests need Docker.
 
-# Specific service
-cargo test -p indexer
+| Service | Command |
+|---|---|
+| Rust services and connectors, such as the searcher | `cargo test -p omni-searcher -- --test-threads=4` |
+| Shared Rust code | `cargo test -p shared -- --test-threads=4` |
+| AI service | `cd services/ai && uv run pytest` |
+| Python connectors, such as GitHub | `cd connectors/github && uv run pytest` |
+| Python SDK | `cd sdk/python && uv run pytest` |
+| TypeScript SDK | `cd sdk/typescript && npm test` |
+| Web | `cd web && npm run test:integ` |
 
-# With logs
-RUST_LOG=debug cargo test --workspace
-```
+The Rust connector SDK's MCP tests use the Python SDK's environment, so run `cd sdk/python && uv sync --all-extras` once first.
 
-**Python (AI service):**
-```bash
-cd services/ai
-uv run pytest
-```
+Rust package names are in each `Cargo.toml`. Set `RUST_LOG=debug` to see logs.
 
 ### Writing Tests
 
 - Prefer integration tests over unit tests. We use testcontainers to bring up real Postgres (ParadeDB) and Redis instances — the existing test harnesses in most services already do this.
+- Don't start a Postgres or Redis container per test. Rust tests get their own database on shared containers from `TestEnvironment::new()`. Web tests get one per file from `startTestDb()` and `startTestRedis()`.
 - For Python connector tests, there's a testing harness at `sdk/python/omni_connector/testing`.
 - Avoid unit tests just for coverage. If the behavior is better tested against a real database instance, do that instead.
 

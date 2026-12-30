@@ -1,12 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis'
 import { createClient } from 'redis'
 import type { RequestEvent } from '@sveltejs/kit'
 import { sha256 } from '@oslojs/crypto/sha2'
 import { encodeHexLowerCase } from '@oslojs/encoding'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { ulid } from 'ulid'
-import { startTestDb, stopTestDb, getTestDb, createTestUser } from './db/test-setup'
+import { startTestDb, startTestRedis, stopTestDb, getTestDb, createTestUser } from './db/test-setup'
 import * as schema from './db/schema'
 
 let redis: ReturnType<typeof createClient>
@@ -28,22 +27,17 @@ const pickRoute = await import('../../routes/api/desktop/folders/pick/+server')
 const keys = await import('./desktopChannel')
 
 let db: PostgresJsDatabase<typeof schema>
-let redisContainer: StartedRedisContainer
 let userId: string
 let clientAddress = 0
 
 beforeAll(async () => {
-    ;[db, redisContainer] = await Promise.all([
-        startTestDb(),
-        new RedisContainer('redis:7').start(),
-    ])
-    redis = createClient({ url: redisContainer.getConnectionUrl() })
+    db = await startTestDb()
+    redis = createClient({ url: await startTestRedis() })
     await redis.connect()
 })
 
 afterAll(async () => {
     await redis.quit()
-    await redisContainer.stop()
     await stopTestDb()
 })
 
