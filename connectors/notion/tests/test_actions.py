@@ -15,6 +15,7 @@ from .conftest import _block_payload
 DS_ID = "ds-00000000-0000-0000-0000-000000000abc"
 ROW_ONE_ID = "pg-00000000-0000-0000-0000-000000000101"
 ROW_TWO_ID = "pg-00000000-0000-0000-0000-000000000102"
+MEMBER_EMAIL = "alice@example.com"
 
 
 def _source(api_url: str) -> Source:
@@ -45,6 +46,7 @@ async def test_export_data_source_csv_includes_omni_external_id(
     mock_notion_server,
 ):
     mock_notion_api.reset()
+    mock_notion_api.add_user("user-001", "Alice", email=MEMBER_EMAIL)
     mock_notion_api.add_data_source(
         DS_ID,
         "Projects",
@@ -132,6 +134,7 @@ async def test_export_data_source_csv_includes_omni_external_id(
         },
         {"token": "test-token"},
         source=_source(mock_notion_server),
+        actor_email=MEMBER_EMAIL,
     )
 
     assert response.status_code == 200
@@ -157,6 +160,7 @@ async def test_export_data_source_csv_accepts_service_credential_envelope(
     mock_notion_server,
 ):
     mock_notion_api.reset()
+    mock_notion_api.add_user("user-001", "Alice", email=MEMBER_EMAIL)
     mock_notion_api.add_data_source(
         DS_ID,
         "Projects",
@@ -193,6 +197,7 @@ async def test_export_data_source_csv_accepts_service_credential_envelope(
             "credentials": {"token": "test-token"},
         },
         source=_source(mock_notion_server),
+        actor_email=MEMBER_EMAIL,
     )
 
     assert response.status_code == 200
@@ -211,6 +216,7 @@ async def test_action_route_ignores_api_url_from_the_caller(
     monkeypatch.setenv("CONNECTOR_SECRET", "test.connector-secret-0123456789abcdef")
     monkeypatch.setenv("PORT", "8000")
     mock_notion_api.reset()
+    mock_notion_api.add_user("user-001", "Alice", email=MEMBER_EMAIL)
     mock_notion_api.add_data_source(
         DS_ID,
         "Projects",
@@ -229,6 +235,7 @@ async def test_action_route_ignores_api_url_from_the_caller(
                 "params": {"data_source_id": DS_ID, "api_url": "http://127.0.0.1:1"},
                 "credentials": {"token": "test-token"},
                 "source": _source(mock_notion_server).model_dump(mode="json"),
+                "actor_email": MEMBER_EMAIL,
             },
         )
 
