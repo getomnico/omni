@@ -308,7 +308,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          save-if: ${{ github.ref == 'refs/heads/master' || github.head_ref == 'claude/project-thread-x32tmw' }}
       - run: cargo test --workspace --lib --bins --locked
 
   test-ai:
@@ -322,7 +322,10 @@ jobs:
         working-directory: services/ai
     steps:
       - uses: actions/checkout@v6
+      # The Python version matches the service's image.
       - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
       - run: uv run --frozen pytest tests/unit -q
 
   test-web:
@@ -352,7 +355,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+      # The Python version matches the connector images.
       - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.11'
       - name: Test the SDK and every Python connector
         run: |
           failed=()
