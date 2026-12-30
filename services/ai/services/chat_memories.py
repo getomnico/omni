@@ -56,8 +56,16 @@ async def notify_turn_started(
     """Tell the provider a turn starts. Its failure must not fail the turn."""
     try:
         if memory_on:
+            # The first message of a scheduled run is the task's instructions, which
+            # would otherwise be reviewed again on every run.
+            is_instructions = (
+                chat.scheduled_run_id is not None and len(chat_messages) == 1
+            )
             await provider.on_turn_started(
-                chat.user_id, chat.id, chat.project_id, _question_seq(chat_messages)
+                chat.user_id,
+                chat.id,
+                chat.project_id,
+                None if is_instructions else _question_seq(chat_messages),
             )
         else:
             await provider.on_turn_without_memory(chat.user_id, chat.id)

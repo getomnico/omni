@@ -194,12 +194,16 @@ class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
     memory_mode_default: MemoryMode = MemoryMode.ON
+    scheduled_tasks_enabled: bool = True
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
         values = {row["key"]: row.get("value") for row in rows}
 
         docling_enabled = _read_configuration_bool(values.get("docling_enabled"))
+        scheduled_tasks_enabled = _read_configuration_bool(
+            values.get("scheduled_tasks_enabled")
+        )
         raw_preset = _read_configuration_string(
             values.get("docling_quality_preset"), "preset"
         )
@@ -228,6 +232,7 @@ class GlobalConfiguration:
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
             memory_mode_default=memory_mode_default or MemoryMode.ON,
+            scheduled_tasks_enabled=scheduled_tasks_enabled is not False,
         )
 
 
@@ -414,6 +419,8 @@ class Chat:
     updated_at: datetime
     agent_id: str | None = None
     project_id: str | None = None
+    # The run of a scheduled task that started this chat, if any.
+    scheduled_run_id: str | None = None
 
     @property
     def needs_routing(self) -> bool:
@@ -435,6 +442,7 @@ class Chat:
             updated_at=row["updated_at"],
             agent_id=row.get("agent_id"),
             project_id=row.get("project_id"),
+            scheduled_run_id=row.get("scheduled_run_id"),
         )
 
     def to_dict(self) -> dict:

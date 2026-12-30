@@ -132,6 +132,10 @@ async def publish_run_finished(
         logger.warning(f"Failed to announce run end for chat {chat_id}", exc_info=True)
 
 
+async def clear_waiting(redis_client: Redis, user_id: str, chat_id: str) -> None:
+    await redis_client.srem(_waiting_key(user_id), chat_id)
+
+
 async def list_running_chats(
     redis_client: Redis, user_id: str, run_lock_key: Callable[[str], str]
 ) -> list[str]:

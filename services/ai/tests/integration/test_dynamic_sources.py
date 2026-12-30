@@ -20,7 +20,6 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi import FastAPI
-from starlette.requests import Request
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.waiting_utils import wait_for_logs
 from ulid import ULID
@@ -206,12 +205,6 @@ async def _insert_source(
 async def _cleanup_sources(conn, created_by: str):
     """Remove sources created by a specific user (test isolation)."""
     await conn.execute("DELETE FROM sources WHERE created_by = $1", created_by)
-
-
-def _make_request(app: FastAPI) -> Request:
-    """Create a minimal Starlette Request bound to the given app."""
-    scope = {"type": "http", "app": app}
-    return Request(scope)
 
 
 def _make_app() -> FastAPI:
@@ -520,11 +513,10 @@ async def test_build_registry_search_tool_has_dynamic_sources(
 
     try:
         app = _make_app()
-        request = _make_request(app)
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request,
+            app.state,
             chat,
             is_admin=False,
             loaded_toolsets=set(),
@@ -628,12 +620,11 @@ async def test_connector_actions_from_connector_manager_are_loadable(
     try:
         app = _make_app()
         app.state.searcher_tool.client = _FakeCapabilitySearcherClient()
-        request = _make_request(app)
         chat = _make_chat(test_user)
         loaded_tools: set[str] = set()
 
         result = await _build_registry(
-            request,
+            app.state,
             chat,
             is_admin=False,
             loaded_toolsets=loaded_tools,
@@ -923,11 +914,10 @@ async def test_build_registry_no_sources_generic_description(
         await conn.execute("DELETE FROM sources")
 
     app = _make_app()
-    request = _make_request(app)
     chat = _make_chat(test_user)
 
     result = await _build_registry(
-        request,
+        app.state,
         chat,
         is_admin=False,
         loaded_toolsets=set(),
@@ -981,11 +971,10 @@ async def test_build_registry_deleted_sources_excluded(
 
     try:
         app = _make_app()
-        request = _make_request(app)
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request,
+            app.state,
             chat,
             is_admin=False,
             loaded_toolsets=set(),
