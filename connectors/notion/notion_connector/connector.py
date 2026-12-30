@@ -192,6 +192,12 @@ class NotionConnector(Connector):
                 "Missing data_source_id or database_id parameter"
             ).to_response(status_code=400)
 
+        # The export follows the same workspace membership as the indexed pages.
+        if actor_email is None:
+            return ActionResponse.failure(
+                "Exporting requires a signed-in Notion workspace member"
+            ).to_response(status_code=403)
+
         # The token goes to this address, so it never comes from the caller's params.
         api_url = source.config.get("api_url") if source else None
         client = NotionClient(
@@ -201,6 +207,19 @@ class NotionConnector(Connector):
         )
 
         try:
+            try:
+                member_emails = await self._workspace_member_emails(client)
+            except ForbiddenError as e:
+                logger.warning("Refusing export, cannot list members: %s", e)
+                return ActionResponse.failure(
+                    "Could not verify Notion workspace membership. The integration "
+                    "needs 'User information with email addresses'."
+                ).to_response(status_code=403)
+            if actor_email.lower() not in member_emails:
+                return ActionResponse.failure(
+                    "Only members of the Notion workspace can export from it"
+                ).to_response(status_code=403)
+
             csv_text = await self._export_data_source_csv(
                 client,
                 data_source_id=data_source_id,
@@ -442,7 +461,7 @@ class NotionConnector(Connector):
         capability and re-sync later.
         """
         try:
-            users = await client.list_users()
+            member_emails = await self._workspace_member_emails(client)
         except ForbiddenError as e:
             logger.warning(
                 "Skipping workspace membership sync: %s. "
@@ -453,9 +472,20 @@ class NotionConnector(Connector):
             )
             return
 
+        if member_emails:
+            await ctx.emit_group_membership(
+                group_email=permission_group,
+                member_emails=member_emails,
+                group_name=workspace_name,
+            )
+
+        logger.info("Emitted workspace group with %d members", len(member_emails))
+
+    async def _workspace_member_emails(self, client: NotionClient) -> list[str]:
+        """Lowercased emails of the people in the workspace, excluding bots."""
         member_emails: list[str] = []
 
-        for user in users:
+        for user in await client.list_users():
             if user.get("type") != "person":
                 continue
             person = user.get("person", {})
@@ -469,14 +499,7 @@ class NotionConnector(Connector):
                 continue
             member_emails.append(email.lower())
 
-        if member_emails:
-            await ctx.emit_group_membership(
-                group_email=permission_group,
-                member_emails=member_emails,
-                group_name=workspace_name,
-            )
-
-        logger.info("Emitted workspace group with %d members", len(member_emails))
+        return member_emails
 
     async def _sync_data_source(
         self,
