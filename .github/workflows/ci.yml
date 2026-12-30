@@ -290,7 +290,8 @@ jobs:
               - '.github/workflows/build-cli.yml'
 
   # ---------------------------------------------------------------------------
-  # Fast tests: no Docker, so they finish while the images build. The full
+  # Fast tests: no Docker, so they finish while the images build. Docker is
+  # turned off so that a container test put here by mistake fails. The full
   # suites need containers and run locally; see CONTRIBUTING.md.
   # ---------------------------------------------------------------------------
   test-rust:
@@ -305,6 +306,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -322,6 +325,8 @@ jobs:
         working-directory: services/ai
     steps:
       - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
       # The Python version matches the service's image.
       - uses: astral-sh/setup-uv@v7
         with:
@@ -339,6 +344,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -355,6 +362,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
       # The Python version matches the connector images.
       - uses: astral-sh/setup-uv@v7
         with:
@@ -381,6 +390,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+      - name: Turn off Docker
+        run: sudo systemctl stop docker.socket docker.service && ! docker info
       - uses: actions/setup-node@v6
         with:
           node-version: 24

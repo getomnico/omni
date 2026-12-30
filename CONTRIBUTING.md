@@ -113,7 +113,7 @@ Rust package names are in each `Cargo.toml`. Set `RUST_LOG=debug` to see logs.
 ### Writing Tests
 
 - Prefer integration tests over unit tests. We use testcontainers to bring up real Postgres (ParadeDB) and Redis instances — the existing test harnesses in most services already do this.
-- Tests that need Docker go where the fast set skips them: in a Rust crate's `tests/` folder, in the AI service's `tests/integration`, in a `*.integration.test.ts` file for web, or marked `integration` in a Python connector.
+- Tests that need Docker go where the fast set skips them: in a Rust crate's `tests/` folder, in the AI service's `tests/integration`, in a `*.integration.test.ts` file for web, or marked `integration` in a Python connector. CI turns Docker off for the fast tests, so a misplaced one fails there.
 - Don't start a Postgres or Redis container per test. Rust tests get their own database on shared containers from `TestEnvironment::new()`. Web tests get one per file from `startTestDb()` and `startTestRedis()`.
 - For Python connector tests, there's a testing harness at `sdk/python/omni_connector/testing`.
 - Avoid unit tests just for coverage. If the behavior is better tested against a real database instance, do that instead.
