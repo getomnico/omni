@@ -115,6 +115,7 @@ include = [
     "logger*",
     "utils*",
     "agents*",
+    "scheduled_tasks*",
     "email_service*",
     "web_providers*",
     "routing*",

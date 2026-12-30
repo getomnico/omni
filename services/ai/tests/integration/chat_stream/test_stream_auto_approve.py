@@ -68,8 +68,8 @@ class SourceActionHandler(ScriptedActionHandler):
 class CheckingLLM(GatedRecordingLLM):
     """Answers the approval check with ``replies``, in order."""
 
-    def __init__(self, responses, model_id, replies) -> None:
-        super().__init__(responses, model_id)
+    def __init__(self, responses, model_id, replies, *, fail_on_call=None) -> None:
+        super().__init__(responses, model_id, fail_on_call=fail_on_call)
         self.replies = list(replies)
         self.prompts: list[str] = []
 
@@ -83,7 +83,7 @@ class CheckingLLM(GatedRecordingLLM):
         return json.dumps(reply), TokenUsage(input_tokens=10, output_tokens=5)
 
 
-def one_call(model_id: str, replies) -> CheckingLLM:
+def one_call(model_id: str, replies, *, fail_on_call=None) -> CheckingLLM:
     return CheckingLLM(
         [
             ("tool_call", {"name": TOOL, "input": TOOL_INPUT, "id": "toolu_edit"}),
@@ -91,6 +91,7 @@ def one_call(model_id: str, replies) -> CheckingLLM:
         ],
         model_id,
         replies,
+        fail_on_call=fail_on_call,
     )
 
 

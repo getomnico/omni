@@ -32,6 +32,7 @@ from streaming.persist import (
     end_of_stream,
     persist_and_transform,
     sse_event,
+    sse_event_data,
     sse_event_type,
     stream_error_event,
 )
@@ -300,13 +301,23 @@ async def _refresh_lock_periodically(redis_client, lock_key):
 # ---------------------------------------------------------------------------
 
 
-async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, parent_id):
+@dataclass(frozen=True)
+class RunResult:
+    outcome: RunOutcome
+    # Why the run failed. None for every other outcome.
+    error: StreamErrorEvent | None = None
+
+
+async def run_producer(
+    redis_client, chat_id, user_id, gen, messages_repo, parent_id
+) -> RunResult:
     """Background task: drive the agent loop to completion independently of any
     client connection, buffering every SSE event in a Redis Stream."""
     sk = stream_key(chat_id)
     lk = run_lock_key(chat_id)
     refresh_task = asyncio.create_task(_refresh_lock_periodically(redis_client, lk))
     outcome = RunOutcome.COMPLETED
+    error: StreamErrorEvent | None = None
     try:
         await publish_run_started(redis_client, user_id, chat_id)
         # Closing the generator here, before the cleanup below deletes the
@@ -318,6 +329,10 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
         ) as events:
             async for event_str in events:
                 outcome = outcome_after(outcome, event_str)
+                if sse_event_type(event_str) == "stream_error":
+                    error = cast(
+                        StreamErrorEvent, json.loads(sse_event_data(event_str))
+                    )
                 await redis_client.xadd(
                     sk,
                     {"e": event_str},
@@ -338,10 +353,11 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
     except Exception as e:
         logger.error(f"Producer failed for chat {chat_id}: {e}", exc_info=True)
         outcome = RunOutcome.FAILED
+        error = stream_error_event(e)
         try:
             await redis_client.xadd(
                 sk,
-                {"e": sse_event("stream_error", stream_error_event(e))},
+                {"e": sse_event("stream_error", error)},
             )
         except Exception:
             pass
@@ -373,6 +389,7 @@ async def run_producer(redis_client, chat_id, user_id, gen, messages_repo, paren
         await publish_run_finished(
             redis_client, user_id, chat_id, lk, outcome, unread_after=parent_id
         )
+    return RunResult(outcome, error)
 
 
 # ---------------------------------------------------------------------------

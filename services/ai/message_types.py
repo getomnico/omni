@@ -32,9 +32,21 @@ class OmniMentionBlock(TypedDict):
     source: OmniMentionSource
 
 
+class OmniQuoteSource(TypedDict):
+    type: Literal["omni_quote"]
+    text: Annotated[str, Field(min_length=1, max_length=10_000)]
+
+
+class OmniQuoteBlock(TypedDict):
+    type: Literal["document"]
+    source: OmniQuoteSource
+
+
 class UserMessageParam(TypedDict):
     role: Literal["user"]
-    content: str | list[TextBlockParam | OmniUploadBlock | OmniMentionBlock]
+    content: (
+        str | list[TextBlockParam | OmniUploadBlock | OmniMentionBlock | OmniQuoteBlock]
+    )
 
 
 # ID of a row in the `uploads` table (ULID). Aliased for self-documenting dict keys.

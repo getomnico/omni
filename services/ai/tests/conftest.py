@@ -71,15 +71,15 @@ def event_loop():
 def migrator_image():
     """Build the migrator image used by integration tests."""
     repo_root = Path(__file__).resolve().parents[3]
-    image_tag = "omni-migrator:test"
     result = subprocess.run(
         [
             "docker",
             "build",
+            "--quiet",
             "-f",
             "services/migrations/Dockerfile",
             "-t",
-            image_tag,
+            "omni-migrator:test",
             ".",
         ],
         cwd=str(repo_root),
@@ -89,7 +89,8 @@ def migrator_image():
     )
     if result.returncode != 0:
         pytest.skip(f"Failed to build migrator image: {result.stderr[-500:]}")
-    return image_tag
+    # The id, because a test run in another worktree can move the tag to its own image.
+    return result.stdout.strip()
 
 
 @pytest.fixture(scope="session")
@@ -112,10 +113,10 @@ def postgres_container():
 
 
 def _get_postgres_url(container) -> str:
-    """Get PostgreSQL connection URL from container."""
+    """The URL for the login that the services use, so that tests catch missing rights."""
     host = container.get_container_host_ip()
     port = container.get_exposed_port(5432)
-    return f"postgresql://test:test@{host}:{port}/test"
+    return f"postgresql://test_service:test-service@{host}:{port}/test"
 
 
 @pytest.fixture(scope="session")
@@ -130,6 +131,7 @@ def initialized_db(postgres_container, migrator_image):
             .with_env("DATABASE_PORT", str(pg_port))
             .with_env("DATABASE_USERNAME", "test")
             .with_env("DATABASE_PASSWORD", "test")
+            .with_env("DATABASE_SERVICE_PASSWORD", "test-service")
             .with_env("DATABASE_NAME", "test")
             .with_env("DATABASE_SSL", "false")
         )
@@ -172,6 +174,29 @@ async def db_pool(initialized_db) -> AsyncGenerator:
         yield pool
     finally:
         await pool.close()
+
+
+@pytest.fixture
+async def admin_conn(initialized_db) -> AsyncGenerator:
+    """Connect as the database admin, for tests that change the schema."""
+    host = initialized_db.get_container_host_ip()
+    port = initialized_db.get_exposed_port(5432)
+    conn = await asyncpg.connect(f"postgresql://test:test@{host}:{port}/test")
+    try:
+        yield conn
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+async def admin_transaction(admin_conn) -> AsyncGenerator:
+    """The admin's connection in a transaction that is rolled back after the test."""
+    tr = admin_conn.transaction()
+    await tr.start()
+    try:
+        yield admin_conn
+    finally:
+        await tr.rollback()
 
 
 @pytest.fixture

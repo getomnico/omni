@@ -104,7 +104,7 @@ Some core development principles that should be kept in mind when developing Omn
 
 ### Testing:
 - Prefer integration tests. Most services have an integ harness; use it.
-- Integration tests spawn testcontainers, so avoid running too many tests in parallel. Limit test parallelism to 2.
+- Integration tests share one Postgres and one Redis per test binary or run, and each test or file gets its own database. Don't start these containers per test. Run one suite at a time, with up to 4 tests in parallel.
 - Use testcontainers with real Postgres/Redis (the existing infra already does this).
 - Python connector suites use the harness in sdk/python/omni_connector/testing.
 

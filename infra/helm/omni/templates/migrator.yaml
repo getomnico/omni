@@ -43,7 +43,7 @@ spec:
           image: {{ include "omni.migratorImage" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
-            {{- include "omni.env.db" . | nindent 12 }}
+            {{- include "omni.env.dbAdmin" . | nindent 12 }}
           resources:
             {{- toYaml .Values.migrator.resources | nindent 12 }}
           {{- with include "omni.containerSecurityContext" (dict "root" . "readOnlyRoot" true) }}

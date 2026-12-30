@@ -20,6 +20,14 @@ export type OmniMentionBlock = {
     source: { type: 'omni_mention' } & MentionedDocument
 }
 
+// The text the user selected in the chat and is replying to.
+export type OmniQuoteBlock = {
+    type: 'document'
+    source: { type: 'omni_quote'; text: string }
+}
+
+export const MAX_QUOTE_LENGTH = 10_000
+
 export type TextMessageContent = {
     id: number
     type: 'text'
@@ -147,8 +155,18 @@ export type MentionMessageContent = {
     contentType?: string
 }
 
+export type QuoteMessageContent = {
+    id: number
+    type: 'quote'
+    text: string
+}
+
 export type MessageContent = Array<
-    TextMessageContent | ToolMessageContent | UploadMessageContent | MentionMessageContent
+    | TextMessageContent
+    | ToolMessageContent
+    | UploadMessageContent
+    | MentionMessageContent
+    | QuoteMessageContent
 >
 
 // Error payload persisted on the `chat_messages.error` column / delivered as

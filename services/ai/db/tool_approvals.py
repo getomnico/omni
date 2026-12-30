@@ -355,6 +355,23 @@ class ToolApprovalsRepository:
 
         return [ToolApproval.from_row(dict(row)) for row in rows]
 
+    async def ran_without_asking(self, chat_id: str) -> bool:
+        """Whether a call of the chat or its sub-agents was approved automatically."""
+        pool = await self._get_pool()
+        return await pool.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM tool_approvals
+                WHERE chat_id = $1 AND approval_source = ANY($2::text[])
+            )
+            """,
+            chat_id,
+            [
+                ApprovalSource.MODEL_CHECK.value,
+                ApprovalSource.ALWAYS_ALLOWED.value,
+            ],
+        )
+
     async def list_for_run(
         self, agent_run_id: str, statuses: set[ToolApprovalStatus]
     ) -> list[ToolApproval]:

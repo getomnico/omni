@@ -6,15 +6,17 @@ from urllib.parse import quote_plus
 
 from pgvector.asyncpg import register_vector
 
+from config import get_database_login
+
 _db_pool: Optional[Pool] = None
 
 
 def construct_database_url() -> str:
     """Construct database URL from individual components"""
     database_host = os.environ["DATABASE_HOST"]
-    database_username = os.environ["DATABASE_USERNAME"]
+    database_username = get_database_login("DATABASE_USERNAME")
     database_name = os.environ["DATABASE_NAME"]
-    database_password = os.environ["DATABASE_PASSWORD"]
+    database_password = get_database_login("DATABASE_PASSWORD")
     database_port = os.environ.get("DATABASE_PORT", "5432")
 
     return f"postgresql://{quote_plus(database_username)}:{quote_plus(database_password)}@{database_host}:{database_port}/{database_name}"

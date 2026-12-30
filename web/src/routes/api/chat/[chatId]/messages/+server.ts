@@ -4,7 +4,12 @@ import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatRepository, chatMessageRepository } from '$lib/server/db/chats'
 import { getAgent } from '$lib/server/db/agents.js'
-import type { OmniUploadBlock, OmniMentionBlock } from '$lib/types/message'
+import {
+    MAX_QUOTE_LENGTH,
+    type OmniUploadBlock,
+    type OmniMentionBlock,
+    type OmniQuoteBlock,
+} from '$lib/types/message'
 import type {
     MessageParam,
     TextBlockParam,
@@ -39,10 +44,11 @@ const messageRequestSchema = z.object({
     parentId: z.string().min(1).optional(),
     attachmentIds: z.array(ulidString).max(50).optional().default([]),
     mentionedDocuments: z.array(mentionedDocumentSchema).max(25).optional().default([]),
+    quote: z.string().trim().min(1).max(MAX_QUOTE_LENGTH).optional(),
     clientMessageId: ulidString.optional(),
 })
 
-type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | TextBlockParam
+type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | OmniQuoteBlock | TextBlockParam
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms))
@@ -219,9 +225,14 @@ export const POST: RequestHandler = async ({ params, request, fetch, locals }) =
         type: 'document',
         source: { type: 'omni_upload', upload_id: id },
     }))
-    const hasRichBlocks = mentionBlocks.length > 0 || uploadBlocks.length > 0
+    const quote = parsed.data.quote
+    const quoteBlocks: OmniQuoteBlock[] = quote
+        ? [{ type: 'document', source: { type: 'omni_quote', text: quote } }]
+        : []
+    const hasRichBlocks =
+        quoteBlocks.length > 0 || mentionBlocks.length > 0 || uploadBlocks.length > 0
     if (hasRichBlocks) {
-        const blocks: UserMessageBlock[] = [...mentionBlocks, ...uploadBlocks]
+        const blocks: UserMessageBlock[] = [...quoteBlocks, ...mentionBlocks, ...uploadBlocks]
         if (trimmedText !== '') {
             blocks.push({ type: 'text', text: trimmedText })
         }

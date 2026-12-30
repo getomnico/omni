@@ -115,6 +115,7 @@ describe("Connector Server", () => {
         prompts: [],
         skills: [],
         source_capabilities: [],
+        access_modes: [],
       });
     });
   });

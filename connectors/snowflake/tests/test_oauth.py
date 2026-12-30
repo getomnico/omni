@@ -6,7 +6,10 @@ from snowflake_connector.connector import SnowflakeConnector
 
 class IdentitySession:
     def __init__(
-        self, account: str = "ACME", user: str = "ALICE", email: str = "alice@example.com"
+        self,
+        account: str = "ACME",
+        user: str = "ALICE",
+        email: str = "alice@example.com",
     ) -> None:
         self.account = account
         self.user = user
@@ -14,8 +17,10 @@ class IdentitySession:
 
     def execute(self, statement: str) -> list[dict[str, str]]:
         if statement.startswith("SELECT CURRENT_ACCOUNT"):
-            return [{"ACCOUNT": self.account, "USER": self.user, "REGION": "AWS_US_EAST_1"}]
-        return [{"PROPERTY": "EMAIL", "PROPERTY_VALUE": self.email}]
+            return [
+                {"ACCOUNT": self.account, "USER": self.user, "REGION": "AWS_US_EAST_1"}
+            ]
+        return [{"EMAIL": self.email}]
 
     def close(self) -> None:
         pass
@@ -48,7 +53,9 @@ def source() -> Source:
 
 @pytest.mark.asyncio
 async def test_oauth_validation_binds_provider_principal() -> None:
-    connector = SnowflakeConnector(oauth_session_factory=lambda _config, _token: IdentitySession())
+    connector = SnowflakeConnector(
+        oauth_session_factory=lambda _config, _token: IdentitySession()
+    )
     binding = await connector.validate_oauth_credential(
         source(),
         {"access_token": "oauth-token"},
@@ -60,7 +67,9 @@ async def test_oauth_validation_binds_provider_principal() -> None:
 
 @pytest.mark.asyncio
 async def test_oauth_validation_rejects_wrong_principal() -> None:
-    connector = SnowflakeConnector(oauth_session_factory=lambda _config, _token: IdentitySession())
+    connector = SnowflakeConnector(
+        oauth_session_factory=lambda _config, _token: IdentitySession()
+    )
     with pytest.raises(ValueError, match="does not match"):
         await connector.validate_oauth_credential(
             source(),

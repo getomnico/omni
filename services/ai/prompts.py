@@ -287,6 +287,12 @@ The first user message ends with an <untrusted-memory> block: what was remembere
 - When the user asks you to forget something, delete it with `delete_memory` from the same toolset."""
 
 
+SCHEDULED_SECTION = """
+
+## Scheduled run
+You started this chat yourself, to do a task the user scheduled. Their first message is the instructions they gave for it. They aren't watching, so finish as much as you can without asking. If something is missing, make a sensible choice and say which one you made. Ask only if you can't go on without an answer. The user reads the result later, so your last message should make sense on its own. They may then reply, and from there it's a normal chat."""
+
+
 def local_folder_section(label: str, read_only: bool, allow_commands: bool) -> str:
     """Tells the model about the folder on the user's device that the local_* tools work in."""
     access = (
@@ -489,6 +495,7 @@ def build_chat_system_prompt(
     project_context_lines: list[str] | None = None,
     local_folder: str | None = None,
     project_id: str | None = None,
+    scheduled: bool = False,
 ) -> str:
     """Build system prompt from active sources and available toolsets.
 
@@ -504,6 +511,7 @@ def build_chat_system_prompt(
         project_context_lines: rendered pointers to the project's attached documents
         local_folder: the local folder section, when the chat works in a folder on the user's device
         project_id: id of the chat's project, so chat history tools can filter by it
+        scheduled: whether a scheduled task started the chat
     """
     seen = set()
     display_names = []
@@ -539,6 +547,8 @@ def build_chat_system_prompt(
         sections.append(_format_project_context_block(project_context_lines))
     if local_folder:
         sections.append(local_folder)
+    if scheduled:
+        sections.append(SCHEDULED_SECTION)
     if memory_enabled:
         sections.append(MEMORY_SECTION)
     return "".join(sections)

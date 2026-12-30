@@ -185,7 +185,7 @@ async fn filters_by_project_activity_and_excluded_chat() -> Result<()> {
     let old = create_chat(pool, &user, "Old", &["zeppelin review"]).await?;
     let recent = create_chat(pool, &user, "Recent", &["zeppelin review"]).await?;
     sqlx::query("ALTER TABLE chats DISABLE TRIGGER USER")
-        .execute(pool)
+        .execute(&mut fixture.test_env.admin_connection().await?)
         .await?;
     sqlx::query("UPDATE chats SET updated_at = '2026-01-01' WHERE id = $1")
         .bind(&old)

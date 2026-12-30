@@ -8,7 +8,8 @@ from .models import ApprovalMode, Chat, ChatListItem
 from .connection import get_db_pool
 
 _CHAT_COLUMNS = (
-    "id, user_id, title, model_id, agent_id, project_id, created_at, updated_at"
+    "id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, "
+    "created_at, updated_at"
 )
 
 # In chats.memory_snapshot while a turn is rendering the block, followed by an id.
@@ -69,6 +70,7 @@ class ChatsRepository:
         model_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         project_id: Optional[str] = None,
+        scheduled_run_id: Optional[str] = None,
     ) -> Chat:
         """Create a new chat"""
         pool = await self._get_pool()
@@ -76,14 +78,21 @@ class ChatsRepository:
         chat_id = str(ULID())
 
         query = f"""
-            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+            INSERT INTO chats (id, user_id, title, model_id, agent_id, project_id, scheduled_run_id, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
             RETURNING {_CHAT_COLUMNS}
         """
 
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                query, chat_id, user_id, title, model_id, agent_id, project_id
+                query,
+                chat_id,
+                user_id,
+                title,
+                model_id,
+                agent_id,
+                project_id,
+                scheduled_run_id,
             )
 
         return Chat.from_row(dict(row))
@@ -232,6 +241,10 @@ class ChatsRepository:
             """,
             user_id,
         )
+
+    async def delete(self, chat_id: str) -> None:
+        pool = await self._get_pool()
+        await pool.execute("UPDATE chats SET is_deleted = TRUE WHERE id = $1", chat_id)
 
     async def update_title(self, chat_id: str, title: str) -> Optional[Chat]:
         """Update the title of a chat"""

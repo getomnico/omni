@@ -122,6 +122,11 @@ variable "region" {
   type        = string
 }
 
+variable "database_service_password_arn" {
+  description = "ARN of the secret with the password of the services' database login"
+  type        = string
+}
+
 variable "database_password_arn" {
   description = "ARN of database password secret"
   type        = string

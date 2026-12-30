@@ -62,7 +62,7 @@ If you also set `serviceSecrets.existingSecret` (see below), the chart renders n
 
 ### If you render the chart with `helm template` or Argo CD
 
-Omni's services use secrets to prove who they are to each other. The chart creates them on install and keeps them on every `helm upgrade`. When you only render the chart, it can't see the ones already in your cluster, so it would make new ones each time. Create them yourself instead, and set `serviceSecrets.existingSecret=omni-service-secrets`:
+Omni's services use secrets to prove who they are to each other. The chart creates them on install and keeps them on every `helm upgrade`. When you only render the chart, it can't see the ones already in your cluster, so it would make new ones each time. Create them yourself instead, and set `serviceSecrets.existingSecret=omni-service-secrets` and `databaseServiceLogin.enabled=true`:
 
 ```bash
 key="$(openssl rand -hex 32)"
@@ -78,6 +78,7 @@ kubectl create secret generic omni-service-secrets \
   --from-literal=AI_SERVICE_SECRET="$(openssl rand -hex 32)" \
   --from-literal=SEARCHER_SERVICE_SECRET="$(openssl rand -hex 32)" \
   --from-literal=CONNECTOR_MANAGER_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=DATABASE_SERVICE_PASSWORD="$(openssl rand -hex 32)" \
   --from-literal=CONNECTOR_SECRETS_KEY="$key" \
   "${connector_secrets[@]}"
 ```
@@ -95,6 +96,12 @@ helm install omni ./infra/helm/omni \
   --set externalDatabase.ssl=true \
   --set externalDatabase.existingSecret=omni-db \
   --set encryption.existingSecret=omni-encryption
+```
+
+The services connect with the login in `omni-db` too. To give them one that can't change the schema or run commands on the database server, set `databaseServiceLogin.enabled=true`. The migrator creates it if your login has `CREATEROLE`. If it doesn't, create the login yourself, and put its password in a Secret that `databaseServiceLogin.existingSecret` names:
+
+```sql
+CREATE ROLE omni_service LOGIN PASSWORD '...';
 ```
 
 For an external Redis, set `redis.enabled=false` and either `externalRedis.url` or `externalRedis.existingSecret` (with `externalRedis.urlKey`).
@@ -291,6 +298,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `externalDatabase.ssl` | `false` | Require TLS |
 | `externalDatabase.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding the password |
 | `externalDatabase.password` | `""` | Password, when no existing Secret is set |
+| `databaseServiceLogin.enabled` | on for the bundled Postgres, off with `serviceSecrets.existingSecret` | Give the services their own database login, without admin rights |
+| `databaseServiceLogin.username` | `<username>_service` | Name of that login |
+| `databaseServiceLogin.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding its password |
 | `redis.enabled` | `true` | Run the bundled Redis StatefulSet |
 | `redis.persistence.enabled` / `.size` | `true` / `1Gi` | Redis data volume |
 | `redis.resources` | 0.2 CPU, 256Mi limit | Requests and limits |

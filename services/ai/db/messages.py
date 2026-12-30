@@ -40,6 +40,17 @@ def _extract_content_text(message: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def owner_replied(messages: List[ChatMessage]) -> bool:
+    """Whether the owner of a scheduled run's chat has written in it.
+
+    The first message is the task's instructions, and tool results have no text.
+    """
+    return any(
+        message.message["role"] == "user" and _extract_content_text(message.message)
+        for message in messages[1:]
+    )
+
+
 class MessagesRepository:
     def __init__(self, pool: Optional[Pool] = None):
         self.pool = pool
@@ -213,9 +224,7 @@ class MessagesRepository:
         """
         pool = await self._get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(
-                "DELETE FROM chat_messages WHERE id = $1", message_id
-            )
+            await conn.execute("DELETE FROM chat_messages WHERE id = $1", message_id)
 
     async def get_by_chat(self, chat_id: str) -> List[ChatMessage]:
         """Get all messages for a chat"""

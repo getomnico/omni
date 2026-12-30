@@ -1,54 +1,49 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql'
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
-import * as fs from 'fs'
-import * as path from 'path'
+import { inject } from 'vitest'
 import * as schema from './schema'
 import { ulid } from 'ulid'
 
-let container: StartedPostgreSqlContainer
+declare module 'vitest' {
+    export interface ProvidedContext {
+        testServicesUrl: string
+    }
+}
+
+let databaseUrl: string
 let sql: ReturnType<typeof postgres>
 let db: PostgresJsDatabase<typeof schema>
 
+/** Gives this test file its own migrated database on the run's shared Postgres. */
 export async function startTestDb(): Promise<PostgresJsDatabase<typeof schema>> {
-    container = await new PostgreSqlContainer('paradedb/paradedb:0.24.0-pg17').start()
-
-    sql = postgres(container.getConnectionUri(), { max: 5 })
+    databaseUrl = await requestTestService('postgres')
+    sql = postgres(databaseUrl, { max: 5 })
     db = drizzle(sql, { schema })
-
-    await runMigrations(sql)
-
     return db
 }
 
 export async function stopTestDb(): Promise<void> {
     await sql.end()
-    await container.stop()
 }
 
 export function getTestDbUrl(): string {
-    return container.getConnectionUri()
+    return databaseUrl
+}
+
+/** Gives this test file an empty database on the run's shared Redis. */
+export function startTestRedis(): Promise<string> {
+    return requestTestService('redis')
+}
+
+async function requestTestService(service: 'postgres' | 'redis'): Promise<string> {
+    const response = await fetch(`${inject('testServicesUrl')}/${service}`)
+    const body = await response.text()
+    if (!response.ok) throw new Error(`Could not start ${service} for tests: ${body}`)
+    return body
 }
 
 export function getTestDb(): PostgresJsDatabase<typeof schema> {
     return db
-}
-
-async function runMigrations(sqlClient: ReturnType<typeof postgres>): Promise<void> {
-    const migrationsDir = path.resolve(__dirname, '../../../../../services/migrations')
-    const files = fs
-        .readdirSync(migrationsDir)
-        .filter((f) => f.endsWith('.sql'))
-        .sort()
-
-    for (const file of files) {
-        const content = fs.readFileSync(path.join(migrationsDir, file), 'utf-8')
-        try {
-            await sqlClient.unsafe(content)
-        } catch (err: any) {
-            console.warn(`Migration ${file} failed: ${err.message}`)
-        }
-    }
 }
 
 export async function createTestUser(database: PostgresJsDatabase<typeof schema>): Promise<string> {

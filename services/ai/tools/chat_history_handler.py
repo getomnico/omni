@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from anthropic.types import ToolParam
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from attachments import as_omni_quote, quote_text_block
 from db import ChatMessage, ChatsRepository, MessagesRepository
 from db.chats import ChatScope, OneProject, OutsideOtherProjects
 from datetime_utils import resolve_zone
@@ -364,6 +365,8 @@ def _render_message_content(message: ChatMessage) -> str:
         block_type = block.get("type")
         if block_type == "text" and isinstance(block.get("text"), str):
             parts.append(block["text"])
+        elif (quote_block := as_omni_quote(block)) is not None:
+            parts.append(quote_text_block(quote_block["source"]["text"])["text"])
         elif block_type == "tool_use":
             name = block.get("name")
             call = f"[Tool call: {name if isinstance(name, str) else 'unknown'}]"

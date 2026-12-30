@@ -11,6 +11,7 @@ from anthropic.types import ContentBlockParam
 from attachments import (
     IMAGE_MEDIA_TYPES,
     as_omni_mention,
+    as_omni_quote,
     as_omni_upload,
     is_textual_content_type,
 )
@@ -168,6 +169,7 @@ async def build_routing_input(
     texts: list[str] = []
     attachments: list[AttachmentSummary] = []
     mentions = 0
+    quoted_chars = 0
     uploads_repo = UploadsRepository()
     for block in blocks:
         if block["type"] == "text":
@@ -192,11 +194,13 @@ async def build_routing_input(
             )
         elif as_omni_mention(block) is not None:
             mentions += 1
+        elif (quote_block := as_omni_quote(block)) is not None:
+            quoted_chars += len(quote_block["source"]["text"])
 
     text = "\n".join(texts)
     return RoutingInput(
         message=text[:MESSAGE_CHAR_LIMIT],
-        message_tokens=len(text) // CHARS_PER_TOKEN,
+        message_tokens=(len(text) + quoted_chars) // CHARS_PER_TOKEN,
         attachments=tuple(attachments),
         mentioned_documents=mentions,
         in_project=chat.project_id is not None,

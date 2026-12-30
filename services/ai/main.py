@@ -28,6 +28,7 @@ from routers import (
     uploads_router,
     usage_router,
 )
+from scheduled_tasks.worker import run_scheduled_tasks
 from services import (
     EmbeddingQueueService,
     initialize_providers,
@@ -88,6 +89,8 @@ async def startup_event():
         asyncio.create_task(
             run_memory_reviews(app.state.memory_provider, app.state.provider_cache)
         )
+
+        asyncio.create_task(run_scheduled_tasks(app.state))
 
         if os.getenv("AGENTS_ENABLED", "false").lower() == "true":
             from agents.queue_worker import run_agent_queue_worker
