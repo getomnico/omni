@@ -371,7 +371,6 @@ class SubagentRunner:
             provider,
             self.chat_user_id,
             user_email=context.user_email,
-            user_groups=context.user_groups,
             user_configuration=context.user_configuration,
             project_id=context.project_id,
             system_prompt=self.system_prompt,

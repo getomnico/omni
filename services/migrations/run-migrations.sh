@@ -75,3 +75,4 @@ fi
 sqlx migrate run --source "$MIGRATIONS_DIR"
 
 create-service-login
+restrict-document-reads
