@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis'
 import { createClient } from 'redis'
 import { createHash } from 'crypto'
 import { isHttpError, isRedirect, type RequestEvent } from '@sveltejs/kit'
 import { ulid } from 'ulid'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import { startTestDb, stopTestDb, getTestDb, createTestUser } from '../db/test-setup'
+import {
+    startTestDb,
+    startTestRedis,
+    stopTestDb,
+    getTestDb,
+    createTestUser,
+} from '../db/test-setup'
 import * as schema from '../db/schema'
 
 let redis: ReturnType<typeof createClient>
@@ -86,20 +91,15 @@ const callbackRoute = await import('../../../routes/api/oauth/callback/+server')
 const { OAUTH_LINK_COOKIE } = await import('./startLink')
 
 let db: PostgresJsDatabase<typeof schema>
-let redisContainer: StartedRedisContainer
 
 beforeAll(async () => {
-    ;[db, redisContainer] = await Promise.all([
-        startTestDb(),
-        new RedisContainer('redis:7').start(),
-    ])
-    redis = createClient({ url: redisContainer.getConnectionUrl() })
+    db = await startTestDb()
+    redis = createClient({ url: await startTestRedis() })
     await redis.connect()
 })
 
 afterAll(async () => {
     await redis.quit()
-    await redisContainer.stop()
     await stopTestDb()
 })
 
