@@ -2,13 +2,12 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Optional
 
 from asyncpg import Pool, Record
-
-from datetime_utils import document_content_date
 
 from .connection import get_db_pool
 
@@ -53,6 +52,32 @@ def _permission_filter(user_email: str, user_groups: list[str] | None = None) ->
 
     joined = " OR ".join(terms)
     return joined
+
+
+def document_content_date(
+    metadata: Mapping[str, object] | None,
+    attributes: Mapping[str, object] | None,
+) -> datetime | None:
+    """When a document's content last changed, as recorded by its connector.
+
+    Prefers metadata updated_at/created_at (ISO strings) over the unix timestamps
+    some connectors store in attributes.
+    """
+    raw_date = (metadata or {}).get("updated_at") or (metadata or {}).get("created_at")
+    if isinstance(raw_date, str):
+        try:
+            return datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    raw_ts = (attributes or {}).get("updated_at") or (attributes or {}).get(
+        "created_at"
+    )
+    if isinstance(raw_ts, (int, float)):
+        try:
+            return datetime.fromtimestamp(raw_ts, tz=UTC)
+        except (OSError, OverflowError, ValueError):
+            return None
+    return None
 
 
 @dataclass

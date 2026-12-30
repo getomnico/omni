@@ -12,7 +12,8 @@ from anthropic.types import (
     ToolParam,
 )
 
-from datetime_utils import document_content_date, format_search_date
+from datetime_utils import format_search_date
+from db.documents import document_content_date
 from db.models import UserConfiguration
 from models.chat import SearchToolParams
 from providers.anthropic_message_adapter import OmniSearchResultBlockParam
