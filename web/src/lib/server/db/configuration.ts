@@ -16,6 +16,7 @@ export const GLOBAL_CONFIGURATION_KEYS = {
     DOCLING_QUALITY_PRESET: 'docling_quality_preset',
     MEMORY_MODE_DEFAULT: 'memory_mode_default',
     REQUIRE_TWO_FACTOR: 'require_two_factor',
+    SCHEDULED_TASKS_ENABLED: 'scheduled_tasks_enabled',
 } as const
 
 interface GlobalConfigurationValueByKey {
@@ -23,6 +24,7 @@ interface GlobalConfigurationValueByKey {
     docling_quality_preset: { preset: GlobalConfiguration['doclingQualityPreset'] }
     memory_mode_default: { value: GlobalConfiguration['memoryModeDefault'] }
     require_two_factor: { enabled: boolean }
+    scheduled_tasks_enabled: { enabled: boolean }
 }
 
 export type GlobalConfigurationKey = keyof GlobalConfigurationValueByKey
@@ -33,6 +35,7 @@ const SAFE_FIELDS: { [K in GlobalConfigurationKey]: (keyof GlobalConfigurationVa
     docling_quality_preset: ['preset'],
     memory_mode_default: ['value'],
     require_two_factor: ['enabled'],
+    scheduled_tasks_enabled: ['enabled'],
 }
 
 export function safeConfigurationFields(key: string): readonly string[] {
@@ -109,6 +112,7 @@ function parseGlobalConfigurationValue<K extends GlobalConfigurationKey>(
                 value: expectMemoryMode('global', key, record.value),
             } as GlobalConfigurationValueByKey[K]
         case GLOBAL_CONFIGURATION_KEYS.REQUIRE_TWO_FACTOR:
+        case GLOBAL_CONFIGURATION_KEYS.SCHEDULED_TASKS_ENABLED:
             return {
                 enabled: expectBoolean('global', key, record.enabled),
             } as GlobalConfigurationValueByKey[K]
@@ -215,4 +219,10 @@ export async function deleteUser(userId: string, key: string): Promise<void> {
                 eq(configuration.key, key),
             ),
         )
+}
+
+/** Scheduled tasks are on unless an admin turned them off. omni-ai reads the same key. */
+export async function scheduledTasksEnabled(): Promise<boolean> {
+    const config = await getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.SCHEDULED_TASKS_ENABLED)
+    return config?.enabled ?? true
 }

@@ -132,6 +132,16 @@ async def publish_run_finished(
         logger.warning(f"Failed to announce run end for chat {chat_id}", exc_info=True)
 
 
+async def publish_scheduled_tasks_changed(redis_client: Redis, user_id: str) -> None:
+    """Have the user's open pages reload their scheduled tasks and runs."""
+    try:
+        await redis_client.publish(
+            _events_channel(user_id), json.dumps({"type": "scheduled_tasks_changed"})
+        )
+    except Exception:
+        logger.warning("Failed to announce changed scheduled tasks", exc_info=True)
+
+
 async def clear_waiting(redis_client: Redis, user_id: str, chat_id: str) -> None:
     await redis_client.srem(_waiting_key(user_id), chat_id)
 

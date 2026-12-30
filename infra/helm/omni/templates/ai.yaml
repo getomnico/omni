@@ -20,6 +20,8 @@
 {{- end }}
 - name: CONNECTOR_MANAGER_URL
   value: {{ include "omni.url.connectorManager" . | quote }}
+- name: APP_URL
+  value: {{ .Values.config.appUrl | quote }}
 {{- if .Values.sandbox.enabled }}
 - name: SANDBOX_URL
   value: {{ include "omni.url.sandbox" . | quote }}

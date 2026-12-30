@@ -2,6 +2,7 @@ import { redirect } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { LayoutServerLoad } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
+import { scheduledTasksEnabled } from '$lib/server/db/configuration.js'
 import { setupRedirect } from '$lib/server/setup'
 
 export const load: LayoutServerLoad = async ({ locals, depends }) => {
@@ -18,12 +19,13 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 
     depends('app:recent_chats')
     const recentChatsLimit = 20
-    const [starredChats, recentChatRows] = await Promise.all([
+    const [starredChats, recentChatRows, scheduledEnabled] = await Promise.all([
         chatRepository.getByUserId(locals.user.id, { isStarred: true }),
         chatRepository.getByUserId(locals.user.id, {
             limit: recentChatsLimit + 1,
             isStarred: false,
         }),
+        scheduledTasksEnabled(),
     ])
     const recentChatsHasMore = recentChatRows.length > recentChatsLimit
     const recentChats = recentChatsHasMore
@@ -35,6 +37,7 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
         starredChats,
         recentChats,
         recentChatsHasMore,
+        scheduledTasksEnabled: scheduledEnabled,
         agentsEnabled: env.AGENTS_ENABLED === 'true',
     }
 }

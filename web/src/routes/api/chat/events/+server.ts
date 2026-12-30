@@ -8,6 +8,7 @@ import {
     subscribeChatEvents,
     type ChatEvent,
 } from '$lib/server/chat-events.js'
+import { findScheduledChats } from '$lib/server/db/scheduled-tasks.js'
 import { chatDisplayTitle } from '$lib/utils/chat-title.js'
 import type { ChatActivitySnapshot, ChatRunFinished } from '$lib/types/chat-activity.js'
 
@@ -36,7 +37,10 @@ export const GET: RequestHandler = async ({ locals }) => {
             let queue = Promise.resolve()
             let snapshotQueued = false
 
-            const send = (event: string, data: ChatActivitySnapshot | ChatRunFinished) => {
+            const send = (
+                event: string,
+                data: ChatActivitySnapshot | ChatRunFinished | Record<string, never>,
+            ) => {
                 if (closed) return
                 controller.enqueue(
                     encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
@@ -60,8 +64,9 @@ export const GET: RequestHandler = async ({ locals }) => {
                         getUnreadChatIds(userId),
                         getWaitingChatIds(userId),
                     ])
+                    const scheduled = await findScheduledChats(userId, [...unread, ...waiting])
                     // Without the running list, say nothing rather than clear the spinners.
-                    if (running) send('snapshot', { running, unread, waiting })
+                    if (running) send('snapshot', { running, unread, waiting, scheduled })
                 })
             }
             const handleEvent = (event: ChatEvent) => {
@@ -75,6 +80,9 @@ export const GET: RequestHandler = async ({ locals }) => {
                             outcome: event.outcome,
                         })
                     })
+                }
+                if (event.type === 'scheduled_tasks_changed') {
+                    enqueue(async () => send('scheduled_tasks_changed', {}))
                 }
                 queueSnapshot()
             }

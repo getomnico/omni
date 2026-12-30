@@ -49,6 +49,7 @@ from db.configuration import ConfigurationRepository
 from db.documents import DocumentsRepository
 from db.model_providers import ModelsRepository
 from db.groups import GroupRepository
+from db.messages import owner_replied
 from db.models import (
     Chat,
     ProjectAttachmentType,
@@ -64,6 +65,7 @@ from db.tool_approvals import (
 )
 from db.uploads import UploadsRepository
 from db.users import UsersRepository
+from email_service.repository import can_send_email
 from extensions import UsageDeniedError, enforce_usage_gates, extension_tool_handlers
 from memory import MemoryMode, resolve_memory_mode
 from prompts import (
@@ -75,6 +77,7 @@ from prompts import (
 from provider_cache import ResolvedModel
 from providers import LLMProvider
 from scheduled_tasks.repository import ScheduledTaskRunsRepository
+from scheduled_tasks.service import ScheduledTaskService
 from schemas.api import SteeringMessageRequest
 from services.chat_memories import ChatMemory, notify_turn_started, open_chat_memory
 from services.compaction import ConversationCompactor
@@ -103,7 +106,11 @@ from streaming.persist import (
     persist_and_transform,
     sse_event,
 )
-from streaming.activity import RunOutcome, list_running_chats
+from streaming.activity import (
+    RunOutcome,
+    list_running_chats,
+    publish_scheduled_tasks_changed,
+)
 from streaming.run import (
     _CANCEL_TTL,
     _RUN_LOCK_TTL,
@@ -165,7 +172,12 @@ from tools.search_handler import fetch_operator_values
 from tools.ask_user_handler import AskUserHandler
 from tools.skill_handler import SkillHandler
 from tools.turn_builder import build_turn_tools
-from tools.toolsets import Toolset, build_builtin_toolsets, memory_toolset
+from tools.toolsets import (
+    Toolset,
+    build_builtin_toolsets,
+    memory_toolset,
+    scheduled_tasks_toolset,
+)
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -328,6 +340,7 @@ async def _build_registry(
     loaded_toolsets: set[str],
     memory_enabled: bool,
     local_folder: LocalFolder | None,
+    can_schedule: bool = False,
     for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
@@ -368,6 +381,13 @@ async def _build_registry(
             save_memory_handler = MemoryToolHandler(memory_provider, [SAVE_MEMORY])
             registry.register(save_memory_handler)
             always_on_handlers.append(save_memory_handler)
+    if can_schedule:
+        builtin_toolsets.append(
+            scheduled_tasks_toolset(
+                ScheduledTaskService(state.provider_cache, state.redis_client),
+                can_email=await can_send_email(),
+            )
+        )
 
     meta_handler = MetaToolHandler(
         connector_handler=connector_handler,
@@ -1104,6 +1124,11 @@ async def prepare_run(
             memory_on=memory is not None,
         )
 
+        # A run nobody is watching could be talked into scheduling more of them by
+        # something it reads.
+        can_schedule = global_configuration.scheduled_tasks_enabled and (
+            chat.scheduled_run_id is None or owner_replied(chat_messages)
+        )
         loaded_toolsets = set()
 
         build_result = await _build_registry(
@@ -1113,6 +1138,7 @@ async def prepare_run(
             loaded_toolsets=loaded_toolsets,
             memory_enabled=memory is not None,
             local_folder=local_folder,
+            can_schedule=can_schedule,
         )
         if build_result.connector_handler is not None:
             loaded_toolsets.update(
@@ -1208,6 +1234,7 @@ async def prepare_run(
             ),
             project_id=chat.project_id,
             scheduled=chat.scheduled_run_id is not None,
+            can_schedule=can_schedule,
         )
 
     # ---- Common setup (repair, compaction, etc.) ----
@@ -1492,6 +1519,7 @@ async def _produce(redis_client: Redis, run: PreparedRun) -> RunResult:
             await ScheduledTaskRunsRepository().settle_waiting(
                 chat.id, outcome, error["message"] if error is not None else None
             )
+            await publish_scheduled_tasks_changed(redis_client, chat.user_id)
 
 
 class StreamChatHandler:

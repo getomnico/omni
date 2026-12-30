@@ -1,14 +1,12 @@
 <script lang="ts">
     import { AUTO_MODEL_ID } from '$lib/model-selection'
-    import { browser } from '$app/environment'
     import { enhance } from '$app/forms'
     import { invalidateAll } from '$app/navigation'
-    import { ChevronDown, MessageSquare, Monitor, Moon, Search, Sun } from '@lucide/svelte'
+    import { MessageSquare, Monitor, Moon, Search, Sun } from '@lucide/svelte'
     import { onMount, tick } from 'svelte'
     import { toast } from 'svelte-sonner'
+    import TimezoneSelect from '$lib/components/timezone-select.svelte'
     import { Button } from '$lib/components/ui/button'
-    import * as Command from '$lib/components/ui/command/index.js'
-    import * as Popover from '$lib/components/ui/popover/index.js'
     import * as Select from '$lib/components/ui/select/index.js'
     import * as Switch from '$lib/components/ui/switch/index.js'
     import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
@@ -36,29 +34,10 @@
 
     const SYSTEM_DEFAULT = 'system-default'
 
-    function timezoneOptions(): string[] {
-        const supportedValuesOf = (
-            Intl as unknown as {
-                supportedValuesOf?: (key: 'timeZone') => string[]
-            }
-        ).supportedValuesOf
-        const zones = supportedValuesOf ? supportedValuesOf('timeZone') : []
-        const values = new Set<string>(zones)
-        values.add(data.timezone)
-
-        const detected = browser ? Intl.DateTimeFormat().resolvedOptions().timeZone : null
-        if (detected) values.add(detected)
-
-        return Array.from(values).sort((a, b) => a.localeCompare(b))
-    }
-
     let timezone = $state(data.timezone)
-    let timezoneOpen = $state(false)
-    let timezoneTriggerRef = $state<HTMLButtonElement | null>(null)
     let timezoneForm = $state<HTMLFormElement | null>(null)
     let inputMode = $state<InputMode>(userPreferences.get('inputMode'))
     let preferredModelId = $state<string>(getPreferredModelId() ?? '')
-    const timezones = $derived(timezoneOptions())
     const defaultModel = $derived(data.models.find((model) => model.isDefault))
     const groupedModels = $derived(
         Object.entries(
@@ -108,11 +87,7 @@
 
     function pickTimezone(option: string) {
         timezone = option
-        timezoneOpen = false
-        void tick().then(() => {
-            timezoneTriggerRef?.focus()
-            timezoneForm?.requestSubmit()
-        })
+        void tick().then(() => timezoneForm?.requestSubmit())
     }
 
     function saveInputMode(value: string) {
@@ -185,39 +160,7 @@
                             }
                         }}>
                         <input type="hidden" name="timezone" value={timezone} />
-                        <Popover.Root bind:open={timezoneOpen}>
-                            <Popover.Trigger bind:ref={timezoneTriggerRef}>
-                                {#snippet child({ props })}
-                                    <Button
-                                        {...props}
-                                        id="timezone"
-                                        variant="outline"
-                                        class="min-w-40 justify-between font-normal"
-                                        role="combobox"
-                                        aria-expanded={timezoneOpen}>
-                                        <span class="truncate">{timezone}</span>
-                                        <ChevronDown class="text-muted-foreground" />
-                                    </Button>
-                                {/snippet}
-                            </Popover.Trigger>
-                            <Popover.Content class="w-72 p-0" align="end">
-                                <Command.Root value={timezone}>
-                                    <Command.Input placeholder="Search timezones" />
-                                    <Command.List>
-                                        <Command.Empty>No timezone found.</Command.Empty>
-                                        <Command.Group value="timezones">
-                                            {#each timezones as option (option)}
-                                                <Command.Item
-                                                    value={option}
-                                                    onSelect={() => pickTimezone(option)}>
-                                                    {option}
-                                                </Command.Item>
-                                            {/each}
-                                        </Command.Group>
-                                    </Command.List>
-                                </Command.Root>
-                            </Popover.Content>
-                        </Popover.Root>
+                        <TimezoneSelect id="timezone" value={timezone} onPick={pickTimezone} />
                     </form>
                 </SettingRow>
 

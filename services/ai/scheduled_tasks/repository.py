@@ -13,6 +13,7 @@ from ulid import ULID
 from db.connection import get_db_pool
 from db.task_queue import EnqueueTaskRequest, TaskQueueRepository
 from scheduled_tasks.models import (
+    EmailWhen,
     Once,
     Recurring,
     RunStatus,
@@ -20,6 +21,7 @@ from scheduled_tasks.models import (
     Schedule,
     ScheduledTask,
     ScheduledTaskRun,
+    TaskStatus,
 )
 from scheduled_tasks.schedule import latest_run_until, next_run_after
 from streaming.activity import RunOutcome
@@ -27,6 +29,7 @@ from streaming.activity import RunOutcome
 QUEUE_TASK_TYPE = "scheduled_task_run"
 MAX_ATTEMPTS = 3
 PAUSE_AFTER_FAILURES = 5
+MAX_ACTIVE_TASKS = 20
 # How late a run may start after Omni was down.
 CATCH_UP_WINDOW = timedelta(hours=12)
 
@@ -37,6 +40,8 @@ _TASK_COLUMNS = """
 _RUN_COLUMNS = """
     id, task_id, chat_id, trigger, status, scheduled_for, error, started_at, finished_at
 """
+
+ColumnValue = str | int | datetime | None
 
 STATUS_AFTER = {
     RunOutcome.COMPLETED: RunStatus.COMPLETED,
@@ -62,29 +67,84 @@ class ScheduledTasksRepository:
         now: datetime,
         project_id: str | None = None,
         model_id: str | None = None,
-    ) -> ScheduledTask:
+        email_when: EmailWhen = EmailWhen.ATTENTION,
+    ) -> ScheduledTask | None:
+        """None if the owner already has as many active tasks as they may."""
         pool = await self._get_pool()
-        row = await pool.fetchrow(
-            f"""
-            INSERT INTO scheduled_tasks AS t (
-                id, user_id, project_id, name, instructions, cron, run_at, timezone,
-                model_id, next_run_at
+        async with pool.acquire() as conn, conn.transaction():
+            if await _has_all_active_tasks(conn, user_id, besides=None):
+                return None
+            columns = schedule_columns(schedule)
+            row = await conn.fetchrow(
+                f"""
+                INSERT INTO scheduled_tasks AS t (
+                    id, user_id, project_id, name, instructions, cron, run_at, timezone,
+                    model_id, email_when, next_run_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                RETURNING {_TASK_COLUMNS}
+                """,
+                str(ULID()),
+                user_id,
+                project_id,
+                name,
+                instructions,
+                columns["cron"],
+                columns["run_at"],
+                columns["timezone"],
+                model_id,
+                email_when.value,
+                next_run_after(schedule, now),
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            RETURNING {_TASK_COLUMNS}
-            """,
-            str(ULID()),
-            user_id,
-            project_id,
-            name,
-            instructions,
-            schedule.cron if isinstance(schedule, Recurring) else None,
-            schedule.at if isinstance(schedule, Once) else None,
-            schedule.timezone,
-            model_id,
-            next_run_after(schedule, now),
-        )
         return ScheduledTask.from_row(row)
+
+    async def update(
+        self, task: ScheduledTask, columns: dict[str, ColumnValue]
+    ) -> ScheduledTask | None:
+        """Set only these columns, because the worker may be changing the others.
+
+        None if the task would be one active task too many for its owner.
+        """
+        pool = await self._get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            starts = columns.get("status") == TaskStatus.ACTIVE.value or (
+                "next_run_at" in columns and task.status is TaskStatus.ACTIVE
+            )
+            if starts and await _has_all_active_tasks(
+                conn, task.user_id, besides=task.id
+            ):
+                return None
+            assignments = ", ".join(
+                f"{column} = ${number}" for number, column in enumerate(columns, 2)
+            )
+            row = await conn.fetchrow(
+                f"""
+                UPDATE scheduled_tasks AS t SET {assignments}
+                WHERE t.id = $1 RETURNING {_TASK_COLUMNS}
+                """,
+                task.id,
+                *columns.values(),
+            )
+        return ScheduledTask.from_row(row)
+
+    async def delete(self, task_id: str) -> None:
+        pool = await self._get_pool()
+        await pool.execute(
+            "UPDATE scheduled_tasks SET is_deleted = TRUE WHERE id = $1", task_id
+        )
+
+    async def list_for_user(self, user_id: str) -> list[ScheduledTask]:
+        """The next to run first, and those with no next run last."""
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            f"""
+            SELECT {_TASK_COLUMNS} FROM scheduled_tasks t
+            WHERE t.user_id = $1 AND NOT t.is_deleted
+            ORDER BY t.next_run_at NULLS LAST, t.id
+            """,
+            user_id,
+        )
+        return [ScheduledTask.from_row(row) for row in rows]
 
     async def get(self, task_id: str) -> ScheduledTask | None:
         pool = await self._get_pool()
@@ -184,6 +244,31 @@ class ScheduledTasksRepository:
             task_id,
             PAUSE_AFTER_FAILURES,
         )
+
+
+def schedule_columns(schedule: Schedule) -> dict[str, ColumnValue]:
+    return {
+        "cron": schedule.cron if isinstance(schedule, Recurring) else None,
+        "run_at": schedule.at if isinstance(schedule, Once) else None,
+        "timezone": schedule.timezone,
+    }
+
+
+async def _has_all_active_tasks(
+    conn: Connection, user_id: str, besides: str | None
+) -> bool:
+    # Held until the end of the transaction, so two requests can't both take the last one.
+    await conn.execute("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE", user_id)
+    active = await conn.fetchval(
+        """
+        SELECT count(*) FROM scheduled_tasks
+        WHERE user_id = $1 AND id IS DISTINCT FROM $2
+          AND status = 'active' AND NOT is_deleted AND next_run_at IS NOT NULL
+        """,
+        user_id,
+        besides,
+    )
+    return active >= MAX_ACTIVE_TASKS
 
 
 async def _add_run(
