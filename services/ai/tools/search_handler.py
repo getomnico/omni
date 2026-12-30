@@ -63,14 +63,12 @@ async def fetch_operator_values(
     searcher_client: SearcherClient,
     search_operators: list[SearchOperator],
     *,
-    user_id: str | None,
-    admin_access: bool,
+    user_id: str,
     redis_client: aioredis.Redis | None = None,
 ) -> dict[str, list[str]]:
     """Fetch distinct values for dynamic search operators.
 
     The values come from documents, so they are looked up and cached per user.
-    With admin_access, they come from all documents.
     """
     attribute_keys = sorted(
         {
@@ -82,8 +80,9 @@ async def fetch_operator_values(
     if not attribute_keys:
         return {}
 
-    owner = "admin" if admin_access else f"user:{user_id}"
-    cache_key = f"{_OPERATOR_VALUES_CACHE_PREFIX}:{owner}:{','.join(attribute_keys)}"
+    cache_key = (
+        f"{_OPERATOR_VALUES_CACHE_PREFIX}:user:{user_id}:{','.join(attribute_keys)}"
+    )
     if redis_client:
         try:
             cached = await redis_client.get(cache_key)
@@ -94,7 +93,7 @@ async def fetch_operator_values(
 
     try:
         values = await searcher_client.get_attribute_values(
-            attribute_keys, user_id=user_id, admin_access=admin_access
+            attribute_keys, user_id=user_id
         )
     except Exception as e:
         logger.warning(f"Failed to fetch operator values from searcher: {e}")
@@ -302,19 +301,14 @@ class SearchToolHandler:
         logger.info(
             f"Executing search with query: {params.query}, document_id: {params.document_id}, context: {context}"
         )
-        search_user_id = None if context.skip_permission_check else context.user_id
-        search_user_email = (
-            None if context.skip_permission_check else context.user_email
-        )
         try:
             search_results = await _execute_search_tool(
                 self._searcher,
                 params,
-                search_user_id,
-                search_user_email,
+                context.user_id,
+                context.user_email,
                 context.original_user_query,
                 context.user_configuration,
-                admin_access=context.skip_permission_check,
             )
         except Exception as e:
             logger.error(f"Search failed: {e}")
@@ -435,7 +429,6 @@ async def _execute_search_tool(
     user_email: str | None = None,
     original_user_query: str | None = None,
     user_configuration: UserConfiguration | None = None,
-    admin_access: bool = False,
 ) -> list[SearchResult]:
     """Execute search tool by calling omni-searcher."""
     search_request = SearchRequest(
@@ -446,7 +439,6 @@ async def _execute_search_tool(
         mode="hybrid",
         user_id=user_id,
         user_email=user_email,
-        admin_access=admin_access,
         is_generated_query=True,
         original_user_query=original_user_query,
         user_configuration=user_configuration,

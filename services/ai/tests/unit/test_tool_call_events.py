@@ -125,33 +125,6 @@ async def test_connector_call_carries_source_action_and_no_content(registry, rec
     assert MARKER not in repr(event)
 
 
-@pytest.mark.parametrize(
-    "ctx, expected",
-    [
-        # An org agent's scheduled run: no user, and no chat.
-        (
-            context(
-                chat_id="run-1",
-                agent_run_id="run-1",
-                user_id=None,
-                user_email="creator@example.com",
-            ),
-            (None, None, None),
-        ),
-        # An org agent's chat: tools run with no user, but someone is asking.
-        (
-            context(user_id=None, acting_user_id="admin-1"),
-            ("chat-1", "admin-1", "one@example.com"),
-        ),
-    ],
-)
-async def test_who_and_where(registry, recorder, ctx, expected):
-    await call(registry, ctx)
-
-    [event] = recorder.events
-    assert (event.chat_id, event.user_id, event.user_email) == expected
-
-
 async def test_error_result(registry, handler, recorder):
     handler.behaviour = ToolResult(content=[], is_error=True)
 

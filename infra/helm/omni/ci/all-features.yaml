@@ -4,7 +4,6 @@ imagePullSecrets:
 config:
   appUrl: https://omni.example.com
   aiAnswerEnabled: true
-  agentsEnabled: true
   storage:
     backend: s3
     s3Bucket: omni-files

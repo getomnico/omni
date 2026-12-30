@@ -38,9 +38,6 @@ CONNECTOR_MANAGER_URL = "http://connector-manager.test"
 
 async def _make_handler(
     actions: list[ConnectorAction],
-    *,
-    source_filter: dict[str, list[str]] | None = None,
-    action_whitelist: list[str] | None = None,
 ) -> ConnectorToolHandler:
     """Build a handler by serving the actions through connector-manager's
     ``/connectors`` endpoint, the same path production uses."""
@@ -76,8 +73,6 @@ async def _make_handler(
         user_id="u1",
         prefetched_sources=list(sources.values()),
         is_admin=True,
-        source_filter=source_filter,
-        action_whitelist=action_whitelist,
     )
     with respx.mock(base_url=CONNECTOR_MANAGER_URL) as router:
         router.get("/connectors").respond(json=payload)
@@ -447,35 +442,6 @@ async def test_filtered_tools_returns_only_loaded_tool_names(actions):
         )
     }
     assert multi_names == {"gmail__send_email", "google_drive__create_doc"}
-
-
-@pytest.mark.asyncio
-async def test_source_filter_limits_actions_by_source_and_mode():
-    actions = [
-        _make_action("src-gmail", "gmail", "send_email", mode="write"),
-        _make_action("src-gmail", "gmail", "list_threads", mode="read"),
-        _make_action("src-drive", "google_drive", "fetch_file", mode="read"),
-    ]
-
-    handler = await _make_handler(actions, source_filter={"src-gmail": ["read"]})
-
-    assert set(handler.actions) == {"gmail__list_threads"}
-    assert handler.requires_approval("gmail__list_threads") is False
-    assert {tool["name"] for tool in handler.get_tools()} == {"gmail__list_threads"}
-
-
-@pytest.mark.asyncio
-async def test_action_whitelist_limits_actions_by_namespaced_tool_name():
-    actions = [
-        _make_action("src-gmail", "gmail", "send_email", mode="write"),
-        _make_action("src-gmail", "gmail", "list_threads", mode="read"),
-    ]
-
-    handler = await _make_handler(actions, action_whitelist=["gmail__list_threads"])
-
-    assert set(handler.actions) == {"gmail__list_threads"}
-    assert handler.requires_approval("gmail__list_threads") is False
-    assert {tool["name"] for tool in handler.get_tools()} == {"gmail__list_threads"}
 
 
 @pytest.mark.asyncio

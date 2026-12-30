@@ -222,12 +222,12 @@ describe('API key rights', () => {
 
     it.each([
         ['user', 'user', ['web'], '/api/search', 403],
-        ['user', 'user', ['web'], '/(app)/agents/new', 403],
+        ['user', 'user', ['web'], '/(app)/scheduled', 403],
         ['user', 'user', ['web'], '/api/documents/[id]', 200],
         ['admin', 'public', null, '/api/chat', 403],
         ['admin', 'public', null, '/api/chat/[chatId]/messages', 403],
-        ['admin', 'public', null, '/api/agents', 403],
-        ['admin', 'public', null, '/(app)/agents/new', 403],
+        ['admin', 'public', null, '/api/scheduled-tasks', 403],
+        ['admin', 'public', null, '/(app)/scheduled', 403],
         ['admin', 'public', null, '/api/search', 200],
         ['admin', 'admin', null, '/api/chat', 200],
         ['user', 'user', null, '/api/chat', 200],

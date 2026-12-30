@@ -75,7 +75,6 @@ export class ChatRepository {
         userId: string,
         title?: string,
         modelId?: string,
-        agentId?: string,
         projectId?: string,
     ): Promise<Chat> {
         const chatId = ulid()
@@ -86,7 +85,6 @@ export class ChatRepository {
                 userId,
                 title,
                 modelId: modelId || null,
-                agentId: agentId || null,
                 projectId: projectId || null,
             })
             .returning()

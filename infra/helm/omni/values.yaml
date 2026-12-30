@@ -18,7 +18,6 @@ config:
   sessionCookieName: auth-session
   sessionDurationDays: 7
   aiAnswerEnabled: false
-  agentsEnabled: false
   # Set to true to show the Document Conversion settings when you run Docling
   # outside this chart (set config.docling.url too). It is turned on for you
   # when docling.enabled is true.

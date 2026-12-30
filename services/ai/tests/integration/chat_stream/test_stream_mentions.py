@@ -1,4 +1,4 @@
-"""Agent chats, standalone endpoints and mention expansion."""
+"""Standalone endpoints and mention expansion."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from ulid import ULID
-import db.connection
 from db import MessagesRepository
 from routers import chat_router
 from state import AppState
@@ -21,70 +20,6 @@ from tests.integration.chat_stream.support import (
 
 
 pytestmark = pytest.mark.integration
-
-
-class TestAgentChat:
-    """The ``chat.agent_id != None`` branch: agent registry, system prompt,
-    memory scoping, no approval flow."""
-
-    @pytest.mark.asyncio
-    async def test_agent_chat_uses_agent_system_prompt(
-        self, db_pool, seeded_chat, redis_client, redis_keys
-    ):
-        """Agent chat creates a different registry and system prompt.  Basic
-        streaming should still work end-to-end."""
-        chat_id, user_id, model_id = seeded_chat
-
-        # Create an agent
-        agent_id = str(ULID())
-        async with db_pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO agents
-                     (id, user_id, name, instructions, agent_type,
-                      schedule_type, schedule_value, is_enabled, is_deleted)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)""",
-                agent_id,
-                user_id,
-                "Test Agent",
-                "You are a test agent.",
-                "user",
-                "interval",
-                "3600",
-                True,
-                False,
-            )
-
-        # Update the seeded chat to be an agent chat
-        async with db_pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE chats SET agent_id = $1 WHERE id = $2",
-                agent_id,
-                chat_id,
-            )
-
-        llm = GatedRecordingLLM([("text", "Agent response.")], model_id)
-
-        app = _build_chat_app(llm, redis_client, model_id)
-        async with _client(app) as client:
-            events = await collect_sse_events(client, chat_id)
-
-        assert any(
-            et in ("end_of_stream", "stream_error") for et, _, _ in events
-        ), "No terminal event in agent chat"
-
-        msg_events = [et for et, _, _ in events if et == "message"]
-        assert msg_events, "No message events in agent chat"
-
-        db_msgs = await MessagesRepository().get_active_path(chat_id)
-        assistant_msgs = [m for m in db_msgs if m.message["role"] == "assistant"]
-        assert assistant_msgs, "No assistant message in agent chat DB"
-
-        # The LLM's system prompt should contain agent instructions
-        assert len(llm.calls) == 1, f"Expected 1 LLM call, got {len(llm.calls)}"
-        system_prompt = llm.calls[0].get("system_prompt", "")
-        assert (
-            "Test Agent" in system_prompt or "test agent" in system_prompt
-        ), f"Agent instructions not found in system prompt: {system_prompt[:200]}"
 
 
 class TestStandaloneEndpoints:

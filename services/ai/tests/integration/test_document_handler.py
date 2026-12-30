@@ -19,7 +19,6 @@ pytestmark = pytest.mark.integration
 
 def _ctx(
     user_email: str | None,
-    skip: bool = False,
     user_groups: list[str] | None = None,
 ) -> ToolContext:
     return ToolContext(
@@ -27,7 +26,6 @@ def _ctx(
         user_id="test-user",
         user_email=user_email,
         user_groups=user_groups,
-        skip_permission_check=skip,
     )
 
 
@@ -141,26 +139,6 @@ class TestDocumentHandlerPermissions:
             "read_document",
             {"id": doc_id, "name": "eng-only.txt"},
             _ctx("alice@co.com", user_groups=["eng@co.com"]),
-        )
-        assert "not found" not in result.content[0]["text"].lower()
-
-    @pytest.mark.asyncio
-    async def test_skip_permission_check_bypasses(
-        self, db_pool, doc_handler, test_user_id
-    ):
-        source_id = await create_test_source(db_pool, test_user_id, "google_drive")
-        doc_id = await create_test_document(
-            db_pool,
-            source_id,
-            "secret.txt",
-            "content",
-            permissions={"public": False, "users": ["alice@co.com"], "groups": []},
-        )
-
-        result = await doc_handler.execute(
-            "read_document",
-            {"id": doc_id, "name": "secret.txt"},
-            _ctx("bob@co.com", skip=True),
         )
         assert "not found" not in result.content[0]["text"].lower()
 

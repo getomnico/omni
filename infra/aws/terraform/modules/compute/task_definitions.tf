@@ -123,8 +123,7 @@ resource "aws_ecs_task_definition" "web" {
       { name = "ORIGIN", value = local.app_url },
       { name = "APP_URL", value = local.app_url },
       { name = "TRUSTED_PROXIES", value = var.trusted_proxies },
-      { name = "AI_ANSWER_ENABLED", value = var.ai_answer_enabled },
-      { name = "AGENTS_ENABLED", value = var.agents_enabled }
+      { name = "AI_ANSWER_ENABLED", value = var.ai_answer_enabled }
     ])
 
     secrets = concat(local.common_secrets, [
@@ -293,8 +292,7 @@ resource "aws_ecs_task_definition" "ai" {
       { name = "APP_URL", value = local.app_url },
       { name = "AGENT_MAX_ITERATIONS", value = var.agent_max_iterations },
       { name = "DEFAULT_MAX_TOKENS", value = var.default_max_tokens },
-      { name = "APPROVAL_TIMEOUT_SECONDS", value = var.approval_timeout_seconds },
-      { name = "AGENTS_ENABLED", value = var.agents_enabled }
+      { name = "APPROVAL_TIMEOUT_SECONDS", value = var.approval_timeout_seconds }
     ])
 
     secrets = concat(local.common_secrets, [

@@ -5,7 +5,6 @@ import {
     chatRepository,
     continuationMessageId,
 } from '$lib/server/db/chats.js'
-import { getAgent } from '$lib/server/db/agents.js'
 import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
@@ -18,16 +17,6 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     const chat = await chatRepository.get(chatId)
     if (!chat) return json({ error: 'Chat not found' }, { status: 404 })
     if (chat.userId !== locals.user.id) return json({ error: 'Forbidden' }, { status: 403 })
-    if (chat.agentId) {
-        const agent = await getAgent(chat.agentId)
-        if (!agent) return json({ error: 'Chat agent not found' }, { status: 404 })
-        if (agent.agentType === 'org' && locals.user.role !== 'admin') {
-            return json({ error: 'Forbidden' }, { status: 403 })
-        }
-        if (agent.agentType === 'user' && agent.userId !== locals.user.id) {
-            return json({ error: 'Forbidden' }, { status: 403 })
-        }
-    }
 
     let payload: unknown
     try {

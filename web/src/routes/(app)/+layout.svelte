@@ -26,7 +26,6 @@
         Check,
         Pencil,
         Trash2,
-        Bot,
         BookOpen,
         Clock,
         Folder,
@@ -546,9 +545,6 @@
         <SidebarGroup class="mt-3 p-0">
             <SidebarGroupContent>
                 <SidebarMenu>
-                    {#if data.agentsEnabled}
-                        {@render navItem('/agents', 'Agents', Bot)}
-                    {/if}
                     {#if data.scheduledTasksEnabled}
                         {@render navItem('/scheduled', 'Scheduled', Clock, scheduledCount)}
                     {/if}

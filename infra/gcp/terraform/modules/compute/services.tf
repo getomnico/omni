@@ -120,7 +120,6 @@ resource "google_cloud_run_v2_service" "web" {
           TRUSTED_PROXIES     = "169.254.0.0/16,${var.load_balancer_ip}"
           TRUSTED_PROXY_COUNT = "2"
           AI_ANSWER_ENABLED   = var.ai_answer_enabled
-          AGENTS_ENABLED      = var.agents_enabled
         })
         content {
           name  = env.key
@@ -408,7 +407,6 @@ resource "google_cloud_run_v2_service" "ai" {
           AGENT_MAX_ITERATIONS                         = var.agent_max_iterations
           DEFAULT_MAX_TOKENS                           = var.default_max_tokens
           APPROVAL_TIMEOUT_SECONDS                     = var.approval_timeout_seconds
-          AGENTS_ENABLED                               = var.agents_enabled
         })
         content {
           name  = env.key

@@ -208,7 +208,8 @@
           "type": "boolean"
         },
         "agentsEnabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "memoryEnabled": {
           "type": "boolean",

@@ -29,7 +29,6 @@ class SearchRequest(BaseModel):
     mode: str = "hybrid"
     user_id: str | None = None
     user_email: str | None = None
-    admin_access: bool = False
     user_configuration: UserConfiguration | None = None
     is_generated_query: bool | None = None
     original_user_query: str | None = None
@@ -378,17 +377,15 @@ class SearcherClient:
         self,
         keys: list[str],
         *,
-        user_id: str | None,
-        admin_access: bool,
+        user_id: str,
         limit: int = 25,
     ) -> dict[str, list[str]]:
-        """Fetch distinct attribute values from the documents the user can read,
-        or from all documents with admin_access."""
-        params: dict[str, str | int] = {"keys": ",".join(keys), "limit": limit}
-        if admin_access:
-            params["admin_access"] = "true"
-        elif user_id is not None:
-            params["user_id"] = user_id
+        """Fetch distinct attribute values from the documents the user can read."""
+        params: dict[str, str | int] = {
+            "keys": ",".join(keys),
+            "limit": limit,
+            "user_id": user_id,
+        }
         response = await self.client.get(
             f"{self.searcher_url}/attributes/values", params=params
         )
