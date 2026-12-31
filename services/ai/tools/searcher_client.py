@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from datetime import datetime
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel
@@ -27,7 +29,6 @@ class SearchRequest(BaseModel):
     mode: str = "hybrid"
     user_id: str | None = None
     user_email: str | None = None
-    admin_access: bool = False
     user_configuration: UserConfiguration | None = None
     is_generated_query: bool | None = None
     original_user_query: str | None = None
@@ -65,6 +66,47 @@ class SearcherError(httpx.HTTPStatusError):
     """Custom error for searcher API call failures."""
 
     pass
+
+
+class ProjectScope(BaseModel):
+    kind: Literal["project"] = "project"
+    project_id: str
+
+
+class OutsideOtherProjectsScope(BaseModel):
+    kind: Literal["outside_other_projects"] = "outside_other_projects"
+    current_project_id: str | None = None
+
+
+ChatSearchScope = ProjectScope | OutsideOtherProjectsScope
+
+
+class ChatSearchRequest(BaseModel):
+    user_id: str
+    query: str
+    limit: int
+    exclude_chat_id: str | None = None
+    scope: ChatSearchScope
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class ChatSnippet(BaseModel):
+    message_id: str
+    text: str
+
+
+class ChatSearchHit(BaseModel):
+    chat_id: str
+    title: str | None
+    last_activity_at: datetime
+    message_count: int
+    source: Literal["title", "message"]
+    snippet: ChatSnippet | None
+
+
+class ChatSearchResponse(BaseModel):
+    results: list[ChatSearchHit]
 
 
 class PeopleSearchRequest(BaseModel):
@@ -168,6 +210,10 @@ class CapabilitySearchResponse(BaseModel):
     results: list[CapabilitySearchResult]
 
 
+class AttributeValuesResponse(BaseModel):
+    attributes: dict[str, list[str]]
+
+
 class SearcherClient:
     """Client for calling omni-searcher service"""
 
@@ -218,6 +264,19 @@ class SearcherClient:
         except Exception as e:
             logger.error(f"Call to searcher service failed: {e}")
             raise
+
+    async def search_chats(self, request: ChatSearchRequest) -> ChatSearchResponse:
+        """Search a user's past chats using omni-searcher."""
+        response = await self.client.post(
+            f"{self.searcher_url}/chats/search", json=request.model_dump(mode="json")
+        )
+        if response.status_code != 200:
+            raise SearcherError(
+                message=f"Chat search failed: {response.status_code} {response.text}",
+                request=response.request,
+                response=response,
+            )
+        return ChatSearchResponse.model_validate(response.json())
 
     async def search_people(self, request: PeopleSearchRequest) -> PeopleSearchResponse:
         """Search the people directory using omni-searcher service."""
@@ -315,25 +374,28 @@ class SearcherClient:
         )
 
     async def get_attribute_values(
-        self, keys: list[str], limit: int = 25
+        self,
+        keys: list[str],
+        *,
+        user_id: str,
+        limit: int = 25,
     ) -> dict[str, list[str]]:
-        """Fetch distinct values for the given attribute keys from the index."""
-        try:
-            response = await self.client.get(
-                f"{self.searcher_url}/attributes/values",
-                params={"keys": ",".join(keys), "limit": limit},
+        """Fetch distinct attribute values from the documents the user can read."""
+        params: dict[str, str | int] = {
+            "keys": ",".join(keys),
+            "limit": limit,
+            "user_id": user_id,
+        }
+        response = await self.client.get(
+            f"{self.searcher_url}/attributes/values", params=params
+        )
+        if response.status_code != 200:
+            raise SearcherError(
+                message=f"Attribute values fetch failed: {response.status_code} {response.text}",
+                request=response.request,
+                response=response,
             )
-            if response.status_code == 200:
-                data = response.json()
-                return data.get("attributes", {})
-            else:
-                logger.error(
-                    f"Attribute values fetch error: {response.status_code} - {response.text}"
-                )
-                return {}
-        except Exception as e:
-            logger.error(f"Failed to fetch attribute values: {e}")
-            return {}
+        return AttributeValuesResponse.model_validate(response.json()).attributes
 
     async def close(self):
         """Close the HTTP client"""

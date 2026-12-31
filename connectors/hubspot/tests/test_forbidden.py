@@ -19,7 +19,7 @@ async def test_sync_skips_forbidden_object_types(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]

@@ -1,4 +1,6 @@
 use std::env;
+use std::fs;
+use std::path::Path;
 use std::process;
 use url::Url;
 
@@ -78,12 +80,33 @@ fn validate_url(url: &str, var_name: &str) -> String {
     url.to_string()
 }
 
+/// Reads a part of the database login from its environment variable, or else from the file with
+/// the same name in `DATABASE_LOGIN_DIR`, where the migrator saves the login for the services.
+fn get_database_login(name: &str) -> String {
+    let dir = match env::var("DATABASE_LOGIN_DIR") {
+        Ok(dir) if env::var(name).map_or(true, |value| value.trim().is_empty()) => dir,
+        _ => return get_required_env(name),
+    };
+    let path = Path::new(&dir).join(name);
+    match fs::read_to_string(&path) {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
+        Ok(_) => {
+            eprintln!("ERROR: '{}' is empty", path.display());
+            process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("ERROR: Failed to read '{}': {}", path.display(), e);
+            process::exit(1);
+        }
+    }
+}
+
 impl DatabaseConfig {
     pub fn from_env() -> Self {
         let database_host = get_required_env("DATABASE_HOST");
-        let database_username = get_required_env("DATABASE_USERNAME");
+        let database_username = get_database_login("DATABASE_USERNAME");
         let database_name = get_required_env("DATABASE_NAME");
-        let database_password = get_required_env("DATABASE_PASSWORD");
+        let database_password = get_database_login("DATABASE_PASSWORD");
         let database_port = get_optional_env("DATABASE_PORT", "5432");
 
         let port = parse_port(&database_port, "DATABASE_PORT");

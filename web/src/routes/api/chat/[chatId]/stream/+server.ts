@@ -1,16 +1,17 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { readFile } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import { json, error } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
-import { getAgent } from '$lib/server/db/agents.js'
 import { isProviderConfigured } from '$lib/server/oauth/connectorOAuth.js'
 import { getSourceDisplayName } from '$lib/utils/icons.js'
 import { SourceType } from '$lib/types.js'
 import type { OAuthRequiredAIEvent } from '$lib/types/message.js'
 import type { Logger } from '$lib/server/logger.js'
 import type { SearchResultBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources/messages'
+import { runFolderFromQuery } from '$lib/server/runFolder'
 
 /** Wire shape of the ``title`` SSE event emitted by the proxy after a title
  *  generation completes on first connect. */
@@ -19,11 +20,13 @@ type TitleEvent = {
 }
 
 /** An Omni extension of the SDK SearchResultBlockParam that includes the
- *  internal source_type and document_id fields, which the AI service attaches
- *  for rendering but strips before forwarding to external LLM APIs. */
+ *  internal source_type, document_id, date and content_type fields, which the AI
+ *  service attaches for rendering but strips before forwarding to external LLM APIs. */
 type OmniSearchResultBlockParam = SearchResultBlockParam & {
     source_type?: string | null
     document_id?: string
+    date?: string
+    content_type?: string
 }
 
 /** Any content block inside a tool_result's content array. */
@@ -197,7 +200,7 @@ async function triggerTitleGeneration(
 
         logger.info('Triggering title generation', { chatId })
 
-        const response = await fetch(`${env.AI_SERVICE_URL}/chat/${chatId}/generate_title`, {
+        const response = await serviceFetch(`${env.AI_SERVICE_URL}/chat/${chatId}/generate_title`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -252,17 +255,10 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
     if (chat.userId !== locals.user.id) {
         return json({ error: 'Forbidden' }, { status: 403 })
     }
-    if (chat.agentId) {
-        const agent = await getAgent(chat.agentId)
-        if (!agent) {
-            return json({ error: 'Chat agent not found' }, { status: 404 })
-        }
-        if (agent.agentType === 'org' && locals.user.role !== 'admin') {
-            return json({ error: 'Admin access required' }, { status: 403 })
-        }
-        if (agent.agentType === 'user' && agent.userId !== locals.user.id) {
-            return json({ error: 'Forbidden' }, { status: 403 })
-        }
+
+    const runFolder = runFolderFromQuery(url.searchParams, locals.session?.deviceId ?? null)
+    if (!runFolder.ok) {
+        return sseErrorResponse(runFolder.error)
     }
 
     const replayPath = replayStreamFixturePath(cookies)
@@ -283,13 +279,15 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         // the AI service so it can resume the buffered run from that point.
         const lastEventId =
             request.headers.get('last-event-id') ?? url.searchParams.get('last_event_id')
-        let streamUrl = chat.agentId
-            ? `${env.AI_SERVICE_URL}/chat/${chatId}/stream?auto_start=true`
-            : `${env.AI_SERVICE_URL}/chat/${chatId}/stream`
-        if (lastEventId) {
-            streamUrl += `${streamUrl.includes('?') ? '&' : '?'}last_event_id=${encodeURIComponent(lastEventId)}`
+        const aiQuery = new URLSearchParams()
+        if (lastEventId) aiQuery.set('last_event_id', lastEventId)
+        if (runFolder.folder) {
+            aiQuery.set('local_device_id', runFolder.folder.deviceId)
+            aiQuery.set('local_root_id', runFolder.folder.rootId)
         }
-        const response = await fetch(streamUrl, {
+        const aiSearch = aiQuery.toString()
+        const streamUrl = `${env.AI_SERVICE_URL}/chat/${chatId}/stream${aiSearch ? `?${aiSearch}` : ''}`
+        const response = await serviceFetch(streamUrl, {
             signal: abortController.signal,
             headers: lastEventId ? { 'Last-Event-ID': lastEventId } : undefined,
         })
@@ -358,7 +356,31 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                     }
 
                     while (true) {
-                        const { done, value } = await reader.read()
+                        let chunk: ReadableStreamReadResult<Uint8Array>
+                        try {
+                            chunk = await reader.read()
+                        } catch (error) {
+                            if (!abortController.signal.aborted) {
+                                // Ending the response, rather than reporting an error,
+                                // lets the browser reconnect from its last event id:
+                                // the run goes on in omni-ai's buffer.
+                                logger.warn(
+                                    'Lost the omni-ai chat stream; the browser will reconnect',
+                                    {
+                                        chatId,
+                                        error:
+                                            error instanceof Error ? error.message : String(error),
+                                    },
+                                )
+                            }
+                            try {
+                                controller.close()
+                            } catch {
+                                // The browser may have disconnected first.
+                            }
+                            break
+                        }
+                        const { done, value } = chunk
 
                         if (done) {
                             try {
@@ -478,6 +500,15 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
                                                             ? {
                                                                   document_id:
                                                                       searchResult.document_id,
+                                                              }
+                                                            : {}),
+                                                        ...(searchResult.date
+                                                            ? { date: searchResult.date }
+                                                            : {}),
+                                                        ...(searchResult.content_type
+                                                            ? {
+                                                                  content_type:
+                                                                      searchResult.content_type,
                                                               }
                                                             : {}),
                                                         content: [], // Redact the highlights

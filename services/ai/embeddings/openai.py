@@ -3,9 +3,10 @@ import time
 import httpx
 import asyncio
 
-from . import EmbeddingProvider, Chunk
-from .options import resolve_chunk_size
+from . import EmbeddingProvider, EmbeddingRequestError, Chunk
+from .options import MAX_RETRY_DELAY, resolve_chunk_size
 from .usage import EmbeddingUsage, input_tokens_from_response, record_embedding_usage
+from outbound import outbound_client
 from processing import Chunker
 from provider_registry import ProviderSpec
 from .registry import (
@@ -21,9 +22,44 @@ from .registry import (
 logger = logging.getLogger(__name__)
 
 OPENAI_MAX_BATCH_SIZE = 2048
+OPENAI_MAX_TOKENS_PER_REQUEST = 300_000
 OPENAI_MAX_RETRIES = 3
 OPENAI_RETRY_DELAY = 1.0
 CHARS_PER_TOKEN = 3
+
+
+def estimated_tokens(text: str) -> int:
+    """Upper bound on the tokens ``text`` costs an OpenAI embedding model.
+
+    Byte-level BPE tokenizers cover at least one UTF-8 byte of the text with
+    every token, so no text costs more tokens than it has bytes.
+    """
+    return len(text.encode("utf-8"))
+
+
+def request_batches(texts: list[str]) -> list[list[str]]:
+    """Group texts into requests within OpenAI's per-request input and token caps.
+
+    A text that alone exceeds the token cap still gets a request of its own, so
+    the API reports its per-input limit instead of the text being dropped.
+    """
+    batches: list[list[str]] = []
+    batch: list[str] = []
+    batch_tokens = 0
+    for text in texts:
+        tokens = estimated_tokens(text)
+        if batch and (
+            len(batch) >= OPENAI_MAX_BATCH_SIZE
+            or batch_tokens + tokens > OPENAI_MAX_TOKENS_PER_REQUEST
+        ):
+            batches.append(batch)
+            batch = []
+            batch_tokens = 0
+        batch.append(text)
+        batch_tokens += tokens
+    if batch:
+        batches.append(batch)
+    return batches
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):
@@ -173,7 +209,7 @@ class OpenAIEmbeddingClient:
         self.dimensions = dimensions
         self.embeddings_url = f"{base_url}/embeddings"
 
-        self.client = httpx.AsyncClient(
+        self.client = outbound_client(
             timeout=httpx.Timeout(60.0, connect=10.0),
             limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
         )
@@ -214,7 +250,7 @@ class OpenAIEmbeddingClient:
                     logger.warning(
                         f"Rate limited, retrying after {retry_after} seconds. Response: {response.text}"
                     )
-                    await asyncio.sleep(retry_after)
+                    await asyncio.sleep(min(retry_after, MAX_RETRY_DELAY))
                 else:
                     error_msg = (
                         f"OpenAI API error: {response.status_code} - {response.text}"
@@ -223,7 +259,7 @@ class OpenAIEmbeddingClient:
                         logger.warning(f"{error_msg}, retrying...")
                         await asyncio.sleep(OPENAI_RETRY_DELAY * (2**attempt))
                     else:
-                        raise Exception(error_msg)
+                        raise EmbeddingRequestError(error_msg, response.status_code)
 
             except httpx.RequestError as e:
                 if attempt < OPENAI_MAX_RETRIES - 1:
@@ -245,11 +281,9 @@ class OpenAIEmbeddingClient:
 
         all_embeddings = []
 
-        for i in range(0, len(texts), OPENAI_MAX_BATCH_SIZE):
-            batch = texts[i : i + OPENAI_MAX_BATCH_SIZE]
-
+        for batch_number, batch in enumerate(request_batches(texts), start=1):
             logger.debug(
-                f"Generating embeddings for batch {i // OPENAI_MAX_BATCH_SIZE + 1} ({len(batch)} texts)"
+                f"Generating embeddings for batch {batch_number} ({len(batch)} texts)"
             )
 
             response = await self._make_request(batch)

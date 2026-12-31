@@ -1,6 +1,8 @@
 import { error, json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { deleteUser, getGlobal, getUser, setGlobal, setUser } from '$lib/server/db/configuration'
+import { emitSettingsChanged } from '$lib/server/extensions/admin-events'
+import { safeConfigurationFields } from '$lib/server/db/configuration'
 
 type Scope = 'global' | 'user'
 
@@ -41,7 +43,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     return json({ scope, key, value })
 }
 
-export const PATCH: RequestHandler = async ({ request, locals }) => {
+export const PATCH: RequestHandler = async (event) => {
+    const { request, locals } = event
+    // Don't read a body from someone who isn't signed in.
+    if (!locals.user) throw error(401, 'Unauthorized')
     const body = parseBody(await request.json().catch(() => null))
     if (!body) {
         throw error(400, 'Body must be { scope: "global"|"user", key: string, value: object|null }')
@@ -51,7 +56,15 @@ export const PATCH: RequestHandler = async ({ request, locals }) => {
         if (body.value === null) {
             throw error(400, 'Cannot clear a global configuration (value: null)')
         }
+        const before = await getGlobal(body.key)
         await setGlobal(body.key, body.value)
+        await emitSettingsChanged(event, {
+            area: 'workspace',
+            setting: body.key,
+            before,
+            after: body.value,
+            safe: safeConfigurationFields(body.key),
+        })
     } else if (body.value === null) {
         await deleteUser(userId, body.key)
     } else {

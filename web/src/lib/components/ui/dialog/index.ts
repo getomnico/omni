@@ -8,6 +8,7 @@ import Content from './dialog-content.svelte'
 import Description from './dialog-description.svelte'
 import Trigger from './dialog-trigger.svelte'
 import Close from './dialog-close.svelte'
+import Body from './dialog-body.svelte'
 
 const Root = DialogPrimitive.Root
 const Portal = DialogPrimitive.Portal
@@ -23,6 +24,7 @@ export {
     Content,
     Description,
     Close,
+    Body,
     //
     Root as Dialog,
     Title as DialogTitle,
@@ -34,4 +36,5 @@ export {
     Content as DialogContent,
     Description as DialogDescription,
     Close as DialogClose,
+    Body as DialogBody,
 }

@@ -1,0 +1,773 @@
+[
+  {
+    "connector_id": "atlassian",
+    "display_name": "Atlassian",
+    "description": "Search Confluence pages and Jira issues",
+    "source_types": [
+      {
+        "slug": "confluence",
+        "aliases": [
+          "wiki"
+        ],
+        "default_sync_interval_seconds": 3600
+      },
+      {
+        "slug": "jira",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://auth.atlassian.com/authorize",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {
+        "resource": "https://mcp.atlassian.com/v2/mcp"
+      },
+      "grant_types": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "identity_scopes": [
+        "read:me",
+        "offline_access"
+      ],
+      "issuer_source_config_key": null,
+      "pkce_required": true,
+      "provider": "atlassian",
+      "registration_endpoint": "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3/dcr/register",
+      "registration_requires_initial_access_token": false,
+      "resource": "https://mcp.atlassian.com/v2/mcp",
+      "scope_separator": " ",
+      "scopes": {
+        "confluence": {
+          "read": [
+            "read:confluence:agent-interface",
+            "search:confluence:agent-interface"
+          ],
+          "write": [
+            "read:confluence:agent-interface",
+            "search:confluence:agent-interface",
+            "write:confluence:agent-interface"
+          ]
+        },
+        "jira": {
+          "read": [
+            "read:jira:agent-interface",
+            "search:jira:agent-interface"
+          ],
+          "write": [
+            "read:jira:agent-interface",
+            "search:jira:agent-interface",
+            "write:jira:agent-interface"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://auth.atlassian.com/oauth/token",
+      "token_endpoint_auth_method": "none",
+      "token_response_fields": [],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": null,
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "clickup",
+    "display_name": "ClickUp",
+    "description": "Connect to ClickUp tasks and docs",
+    "source_types": [
+      {
+        "slug": "clickup",
+        "aliases": [
+          "click_up"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://mcp.clickup.com/oauth/authorize",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {
+        "resource": "https://mcp.clickup.com/mcp"
+      },
+      "grant_types": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "identity_scopes": [],
+      "issuer_source_config_key": null,
+      "pkce_required": false,
+      "provider": "clickup",
+      "registration_endpoint": "https://mcp.clickup.com/oauth/register",
+      "registration_requires_initial_access_token": false,
+      "resource": "https://mcp.clickup.com/mcp",
+      "scope_separator": " ",
+      "scopes": {
+        "clickup": {
+          "read": [
+            "read"
+          ],
+          "write": [
+            "read",
+            "write"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://mcp.clickup.com/oauth/token",
+      "token_endpoint_auth_method": "none",
+      "token_response_fields": [],
+      "userinfo_email_field": "user.email",
+      "userinfo_endpoint": null,
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "darwinbox",
+    "display_name": "Darwinbox",
+    "description": "Index Darwinbox employee directory data and expose HR workflow actions",
+    "source_types": [
+      {
+        "slug": "darwinbox",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "filesystem",
+    "display_name": "File System",
+    "description": "Index files and documents from a local filesystem",
+    "source_types": [
+      {
+        "slug": "local_files",
+        "aliases": [],
+        "default_sync_interval_seconds": 86400
+      },
+      {
+        "slug": "file_system",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "fireflies",
+    "display_name": "Fireflies",
+    "description": "Search your meeting transcripts",
+    "source_types": [
+      {
+        "slug": "fireflies",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "github",
+    "display_name": "GitHub",
+    "description": "Connect to GitHub repositories, issues, PRs, and discussions",
+    "source_types": [
+      {
+        "slug": "github",
+        "aliases": [
+          "gh"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://github.com/login/oauth/authorize",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {},
+      "grant_types": null,
+      "identity_scopes": [
+        "read:user",
+        "user:email"
+      ],
+      "issuer_source_config_key": null,
+      "pkce_required": false,
+      "provider": "github",
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "github": {
+          "read": [
+            "repo",
+            "read:org"
+          ],
+          "write": [
+            "repo"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://github.com/login/oauth/access_token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": "https://api.github.com/user/emails",
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "google",
+    "display_name": "Google Workspace",
+    "description": "Search Drive, Docs, Gmail and Chat",
+    "source_types": [
+      {
+        "slug": "google_drive",
+        "aliases": [
+          "drive",
+          "gdrive"
+        ],
+        "default_sync_interval_seconds": 1800
+      },
+      {
+        "slug": "gmail",
+        "aliases": [
+          "email",
+          "mail"
+        ],
+        "default_sync_interval_seconds": 1800
+      },
+      {
+        "slug": "google_chat",
+        "aliases": [
+          "gchat",
+          "chat"
+        ],
+        "default_sync_interval_seconds": 1800
+      }
+    ],
+    "access_modes": [
+      "org_wide",
+      "per_user"
+    ],
+    "oauth": {
+      "auth_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "grant_types": null,
+      "identity_scopes": [
+        "email",
+        "profile"
+      ],
+      "issuer_source_config_key": null,
+      "pkce_required": false,
+      "provider": "google",
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "gmail": {
+          "read": [
+            "https://www.googleapis.com/auth/gmail.readonly"
+          ],
+          "write": [
+            "https://www.googleapis.com/auth/gmail.send",
+            "https://www.googleapis.com/auth/gmail.modify"
+          ]
+        },
+        "google_drive": {
+          "read": [
+            "https://www.googleapis.com/auth/drive.readonly"
+          ],
+          "write": [
+            "https://www.googleapis.com/auth/drive.file",
+            "https://www.googleapis.com/auth/documents",
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/presentations"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": "https://www.googleapis.com/oauth2/v3/userinfo",
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "google_ads",
+    "display_name": "Google Ads",
+    "description": "Index Google Ads account structure and run live campaign analysis reports",
+    "source_types": [
+      {
+        "slug": "google_ads",
+        "aliases": [
+          "googleads",
+          "ads"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "grant_types": null,
+      "identity_scopes": [
+        "email",
+        "profile"
+      ],
+      "issuer_source_config_key": null,
+      "pkce_required": false,
+      "provider": "google_ads",
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "google_ads": {
+          "read": [
+            "https://www.googleapis.com/auth/adwords"
+          ],
+          "write": [
+            "https://www.googleapis.com/auth/adwords"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": "https://www.googleapis.com/oauth2/v3/userinfo",
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "hubspot",
+    "display_name": "HubSpot",
+    "description": "Connect to HubSpot CRM contacts, companies, deals, and more",
+    "source_types": [
+      {
+        "slug": "hubspot",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "imap",
+    "display_name": "IMAP",
+    "description": "Index emails from any IMAP-compatible mailbox",
+    "source_types": [
+      {
+        "slug": "imap",
+        "aliases": [
+          "email",
+          "mail"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "linear",
+    "display_name": "Linear",
+    "description": "Connect to Linear issues, projects, and documents",
+    "source_types": [
+      {
+        "slug": "linear",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "microsoft",
+    "display_name": "Microsoft",
+    "description": "Connect to OneDrive, SharePoint, Outlook mail, calendar, and Teams",
+    "source_types": [
+      {
+        "slug": "one_drive",
+        "aliases": [
+          "onedrive"
+        ],
+        "default_sync_interval_seconds": 1800
+      },
+      {
+        "slug": "share_point",
+        "aliases": [
+          "sharepoint"
+        ],
+        "default_sync_interval_seconds": 3600
+      },
+      {
+        "slug": "outlook",
+        "aliases": [
+          "email",
+          "mail"
+        ],
+        "default_sync_interval_seconds": 1800
+      },
+      {
+        "slug": "outlook_calendar",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      },
+      {
+        "slug": "ms_teams",
+        "aliases": [
+          "msteams"
+        ],
+        "default_sync_interval_seconds": 1800
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {},
+      "grant_types": null,
+      "identity_scopes": [
+        "openid",
+        "profile",
+        "email",
+        "offline_access",
+        "User.Read"
+      ],
+      "issuer_source_config_key": null,
+      "pkce_required": false,
+      "provider": "microsoft",
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "ms_teams": {
+          "read": [
+            "Channel.ReadBasic.All",
+            "ChannelMessage.Read.All",
+            "Team.ReadBasic.All"
+          ],
+          "write": [
+            "ChannelMessage.Send"
+          ]
+        },
+        "one_drive": {
+          "read": [
+            "Files.Read.All"
+          ],
+          "write": [
+            "Files.ReadWrite.All"
+          ]
+        },
+        "outlook": {
+          "read": [
+            "Mail.Read"
+          ],
+          "write": [
+            "Mail.ReadWrite",
+            "Mail.Send"
+          ]
+        },
+        "outlook_calendar": {
+          "read": [
+            "Calendars.Read"
+          ],
+          "write": [
+            "Calendars.ReadWrite"
+          ]
+        },
+        "share_point": {
+          "read": [
+            "Sites.Read.All",
+            "Files.Read.All"
+          ],
+          "write": [
+            "Sites.ReadWrite.All",
+            "Files.ReadWrite.All"
+          ]
+        }
+      },
+      "supports_org_oauth": true,
+      "token_endpoint": "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [],
+      "userinfo_email_field": "userPrincipalName",
+      "userinfo_endpoint": "https://graph.microsoft.com/v1.0/me",
+      "validate_endpoint_urls": false
+    }
+  },
+  {
+    "connector_id": "nextcloud",
+    "display_name": "Nextcloud",
+    "description": "Index files and documents from a Nextcloud instance via WebDAV",
+    "source_types": [
+      {
+        "slug": "nextcloud",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "notion",
+    "display_name": "Notion",
+    "description": "Index pages and databases from a Notion workspace",
+    "source_types": [
+      {
+        "slug": "notion",
+        "aliases": [],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "paperless_ngx",
+    "display_name": "Paperless-ngx",
+    "description": "Index documents and their OCR content from paperless-ngx",
+    "source_types": [
+      {
+        "slug": "paperless_ngx",
+        "aliases": [
+          "paperless"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ]
+  },
+  {
+    "connector_id": "salesforce",
+    "display_name": "Salesforce",
+    "description": "Index Salesforce accounts, contacts, opportunities, leads, cases and tasks",
+    "source_types": [
+      {
+        "slug": "salesforce",
+        "aliases": [
+          "sf"
+        ],
+        "default_sync_interval_seconds": 3600
+      }
+    ],
+    "oauth": {
+      "auth_endpoint": "https://login.salesforce.com/services/oauth2/authorize",
+      "client_config_provider_template": "salesforce:{source_id}",
+      "enrich_endpoint": null,
+      "extra_auth_params": {},
+      "grant_types": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "identity_scopes": [
+        "openid",
+        "email",
+        "profile"
+      ],
+      "issuer_source_config_key": "login_url",
+      "pkce_required": true,
+      "provider": "salesforce",
+      "registration_endpoint": "https://login.salesforce.com/services/oauth2/register",
+      "registration_requires_initial_access_token": true,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "salesforce": {
+          "read": [
+            "api",
+            "refresh_token"
+          ],
+          "write": [
+            "api",
+            "refresh_token"
+          ]
+        }
+      },
+      "supports_org_oauth": false,
+      "token_endpoint": "https://login.salesforce.com/services/oauth2/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [
+        "instance_url"
+      ],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": "https://login.salesforce.com/services/oauth2/userinfo",
+      "validate_endpoint_urls": true
+    }
+  },
+  {
+    "connector_id": "slack",
+    "display_name": "Slack",
+    "description": "Connect to Slack messages and files",
+    "source_types": [
+      {
+        "slug": "slack",
+        "aliases": [],
+        "default_sync_interval_seconds": 1800
+      }
+    ]
+  },
+  {
+    "connector_id": "snowflake",
+    "display_name": "Snowflake",
+    "description": "Snowflake metadata search and governed managed MCP tools",
+    "source_types": [
+      {
+        "slug": "snowflake",
+        "aliases": [
+          "sfdata"
+        ],
+        "default_sync_interval_seconds": 21600
+      }
+    ],
+    "oauth": {
+      "provider": "snowflake",
+      "auth_endpoint": "https://login.snowflake.com/oauth/authorize",
+      "token_endpoint": "https://login.snowflake.com/oauth/token-request",
+      "userinfo_endpoint": null,
+      "userinfo_email_field": "email",
+      "identity_scopes": [
+        "session:role:all",
+        "refresh_token"
+      ],
+      "scopes": {
+        "snowflake": {
+          "read": [
+            "session:role:all",
+            "refresh_token"
+          ],
+          "write": [
+            "session:role:all",
+            "refresh_token"
+          ]
+        }
+      },
+      "extra_auth_params": {},
+      "scope_separator": " ",
+      "enrich_endpoint": null,
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "token_response_fields": [],
+      "token_endpoint_auth_method": "client_secret_basic",
+      "resource": null,
+      "issuer_source_config_key": "oauth_issuer_url",
+      "client_config_provider_template": "snowflake:{source_id}",
+      "pkce_required": true,
+      "grant_types": null,
+      "validate_endpoint_urls": true,
+      "supports_org_oauth": false
+    }
+  },
+  {
+    "connector_id": "web",
+    "display_name": "Web",
+    "description": "Index content from websites and documentation sites",
+    "source_types": [
+      {
+        "slug": "web",
+        "aliases": [
+          "website"
+        ],
+        "default_sync_interval_seconds": 86400
+      }
+    ]
+  },
+  {
+    "connector_id": "windshift",
+    "display_name": "Windshift",
+    "description": "Connect to Windshift items across your workspaces",
+    "source_types": [
+      {
+        "slug": "windshift",
+        "aliases": [],
+        "default_sync_interval_seconds": 1800
+      }
+    ],
+    "access_modes": [
+      "per_user"
+    ],
+    "oauth": {
+      "provider": "windshift",
+      "auth_endpoint": "{base_url}/oauth/authorize",
+      "token_endpoint": "{base_url}/api/oauth/token",
+      "registration_endpoint": "{base_url}/api/oauth/register",
+      "userinfo_endpoint": "{base_url}/api/oauth/userinfo",
+      "userinfo_email_field": "email",
+      "identity_scopes": [],
+      "scopes": {
+        "windshift": {
+          "read": [
+            "mcp:access",
+            "items:read",
+            "items:write",
+            "workspaces:read",
+            "custom-fields:read",
+            "users:read",
+            "milestones:read",
+            "iterations:read",
+            "actions:read",
+            "pages:read",
+            "tests:read",
+            "time:read"
+          ],
+          "write": [
+            "mcp:access",
+            "items:read",
+            "items:write",
+            "workspaces:read",
+            "custom-fields:read",
+            "users:read",
+            "milestones:read",
+            "iterations:read",
+            "actions:read",
+            "pages:read",
+            "tests:read",
+            "time:read",
+            "items:delete",
+            "actions:write",
+            "pages:write",
+            "pages:delete",
+            "tests:write",
+            "time:write"
+          ]
+        }
+      },
+      "extra_auth_params": {
+        "resource": "{base_url}/mcp"
+      },
+      "scope_separator": " ",
+      "token_endpoint_auth_method": "none",
+      "registration_requires_initial_access_token": false,
+      "token_response_fields": [],
+      "pkce_required": true,
+      "grant_types": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "validate_endpoint_urls": true,
+      "supports_org_oauth": false,
+      "resource": "{base_url}/mcp",
+      "internal_base_url": null
+    }
+  },
+  {
+    "connector_id": "zendesk",
+    "display_name": "Zendesk",
+    "description": "Index Zendesk Support tickets and Help Center articles",
+    "source_types": [
+      {
+        "slug": "zendesk",
+        "aliases": [],
+        "default_sync_interval_seconds": 1800
+      }
+    ]
+  }
+]

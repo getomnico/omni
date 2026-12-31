@@ -27,7 +27,7 @@ async def _sync(
     """Run one sync and return the person events it added."""
     seen = {e["id"] for e in await get_events(harness.db_pool, source_id)}
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": sync_type}
+        "/sync", json={"source_id": source_id, "sync_mode": sync_type}
     )
     assert resp.status_code == 200, resp.text
     row = await wait_for_sync(harness.db_pool, resp.json()["sync_run_id"], timeout=60)
@@ -109,6 +109,7 @@ async def test_people_sync(
         "employee_type": "Employee",
         "cost_center": "CC-7",
         "manager_external_id": "u-grace",
+        "directory_tier": "identity_provider",
     }
     assert "department" not in people["grace@contoso.com"]
     assert _deleted(first) == {"off@contoso.com"}

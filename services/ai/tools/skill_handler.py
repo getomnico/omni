@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from callers import caller_headers
 from anthropic.types import ToolParam
 
 from db.skills import Skill, SkillsRepository
@@ -106,7 +107,9 @@ class SkillHandler:
             return
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(f"{self._connector_manager_url}/skills")
+                response = await client.get(
+                    f"{self._connector_manager_url}/skills", headers=caller_headers()
+                )
                 response.raise_for_status()
                 payload = response.json()
         except Exception as e:
@@ -267,7 +270,9 @@ class SkillHandler:
             is_error=True,
         )
 
-    def _needs_user_auth_payload(self, skill_id: str, response: httpx.Response) -> OAuthRequiredPayload | None:
+    def _needs_user_auth_payload(
+        self, skill_id: str, response: httpx.Response
+    ) -> OAuthRequiredPayload | None:
         """Build the OAuth prompt payload from a 412 needs_user_auth response.
 
         Falls back to the skill's own source identity when the response omits
@@ -289,7 +294,9 @@ class SkillHandler:
         provider = field("provider", None)
         oauth_start_url = field("oauth_start_url", None)
         source_id = field("source_id", skill_record.source_id if skill_record else None)
-        source_type = field("source_type", skill_record.source_type if skill_record else None)
+        source_type = field(
+            "source_type", skill_record.source_type if skill_record else None
+        )
         if provider and oauth_start_url and source_id and source_type:
             return OAuthRequiredPayload(
                 source_id=source_id,
@@ -315,6 +322,7 @@ class SkillHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/skill",
+                    headers=caller_headers(),
                     json=self._connector_skill_request(skill_id),
                 )
                 if response.status_code == 412:
@@ -358,6 +366,7 @@ class SkillHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/skill",
+                    headers=caller_headers(),
                     json=self._connector_skill_request(skill_id),
                 )
                 response.raise_for_status()
@@ -455,9 +464,7 @@ class SkillHandler:
                 continue
             title = result.data.get("title") or skill_id
             snippet_text = (
-                result.data.get("description")
-                or result.data.get("body")
-                or ""
+                result.data.get("description") or result.data.get("body") or ""
             )
             matches.append((skill_id, title, self._snippet(snippet_text)))
         return matches

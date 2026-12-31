@@ -547,7 +547,7 @@ async def test_library_skill_uses_configured_owner_when_context_has_no_user(tmp_
     result = await handler.execute(
         "load_skill",
         {"skill": f"library:{skill_id}"},
-        ToolContext(chat_id="agent-run", user_id=None, skip_permission_check=True),
+        ToolContext(chat_id="agent-run", user_id=None),
     )
 
     assert not result.is_error

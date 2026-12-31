@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
+import { isPublicIp, isRfc1918 } from '$lib/server/ipAddress'
 import { AuthType } from '$lib/types'
 
 export interface RemoteMcpConfig {
@@ -40,50 +41,9 @@ export interface RemoteMcpIpPolicy {
     allowPrivate?: boolean
 }
 
-function isRfc1918Address(parts: number[]): boolean {
-    const [a, b] = parts
-    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-}
-
 export function isRemoteMcpBlockedIp(address: string, policy: RemoteMcpIpPolicy = {}): boolean {
-    const family = net.isIP(address)
-    if (family === 4) {
-        const parts = address.split('.').map((p) => Number.parseInt(p, 10))
-        const [a, b, c] = parts
-        if (policy.allowPrivate && isRfc1918Address(parts)) return false
-        return (
-            a === 0 ||
-            a === 10 ||
-            a === 127 ||
-            (a === 100 && b >= 64 && b <= 127) ||
-            (a === 169 && b === 254) ||
-            (a === 172 && b >= 16 && b <= 31) ||
-            (a === 192 && b === 0 && c === 0) ||
-            (a === 192 && b === 0 && c === 2) ||
-            (a === 192 && b === 88 && c === 99) ||
-            (a === 192 && b === 168) ||
-            (a === 198 && (b === 18 || b === 19)) ||
-            (a === 198 && b === 51 && c === 100) ||
-            (a === 203 && b === 0 && c === 113) ||
-            a >= 224
-        )
-    }
-    if (family === 6) {
-        const normalized = address.toLowerCase()
-        const mappedV4 = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1]
-        if (mappedV4) return isRemoteMcpBlockedIp(mappedV4)
-        return (
-            normalized === '::' ||
-            normalized === '::1' ||
-            normalized.startsWith('fc') ||
-            normalized.startsWith('fd') ||
-            normalized.startsWith('fe80:') ||
-            normalized.startsWith('ff') ||
-            normalized.startsWith('2001:db8:') ||
-            normalized.startsWith('2002:')
-        )
-    }
-    return true
+    if (policy.allowPrivate && isRfc1918(address)) return false
+    return !isPublicIp(address)
 }
 
 export function validateRemoteMcpUrl(endpointUrl: string): URL {

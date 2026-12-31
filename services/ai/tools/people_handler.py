@@ -60,7 +60,7 @@ class PeopleSearchHandler:
                         },
                         "manager": {
                             "type": "string",
-                            "description": "Filter results to the direct reports of this manager (by name or employee id), e.g. 'Priya Sharma'. Use to find who reports to someone.",
+                            "description": "Filter results to the direct reports of this manager, by full name, employee id or email, e.g. 'Priya Sharma'. Use to find who reports to someone.",
                         },
                         "job_title": {
                             "type": "string",

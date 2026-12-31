@@ -13,7 +13,6 @@ from typing import Any, cast
 
 from anthropic.types import ContentBlockParam, MessageParam, ToolParam
 
-from agents.models import AgentRunLog
 from config import (
     COMPACTION_RECENT_MESSAGES_COUNT,
     COMPACTION_SUMMARY_MAX_TOKENS,
@@ -721,108 +720,6 @@ Summary:"""
         )
         return PreparedConversation(
             messages=[summary_message] + split.recent_messages,
-            latest_compaction=latest_compaction,
-            model_context=model_context,
-            summarizer_context=summarizer_context,
-        )
-
-    async def prepare_agent_conversation(
-        self,
-        *,
-        run_id: str,
-        log_rows: list[AgentRunLog],
-        compactions_repo: CompactionsRepository,
-        target_provider: LLMProvider,
-        tools: list[ToolParam],
-        system_prompt: str,
-        max_output_tokens: int,
-        coalesce_messages: Callable[[list[AgentRunLog]], list[MessageParam]],
-    ) -> PreparedConversation:
-        model_context = await target_provider.get_context_window_tokens()
-        summarizer_context = await self.llm_provider.get_context_window_tokens()
-        latest_compaction = await compactions_repo.get_latest_for_agent_run(run_id)
-
-        previous_anchor_index: int | None = None
-        has_prior_summary = False
-        if latest_compaction is not None:
-            previous_anchor_index = next(
-                (
-                    i
-                    for i, row in enumerate(log_rows)
-                    if row.id == latest_compaction.anchor_log_id
-                ),
-                None,
-            )
-
-        if latest_compaction is not None and previous_anchor_index is not None:
-            has_prior_summary = True
-            provider_messages = [
-                cast(MessageParam, dict(latest_compaction.summary_message))
-            ] + coalesce_messages(log_rows[previous_anchor_index + 1 :])
-        else:
-            provider_messages = coalesce_messages(log_rows)
-
-        if not self.needs_compaction(
-            provider_messages,
-            tools,
-            system_prompt=system_prompt,
-            context_window_tokens=model_context.tokens,
-            max_output_tokens=max_output_tokens,
-        ):
-            return PreparedConversation(
-                messages=provider_messages,
-                latest_compaction=latest_compaction,
-                model_context=model_context,
-                summarizer_context=summarizer_context,
-            )
-
-        logger.info("Creating durable compaction for agent run %s", run_id)
-        start_index = previous_anchor_index + 1 if has_prior_summary else 0
-        segment_rows = log_rows[start_index:]
-        segment_messages = [row.message for row in segment_rows]
-        split = self.select_compaction_split(
-            segment_messages,
-            tools=tools,
-            system_prompt=system_prompt,
-            context_window_tokens=model_context.tokens,
-            max_output_tokens=max_output_tokens,
-        )
-        if split.anchor_index is None or not split.old_messages:
-            logger.warning(
-                "Agent run %s needs compaction but no safe anchor was found", run_id
-            )
-            return PreparedConversation(
-                messages=provider_messages,
-                latest_compaction=latest_compaction,
-                model_context=model_context,
-                summarizer_context=summarizer_context,
-            )
-
-        anchor_row = segment_rows[split.anchor_index]
-        summary_result = await self.create_summary_result(
-            split.old_messages,
-            previous_summary=(latest_compaction.summary if has_prior_summary else None),
-            summarizer_context_window_tokens=summarizer_context.tokens,
-        )
-        summary_message = self.make_summary_message(summary_result.summary)
-        latest_compaction = await compactions_repo.create_agent_run_compaction(
-            run_id=run_id,
-            anchor_log_id=anchor_row.id,
-            compacted_through_seq_num=anchor_row.message_seq_num,
-            previous_compaction_id=(
-                latest_compaction.id if has_prior_summary else None
-            ),
-            summary=summary_result.summary,
-            summary_message=dict(summary_message),
-            estimated_input_tokens=summary_result.estimated_input_tokens,
-            actual_input_tokens=summary_result.usage.input_tokens or None,
-            estimated_summary_tokens=summary_result.estimated_summary_tokens,
-            actual_summary_tokens=summary_result.usage.output_tokens or None,
-            metadata={"passes": summary_result.passes},
-        )
-        recent_rows = segment_rows[split.anchor_index + 1 :]
-        return PreparedConversation(
-            messages=[summary_message] + coalesce_messages(recent_rows),
             latest_compaction=latest_compaction,
             model_context=model_context,
             summarizer_context=summarizer_context,

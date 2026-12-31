@@ -14,6 +14,7 @@ from anthropic import AsyncAnthropicVertex
 from anthropic.types.message_stream_event import MessageStreamEvent
 from google import genai
 
+from outbound import checked_region
 from . import ContextWindowInfo, LLMProvider, TokenUsage
 from .anthropic import AnthropicProvider
 from .gemini import GeminiProvider
@@ -42,7 +43,7 @@ class VertexAIProvider(LLMProvider):
         return self._delegate.supports_citations
 
     def __init__(self, region: str, project_id: str, model: str):
-        self.region = region
+        self.region = checked_region(region)
         self.project_id = project_id
         self.model = model
         self.model_name = model

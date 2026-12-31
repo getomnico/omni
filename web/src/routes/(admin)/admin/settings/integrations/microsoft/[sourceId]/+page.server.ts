@@ -1,9 +1,11 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById, type UserFilterMode } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
 import { SourceType } from '$lib/types'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 const MICROSOFT_SOURCE_TYPES = new Set([
     SourceType.ONE_DRIVE,
@@ -32,7 +34,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals }) => {
+    default: async (event) => {
+        const { request, params, locals } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -71,11 +74,12 @@ export const actions: Actions = {
                 userWhitelist,
                 userBlacklist,
             })
+            await emitSourceUpdated(event, source)
 
             if (isActive) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

@@ -28,6 +28,7 @@ _BLOCKLIST_CONFIG_KEY = "web_access_policy"
 class WebSearchToolParams(BaseModel):
     query: str
     limit: int = Field(default=5, ge=1, le=_MAX_SEARCH_RESULTS)
+    objective: str | None = None
 
 
 class FetchWebPageToolParams(BaseModel):
@@ -134,24 +135,30 @@ class WebToolHandler:
         self._fetch_provider = fetch_provider
 
     def get_tools(self) -> list[ToolParam]:
+        search_properties: dict[str, dict] = {
+            "query": {
+                "type": "string",
+                "description": "Public web search query.",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Maximum number of results to return (1-10, default 5).",
+                "minimum": 1,
+                "maximum": _MAX_SEARCH_RESULTS,
+            },
+        }
+        if self._search_provider.supports_objective:
+            search_properties["objective"] = {
+                "type": "string",
+                "description": "Optional. Two or three sentences in your own words on what you are trying to find out and what a good result looks like. Used to rank results.",
+            }
         tools: list[ToolParam] = [
             {
                 "name": "web_search",
                 "description": "Search the public web for current or external information that is not expected to be in Omni's internal workplace index. Returns citation-friendly web results with title, URL, and snippets.",
                 "input_schema": {
                     "type": "object",
-                    "properties": {
-                        "query": {
-                            "type": "string",
-                            "description": "Public web search query.",
-                        },
-                        "limit": {
-                            "type": "integer",
-                            "description": "Maximum number of results to return (1-10, default 5).",
-                            "minimum": 1,
-                            "maximum": _MAX_SEARCH_RESULTS,
-                        },
-                    },
+                    "properties": search_properties,
                     "required": ["query"],
                 },
             }
@@ -196,9 +203,13 @@ class WebToolHandler:
         except ValidationError as e:
             return ToolResult(content=[{"type": "text", "text": f"Invalid parameters: {e}"}], is_error=True)
 
+        objective = (params.objective or "").strip() or None
+        if not self._search_provider.supports_objective:
+            objective = None
+
         try:
             response = await self._search_provider.search(
-                WebSearchRequest(query=params.query, limit=params.limit)
+                WebSearchRequest(query=params.query, limit=params.limit, objective=objective)
             )
         except WebProviderError as e:
             logger.warning("web_search failed: %s", e.message)

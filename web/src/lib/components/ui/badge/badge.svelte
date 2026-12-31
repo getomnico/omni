@@ -1,17 +1,16 @@
 <script lang="ts">
-    import { badgeVariants, type Variant } from './index.js'
+    import { badgeVariants } from './index.js'
     import type { HTMLAttributes } from 'svelte/elements'
+    import { cn, type WithElementRef } from '$lib/utils.js'
 
-    type $$Props = HTMLAttributes<HTMLDivElement> & {
-        variant?: Variant
-    }
-
-    export let variant: Variant = 'default'
-
-    let className: $$Props['class'] = undefined
-    export { className as class }
+    let {
+        ref = $bindable(null),
+        class: className,
+        children,
+        ...restProps
+    }: WithElementRef<HTMLAttributes<HTMLSpanElement>> = $props()
 </script>
 
-<div class={badgeVariants({ variant, class: className })} {...$$restProps}>
-    <slot />
-</div>
+<span bind:this={ref} data-slot="badge" class={cn(badgeVariants(), className)} {...restProps}>
+    {@render children?.()}
+</span>

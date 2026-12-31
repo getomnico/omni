@@ -173,6 +173,25 @@ impl McpAdapter {
         *self.cached_prompts.write().await = None;
     }
 
+    /// Servers such as Atlassian Rovo list only the tools a credential's
+    /// scopes allow, and one connector serves several sources with different
+    /// credentials. Replacing the catalog on each discovery would leave only
+    /// the last credential's tools, so each discovery adds to it instead.
+    async fn merge_cached_actions(&self, discovered: Vec<ActionDefinition>) {
+        let mut cached = self.cached_actions.write().await;
+        let mut merged = cached.take().unwrap_or_default();
+        for action in discovered {
+            match merged
+                .iter_mut()
+                .find(|existing| existing.name == action.name)
+            {
+                Some(existing) => *existing = action,
+                None => merged.push(action),
+            }
+        }
+        *cached = Some(merged);
+    }
+
     pub async fn has_cached_action(&self, name: &str) -> bool {
         self.cached_actions
             .read()
@@ -254,7 +273,7 @@ impl McpAdapter {
             resources.len(),
             prompts.len()
         );
-        *self.cached_actions.write().await = Some(actions);
+        self.merge_cached_actions(actions).await;
         *self.cached_resources.write().await = Some(resources);
         *self.cached_prompts.write().await = Some(prompts);
         Ok(())
@@ -268,7 +287,7 @@ impl McpAdapter {
         let client = self.connect(env, headers).await?;
         let actions = fetch_actions(&client, &self.tool_policy).await?;
         let _ = client.cancel().await;
-        *self.cached_actions.write().await = Some(actions.clone());
+        self.merge_cached_actions(actions.clone()).await;
         Ok(actions)
     }
 
@@ -284,7 +303,7 @@ impl McpAdapter {
             Ok(client) => {
                 let actions = fetch_actions(&client, &self.tool_policy).await?;
                 let _ = client.cancel().await;
-                *self.cached_actions.write().await = Some(actions.clone());
+                self.merge_cached_actions(actions.clone()).await;
                 Ok(actions)
             }
             Err(err) => {
@@ -696,4 +715,46 @@ async fn fetch_prompts(client: &RmcpClient) -> Result<Vec<McpPromptDefinition>> 
         });
     }
     Ok(definitions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(name: &str, description: &str) -> ActionDefinition {
+        ActionDefinition {
+            name: name.to_string(),
+            description: description.to_string(),
+            input_schema: serde_json::json!({ "type": "object", "properties": {} }),
+            mode: ActionMode::Write,
+            credential_scope: ActionCredentialScope::User,
+            required_scopes: None,
+            source_types: Vec::new(),
+            admin_only: false,
+            actor_scoped: false,
+            hidden: false,
+            origin: ActionOrigin::Mcp,
+        }
+    }
+
+    #[tokio::test]
+    async fn discoveries_with_different_credentials_add_to_the_catalog() {
+        let adapter = McpAdapter::new(McpServer::Http(HttpMcpServer::new("http://localhost")));
+
+        adapter
+            .merge_cached_actions(vec![action("createJiraIssue", "old")])
+            .await;
+        adapter
+            .merge_cached_actions(vec![
+                action("createConfluenceContent", "page"),
+                action("createJiraIssue", "new"),
+            ])
+            .await;
+
+        let cached = adapter.cached_actions.read().await.clone().unwrap();
+        assert_eq!(cached.len(), 2);
+        let jira = cached.iter().find(|a| a.name == "createJiraIssue").unwrap();
+        assert_eq!(jira.description, "new");
+        assert!(cached.iter().any(|a| a.name == "createConfluenceContent"));
+    }
 }

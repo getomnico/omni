@@ -3,6 +3,7 @@ import { db } from './index'
 import { embeddingProviders } from './schema'
 import type { EmbeddingProvider } from './schema'
 import { ulid } from 'ulid'
+import { logger } from '$lib/server/logger'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
 import type { ProviderConfigValues } from '$lib/types/provider-catalog'
 
@@ -66,6 +67,32 @@ export async function createProvider(
         .returning()
 
     return { ...provider, config: decryptConfig(provider.config) }
+}
+
+/**
+ * Saves a config as a deleted row while `use` runs. The AI service only tests saved
+ * providers, so a config is saved like this to test it before it's added or changed.
+ */
+export async function withDraftProvider<T>(
+    input: CreateEmbeddingProviderInput,
+    use: (id: string) => Promise<T>,
+): Promise<T> {
+    const id = ulid()
+    await db.insert(embeddingProviders).values({
+        id,
+        name: input.name,
+        providerType: input.providerType,
+        config: encryptConfig(input.config as Record<string, unknown>),
+        isDeleted: true,
+    })
+    try {
+        return await use(id)
+    } finally {
+        await db
+            .delete(embeddingProviders)
+            .where(eq(embeddingProviders.id, id))
+            .catch((err) => logger.error('Could not delete a tested provider config', { id, err }))
+    }
 }
 
 export async function updateProvider(

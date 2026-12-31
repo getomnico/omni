@@ -58,6 +58,12 @@ use crate::config::NextcloudConfig;
 use crate::models::NextcloudConnectorState;
 use crate::sync::{build_download_url, run_sync};
 
+/// The login goes to the server in this config, so it never comes from the caller's params.
+fn action_config(source: Option<Source>) -> Result<NextcloudConfig> {
+    let source = source.ok_or_else(|| anyhow!("Nextcloud actions require a saved source"))?;
+    NextcloudConfig::from_source_config(&source.config)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct NextcloudCredentials {
     pub username: String,
@@ -183,12 +189,12 @@ impl Connector for NextcloudConnector {
         action: &str,
         params: JsonValue,
         credentials: Option<ServiceCredential>,
-        _source: Option<Source>,
+        source: Option<Source>,
         _actor_email: Option<String>,
     ) -> Result<Response> {
         match action {
             "validate_credentials" => {
-                let config = NextcloudConfig::from_source_config(&params)?;
+                let config = action_config(source)?;
                 let creds =
                     credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
                 let nextcloud_creds: NextcloudCredentials =
@@ -203,9 +209,7 @@ impl Connector for NextcloudConnector {
                 )
             }
             "fetch_file" => {
-                // Source config (server_url etc.) is merged into params by the
-                // connector-manager before dispatch, so from_source_config works here.
-                let config = NextcloudConfig::from_source_config(&params)?;
+                let config = action_config(source)?;
                 let creds =
                     credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
                 let nextcloud_creds: NextcloudCredentials =

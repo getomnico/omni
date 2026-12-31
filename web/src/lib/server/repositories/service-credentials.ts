@@ -1,7 +1,7 @@
 import { and, eq, isNull, isNotNull } from 'drizzle-orm'
 import { db } from '$lib/server/db'
 import { serviceCredentials, type ServiceCredential } from '$lib/server/db/schema'
-import { encryptConfig } from '$lib/server/crypto/encryption'
+import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { ulid } from 'ulid'
 
 /// Public view of a per-user credential row used by admin/source UIs to list
@@ -22,6 +22,19 @@ export class ServiceCredentialsRepository {
             ),
         })
         return result ?? null
+    }
+
+    /// Names of the org-wide credential fields that hold a value, so a form can show them as
+    /// saved without sending the secrets to the browser.
+    async getStoredOrgCredentialKeys(sourceId: string): Promise<Set<string>> {
+        const row = await this.getOrgCredsBySourceId(sourceId)
+        if (!row) return new Set()
+        const values = decryptConfig(row.credentials)
+        return new Set(
+            Object.entries(values)
+                .filter(([, value]) => typeof value === 'string' && value.trim() !== '')
+                .map(([key]) => key),
+        )
     }
 
     /// Fetch a per-user credential for an org-wide source.

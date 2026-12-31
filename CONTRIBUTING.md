@@ -91,26 +91,33 @@ omni/
 
 ### Running Tests
 
-**Rust:**
-```bash
-cargo test --workspace
+Each service has a fast set and a full set.
 
-# Specific service
-cargo test -p indexer
+- **Fast tests** don't use Docker and take seconds once built. CI runs them on every pull request, for the parts it changes.
+- **Full tests** add the integration tests, which start real Postgres and Redis containers. CI doesn't run them, so run the full set for the services you changed before you merge.
 
-# With logs
-RUST_LOG=debug cargo test --workspace
-```
+| Service | Fast | Full |
+|---|---|---|
+| Rust packages, such as the searcher | `cargo test -p omni-searcher --lib --bins` | `cargo test -p omni-searcher -- --test-threads=4` |
+| Shared Rust code | `cargo test -p shared --lib` | `cargo test -p shared -- --test-threads=4` |
+| AI service (in `services/ai`) | `uv run pytest tests/unit` | `uv run pytest` |
+| Python connectors (in `connectors/<name>`) | `uv run --all-extras pytest -m "not integration"` | `uv run --all-extras pytest` |
+| Python SDK (in `sdk/python`) | `uv run --all-extras pytest` | the same |
+| TypeScript SDK (in `sdk/typescript`) | `npm test` | the same |
+| Web (in `web`) | `npm run test:unit` | `npm run test:integ` |
+| Web browser tests (in `web`) | none | `npm run test:e2e` |
 
-**Python (AI service):**
-```bash
-cd services/ai
-uv run pytest
-```
+The Rust connector SDK's MCP tests use the Python SDK's environment, so run `cd sdk/python && uv sync --all-extras` once first.
+
+The browser tests start their own database and Redis, plus stand-ins for the AI service and the searcher. They need Playwright's Chromium: run `npx playwright install chromium` once first.
+
+Rust package names are in each `Cargo.toml`. Set `RUST_LOG=debug` to see logs.
 
 ### Writing Tests
 
 - Prefer integration tests over unit tests. We use testcontainers to bring up real Postgres (ParadeDB) and Redis instances — the existing test harnesses in most services already do this.
+- Tests that need Docker go where the fast set skips them: in a Rust crate's `tests/` folder, in the AI service's `tests/integration`, in a `*.integration.test.ts` file for web, or marked `integration` in a Python connector. CI turns Docker off for the fast tests, so a misplaced one fails there.
+- Don't start a Postgres or Redis container per test. Rust tests get their own database on shared containers from `TestEnvironment::new()`. Web tests get one per file from `startTestDb()` and `startTestRedis()`.
 - For Python connector tests, there's a testing harness at `sdk/python/omni_connector/testing`.
 - Avoid unit tests just for coverage. If the behavior is better tested against a real database instance, do that instead.
 

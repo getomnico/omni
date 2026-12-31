@@ -64,7 +64,8 @@ def map_issue_to_document(
 ) -> Document:
     """Map a GitHub issue to an Omni Document."""
     labels = [l.name for l in (issue.labels or []) if hasattr(l, "name")]
-    assignee_login = issue.assignee.login if issue.assignee else ""
+    # GitHub's API version 2026-03-10 dropped `assignee`, which was the first of these.
+    assignee_login = issue.assignees[0].login if issue.assignees else ""
     milestone_title = issue.milestone.title if issue.milestone else ""
 
     title = f"[{repo_full_name}] Issue #{issue.number}: {issue.title}"

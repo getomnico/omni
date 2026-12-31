@@ -106,6 +106,58 @@ impl EnvFile {
         });
     }
 
+    /// Whether a commented line such as `# KEY=default` documents the variable.
+    pub fn has_commented_key(&self, key: &str) -> bool {
+        self.lines.iter().any(|line| {
+            line.raw
+                .trim_start()
+                .strip_prefix('#')
+                .and_then(|rest| rest.trim_start().strip_prefix(key))
+                .is_some_and(|rest| rest.starts_with('='))
+        })
+    }
+
+    /// Every value given to the variable; Compose uses the last one.
+    pub fn values(&self, key: &str) -> Vec<String> {
+        self.lines
+            .iter()
+            .filter_map(|line| match &line.kind {
+                EnvLineKind::KeyValue { key: k, value } if k == key => Some(normalize_value(value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether the value opens a quote that only closes on a later line.
+    pub fn is_multiline(&self, key: &str) -> bool {
+        self.lines.iter().any(|line| match &line.kind {
+            EnvLineKind::KeyValue { key: k, value } if k == key => {
+                value.starts_with(['"', '\'']) && {
+                    let quote = &value[..1];
+                    value.len() == 1 || !value.ends_with(quote)
+                }
+            }
+            _ => false,
+        })
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.lines.retain(|line| !line.sets(key));
+    }
+
+    pub fn comment_out(&mut self, key: &str, note: &str) {
+        let mut lines = Vec::with_capacity(self.lines.len());
+        for line in self.lines.drain(..) {
+            if line.sets(key) {
+                lines.push(EnvLine::comment(format!("# {note}")));
+                lines.push(EnvLine::comment(format!("# {}", line.raw)));
+            } else {
+                lines.push(line);
+            }
+        }
+        self.lines = lines;
+    }
+
     pub fn append_section(&mut self, title: &str, values: &[(String, String)]) {
         if values.is_empty() {
             return;
@@ -142,6 +194,20 @@ impl EnvFile {
             removed: own.difference(&target).cloned().collect(),
             common: own.intersection(&target).cloned().collect(),
         }
+    }
+}
+
+impl EnvLine {
+    fn comment(raw: String) -> Self {
+        Self {
+            raw,
+            kind: EnvLineKind::Other,
+            modified: false,
+        }
+    }
+
+    fn sets(&self, key: &str) -> bool {
+        matches!(&self.kind, EnvLineKind::KeyValue { key: k, .. } if k == key)
     }
 }
 

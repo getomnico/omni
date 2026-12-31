@@ -117,12 +117,57 @@ DATABASE_PASSWORD
 {{- if .Values.postgresql.enabled -}}{{ .Values.postgresql.auth.password }}{{- else -}}{{ .Values.externalDatabase.password }}{{- end -}}
 {{- end }}
 
+{{/*
+The login that the services use, which can read and write data but isn't the database's admin.
+On by default for the bundled database, unless serviceSecrets.existingSecret is set: a Secret made
+for an older version has no password for this login. `--reuse-values` leaves databaseServiceLogin
+unset on older releases.
+*/}}
+{{- define "omni.db.serviceLogin.enabled" -}}
+{{- $enabled := (.Values.databaseServiceLogin).enabled -}}
+{{- if kindIs "bool" $enabled -}}{{ $enabled }}{{- else -}}{{ and .Values.postgresql.enabled (not (.Values.serviceSecrets).existingSecret) }}{{- end -}}
+{{- end }}
+
+{{- define "omni.db.serviceUser" -}}
+{{- if eq (include "omni.db.serviceLogin.enabled" .) "true" -}}
+{{- default (printf "%s_service" (include "omni.db.user" .)) (.Values.databaseServiceLogin).username -}}
+{{- else -}}
+{{- include "omni.db.user" . -}}
+{{- end -}}
+{{- end }}
+
+{{- define "omni.db.servicePasswordSecretName" -}}
+{{- if eq (include "omni.db.serviceLogin.enabled" .) "true" -}}
+{{- default (include "omni.serviceSecrets.secretName" .) (.Values.databaseServiceLogin).existingSecret -}}
+{{- else -}}
+{{- include "omni.db.passwordSecretName" . -}}
+{{- end -}}
+{{- end }}
+
+{{- define "omni.db.servicePasswordSecretKey" -}}
+{{- if ne (include "omni.db.serviceLogin.enabled" .) "true" -}}
+{{- include "omni.db.passwordSecretKey" . -}}
+{{- else if (.Values.databaseServiceLogin).existingSecret -}}
+{{- .Values.databaseServiceLogin.passwordKey -}}
+{{- else -}}
+DATABASE_SERVICE_PASSWORD
+{{- end -}}
+{{- end }}
+
 {{/* Connection settings in the form every Omni service expects. */}}
 {{- define "omni.env.db" -}}
-- name: DATABASE_HOST
-  value: {{ include "omni.db.host" . | quote }}
-- name: DATABASE_PORT
-  value: {{ include "omni.db.port" . | quote }}
+- name: DATABASE_USERNAME
+  value: {{ include "omni.db.serviceUser" . | quote }}
+- name: DATABASE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "omni.db.servicePasswordSecretName" . }}
+      key: {{ include "omni.db.servicePasswordSecretKey" . }}
+{{ include "omni.env.dbConnection" . }}
+{{- end }}
+
+{{/* The same for the migrator, which uses the admin login and creates the services' login. */}}
+{{- define "omni.env.dbAdmin" -}}
 - name: DATABASE_USERNAME
   value: {{ include "omni.db.user" . | quote }}
 - name: DATABASE_PASSWORD
@@ -130,6 +175,23 @@ DATABASE_PASSWORD
     secretKeyRef:
       name: {{ include "omni.db.passwordSecretName" . }}
       key: {{ include "omni.db.passwordSecretKey" . }}
+{{- if eq (include "omni.db.serviceLogin.enabled" .) "true" }}
+- name: DATABASE_SERVICE_USERNAME
+  value: {{ include "omni.db.serviceUser" . | quote }}
+- name: DATABASE_SERVICE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "omni.db.servicePasswordSecretName" . }}
+      key: {{ include "omni.db.servicePasswordSecretKey" . }}
+{{- end }}
+{{ include "omni.env.dbConnection" . }}
+{{- end }}
+
+{{- define "omni.env.dbConnection" -}}
+- name: DATABASE_HOST
+  value: {{ include "omni.db.host" . | quote }}
+- name: DATABASE_PORT
+  value: {{ include "omni.db.port" . | quote }}
 - name: DATABASE_NAME
   value: {{ include "omni.db.name" . | quote }}
 - name: DATABASE_SSL
@@ -161,6 +223,26 @@ DATABASE_PASSWORD
     secretKeyRef:
       name: {{ include "omni.redis.secretName" . }}
       key: {{ include "omni.redis.secretKey" . }}
+{{- end }}
+{{- end }}
+
+{{/* ---- Secrets for calls between services ---- */}}
+{{- define "omni.serviceSecrets.secretName" -}}
+{{- /* `helm upgrade --reuse-values` leaves serviceSecrets unset on older releases. */ -}}
+{{- default (printf "%s-service-secrets" (include "omni.fullname" .)) ((.Values.serviceSecrets).existingSecret) -}}
+{{- end }}
+
+{{/* Call with a dict: root, services (list of names such as WEB). */}}
+{{- define "omni.env.serviceSecrets" -}}
+{{- $name := include "omni.serviceSecrets.secretName" .root -}}
+{{- range $i, $service := .services }}
+{{- if $i }}
+{{ end -}}
+- name: {{ $service }}_SERVICE_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ $name }}
+      key: {{ $service }}_SERVICE_SECRET
 {{- end }}
 {{- end }}
 
@@ -275,7 +357,7 @@ the services start before the schema exists.
 - name: PGPORT
   value: {{ include "omni.db.port" . | quote }}
 - name: PGUSER
-  value: {{ include "omni.db.user" . | quote }}
+  value: {{ include "omni.db.serviceUser" . | quote }}
 - name: PGDATABASE
   value: {{ include "omni.db.name" . | quote }}
 - name: PGCONNECT_TIMEOUT
@@ -283,8 +365,8 @@ the services start before the schema exists.
 - name: PGPASSWORD
   valueFrom:
     secretKeyRef:
-      name: {{ include "omni.db.passwordSecretName" . }}
-      key: {{ include "omni.db.passwordSecretKey" . }}
+      name: {{ include "omni.db.servicePasswordSecretName" . }}
+      key: {{ include "omni.db.servicePasswordSecretKey" . }}
 {{- if eq (include "omni.db.ssl" .) "true" }}
 - name: PGSSLMODE
   value: require
@@ -438,7 +520,12 @@ spec:
       targetPort: http
 {{- end }}
 
-{{/* Environment for one connector. Call with a dict: root, component, c. */}}
+{{/* The id that a connector registers with. */}}
+{{- define "omni.connector.id" -}}
+{{- get (dict "google-ads" "google_ads" "paperless" "paperless_ngx") . | default . -}}
+{{- end }}
+
+{{/* Environment for one connector. Call with a dict: root, component, id, c. */}}
 {{- define "omni.connector.env" -}}
 {{- $root := .root -}}
 {{ include "omni.env.otel" $root }}
@@ -448,6 +535,11 @@ spec:
   value: {{ include "omni.url.connectorManager" $root | quote }}
 - name: CONNECTOR_HOST_NAME
   value: {{ include "omni.svc" (dict "root" $root "component" .component) | quote }}
+- name: CONNECTOR_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "omni.serviceSecrets.secretName" $root }}
+      key: CONNECTOR_SECRET_{{ .id }}
 {{- if .c.redis }}
 {{ include "omni.env.redis" $root }}
 {{- end }}

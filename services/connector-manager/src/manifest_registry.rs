@@ -17,6 +17,7 @@ use shared::db::repositories::{
 use shared::models::IntegrationType;
 use thiserror::Error;
 
+use crate::catalog::warn_on_catalog_drift;
 use crate::models::ConnectorManifest;
 
 #[derive(Debug, Error)]
@@ -73,6 +74,7 @@ fn registration_from_manifest(
     Ok(ConnectorRegistration {
         id: manifest.connector_id.clone(),
         display_name: manifest.display_name.clone(),
+        description: manifest.description.clone(),
         origin,
         delivery_mode,
         source_types: manifest
@@ -100,6 +102,7 @@ pub async fn publish_manifest(
     ttl_seconds: u64,
 ) -> Result<(), ManifestRegistryError> {
     let registration = registration_from_manifest(manifest)?;
+    warn_on_catalog_drift(manifest);
     ConnectorRegistryRepository::new(db_pool.pool().clone())
         .register(&registration)
         .await?;

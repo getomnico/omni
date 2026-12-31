@@ -4,6 +4,7 @@ import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { SourceType, type DarwinboxSourceConfig } from '$lib/types'
 import { buildDarwinboxConfig, extractApiError } from '$lib/darwinbox-config'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -23,7 +24,8 @@ function list(form: FormData, name: string): string[] {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals, fetch }) => {
+    default: async (event) => {
+        const { request, params, locals, fetch } = event
         requireAdmin(locals)
         const source = await getSourceById(params.sourceId)
         if (!source) throw error(404, 'Source not found')
@@ -47,6 +49,7 @@ export const actions: Actions = {
                 JSON.stringify(previous.authorization?.participant_emails) !==
                 JSON.stringify(candidate.authorization?.participant_emails)
             await updateSourceById(source.id, { config: candidate })
+            await emitSourceUpdated(event, source)
             if (needsSync && source.isActive) {
                 const response = await fetch(`/api/sources/${source.id}/sync`, {
                     method: 'POST',

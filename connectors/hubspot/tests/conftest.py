@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -385,6 +386,9 @@ def connector_server(connector_port: int) -> str:
     import os
 
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
+    os.environ["CONNECTOR_SECRET"] = connector_secret("hubspot")
+    os.environ.setdefault("CONNECTOR_HOST_NAME", "host.docker.internal")
+    os.environ.setdefault("PORT", str(connector_port))
 
     from hubspot_connector import HubSpotConnector
     from omni_connector.server import create_app
@@ -456,7 +460,7 @@ async def source_id(
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
     async with httpx.AsyncClient(
-        base_url=harness.connector_manager_url, timeout=30
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
     ) as client:
         yield client
 

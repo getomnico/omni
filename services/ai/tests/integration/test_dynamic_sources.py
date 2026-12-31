@@ -8,24 +8,21 @@ Validates the full flow:
 Uses existing db_pool/redis fixtures from conftest.py.
 """
 
-import json
+import hashlib
+import os
 import subprocess
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from starlette.requests import Request
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.waiting_utils import wait_for_logs
 from ulid import ULID
 
 from db import UsersRepository
-from agents.executor import _build_agent_registry
-from agents.models import Agent
 from db.models import Chat, Source
 import db.connection
 from prompts import build_chat_system_prompt
@@ -42,6 +39,16 @@ REPO_ROOT = (
     Path(__file__).resolve().parents[4]
 )  # services/ai/tests/integration -> repo root
 CM_IMAGE_TAG = "omni-connector-manager:test"
+CONNECTOR_SECRETS_KEY = "test-connector-secrets-key-0123456789"
+
+
+def connector_headers(connector_id: str) -> dict[str, str]:
+    """What a connector sends to prove which one it is."""
+
+    def digest(value: str) -> str:
+        return hashlib.sha256(f"{CONNECTOR_SECRETS_KEY}:{value}".encode()).hexdigest()
+
+    return {"omni-caller-secret": f"{connector_id}.{digest(digest(connector_id))}"}
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +75,7 @@ def connector_manager_image():
         timeout=600,
     )
     if result.returncode != 0:
-        pytest.skip(f"Failed to build connector-manager image: {result.stderr[-500:]}")
+        pytest.fail(f"Failed to build connector-manager image: {result.stderr[-500:]}")
     return CM_IMAGE_TAG
 
 
@@ -94,11 +101,20 @@ def connector_manager_container(
         .with_exposed_ports(8090)
         .with_env("DATABASE_HOST", "host.docker.internal")
         .with_env("DATABASE_PORT", str(pg_port))
-        .with_env("DATABASE_USERNAME", "test")
-        .with_env("DATABASE_PASSWORD", "test")
+        .with_env("DATABASE_USERNAME", "test_service")
+        .with_env("DATABASE_PASSWORD", "test-service")
         .with_env("DATABASE_NAME", "test")
         .with_env("REDIS_URL", f"redis://host.docker.internal:{redis_port}")
         .with_env("PORT", "8090")
+        .with_env("AI_SERVICE_URL", "http://localhost:9999")
+        .with_env("CONNECTOR_SECRETS_KEY", CONNECTOR_SECRETS_KEY)
+        .with_env("WEB_SERVICE_SECRET", os.environ["WEB_SERVICE_SECRET"])
+        .with_env("AI_SERVICE_SECRET", os.environ["AI_SERVICE_SECRET"])
+        .with_env("SEARCHER_SERVICE_SECRET", os.environ["SEARCHER_SERVICE_SECRET"])
+        .with_env(
+            "CONNECTOR_MANAGER_SERVICE_SECRET",
+            os.environ["CONNECTOR_MANAGER_SERVICE_SECRET"],
+        )
     )
     # Allow container to reach host-mapped ports via host.docker.internal
     container._kwargs = {"extra_hosts": {"host.docker.internal": "host-gateway"}}
@@ -187,12 +203,6 @@ async def _cleanup_sources(conn, created_by: str):
     await conn.execute("DELETE FROM sources WHERE created_by = $1", created_by)
 
 
-def _make_request(app: FastAPI) -> Request:
-    """Create a minimal Starlette Request bound to the given app."""
-    scope = {"type": "http", "app": app}
-    return Request(scope)
-
-
 def _make_app() -> FastAPI:
     """Create a minimal FastAPI app with mocked state for _build_registry."""
     app = FastAPI()
@@ -266,32 +276,6 @@ def _make_chat(user_id: str) -> Chat:
         title=None,
         created_at=None,
         updated_at=None,
-    )
-
-
-def _make_agent(
-    user_id: str,
-    *,
-    agent_type: str,
-    allowed_sources: list[dict] | None = None,
-    allowed_actions: list[str] | None = None,
-) -> Agent:
-    now = datetime.now(UTC)
-    return Agent(
-        id=str(ULID()),
-        user_id=user_id,
-        name="Test Agent",
-        instructions="Test instructions",
-        agent_type=agent_type,
-        schedule_type="interval",
-        schedule_value="60",
-        model_id=None,
-        allowed_sources=allowed_sources or [],
-        allowed_actions=allowed_actions or [],
-        is_enabled=True,
-        is_deleted=False,
-        created_at=now,
-        updated_at=now,
     )
 
 
@@ -499,11 +483,15 @@ async def test_build_registry_search_tool_has_dynamic_sources(
 
     try:
         app = _make_app()
-        request = _make_request(app)
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=set()
+            app.state,
+            chat,
+            is_admin=False,
+            loaded_toolsets=set(),
+            memory_enabled=False,
+            local_folder=None,
         )
 
         # Verify search tool has query with operator syntax
@@ -556,7 +544,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         "display_name": "Gmail Test",
         "version": "1.0.0",
         "sync_modes": ["full"],
-        "connector_id": "gmail_test",
+        "connector_id": "google",
         "connector_url": healthy_connector_url,
         "source_types": ["gmail"],
         "description": None,
@@ -591,7 +579,9 @@ async def test_connector_actions_from_connector_manager_are_loadable(
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
         register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
+            f"{connector_manager_url}/sdk/register",
+            json=manifest,
+            headers=connector_headers(manifest["connector_id"]),
         )
         if register_resp.is_error:
             pytest.fail(register_resp.text)
@@ -600,12 +590,16 @@ async def test_connector_actions_from_connector_manager_are_loadable(
     try:
         app = _make_app()
         app.state.searcher_tool.client = _FakeCapabilitySearcherClient()
-        request = _make_request(app)
         chat = _make_chat(test_user)
         loaded_tools: set[str] = set()
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=loaded_tools
+            app.state,
+            chat,
+            is_admin=False,
+            loaded_toolsets=loaded_tools,
+            memory_enabled=False,
+            local_folder=None,
         )
 
         assert result.connector_handler is not None
@@ -641,230 +635,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
         }
         assert exposed == {"gmail__send_email", "gmail__list_threads"}
     finally:
-        await redis_client.delete("connector:manifest:gmail_test")
-        async with db_pool.acquire() as conn:
-            await _cleanup_sources(conn, test_user)
-
-
-@pytest.mark.asyncio
-async def test_agent_registry_applies_user_agent_source_filter(
-    db_pool,
-    test_user,
-    _patch_db_pool,
-    connector_manager_url,
-    redis_client,
-    healthy_connector_url,
-    monkeypatch,
-):
-    monkeypatch.setattr("agents.executor.CONNECTOR_MANAGER_URL", connector_manager_url)
-    monkeypatch.setattr("agents.executor.SANDBOX_URL", "")
-
-    gmail_source_id = str(ULID())
-    drive_source_id = str(ULID())
-    sources = [
-        Source(
-            id=gmail_source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            is_deleted=False,
-        ),
-        Source(
-            id=drive_source_id,
-            name="Team Drive",
-            source_type="google_drive",
-            is_active=True,
-            is_deleted=False,
-        ),
-    ]
-    async with db_pool.acquire() as conn:
-        await _insert_source(
-            conn,
-            source_id=gmail_source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            created_by=test_user,
-        )
-        await _insert_source(
-            conn,
-            source_id=drive_source_id,
-            name="Team Drive",
-            source_type="google_drive",
-            is_active=True,
-            created_by=test_user,
-        )
-
-    manifest = {
-        "name": "agent_filter_test",
-        "display_name": "Agent Filter Test",
-        "version": "1.0.0",
-        "sync_modes": ["full"],
-        "connector_id": "agent_filter_test",
-        "connector_url": healthy_connector_url,
-        "source_types": ["gmail", "google_drive"],
-        "description": None,
-        "actions": [
-            {
-                "name": "send_email",
-                "description": "Send an email.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "write",
-                "source_types": [],
-                "admin_only": False,
-            },
-            {
-                "name": "list_threads",
-                "description": "List threads.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "read",
-                "source_types": [],
-                "admin_only": False,
-            },
-        ],
-        "search_operators": [],
-        "read_only": False,
-        "extra_schema": None,
-        "attributes_schema": None,
-        "mcp_enabled": False,
-        "prompts": [],
-        "skills": [],
-        "resources": [],
-        "oauth": None,
-    }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
-        )
-        if register_resp.is_error:
-            pytest.fail(register_resp.text)
-        register_resp.raise_for_status()
-
-    try:
-        agent = _make_agent(
-            test_user,
-            agent_type="user",
-            allowed_sources=[{"source_id": gmail_source_id, "modes": ["read"]}],
-        )
-        result = await _build_agent_registry(
-            _make_app_state(), agent, sources, loaded_toolsets=set()
-        )
-
-        assert result.connector_handlers
-        connector_handler = result.connector_handlers[0]
-        assert set(connector_handler.actions) == {"gmail__list_threads"}
-        assert connector_handler.requires_approval("gmail__list_threads") is False
-        assert result.toolsets == [
-            {
-                "source_id": gmail_source_id,
-                "source_type": "gmail",
-                "source_name": "Work Gmail",
-                "tool_count": 1,
-                "sample_tool_names": ["list_threads"],
-            }
-        ]
-    finally:
-        await redis_client.delete("connector:manifest:agent_filter_test")
-        async with db_pool.acquire() as conn:
-            await _cleanup_sources(conn, test_user)
-
-
-@pytest.mark.asyncio
-async def test_agent_registry_applies_org_agent_action_whitelist(
-    db_pool,
-    test_user,
-    _patch_db_pool,
-    connector_manager_url,
-    redis_client,
-    healthy_connector_url,
-    monkeypatch,
-):
-    monkeypatch.setattr("agents.executor.CONNECTOR_MANAGER_URL", connector_manager_url)
-    monkeypatch.setattr("agents.executor.SANDBOX_URL", "")
-
-    source_id = str(ULID())
-    sources = [
-        Source(
-            id=source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            is_deleted=False,
-        )
-    ]
-    async with db_pool.acquire() as conn:
-        await _insert_source(
-            conn,
-            source_id=source_id,
-            name="Work Gmail",
-            source_type="gmail",
-            is_active=True,
-            created_by=test_user,
-        )
-
-    manifest = {
-        "name": "agent_whitelist_test",
-        "display_name": "Agent Whitelist Test",
-        "version": "1.0.0",
-        "sync_modes": ["full"],
-        "connector_id": "agent_whitelist_test",
-        "connector_url": healthy_connector_url,
-        "source_types": ["gmail"],
-        "description": None,
-        "actions": [
-            {
-                "name": "send_email",
-                "description": "Send an email.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "write",
-                "source_types": [],
-                "admin_only": False,
-            },
-            {
-                "name": "list_threads",
-                "description": "List threads.",
-                "input_schema": {"type": "object", "properties": {}},
-                "mode": "read",
-                "source_types": [],
-                "admin_only": False,
-            },
-        ],
-        "search_operators": [],
-        "read_only": False,
-        "extra_schema": None,
-        "attributes_schema": None,
-        "mcp_enabled": False,
-        "prompts": [],
-        "skills": [],
-        "resources": [],
-        "oauth": None,
-    }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        register_resp = await client.post(
-            f"{connector_manager_url}/sdk/register", json=manifest
-        )
-        if register_resp.is_error:
-            pytest.fail(register_resp.text)
-        register_resp.raise_for_status()
-
-    try:
-        agent = _make_agent(
-            test_user,
-            agent_type="org",
-            allowed_actions=["gmail__list_threads"],
-        )
-        result = await _build_agent_registry(
-            _make_app_state(), agent, sources, loaded_toolsets=set()
-        )
-
-        assert result.connector_handlers
-        connector_handler = result.connector_handlers[0]
-        assert set(connector_handler.actions) == {"gmail__list_threads"}
-        assert connector_handler.requires_approval("gmail__list_threads") is False
-        assert result.toolsets[0]["tool_count"] == 1
-        assert result.toolsets[0]["sample_tool_names"] == ["list_threads"]
-    finally:
-        await redis_client.delete("connector:manifest:agent_whitelist_test")
+        await redis_client.delete("connector:manifest:google")
         async with db_pool.acquire() as conn:
             await _cleanup_sources(conn, test_user)
 
@@ -886,10 +657,16 @@ async def test_build_registry_no_sources_generic_description(
         await conn.execute("DELETE FROM sources")
 
     app = _make_app()
-    request = _make_request(app)
     chat = _make_chat(test_user)
 
-    result = await _build_registry(request, chat, is_admin=False, loaded_toolsets=set())
+    result = await _build_registry(
+        app.state,
+        chat,
+        is_admin=False,
+        loaded_toolsets=set(),
+        memory_enabled=False,
+        local_folder=None,
+    )
 
     search_tools = result.registry.get_all_tools()
     search_tool = next(t for t in search_tools if t["name"] == "search")
@@ -937,11 +714,15 @@ async def test_build_registry_deleted_sources_excluded(
 
     try:
         app = _make_app()
-        request = _make_request(app)
         chat = _make_chat(test_user)
 
         result = await _build_registry(
-            request, chat, is_admin=False, loaded_toolsets=set()
+            app.state,
+            chat,
+            is_admin=False,
+            loaded_toolsets=set(),
+            memory_enabled=False,
+            local_folder=None,
         )
 
         search_tools = result.registry.get_all_tools()

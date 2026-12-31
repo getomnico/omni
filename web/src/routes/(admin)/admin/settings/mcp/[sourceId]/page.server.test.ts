@@ -69,6 +69,7 @@ describe('remote MCP admin edit page load', () => {
             throw new Error(`unexpected fetch ${url}`)
         })
 
+        vi.stubGlobal('fetch', fetchMock)
         const result = (await load({
             locals: { user: { id: 'admin', role: 'admin' }, logger: { warn: vi.fn() } },
             params: { sourceId: 'src-remote' },

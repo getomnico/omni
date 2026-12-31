@@ -233,6 +233,7 @@ async def test_source_scoped_skill_uses_source_adapter_and_provider_prompt(
         connector,
         config=SdkConfig(
             connector_manager_url="http://manager",
+            connector_secret="test.connector-secret-0123456789abcdef",
             connector_host_name="snowflake",
         ),
     )

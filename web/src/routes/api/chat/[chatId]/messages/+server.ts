@@ -1,9 +1,14 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatRepository, chatMessageRepository } from '$lib/server/db/chats'
-import { getAgent } from '$lib/server/db/agents.js'
-import type { OmniUploadBlock, OmniMentionBlock } from '$lib/types/message'
+import {
+    MAX_QUOTE_LENGTH,
+    type OmniUploadBlock,
+    type OmniMentionBlock,
+    type OmniQuoteBlock,
+} from '$lib/types/message'
 import type {
     MessageParam,
     TextBlockParam,
@@ -11,6 +16,7 @@ import type {
     ToolUseBlockParam,
 } from '@anthropic-ai/sdk/resources/messages'
 import { z } from 'zod'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { isValid, ulid } from 'ulid'
 
 const ULID_REGEX = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$/i
@@ -37,10 +43,11 @@ const messageRequestSchema = z.object({
     parentId: z.string().min(1).optional(),
     attachmentIds: z.array(ulidString).max(50).optional().default([]),
     mentionedDocuments: z.array(mentionedDocumentSchema).max(25).optional().default([]),
+    quote: z.string().trim().min(1).max(MAX_QUOTE_LENGTH).optional(),
     clientMessageId: ulidString.optional(),
 })
 
-type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | TextBlockParam
+type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | OmniQuoteBlock | TextBlockParam
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms))
@@ -51,7 +58,7 @@ async function postSteeringMessage(
     clientMessageId: string,
     message: { role: 'user'; content: string | UserMessageBlock[] },
 ): Promise<Response> {
-    return fetch(`${env.AI_SERVICE_URL}/chat/${chatId}/steering`, {
+    return serviceFetch(`${env.AI_SERVICE_URL}/chat/${chatId}/steering`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -90,8 +97,7 @@ async function parseSteeringResponse(
 async function chatOwnerGuard(
     chatId: string,
     userId: string,
-    userRole: string,
-): Promise<{ ok: true; chat: { agentId?: string | null } } | { ok: false; response: Response }> {
+): Promise<{ ok: true } | { ok: false; response: Response }> {
     const chat = await chatRepository.get(chatId)
     if (!chat) {
         return { ok: false, response: json({ error: 'Chat not found' }, { status: 404 }) }
@@ -99,19 +105,7 @@ async function chatOwnerGuard(
     if (chat.userId !== userId) {
         return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
     }
-    if (chat.agentId) {
-        const agent = await getAgent(chat.agentId)
-        if (!agent) {
-            return { ok: false, response: json({ error: 'Chat agent not found' }, { status: 404 }) }
-        }
-        if (agent.agentType === 'org' && userRole !== 'admin') {
-            return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
-        }
-        if (agent.agentType === 'user' && agent.userId !== userId) {
-            return { ok: false, response: json({ error: 'Forbidden' }, { status: 403 }) }
-        }
-    }
-    return { ok: true, chat }
+    return { ok: true }
 }
 
 function interruptedToolResultMessage(message: MessageParam): MessageParam | null {
@@ -143,7 +137,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     if (!locals.user?.id) {
         return json({ error: 'User not authenticated' }, { status: 401 })
     }
-    const guard = await chatOwnerGuard(chatId, locals.user.id, locals.user.role)
+    const guard = await chatOwnerGuard(chatId, locals.user.id)
     if (!guard.ok) return guard.response
     const chatMessages = await chatMessageRepository.getByChatId(chatId)
     const messages = chatMessages.map((msg) => ({
@@ -157,7 +151,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     return json(messages, { status: 200 })
 }
 
-export const POST: RequestHandler = async ({ params, request, locals, fetch }) => {
+export const POST: RequestHandler = async ({ params, request, fetch, locals }) => {
     const logger = locals.logger.child('chat')
     const chatId = params.chatId
     if (!chatId) {
@@ -166,6 +160,9 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
     if (!locals.user?.id) {
         return json({ error: 'User not authenticated' }, { status: 401 })
     }
+
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
 
     let rawBody: unknown
     try {
@@ -196,7 +193,7 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
         if (!ownershipResult.ok) return ownershipResult.response
     }
 
-    const guard = await chatOwnerGuard(chatId, locals.user.id, locals.user.role)
+    const guard = await chatOwnerGuard(chatId, locals.user.id)
     if (!guard.ok) return guard.response
 
     let userMessage: { role: 'user'; content: string | UserMessageBlock[] }
@@ -214,9 +211,14 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
         type: 'document',
         source: { type: 'omni_upload', upload_id: id },
     }))
-    const hasRichBlocks = mentionBlocks.length > 0 || uploadBlocks.length > 0
+    const quote = parsed.data.quote
+    const quoteBlocks: OmniQuoteBlock[] = quote
+        ? [{ type: 'document', source: { type: 'omni_quote', text: quote } }]
+        : []
+    const hasRichBlocks =
+        quoteBlocks.length > 0 || mentionBlocks.length > 0 || uploadBlocks.length > 0
     if (hasRichBlocks) {
-        const blocks: UserMessageBlock[] = [...mentionBlocks, ...uploadBlocks]
+        const blocks: UserMessageBlock[] = [...quoteBlocks, ...mentionBlocks, ...uploadBlocks]
         if (trimmedText !== '') {
             blocks.push({ type: 'text', text: trimmedText })
         }
@@ -231,11 +233,7 @@ export const POST: RequestHandler = async ({ params, request, locals, fetch }) =
     while (true) {
         let steeringDecision: SteeringDecision
         try {
-            const steeringResponse = await postSteeringMessage(
-                chatId,
-                clientMessageId,
-                userMessage,
-            )
+            const steeringResponse = await postSteeringMessage(chatId, clientMessageId, userMessage)
             steeringDecision = await parseSteeringResponse(steeringResponse, clientMessageId)
         } catch (error) {
             logger.error('Failed to reach AI service for steering message', { chatId, error })

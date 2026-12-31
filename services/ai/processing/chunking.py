@@ -43,10 +43,13 @@ class Chunker:
     def window_spans(text: str, window_size: int) -> list[tuple[int, int]]:
         """Split long text into sentence-aligned sub-chunk windows.
 
-        Each window starts and ends on a sentence boundary of ``text``, so
-        sentence-chunking a window never produces chunks that begin or end
-        mid-sentence in the original text. A window may exceed ``window_size``
-        only when it contains a single sentence longer than the limit.
+        Windows never exceed ``window_size``, because each window becomes one
+        provider call. Windows start and end on sentence boundaries of
+        ``text``, so sentence-chunking a window never produces chunks that
+        begin or end mid-sentence in the original text. The exception is a
+        sentence longer than ``window_size`` (a run without sentence
+        punctuation, such as inline base64 or a whitespace-only PDF page): it
+        is cut into windows of its own by ``_split_long_sentence``.
         """
         if not text or window_size < 1:
             return []
@@ -54,12 +57,18 @@ class Chunker:
         windows = []
         window_start = 0
         for sent_start, sent_end in Chunker.sentence_spans(text):
-            if (
-                sent_start > window_start
-                and sent_end - window_start > window_size
-            ):
+            if sent_end - window_start <= window_size:
+                continue
+            if sent_start > window_start:
                 windows.append((window_start, sent_start))
                 window_start = sent_start
+            if sent_end - sent_start > window_size:
+                windows.extend(
+                    Chunker._split_long_sentence(
+                        text, sent_start, sent_end, window_size
+                    )
+                )
+                window_start = sent_end
 
         if window_start < len(text):
             windows.append((window_start, len(text)))
@@ -74,9 +83,12 @@ class Chunker:
 
         Cuts prefer the last word start at or before the hard character limit so
         words are not split and no piece begins with the separating whitespace.
-        Pieces that end up containing only punctuation or whitespace are folded
-        into the previous piece so stray characters are not embedded on their
-        own.
+        Pieces that hold no letters or digits are dropped, so stray punctuation
+        and layout whitespace are not embedded on their own; only a sentence
+        without any keeps its first piece. Such pieces have nothing to search
+        for, and folding them into a neighbouring piece would push it past
+        max_chars, without bound for the long blank runs of a PDF text layer
+        that is mostly layout whitespace.
         """
         pieces = []
         pos = start
@@ -98,13 +110,12 @@ class Chunker:
             pieces.append((pos, cut))
             pos = cut
 
-        cleaned = []
-        for piece in pieces:
-            if cleaned and not any(ch.isalnum() for ch in text[piece[0] : piece[1]]):
-                cleaned[-1] = (cleaned[-1][0], piece[1])
-            else:
-                cleaned.append(piece)
-        return cleaned
+        with_text = [
+            piece
+            for piece in pieces
+            if any(ch.isalnum() for ch in text[piece[0] : piece[1]])
+        ]
+        return with_text or pieces[:1]
 
     @staticmethod
     def chunk_sentences_by_chars(text: str, max_chars: int) -> list[tuple[int, int]]:

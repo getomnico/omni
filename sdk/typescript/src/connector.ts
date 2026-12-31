@@ -62,6 +62,15 @@ export abstract class Connector<
   }
 
   /**
+   * Ways users can grant this connector access to data. Empty means
+   * unrestricted. Declare `per_user` when a source owned by one user (created
+   * through OAuth) syncs correctly on its own.
+   */
+  get accessModes(): Array<'org_wide' | 'per_user'> {
+    return [];
+  }
+
+  /**
    * Return MCP server config (stdio or Streamable HTTP) if this connector
    * supports MCP. Override this getter to enable MCP support.
    * Requires @modelcontextprotocol/sdk as a dependency.
@@ -280,6 +289,7 @@ export abstract class Connector<
       skills,
       source_capabilities: [],
       oauth: this.oauthConfig,
+      access_modes: this.accessModes,
     };
   }
 

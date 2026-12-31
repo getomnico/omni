@@ -14,12 +14,11 @@ from tools.registry import ToolContext
 pytestmark = pytest.mark.integration
 
 
-def _ctx(user_email: str | None, user_groups: list[str] | None = None) -> ToolContext:
+def _ctx(user_email: str | None) -> ToolContext:
     return ToolContext(
         chat_id="test-chat",
         user_id="test-user",
         user_email=user_email,
-        user_groups=user_groups,
     )
 
 

@@ -34,7 +34,9 @@ class Context:
         checkpoint: dict[str, Any] | None = None,
         connector_state: dict[str, Any] | None = None,
         is_resume: bool = False,
+        source_id: str = "source-1",
     ) -> None:
+        self.source_id = source_id
         self.sync_mode = SyncMode(sync_mode)
         self.connector_state = connector_state or {}
         self.is_resume = is_resume
@@ -44,19 +46,24 @@ class Context:
         self.checkpoints: list[dict[str, Any]] = []
         self.completed: dict[str, Any] | None = None
         self.failed: str | None = None
-        self.groups: list[str] = []
+        self.groups: dict[str, list[str]] = {}
+        self.document_groups: dict[str, list[str]] = {}
 
     def is_cancelled(self) -> bool:
         return False
 
-    async def emit_group_membership(self, group: str, members: list[str], name: str) -> None:
-        self.groups.append(group)
+    async def emit_group_membership(
+        self, group: str, members: list[str], name: str
+    ) -> None:
+        self.groups[group] = members
 
     async def emit_updated(self, document: Any) -> None:
         self.updated.append(document.external_id)
+        self.document_groups[document.external_id] = document.permissions.groups
 
     async def emit(self, document: Any) -> None:
         self.updated.append(document.external_id)
+        self.document_groups[document.external_id] = document.permissions.groups
 
     async def emit_deleted(self, external_id: str) -> None:
         self.deleted.append(external_id)
@@ -78,7 +85,9 @@ class Context:
 
 
 class Client:
-    def __init__(self, tables: list[TableRow], deleted: list[str] | None = None) -> None:
+    def __init__(
+        self, tables: list[TableRow], deleted: list[str] | None = None
+    ) -> None:
         self._tables = tables
         self._deleted = deleted or []
         self.table_changed_since: str | None = None
@@ -110,7 +119,9 @@ class Client:
         self, config: SnowflakeConfig, *, changed_since: str | None = None
     ) -> list[SchemaRow]:
         self.schema_changed_since = changed_since
-        return [SchemaRow(schema_id="2", database_name="ANALYTICS", schema_name="PUBLIC")]
+        return [
+            SchemaRow(schema_id="2", database_name="ANALYTICS", schema_name="PUBLIC")
+        ]
 
     def tables(
         self, config: SnowflakeConfig, *, changed_since: str | None = None
@@ -128,7 +139,9 @@ class Client:
             )
         ]
 
-    def deleted_external_ids(self, config: SnowflakeConfig, since: str | None) -> list[str]:
+    def deleted_external_ids(
+        self, config: SnowflakeConfig, since: str | None
+    ) -> list[str]:
         return self._deleted
 
 
@@ -145,7 +158,9 @@ def acl_fingerprint() -> str:
     return _fingerprint(
         {
             "users": [
-                SnowflakeUser(name="ALICE", email="alice@example.com").model_dump(mode="json")
+                SnowflakeUser(name="ALICE", email="alice@example.com").model_dump(
+                    mode="json"
+                )
             ],
             "grants": [],
             "edges": [],
@@ -165,7 +180,9 @@ def table(table_id: str) -> TableRow:
 
 
 @pytest.mark.asyncio
-async def test_incremental_sync_indexes_changed_database_and_schema_and_uses_watermark() -> None:
+async def test_incremental_sync_indexes_changed_database_and_schema_and_uses_watermark() -> (
+    None
+):
     client = Client([table("100")])
     now = datetime.now(UTC)
     checkpoint = SnowflakeCheckpoint(
@@ -228,3 +245,37 @@ async def test_acl_change_forces_conservative_reconciliation() -> None:
 
     assert client.table_changed_since is None
     assert context.completed is not None
+
+
+@pytest.mark.asyncio
+async def test_documents_are_shared_with_the_role_group_of_their_own_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client([table("100")])
+    grant = SnowflakeGrant(
+        grantee_name="ANALYST",
+        grantee_type="ROLE",
+        privilege="SELECT",
+        object_type="TABLE",
+        object_name="TABLE_100",
+        object_database="ANALYTICS",
+        object_schema="PUBLIC",
+    )
+    monkeypatch.setattr(client, "grants", lambda: [grant])
+    monkeypatch.setattr(
+        client,
+        "user_roles",
+        lambda: [SnowflakeUserRole(user_name="ALICE", role_name="ANALYST")],
+    )
+    for source_id in ("source-1", "source-2"):
+        context = Context(sync_mode="full", source_id=source_id)
+
+        await SnowflakeSync()._sync_metadata(client, config(), None, context)  # type: ignore[arg-type]
+
+        assert context.groups == {
+            f"snowflake:role:{source_id}:public": ["alice@example.com"],
+            f"snowflake:role:{source_id}:analyst": ["alice@example.com"],
+        }
+        assert context.document_groups["table:100"] == [
+            f"snowflake:role:{source_id}:analyst"
+        ]

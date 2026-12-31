@@ -1,215 +1,12 @@
-use crate::db::pool::DatabasePool;
+use crate::callers::{Callers, Service};
 use crate::db::repositories::DocumentRepository;
+use crate::encryption::EncryptionService;
 use crate::models::Document;
 use anyhow::Result;
-use redis::Client as RedisClient;
 use serde_json::json;
 use sqlx::PgPool;
-use std::env;
 use tokio::time::{Duration, sleep, timeout};
 use ulid::Ulid;
-use uuid::Uuid;
-
-/// Base test fixture for database and Redis setup
-pub struct BaseTestFixture {
-    pub db_pool: DatabasePool,
-    pub redis_client: RedisClient,
-    db_name: String,
-}
-
-impl BaseTestFixture {
-    /// Create a new test fixture with isolated database and Redis
-    pub async fn new() -> Result<Self> {
-        tracing_subscriber::fmt::try_init().ok();
-        let (db_pool, db_name) = setup_test_database_internal().await?;
-        let redis_client = setup_test_redis().await?;
-
-        Ok(Self {
-            db_pool,
-            redis_client,
-            db_name,
-        })
-    }
-
-    /// Get the database pool
-    pub fn db_pool(&self) -> &DatabasePool {
-        &self.db_pool
-    }
-
-    /// Get the Redis client
-    pub fn redis_client(&self) -> &RedisClient {
-        &self.redis_client
-    }
-
-    /// Get database config for tests
-    pub fn database_config(&self) -> crate::config::DatabaseConfig {
-        crate::config::DatabaseConfig {
-            database_url: format!(
-                "postgresql://clio:omni_password@localhost:5432/{}",
-                &self.db_name
-            ),
-            max_connections: 5,
-            acquire_timeout_seconds: 30,
-            require_ssl: false,
-        }
-    }
-
-    /// Get Redis config for tests  
-    pub fn redis_config(&self) -> crate::config::RedisConfig {
-        crate::config::RedisConfig {
-            redis_url: env::var("REDIS_URL")
-                .unwrap_or_else(|_| "redis://localhost:6379/1".to_string()),
-        }
-    }
-
-    /// Manually cleanup the test database (automatically called on drop)
-    pub async fn cleanup(&self) -> Result<()> {
-        let base_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgresql://clio:omni_password@localhost:5432/clio".to_string());
-        cleanup_test_database_by_name(&base_url, &self.db_name).await
-    }
-}
-
-impl Drop for BaseTestFixture {
-    fn drop(&mut self) {
-        let db_name = self.db_name.clone();
-        let base_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgresql://clio:omni_password@localhost:5432/clio".to_string());
-
-        // Best effort cleanup - if we're in a panic, skip cleanup
-        if std::thread::panicking() {
-            eprintln!(
-                "Warning: Test panicked, database {} may not be cleaned up",
-                db_name
-            );
-            return;
-        }
-
-        // Try to spawn cleanup task if we have a tokio runtime available
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => {
-                let cleanup_db_name = db_name.clone();
-                let cleanup_base_url = base_url.clone();
-                // Spawn and detach the cleanup task - it will run in the background
-                let _ = handle.spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await; // Give test time to finish
-                    if let Err(e) =
-                        cleanup_test_database_by_name(&cleanup_base_url, &cleanup_db_name).await
-                    {
-                        eprintln!(
-                            "Warning: Failed to cleanup test database {}: {:?}",
-                            cleanup_db_name, e
-                        );
-                    }
-                });
-            }
-            _ => {
-                eprintln!(
-                    "Warning: No tokio runtime available, database {} may not be cleaned up",
-                    db_name
-                );
-            }
-        }
-    }
-}
-
-/// Internal function that returns both pool and database name
-async fn setup_test_database_internal() -> Result<(DatabasePool, String)> {
-    dotenvy::dotenv().ok();
-
-    let base_url = env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgresql://clio:omni_password@localhost:5432/clio".to_string());
-
-    let test_db_name = format!("omni_test_{}", Uuid::new_v4().to_string().replace("-", ""));
-
-    let (base_url_without_db, _) = base_url.rsplit_once('/').unwrap();
-    let admin_url = format!("{}/postgres", base_url_without_db);
-
-    let admin_pool = PgPool::connect(&admin_url).await?;
-    sqlx::query(&format!("CREATE DATABASE {}", test_db_name))
-        .execute(&admin_pool)
-        .await?;
-
-    let test_db_url = format!("{}/{}", base_url_without_db, test_db_name);
-    // TODO: Audit that the environment access only happens in single-threaded code.
-    unsafe { env::set_var("DATABASE_URL", &test_db_url) };
-
-    let db_pool = DatabasePool::new(&test_db_url).await?;
-
-    // Run migrations - look for migrations in the services that include this
-    if let Ok(migrations_dir) = env::var("TEST_MIGRATIONS_DIR") {
-        sqlx::migrate::Migrator::new(std::path::Path::new(&migrations_dir))
-            .await?
-            .run(db_pool.pool())
-            .await?;
-    }
-
-    seed_test_data(db_pool.pool()).await?;
-
-    Ok((db_pool, test_db_name))
-}
-
-pub async fn setup_test_redis() -> Result<RedisClient> {
-    let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_string());
-
-    let client = RedisClient::open(redis_url)?;
-
-    let mut conn = client.get_multiplexed_async_connection().await?;
-    redis::cmd("FLUSHDB")
-        .query_async::<String>(&mut conn)
-        .await?;
-
-    Ok(client)
-}
-
-async fn seed_test_data(pool: &PgPool) -> Result<()> {
-    eprintln!("Seeding test data");
-    let user_id = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
-    let source_id = "01JGF7V3E0Y2R1X8P5Q7W9T4N7";
-
-    sqlx::query(
-        r#"
-        INSERT INTO users (id, email, password_hash, created_at, updated_at)
-        VALUES ($1, 'test@example.com', 'hash', NOW(), NOW())
-        ON CONFLICT (id) DO NOTHING
-        "#,
-    )
-    .bind(user_id)
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO sources (id, name, source_type, config, created_by, created_at, updated_at)
-        VALUES ($1, 'Test Source', 'local_files', '{}', $2, NOW(), NOW())
-        ON CONFLICT (id) DO NOTHING
-        "#,
-    )
-    .bind(source_id)
-    .bind(user_id)
-    .execute(pool)
-    .await?;
-
-    Ok(())
-}
-
-/// Cleanup test database by name - used by Drop impl
-async fn cleanup_test_database_by_name(base_url: &str, db_name: &str) -> Result<()> {
-    // Only cleanup test databases
-    if !db_name.starts_with("omni_test_") {
-        return Ok(());
-    }
-
-    let (base_url_without_db, _) = base_url.rsplit_once('/').unwrap();
-    let admin_url = format!("{}/postgres", base_url_without_db);
-    let admin_pool = PgPool::connect(&admin_url).await?;
-
-    sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", db_name))
-        .execute(&admin_pool)
-        .await?;
-
-    Ok(())
-}
 
 /// Wait for a document to exist in the database with polling and timeout
 pub async fn wait_for_document_exists(
@@ -501,3 +298,39 @@ pub async fn create_test_documents_with_embeddings(pool: &PgPool) -> Result<Vec<
 
 pub const TEST_USER_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
 pub const TEST_SOURCE_ID: &str = "01JGF7V3E0Y2R1X8P5Q7W9T4N7";
+
+/// Replace the current embedding provider's config with `config` encrypted the
+/// way omni-web stores it, so tests see what deployments see instead of the
+/// plain JSON the test environment seeds. Needs `ENCRYPTION_KEY` and
+/// `ENCRYPTION_SALT` in the environment.
+pub async fn store_encrypted_embedding_provider_config(
+    pool: &PgPool,
+    config: &serde_json::Value,
+) -> Result<()> {
+    let encrypted_data = EncryptionService::new()?.encrypt_json(config)?;
+    let stored = json!({ "version": 1, "encrypted_data": encrypted_data });
+    let updated = sqlx::query(
+        "UPDATE embedding_providers SET config = $1 WHERE is_current = TRUE AND is_deleted = FALSE",
+    )
+    .bind(&stored)
+    .execute(pool)
+    .await?;
+    anyhow::ensure!(
+        updated.rows_affected() == 1,
+        "expected one current embedding provider, found {}",
+        updated.rows_affected()
+    );
+    Ok(())
+}
+
+/// Secrets for tests that go through the caller checks.
+pub const TEST_CALLER_SECRET: &str = "test-caller-secret-0123456789abcdef";
+pub const TEST_WEB_SECRET: &str = "test-web-secret-0123456789abcdef0123";
+pub const TEST_AI_SECRET: &str = "test-ai-secret-0123456789abcdef01234";
+
+pub fn test_callers() -> Callers {
+    Callers::new([
+        (Service::Web, TEST_WEB_SECRET),
+        (Service::Ai, TEST_AI_SECRET),
+    ])
+}

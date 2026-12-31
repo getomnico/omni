@@ -58,7 +58,6 @@ def _build_chat_app(
     app.state.searcher_tool = SearcherTool()
     app.state.content_storage = None
     app.state.redis_client = redis_client
-    app.state.memory_provider = None
     app.include_router(chat_router)
     return app
 
@@ -150,6 +149,7 @@ def _install_scripted_registry(monkeypatch, handler) -> None:
             always_on_handlers=[handler],
             connector_handler=None,
             toolsets=[],
+            builtin_toolsets=[],
             sources=[
                 Source(
                     id="source-1",

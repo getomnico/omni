@@ -4,7 +4,9 @@ An extension is a Python package installed next to omni-ai that can:
 
 - **gate** model calls: allow or refuse a call before it is made,
 - **enrich** usage records: add a team id to each row of the `token_usage_events` ledger, and
-- **route** Auto chats: choose the tier of model for a chat's first message.
+- **route** Auto chats: choose the tier of model for a chat's first message,
+- **add tools** the model can call in chats, and
+- **watch tool calls** as they finish.
 
 With no extension installed, omni-ai behaves exactly as before and makes no extra database or Redis calls.
 
@@ -61,25 +63,25 @@ class MyExtension(AIExtension):
         ...
 ```
 
-`gate`, `enricher`, `router`, `startup` and `shutdown` are all optional.
+`gate`, `enricher`, `router`, `tool_handlers`, `toolset_handlers`, `on_tool_call`, `startup` and `shutdown` are all optional.
 
 ### `UsageContext`
 
 | Field | Meaning |
 | --- | --- |
-| `user_id` | User the call is made for. `None` for org-wide agents and `/prompt`. |
+| `user_id` | User the call is made for. `None` for `/prompt`. |
 | `model_id`, `model_name`, `provider_type` | The model record, wire model name and provider. |
-| `purpose` | `chat`, `title_generation`, `compaction`, `model_routing`, `agent_run`, `agent_summary` or `prompt`, among others. |
-| `chat_id`, `agent_id`, `agent_run_id` | Set when the call belongs to a chat or an agent run. |
+| `purpose` | `chat`, `title_generation`, `compaction`, `model_routing`, `subagent` or `prompt`, among others. |
+| `chat_id`, `agent_run_id` | Set when the call belongs to a chat or a sub-agent run. |
 
 ### Usage gate
 
-`check(ctx)` runs before every model call: each chat turn step, title generation, compaction, each agent run step, the agent run summary, and `/prompt`. Every installed gate is called, at the same time. If any returns `Deny`, the call is not made:
+`check(ctx)` runs before every model call: each chat turn step, title generation, compaction, and `/prompt`. Every installed gate is called, at the same time. If any returns `Deny`, the call is not made:
 
 | Where | What happens on `Deny` |
 | --- | --- |
 | Chat | The turn ends with a `stream_error` event whose `usageDenied` field holds `reason`, `scope` and `resetsAt`. The chat page shows the reason and reset time. |
-| Agent run | The run fails with `reason` as its error. |
+| Scheduled task | The run fails with `reason` as its error. |
 | `/prompt` | Returns HTTP 429 with `reason` as the detail. |
 | Title generation | Skipped; the chat keeps its current title. |
 
@@ -90,6 +92,47 @@ A gate that raises, takes longer than 200 ms, or returns anything other than `Al
 ### Usage enricher
 
 `enrich(ctx)` runs when a ledger row is written, after the model call, off the request path. The first non-null `team_id` from the installed enrichers is stored on the row. An enricher that raises or returns anything other than `UsageAttribution` is logged and skipped.
+
+### Tool handlers
+
+`tool_handlers(app_state)` runs each time a chat turn builds its tools. Return `tools.registry.ToolHandler` objects, or an empty list to offer none, for example when the extension's feature is switched off. The tools are always on, so keep their descriptions short, and make them read-only unless `requires_approval` says otherwise. Handlers from every installed extension are added.
+
+`toolset_handlers(app_state)` runs at the same time and returns `ToolsetHandler(toolset, handler)` pairs. Each handler's tools join one of core's built-in toolsets, which the model sees only after it loads the toolset with `load_tool_set(toolset=...)` or loads a tool by name. The only toolset today is `"people"` (`extensions.PEOPLE_TOOLSET`), for people-directory and org chart tools. Prefer it to `tool_handlers` for tools that few chats need. An unknown toolset name is an error.
+
+### Tool calls
+
+`on_tool_call(event)` runs after each tool call in a chat or sub-agent.
+
+```python
+from extensions import AIExtension, ToolCallEvent
+
+
+class MyExtension(AIExtension):
+    id = "my-extension"
+
+    async def on_tool_call(self, event: ToolCallEvent) -> None:
+        if event.is_write:
+            await save(event.user_email, event.source_type, event.action_name, event.outcome)
+```
+
+| Field | Meaning |
+| --- | --- |
+| `tool_name` | The name the model called. |
+| `user_id`, `user_email` | The person the call was made for. |
+| `chat_id` | The chat, which for a sub-agent is the one that started it. |
+| `agent_run_id` | The sub-agent run, when there is one. |
+| `tool_call_id`, `approval_id` | The model's call, and the approval that let it run, if it needed one. |
+| `source_id`, `source_type`, `source_name`, `action_name`, `is_write` | Set for connector actions, `None` for every other tool. |
+| `outcome` | `success`, `error` or `cancelled`. A cancelled call may still have changed something at the source. |
+| `started_at`, `duration_ms` | When the call started (UTC) and how long it took. |
+
+The event never holds the call's input or result.
+
+- A call that pauses for an approval or a sign-in emits nothing. It emits once when it runs.
+- A tool name that no handler knows emits nothing, and so do denied calls, which never run.
+- A sub-agent's tools for messaging the agent that started it emit nothing.
+
+Every extension's hook runs at the same time. The tool call waits up to 2 seconds for them, then carries on while they finish. A hook that raises is logged with your extension's id and the exception type, and the call is unaffected. On shutdown, unfinished hooks get 5 seconds before they are cancelled and `shutdown` is called.
 
 ### Model router
 

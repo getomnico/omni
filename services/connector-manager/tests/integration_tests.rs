@@ -1,12 +1,14 @@
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum_test::{TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
+use omni_connector_manager::create_app;
 use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
 use serde_json::json;
+use shared::callers::CALLER_SECRET_HEADER;
 use shared::db::repositories::{
     ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
     ServiceCredentialsRepo, SourceTypeRegistration, SyncRunRepository,
@@ -17,9 +19,11 @@ use shared::models::{
     ServiceCredential, SyncStatus, SyncType,
 };
 use shared::queue::EventQueue;
+use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
 use time::OffsetDateTime;
 
 struct DummyConnectorEmitter<'a> {
+    connector_id: &'static str,
     server: &'a TestServer,
     source_id: String,
     sync_run_id: String,
@@ -29,6 +33,10 @@ impl<'a> DummyConnectorEmitter<'a> {
     async fn emit(&self, event: ConnectorEvent) {
         self.server
             .post("/sdk/events")
+            .add_header(
+                HeaderName::from_static(CALLER_SECRET_HEADER),
+                common::connector_header(self.connector_id),
+            )
             .json(&json!({
                 "sync_run_id": self.sync_run_id,
                 "source_id": self.source_id,
@@ -717,9 +725,15 @@ async fn test_monitor_marks_failed_when_connector_unregistered() {
         .await
         .unwrap();
 
-    // MAX_RESUME_ATTEMPTS = 3, so 4 monitor passes should exceed the cap
-    // and mark the row failed.
-    for _ in 0..4 {
+    // The first pass is a grace period. After it, MAX_RESUME_ATTEMPTS = 3, so
+    // the fifth pass exceeds the cap and marks the row failed.
+    for pass in 1..=5 {
+        let run = sync_run_repo
+            .find_by_id(&sync_run_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.status, SyncStatus::Running, "before pass {pass}");
         fixture
             .state
             .sync_manager
@@ -1370,7 +1384,7 @@ async fn sdk_event_rejects_mismatched_event_context_and_run_ownership() {
     let server = test_server_no_expect(&fixture);
     let pool = fixture.state.db_pool.pool();
     let run = create_running_sync(pool, TEST_SOURCE_ID).await;
-    let other_source = seed_source(pool, "slack", true).await;
+    let other_source = seed_source(pool, "local_files", true).await;
     let response = server
         .post("/sdk/events")
         .json(&json!({
@@ -1611,6 +1625,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
 
     // ── Emit PersonSync events for source_a (authoritative) ──
     let emitter_a = DummyConnectorEmitter {
+        connector_id: "darwinbox",
         server: &server,
         source_id: source_a.clone(),
         sync_run_id: run_a.clone(),
@@ -1690,6 +1705,7 @@ async fn person_sync_and_document_extraction_merge_correctly() {
 
     // ── Emit DocumentCreated for source_b with people references ──
     let emitter_b = DummyConnectorEmitter {
+        connector_id: "filesystem",
         server: &server,
         source_id: source_b.clone(),
         sync_run_id: run_b.clone(),
@@ -2191,6 +2207,12 @@ async fn test_action_user_facing_without_user_id_is_rejected() {
     )
     .await;
     let source_id = seed_source(pool, "gmail", true).await;
+    // On a personal source, the missing user would already fail the owner check.
+    sqlx::query("UPDATE sources SET scope = 'org' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
     seed_org_credential(pool, &source_id).await;
 
     server
@@ -2650,6 +2672,7 @@ async fn register_push_connector(pool: &sqlx::PgPool) {
         .register(&ConnectorRegistration {
             id: PUSHED_SOURCE_TYPE.to_string(),
             display_name: "Test push".to_string(),
+            description: None,
             origin: Some(ConnectorOrigin::Enterprise),
             delivery_mode: DeliveryMode::Push,
             source_types: vec![SourceTypeRegistration {
@@ -2720,6 +2743,10 @@ async fn wait_for_source_entry(pool: &sqlx::PgPool, email: &str, source_id: &str
 async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorEvent>) -> String {
     let resp = server
         .post("/sdk/sync/create")
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .json(&json!({"source_id": source_id, "sync_type": "incremental"}))
         .await;
     resp.assert_status(StatusCode::OK);
@@ -2745,11 +2772,19 @@ async fn push_batch(server: &TestServer, source_id: &str, events: Vec<ConnectorE
         .collect();
     server
         .post("/sdk/events/batch")
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .json(&json!({"sync_run_id": run_id, "source_id": source_id, "events": events}))
         .await
         .assert_status(StatusCode::OK);
     server
         .post(&format!("/sdk/sync/{run_id}/complete"))
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            HeaderValue::from_static(TEST_WEB_SECRET),
+        )
         .await
         .assert_status(StatusCode::OK);
     run_id
@@ -2928,43 +2963,6 @@ async fn test_native_write_refused_until_write_tools_allowed() {
     assert_eq!(fixture.mock_connector.get_action_requests().len(), 1);
 }
 
-/// The model never sees write tools for a source with writes off.
-#[tokio::test]
-async fn test_list_actions_hides_write_tools_until_allowed() {
-    let fixture = common::setup_test_fixture().await.unwrap();
-    let server = test_server(&fixture);
-    let pool = fixture.state.db_pool.pool();
-
-    register_action_manifest(
-        &fixture,
-        "darwinbox",
-        "darwinbox",
-        None,
-        ActionCredentialScope::User,
-        false,
-        ActionMode::Write,
-        true,
-    )
-    .await;
-    let source_id = seed_source(pool, "darwinbox", true).await;
-
-    let action_names = |body: serde_json::Value| -> Vec<String> {
-        body["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|action| action["name"].as_str().unwrap().to_string())
-            .collect()
-    };
-
-    let before: serde_json::Value = server.get("/actions").await.json();
-    assert!(!action_names(before).contains(&"test_action".to_string()));
-
-    allow_write_tools(pool, &source_id).await;
-    let after: serde_json::Value = server.get("/actions").await.json();
-    assert!(action_names(after).contains(&"test_action".to_string()));
-}
-
 /// The admin page shows "Allow write tools" only for connectors with writes.
 #[tokio::test]
 async fn test_source_detail_reports_write_tools() {
@@ -3003,4 +3001,78 @@ async fn test_source_detail_reports_write_tools() {
 
     let body: serde_json::Value = server.get(&format!("/sources/{read_only}")).await.json();
     assert_eq!(body["has_write_tools"], false);
+}
+
+#[tokio::test]
+async fn test_routes_only_accept_their_own_callers() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    // The app without the secrets that the fixture adds.
+    let server = TestServer::new(create_app(fixture.state.clone())).unwrap();
+    let status = async |path: &str, secret: Option<&str>| {
+        let mut request = server.get(path);
+        if let Some(secret) = secret {
+            request = request.add_header(CALLER_SECRET_HEADER, secret);
+        }
+        request.await.status_code()
+    };
+
+    assert_eq!(status("/health", None).await, StatusCode::OK);
+    for (path, web, ai) in [
+        ("/sources", StatusCode::OK, StatusCode::FORBIDDEN),
+        ("/connectors/catalog", StatusCode::OK, StatusCode::FORBIDDEN),
+        ("/sources/active", StatusCode::FORBIDDEN, StatusCode::OK),
+        ("/skills", StatusCode::FORBIDDEN, StatusCode::OK),
+        ("/connectors", StatusCode::OK, StatusCode::OK),
+    ] {
+        assert_eq!(status(path, None).await, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(
+            status(path, Some("not-a-secret")).await,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+        assert_eq!(status(path, Some(TEST_WEB_SECRET)).await, web, "{path}");
+        assert_eq!(status(path, Some(TEST_AI_SECRET)).await, ai, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn test_web_app_can_only_run_read_actions() {
+    for (mode, expected) in [
+        (ActionMode::Read, StatusCode::OK),
+        (ActionMode::Write, StatusCode::FORBIDDEN),
+    ] {
+        let fixture = common::setup_test_fixture().await.unwrap();
+        let server = test_server_no_expect(&fixture);
+        let pool = fixture.state.db_pool.pool();
+        register_action_manifest(
+            &fixture,
+            "darwinbox",
+            "darwinbox",
+            None,
+            ActionCredentialScope::User,
+            false,
+            mode,
+            true,
+        )
+        .await;
+        let source_id = seed_source(pool, "darwinbox", true).await;
+        seed_org_credential(pool, &source_id).await;
+
+        let status = server
+            .post("/action")
+            .add_header(CALLER_SECRET_HEADER, TEST_WEB_SECRET)
+            .json(&json!({
+                "source_id": source_id,
+                "user_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N6",
+                "action": "test_action",
+                "params": {},
+            }))
+            .await
+            .status_code();
+        assert_eq!(status, expected);
+        assert_eq!(
+            fixture.mock_connector.get_action_requests().len(),
+            usize::from(expected == StatusCode::OK)
+        );
+    }
 }

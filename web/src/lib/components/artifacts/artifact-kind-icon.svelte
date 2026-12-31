@@ -5,6 +5,7 @@
         FileSpreadsheet,
         FileText,
         FileType,
+        Presentation,
         Globe,
         Image as ImageIcon,
     } from '@lucide/svelte'
@@ -23,6 +24,7 @@
         html: Globe,
         docx: FileType,
         xlsx: FileSpreadsheet,
+        pptx: Presentation,
         markdown: FileCode,
         text: FileText,
         other: File,
@@ -34,6 +36,7 @@
         html: 'text-orange-500',
         docx: 'text-blue-600',
         xlsx: 'text-emerald-600',
+        pptx: 'text-orange-600',
         markdown: 'text-purple-600',
         text: 'text-muted-foreground',
         other: 'text-muted-foreground',

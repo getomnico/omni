@@ -1,11 +1,18 @@
 mod common;
 
 use anyhow::Result;
+use omni_connector_sdk::SdkClient;
+use omni_google_connector::admin::AdminClient;
 use omni_google_connector::models::WebhookNotification;
+use omni_google_connector::routes;
+use omni_google_connector::sync::SyncManager;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::SyncStatus;
+use shared::test_utils::TEST_CALLER_SECRET;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::net::TcpListener;
 
 use common::GoogleConnectorTestFixture;
 
@@ -141,6 +148,76 @@ async fn test_webhook_debounce_buffers_and_flushes() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_webhook_ignores_unknown_sources() -> Result<()> {
+    let fixture = GoogleConnectorTestFixture::new().await?;
+    let real = fixture.source_id().to_string();
+
+    let user_id = fixture.create_test_user("webhook@example.com").await?;
+    let mut unusable = Vec::new();
+    for (source_type, change) in [
+        ("google_drive", "is_active = false"),
+        ("google_drive", "is_deleted = true"),
+        ("slack", "is_active = true"),
+    ] {
+        let id = fixture
+            .create_test_source("Unusable", source_type.to_string(), &user_id)
+            .await?;
+        sqlx::query(&format!("UPDATE sources SET {change} WHERE id = $1"))
+            .bind(&id)
+            .execute(fixture.pool())
+            .await?;
+        unusable.push(id);
+    }
+
+    for token in unusable.into_iter().chain([
+        shared::utils::generate_ulid(),
+        "x".repeat(6000),
+        format!("../source/{real}"),
+        format!("{real}?a=b"),
+    ]) {
+        fixture
+            .sync_manager
+            .handle_webhook_notification(WebhookNotification {
+                channel_id: "forged".to_string(),
+                resource_state: "change".to_string(),
+                resource_id: None,
+                resource_uri: None,
+                changed: None,
+                source_id: Some(token),
+            })
+            .await?;
+    }
+
+    assert!(fixture.sync_manager.webhook_debounce.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webhook_asks_google_to_retry_when_the_manager_is_down() -> Result<()> {
+    let admin_client = Arc::new(AdminClient::new());
+    let sync_manager = Arc::new(SyncManager::new(
+        Arc::clone(&admin_client),
+        SdkClient::new("http://127.0.0.1:1", TEST_CALLER_SECRET).unwrap(),
+        None,
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/webhook", listener.local_addr()?);
+    let router = routes::build_router(sync_manager, admin_client);
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("x-goog-channel-id", "channel")
+        .header("x-goog-resource-state", "change")
+        .header("x-goog-channel-token", shared::utils::generate_ulid())
+        .send()
+        .await?;
+
+    assert_eq!(response.status().as_u16(), 503);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_webhook_debounce_retains_unexpired() -> Result<()> {
     let fixture = GoogleConnectorTestFixture::new().await?;
     let source_id = fixture.source_id().to_string();
@@ -194,6 +271,9 @@ async fn test_webhook_debounce_retains_unexpired() -> Result<()> {
 // Drive buffer memory budget tests
 // ============================================================================
 
+/// Tests that set `GOOGLE_DRIVE_API_BASE` take turns, because the whole process shares it.
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 mod drive_buffer_budget_tests {
     use anyhow::Result;
     use axum::{
@@ -208,6 +288,7 @@ mod drive_buffer_budget_tests {
     use omni_google_connector::{admin::AdminClient, sync::SyncManager};
     use serde_json::{Value as JsonValue, json};
     use shared::models::{SourceScope, UserFilterMode};
+    use shared::test_utils::TEST_CALLER_SECRET;
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -219,8 +300,6 @@ mod drive_buffer_budget_tests {
     const USER_EMAIL: &str = "user@example.com";
     const MIB: usize = 1024 * 1024;
     const BUDGET_BYTES: usize = 512 * MIB;
-
-    static DRIVE_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[derive(Clone)]
     struct MockDriveFile {
@@ -468,7 +547,7 @@ mod drive_buffer_budget_tests {
 
     #[tokio::test]
     async fn drive_buffer_budget_never_exceeds_declared_in_flight_bytes() -> Result<()> {
-        let _env_guard = DRIVE_ENV_LOCK.lock().await;
+        let _env_guard = crate::ENV_LOCK.lock().await;
         let (drive_base_url, drive_state) = spawn_mock_drive().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -476,11 +555,13 @@ mod drive_buffer_budget_tests {
             std::env::set_var(
                 "GOOGLE_DRIVE_API_BASE",
                 format!("{}/drive/v3", drive_base_url),
-            )
+            );
+            // At the default 50 MiB per file, one user's downloads can't fill the budget.
+            std::env::set_var("GOOGLE_DRIVE_MAX_DOWNLOAD_BYTES", BUDGET_BYTES.to_string());
         };
 
         let cm_url = spawn_mock_connector_manager().await?;
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SYNC_RUN_ID, SyncType::Full).await;
 
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
@@ -496,6 +577,9 @@ mod drive_buffer_budget_tests {
         let sync_result = sync_manager
             .run_sync(test_source(), Some(oauth_credentials()), None, ctx)
             .await;
+
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("GOOGLE_DRIVE_MAX_DOWNLOAD_BYTES") };
 
         if let Some(value) = previous_drive_base {
             // TODO: Audit that the environment access only happens in single-threaded code.
@@ -550,6 +634,7 @@ mod sa_direct_tests {
     };
     use serde_json::{Value as JsonValue, json};
     use shared::models::{SourceScope, UserFilterMode};
+    use shared::test_utils::TEST_CALLER_SECRET;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -559,8 +644,6 @@ mod sa_direct_tests {
     const SA_SOURCE_ID: &str = "google-drive-sa-source";
     const SA_SYNC_RUN_ID: &str = "google-drive-sa-sync";
     const SA_CLIENT_EMAIL: &str = "sa@test-project.iam.gserviceaccount.com";
-
-    static SA_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     const TEST_RSA_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDCfecBkmeBi4Av\ne6rZMd3DJe4TJDXXe8XG6KKHbaAPWY7Zidzsr630LFu1hOLWOQj3N5c9ufdI9d8G\nNT7mCrypOMBLHgo9T9X+Zebb2hQEarcUUwku0gURPh6WXoVWrJHwxsGdfoGixpPG\nfHyE5fX/EWniHhpcBTIRNOX6zgjuE7FaOMLoo8FzNyVzkRZwhCb/7G782x4t37kA\nLIGtwy7l4qbc8MN75eF5lPPYuSbTG85hbSQUlhDpZhruZjm5SL+F+cuOt++RX18I\nMoJRNCjrR+tmpGTkNVBdILVRSVAvwmFXG5Ve5PIXDvDmHWr+z5wFv1aobyGE/xG2\nu1K2Ip6/AgMBAAECggEABGOg/fkW2uaSCwBId8RXU9scR1RO3sENUpLXcCT6Mr57\nqc8hrDm+vD7wBuWr1NfOqv2XLS5wNTZPRS2YcMqXPV5pgIh6BK4zjx0vm5CNWRgr\nb4r8LxFQSfZT7GLPsYgNdxiVL/+13z2KAjW2/azO42W6NP8m6yK24YqHEiTqMK05\nA6En5B3sfa/xIV4eLMu1LG3q0r0S3Ja1yUOM9jl/xDJ3a4OddJyoDc90spU486Fv\nvgvhmE7acbbM4GLclSKzJxvDizxkIS5HX54uUWBJUl5YbbFE8qOs5dp7p50yvDjR\n49RCTV+FbEyZNG88DwiloRDAjEOgP8qDI4r2XaRXSQKBgQDpLwvoKfcy5ht+c7kZ\nz5WccJbu1+RfxIAr3Haob34QP6SJFdNbnd3dKzQDWRESEdyWJrkVj1BMu3tpbNz9\n6+F4qW1f9WGLJltFhod2hd1oDSzNycGopT55cCD8ZyJJ61kfilDI7zcLNAph73nQ\nh12zxFdnk5hqfHaybxKV/mktGwKBgQDVhav8Ru2Ij3TTQb98uupkdNXjuwz375eR\nTFQDhB5ZYSOzKGKlnwHX6hJEyWgeTN0DWnGm+uVl65S9EhyJ3cxPuOgLiLtp26B6\nG8uZHMJ3tdVlQ/hCwKx9sWPaejBPlarWt9KQnF34OhQMnvrBXYhLUA15jO7b1E0D\ntLAyJCEjLQKBgD01h0ea9HOc6WypDdaToe8dstDhROZKm2ZoCZGvKoUzX4pIe2Ga\nL+nldFLIp2152NBlO8JIC0kJEZ0b4WqZ52aX+sjsjX1MRTsb1CUtgG/WvYMLSdVu\nAtc3ssDuhZanu45G7WvBN06ui2cnyG8PiW4txM/Ac4rIPxQZieRrksovAoGAOJXs\nNjc1y/L4quPJs2x1oZm09V0k2rAMIt1vhl8FC/rKUzhorCuveWD25nPZu+3yxGi7\npdzn3lLIYDLkjUTSWG5QUH4z7KHfrXygQDt27fKqUuPobwhQrh7Mr6GiG/U2CSE+\nFETcQmRh29Zl7cizzgGxEH1g77Ebl9fSufcJMSECgYEAjuuLUaeho5ghZ2bNPxuy\nWtXImSWim+x0CmEm/M4rWuSXyJsGBh4t+PUytnlLfJR3tgvpmZ4soKgjLraBbB62\nMfMYC1T5eAXdf9wkc0ZA+Qu8VTFWZg+QalHd32+wFEQ5IzFZjgLECjy74l3/DNlt\nB7w63Vg5YmJRvkNWTgb3sLY=\n-----END PRIVATE KEY-----\n";
 
@@ -581,6 +664,9 @@ mod sa_direct_tests {
         changes: Arc<Mutex<Option<JsonValue>>>,
         /// Captured /sdk/events/batch bodies.
         event_bodies: Arc<Mutex<Vec<JsonValue>>>,
+        /// Workspace groups served by the Admin API. Listing the members of
+        /// `UNLISTABLE_GROUP` fails.
+        groups: Arc<Mutex<Vec<JsonValue>>>,
         /// Count of /drive/v3/files list calls (to detect uncut full traversal).
         file_list_calls: Arc<AtomicUsize>,
         /// Query parameters captured for folder-discovery assertions.
@@ -689,6 +775,8 @@ mod sa_direct_tests {
             .route("/sdk/sync/:sync_run_id/complete", post(ok_json))
             .route("/sdk/sync/:sync_run_id/checkpoint", put(capture_checkpoint))
             .route("/admin/users", get(list_directory_users_mock))
+            .route("/admin/groups", get(list_groups_mock))
+            .route("/admin/groups/:key/members", get(list_group_members_mock))
             .route("/sdk/source/:source_id/connector-state", put(put_ok))
             .route("/sdk/connector-configs/:provider", get(connector_config_ok))
             .with_state(state.clone());
@@ -909,6 +997,23 @@ mod sa_direct_tests {
         Json(json!({}))
     }
 
+    const UNLISTABLE_GROUP: &str = "unlistable@example.com";
+
+    async fn list_groups_mock(State(state): State<SaMockState>) -> Json<JsonValue> {
+        Json(json!({ "groups": *state.groups.lock().unwrap() }))
+    }
+
+    async fn list_group_members_mock(
+        Path(key): Path<String>,
+    ) -> Result<Json<JsonValue>, axum::http::StatusCode> {
+        if key == UNLISTABLE_GROUP {
+            return Err(axum::http::StatusCode::NOT_FOUND);
+        }
+        Ok(Json(
+            json!({ "members": [{"id": "1", "email": "boss@example.com", "type": "USER"}] }),
+        ))
+    }
+
     async fn list_directory_users_mock(State(state): State<SaMockState>) -> Json<JsonValue> {
         Json(json!({ "users": *state.directory_users.lock().unwrap() }))
     }
@@ -929,6 +1034,7 @@ mod sa_direct_tests {
             integration_type: shared::models::IntegrationType::Connector,
             config: json!({
                 "auth_mode": "service_account_direct",
+                "domain": "example.com",
                 "folder_path_filters": [
                     {
                         "id": "drive-1",
@@ -996,7 +1102,7 @@ mod sa_direct_tests {
         sync_type: SyncType,
     ) -> Result<()> {
         let cm_url = mock_base.to_string();
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SA_SYNC_RUN_ID, sync_type).await;
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
         let ctx = SyncContext::new(
@@ -1020,7 +1126,7 @@ mod sa_direct_tests {
         checkpoint: GoogleSyncCheckpoint,
     ) -> Result<()> {
         let cm_url = mock_base.to_string();
-        let sdk_client = SdkClient::new(&cm_url);
+        let sdk_client = SdkClient::new(&cm_url, TEST_CALLER_SECRET).unwrap();
         sdk_client.register_sync(SA_SYNC_RUN_ID, sync_type).await;
         let sync_manager = SyncManager::new(Arc::new(AdminClient::new()), sdk_client.clone(), None);
         let ctx = SyncContext::new(
@@ -1038,7 +1144,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn sa_direct_discovery_uses_self_token_and_returns_roots_only() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, _state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1047,7 +1153,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -1096,7 +1202,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn dwd_folder_search_uses_all_drives_and_filters_before_limit() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1150,7 +1256,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -1257,7 +1363,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn validate_shared_drive_access_multi_drive() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1266,7 +1372,7 @@ mod sa_direct_tests {
         let connector = omni_google_connector::connector::GoogleConnector::new(
             Arc::new(SyncManager::new(
                 Arc::new(AdminClient::new()),
-                SdkClient::new(&mock_base),
+                SdkClient::new(&mock_base, TEST_CALLER_SECRET).unwrap(),
                 None,
             )),
             Arc::new(AdminClient::new()),
@@ -1354,7 +1460,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn scoped_dwd_full_sync_applies_shared_drive_acl() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1396,7 +1502,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn sa_direct_full_sync_applies_drive_acl() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1481,7 +1587,7 @@ mod sa_direct_tests {
     /// than being re-indexed as a normal file.
     #[tokio::test]
     async fn sa_direct_incremental_publishes_deletion_for_trashed_file() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", format!("{}/drive/v3", mock_base)) };
@@ -1602,7 +1708,7 @@ mod sa_direct_tests {
     /// and publishes deletions for them.
     #[tokio::test]
     async fn sa_direct_full_traversal_reconciles_pre_trashed_files() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", format!("{}/drive/v3", mock_base)) };
@@ -1744,7 +1850,7 @@ mod sa_direct_tests {
     /// entries filtered out.
     #[tokio::test]
     async fn sa_direct_full_sync_applies_limited_access_folder_boundary() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1841,7 +1947,7 @@ mod sa_direct_tests {
     /// descendants are re-emitted with corrected ACLs.
     #[tokio::test]
     async fn sa_direct_incremental_folder_acl_change_forces_full_traversal() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -1927,7 +2033,7 @@ mod sa_direct_tests {
         checkpoint: Option<GoogleSyncCheckpoint>,
     ) -> Result<Vec<JsonValue>> {
         state.event_bodies.lock().unwrap().clear();
-        let sdk_client = SdkClient::new(mock_base);
+        let sdk_client = SdkClient::new(mock_base, TEST_CALLER_SECRET).unwrap();
         sdk_client
             .register_sync(SA_SYNC_RUN_ID, SyncType::Full)
             .await;
@@ -1963,7 +2069,7 @@ mod sa_direct_tests {
 
     #[tokio::test]
     async fn directory_people_are_sent_once_and_removals_on_the_next_run() -> Result<()> {
-        let _guard = SA_ENV_LOCK.lock().await;
+        let _guard = crate::ENV_LOCK.lock().await;
         let (mock_base, state) = spawn_sa_mock().await?;
         let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
         // TODO: Audit that the environment access only happens in single-threaded code.
@@ -2012,6 +2118,43 @@ mod sa_direct_tests {
         // The report's manager is gone, so their record changed too.
         assert_eq!(second[1]["person"]["email"], "report@example.com");
         assert!(second[1]["person"]["manager_external_id"].is_null());
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn group_with_unlistable_members_is_not_emptied() -> Result<()> {
+        let _guard = crate::ENV_LOCK.lock().await;
+        let (mock_base, state) = spawn_sa_mock().await?;
+        let previous_drive_base = std::env::var("GOOGLE_DRIVE_API_BASE").ok();
+        // TODO: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", format!("{}/drive/v3", mock_base)) };
+        state.set_permissions(json!([
+            { "id": "p1", "type": "user", "emailAddress": SA_CLIENT_EMAIL, "domain": null, "role": "organizer", "allowFileDiscovery": null, "permissionDetails": null }
+        ]));
+        *state.groups.lock().unwrap() = vec![
+            json!({"id": "g1", "email": UNLISTABLE_GROUP, "name": "Unlistable"}),
+            json!({"id": "g2", "email": "team@example.com", "name": "Team"}),
+        ];
+
+        run_people_sync(&mock_base, &state, None).await?;
+
+        if let Some(value) = previous_drive_base {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("GOOGLE_DRIVE_API_BASE", value) };
+        } else {
+            // TODO: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::remove_var("GOOGLE_DRIVE_API_BASE") };
+        }
+
+        let synced_groups: Vec<JsonValue> = state
+            .event_bodies()
+            .iter()
+            .flat_map(|body| body["events"].as_array().cloned().unwrap_or_default())
+            .filter(|event| event["type"] == "group_membership_sync")
+            .map(|event| event["group_email"].clone())
+            .collect();
+        assert_eq!(synced_groups, vec![json!("team@example.com")]);
 
         Ok(())
     }

@@ -18,6 +18,12 @@ export type SidebarStateProps = {
 	 * the sub-components and any `bind:` references.
 	 */
 	setOpen: (open: boolean) => void;
+
+	/** Current sidebar width in rem. A getter so `bind:width` on the provider stays in sync. */
+	width: Getter<number>;
+	setWidth: (rem: number) => void;
+	/** Called once a resize gesture or keyboard step settles, so the width can be remembered. */
+	commitWidth: (rem: number) => void;
 };
 
 class SidebarState {
@@ -25,11 +31,19 @@ class SidebarState {
 	open = $derived.by(() => this.props.open());
 	openMobile = $state(false);
 	setOpen: SidebarStateProps["setOpen"];
+	width = $derived.by(() => this.props.width());
+	resizing = $state(false);
+	/** True while a drag is past the point where releasing would collapse the sidebar. */
+	collapsing = $state(false);
+	setWidth: SidebarStateProps["setWidth"];
+	commitWidth: SidebarStateProps["commitWidth"];
 	#isMobile: IsMobile;
 	state = $derived.by(() => (this.open ? "expanded" : "collapsed"));
 
 	constructor(props: SidebarStateProps) {
 		this.setOpen = props.setOpen;
+		this.setWidth = props.setWidth;
+		this.commitWidth = props.commitWidth;
 		this.#isMobile = new IsMobile();
 		this.props = props;
 	}

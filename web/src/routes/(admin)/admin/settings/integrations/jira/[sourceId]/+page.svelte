@@ -1,16 +1,19 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
-    import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import * as Card from '$lib/components/ui/card'
-    import * as Alert from '$lib/components/ui/alert'
     import { Input } from '$lib/components/ui/input'
-    import { X, AlertCircle, Loader2 } from '@lucide/svelte'
-    import { onMount } from 'svelte'
-    import { beforeNavigate } from '$app/navigation'
+    import {
+        Chip,
+        Field,
+        InlineAlert,
+        SaveBar,
+        Section,
+        SettingRows,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
+    import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
+    import { Loader2 } from '@lucide/svelte'
     import type { PageProps } from './$types'
-    import jiraLogo from '$lib/images/icons/jira.svg'
     import type { JiraSourceConfig } from '$lib/types'
 
     let { data }: PageProps = $props()
@@ -34,8 +37,6 @@
     let suggestions = $state<{ key: string; name: string }[]>([])
     let showSuggestions = $state(false)
     let isLoadingProjects = $state(false)
-
-    let beforeUnloadHandler: ((e: BeforeUnloadEvent) => void) | null = null
 
     let originalEnabled = data.source.isActive
     let originalProjectFilters: string[] = [...projectFilters]
@@ -105,34 +106,6 @@
         return true
     }
 
-    onMount(() => {
-        beforeUnloadHandler = (e: BeforeUnloadEvent) => {
-            if (hasUnsavedChanges && !skipUnsavedCheck) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-
-        window.addEventListener('beforeunload', beforeUnloadHandler)
-
-        return () => {
-            if (beforeUnloadHandler) {
-                window.removeEventListener('beforeunload', beforeUnloadHandler)
-            }
-        }
-    })
-
-    beforeNavigate(({ cancel }) => {
-        if (hasUnsavedChanges && !skipUnsavedCheck) {
-            const shouldLeave = confirm(
-                'You have unsaved changes. Are you sure you want to leave this page?',
-            )
-            if (!shouldLeave) {
-                cancel()
-            }
-        }
-    })
-
     $effect(() => {
         const projectsChanged =
             JSON.stringify(projectFilters.sort()) !== JSON.stringify(originalProjectFilters.sort())
@@ -141,25 +114,15 @@
     })
 </script>
 
+<UnsavedChangesGuard dirty={hasUnsavedChanges} bypass={skipUnsavedCheck} />
+
 <svelte:head>
-    <title>Configure Jira - {data.source.name}</title>
+    <title>{data.source.name} - Sources - Omni</title>
 </svelte:head>
-{#if formErrors.length > 0}
-    <Alert.Root variant="destructive" class="mb-6">
-        <AlertCircle class="h-4 w-4" />
-        <Alert.Title>Configuration Error</Alert.Title>
-        <Alert.Description>
-            <ul class="list-inside list-disc">
-                {#each formErrors as error}
-                    <li>{error}</li>
-                {/each}
-            </ul>
-        </Alert.Description>
-    </Alert.Root>
-{/if}
 
 <form
     method="POST"
+    class="space-y-10"
     use:enhance={() => {
         if (!validateForm()) {
             return async () => {}
@@ -169,141 +132,112 @@
             if (result.type === 'redirect') {
                 skipUnsavedCheck = true
                 hasUnsavedChanges = false
-
-                if (beforeUnloadHandler) {
-                    window.removeEventListener('beforeunload', beforeUnloadHandler)
-                    beforeUnloadHandler = null
-                }
             }
 
             await update()
             isSubmitting = false
         }
     }}>
-    <Card.Root class="relative">
-        <Card.Header>
-            <div class="flex items-start justify-between">
-                <div>
-                    <Card.Title class="flex items-center gap-2">
-                        <img src={jiraLogo} alt="Jira" class="h-5 w-5" />
-                        {data.source.name}
-                    </Card.Title>
-                    <Card.Description class="mt-1">
-                        Index issues, tickets, and project data
-                    </Card.Description>
-                </div>
-                <div class="flex items-center gap-2">
-                    <Label for="enabled" class="text-sm">Enabled</Label>
-                    <Switch
-                        id="enabled"
-                        bind:checked={enabled}
-                        name="enabled"
-                        class="cursor-pointer" />
-                </div>
-            </div>
-        </Card.Header>
+    {#if formErrors.length > 0}
+        <InlineAlert
+            tone="danger"
+            title="Couldn't save the configuration"
+            description={formErrors.join(' ')} />
+    {/if}
 
-        <Card.Content class="space-y-4">
-            <div class="space-y-4">
-                <div class="space-y-2">
-                    <Label class="text-sm font-medium">Project Filters</Label>
-                    <p class="text-muted-foreground text-xs">
-                        Filter specific projects (leave empty for all projects)
-                    </p>
+    <Section title="Sync">
+        <SettingRows>
+            <SourcePauseRow bind:enabled />
+        </SettingRows>
+    </Section>
 
-                    <div class="relative">
-                        <div class="flex gap-2">
-                            <Input
-                                bind:value={projectInput}
-                                placeholder="Search projects or enter key..."
-                                disabled={!enabled}
-                                class="flex-1"
-                                oninput={(e) => filterProjects(e.currentTarget.value)}
-                                onfocusout={() => {
-                                    setTimeout(() => (showSuggestions = false), 200)
-                                }}
-                                onfocus={() => {
-                                    fetchProjects()
-                                    if (suggestions.length > 0) showSuggestions = true
-                                }}
-                                onkeydown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault()
-                                        addProject()
-                                    }
-                                    if (e.key === 'Escape') {
-                                        showSuggestions = false
-                                    }
-                                }} />
-                            <Button
-                                type="button"
-                                variant="secondary"
-                                onclick={addProject}
-                                disabled={!enabled || !projectInput.trim()}>
-                                Add
-                            </Button>
-                        </div>
-                        {#if showSuggestions}
-                            <div
-                                class="border-border bg-popover text-popover-foreground absolute z-10 mt-1 w-full rounded-md border shadow-md">
-                                <ul class="max-h-48 overflow-y-auto py-1">
-                                    {#each suggestions as suggestion}
-                                        <li>
-                                            <button
-                                                type="button"
-                                                class="hover:bg-accent w-full px-3 py-2 text-left text-sm"
-                                                onmousedown={() =>
-                                                    selectSuggestion(suggestion.key)}>
-                                                <span class="font-medium">{suggestion.key}</span>
-                                                <span class="text-muted-foreground ml-2"
-                                                    >{suggestion.name}</span>
-                                            </button>
-                                        </li>
-                                    {/each}
-                                </ul>
-                            </div>
-                        {/if}
-                        {#if isLoadingProjects}
-                            <div class="text-muted-foreground absolute top-2.5 right-16 text-xs">
-                                <Loader2 class="h-3 w-3 animate-spin" />
-                            </div>
-                        {/if}
+    <Section title="Projects" description="Leave empty to index all projects.">
+        <Field label="Project filters" id="project-filter">
+            {#snippet children({ describedBy })}
+                <div class="relative">
+                    <div class="flex gap-2">
+                        <Input
+                            id="project-filter"
+                            bind:value={projectInput}
+                            placeholder="Search projects or enter key..."
+                            disabled={!enabled}
+                            class="flex-1"
+                            aria-describedby={describedBy}
+                            oninput={(e) => filterProjects(e.currentTarget.value)}
+                            onfocusout={() => {
+                                setTimeout(() => (showSuggestions = false), 200)
+                            }}
+                            onfocus={() => {
+                                fetchProjects()
+                                if (suggestions.length > 0) showSuggestions = true
+                            }}
+                            onkeydown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    addProject()
+                                }
+                                if (e.key === 'Escape') {
+                                    showSuggestions = false
+                                }
+                            }} />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onclick={addProject}
+                            disabled={!enabled || !projectInput.trim()}>
+                            Add
+                        </Button>
                     </div>
-
-                    {#if projectFilters.length > 0}
-                        <div class="flex flex-wrap gap-2">
-                            {#each projectFilters as project}
-                                <div
-                                    class="bg-secondary text-secondary-foreground hover:bg-secondary/80 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors">
-                                    <span>{project}</span>
-                                    <button
-                                        type="button"
-                                        onclick={() => removeProject(project)}
-                                        class="hover:bg-secondary-foreground/20 ml-1 rounded-full p-0.5 transition-colors"
-                                        aria-label="Remove {project}">
-                                        <X class="h-3 w-3" />
-                                    </button>
-                                </div>
-                            {/each}
+                    {#if showSuggestions}
+                        <div
+                            class="border-border bg-popover text-popover-foreground absolute z-10 mt-1 w-full rounded-md border shadow-md">
+                            <ul class="max-h-48 overflow-y-auto py-1">
+                                {#each suggestions as suggestion}
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="hover:bg-accent w-full px-3 py-2 text-left text-sm"
+                                            onmousedown={() => selectSuggestion(suggestion.key)}>
+                                            <span class="font-medium">{suggestion.key}</span>
+                                            <span class="text-muted-foreground ml-2"
+                                                >{suggestion.name}</span>
+                                        </button>
+                                    </li>
+                                {/each}
+                            </ul>
+                        </div>
+                    {/if}
+                    {#if isLoadingProjects}
+                        <div class="text-muted-foreground absolute top-2.5 right-16 text-xs">
+                            <Loader2 class="size-3 animate-spin" />
                         </div>
                     {/if}
                 </div>
-            </div>
+            {/snippet}
+        </Field>
 
-            {#each projectFilters as project}
-                <input type="hidden" name="projectFilters" value={project} />
-            {/each}
-        </Card.Content>
-        <Card.Footer class="flex justify-end">
-            <Button
-                type="submit"
-                disabled={isSubmitting || !hasUnsavedChanges}
-                class="cursor-pointer">
-                {#if isSubmitting}
-                    <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                {/if}
-                Save Configuration
-            </Button>
-        </Card.Footer>
-    </Card.Root>
+        {#if projectFilters.length > 0}
+            <div class="mt-3 flex flex-wrap gap-2">
+                {#each projectFilters as project}
+                    <Chip onRemove={() => removeProject(project)} removeLabel="Remove {project}">
+                        {project}
+                    </Chip>
+                {/each}
+            </div>
+        {/if}
+
+        {#each projectFilters as project}
+            <input type="hidden" name="projectFilters" value={project} />
+        {/each}
+    </Section>
+
+    <SaveBar
+        dirty={hasUnsavedChanges}
+        saving={isSubmitting}
+        onDiscard={() => {
+            enabled = originalEnabled
+            projectFilters = [...originalProjectFilters]
+            projectInput = ''
+            formErrors = []
+        }} />
 </form>

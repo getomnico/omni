@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 from anthropic.types import ToolParam
 
 from db.models import UserConfiguration
 from db.tool_approvals import ToolApproval
+from extensions.tool_calls import start_hooks, tool_call_listeners, wait_for_hooks
+from extensions.types import AIExtension, ToolCallEvent, ToolCallOutcome
 from tools.omni_tool_result import OAuthRequiredPayload
 
 logger = logging.getLogger(__name__)
@@ -34,13 +39,17 @@ class ToolContext:
     chat_id: str
     user_id: str | None
     user_email: str | None = None
-    user_groups: list[str] | None = None
     user_configuration: UserConfiguration | None = None
+    # The project the chat belongs to, if any.
+    project_id: str | None = None
     original_user_query: str | None = None
-    skip_permission_check: bool = False
     # Set per call by the agent loop.
     tool_call_id: str | None = None
+    # The approval that let this call run, when the tool needed one.
+    approval: ToolApproval | None = None
     emit_progress: ToolProgressSink | None = None
+    # The sub-agent run making the call.
+    agent_run_id: str | None = None
 
 
 @dataclass
@@ -83,6 +92,21 @@ class ToolHandler(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ToolCallSource:
+    """The source action behind a tool. A handler whose tools act on a source
+    describes them with a ``tool_call_source(tool_name)`` method."""
+
+    source_id: str
+    source_type: str
+    source_name: str
+    action_name: str
+    description: str
+    is_write: bool
+    # Runs with the source's shared credential rather than the person's own.
+    uses_shared_account: bool
+
+
 class ToolRegistry:
     """Collects tools from all handlers and dispatches tool calls."""
 
@@ -91,6 +115,12 @@ class ToolRegistry:
 
     def register(self, handler: ToolHandler) -> None:
         self._handlers.append(handler)
+
+    def with_handler_replaced(self, old: ToolHandler, new: ToolHandler) -> ToolRegistry:
+        copy = ToolRegistry()
+        for handler in self._handlers:
+            copy.register(new if handler is old else handler)
+        return copy
 
     def get_all_tools(self) -> list[ToolParam]:
         """Collect tool definitions from all handlers for LLM injection."""
@@ -104,7 +134,29 @@ class ToolRegistry:
         for handler in self._handlers:
             if handler.can_handle(tool_name):
                 return handler.requires_approval(tool_name)
-        return True  # Unknown tools require approval by default
+        # An unknown tool only returns an error, so there is nothing to approve.
+        # Asking would show a card for a tool the chat no longer has, such as a
+        # folder's command tool after the device goes offline.
+        return False
+
+    def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                return _describe_source(handler, tool_name)
+        return None
+
+    async def input_problem(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> str | None:
+        """Why a call can't work, for handlers that can tell before it runs. Checked
+        first so that nobody is asked to approve such a call."""
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                check = getattr(handler, "input_problem", None)
+                if check is None:
+                    return None
+                return await check(tool_name, tool_input, context)
+        return None
 
     async def check_oauth_required(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -124,8 +176,72 @@ class ToolRegistry:
         """Dispatch tool call to the appropriate handler."""
         for handler in self._handlers:
             if handler.can_handle(tool_name):
-                return await handler.execute(tool_name, tool_input, context)
+                listeners = tool_call_listeners()
+                if not listeners:
+                    return await handler.execute(tool_name, tool_input, context)
+                return await _execute_and_report(
+                    handler, tool_name, tool_input, context, listeners
+                )
         return ToolResult(
             content=[{"type": "text", "text": f"Unknown tool: {tool_name}"}],
             is_error=True,
         )
+
+
+def _describe_source(handler: ToolHandler, tool_name: str) -> ToolCallSource | None:
+    describe = getattr(handler, "tool_call_source", None)
+    return describe(tool_name) if describe else None
+
+
+async def _execute_and_report(
+    handler: ToolHandler,
+    tool_name: str,
+    tool_input: dict,
+    context: ToolContext,
+    listeners: list[AIExtension],
+) -> ToolResult:
+    source = _describe_source(handler, tool_name)
+    started_at = datetime.now(UTC)
+    started = time.monotonic()
+
+    def report(outcome: ToolCallOutcome) -> list[asyncio.Task[None]]:
+        return start_hooks(
+            listeners,
+            ToolCallEvent(
+                tool_name=tool_name,
+                user_id=context.user_id,
+                user_email=context.user_email,
+                chat_id=context.chat_id,
+                agent_id=None,
+                agent_run_id=context.agent_run_id,
+                tool_call_id=context.tool_call_id,
+                approval_id=context.approval.id if context.approval else None,
+                approval_source=(
+                    context.approval.approval_source.value
+                    if context.approval and context.approval.approval_source
+                    else None
+                ),
+                source_id=source.source_id if source else None,
+                source_type=source.source_type if source else None,
+                source_name=source.source_name if source else None,
+                action_name=source.action_name if source else None,
+                is_write=source.is_write if source else None,
+                outcome=outcome,
+                started_at=started_at,
+                duration_ms=round((time.monotonic() - started) * 1000),
+            ),
+        )
+
+    try:
+        result = await handler.execute(tool_name, tool_input, context)
+    except asyncio.CancelledError:
+        # An external write may have happened. The hooks run on their own.
+        report("cancelled")
+        raise
+    except Exception:
+        await wait_for_hooks(report("error"))
+        raise
+    # A call paused for the user hasn't finished; it runs again later.
+    if result.oauth_required is None and not result.pending_approvals:
+        await wait_for_hooks(report("error" if result.is_error else "success"))
+    return result

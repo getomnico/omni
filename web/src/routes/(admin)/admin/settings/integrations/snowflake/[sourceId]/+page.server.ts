@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect, fail } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -6,6 +7,7 @@ import { getConfig } from '$lib/server/config'
 import { getOAuthManifestForSourceType } from '$lib/server/oauth/connectorOAuth'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { AuthType, SourceType } from '$lib/types'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 function objectConfig(value: unknown): Record<string, unknown> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -114,7 +116,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals }) => {
+    default: async (event) => {
+        const { request, params, locals } = event
         if (!locals.user || locals.user.role !== 'admin') throw error(403, 'Admin access required')
         const source = await snowflakeSource(params.sourceId)
         const current = objectConfig(source.config)
@@ -220,11 +223,12 @@ export const actions: Actions = {
                 oauth_issuer_url: accountUrl.origin,
             }
             await updateSourceById(source.id, { isActive: enabled, config })
+            await emitSourceUpdated(event, source)
 
             if (enabled && syncEnabled) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

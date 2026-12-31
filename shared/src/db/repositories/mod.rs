@@ -16,7 +16,7 @@ pub use configuration::ConfigurationRepository;
 pub use connector_config::ConnectorConfigRepository;
 pub use connector_registry::{
     ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
-    SourceTypeRegistration,
+    RegisteredConnector, SourceTypeRegistration,
 };
 pub use content_blob::{ContentBlobRepository, OrphanStats};
 pub use document::{DocumentRepository, TitleEntry};

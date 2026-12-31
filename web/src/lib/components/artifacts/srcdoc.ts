@@ -39,6 +39,19 @@ const BASE_CSS = `
     hr { border: 0; border-top: 1px solid #e5e7eb; margin: 1.2em 0; }
 `
 
-export function srcdocDocument(bodyHtml: string): string {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>${BASE_CSS}</style></head><body>${bodyHtml}</body></html>`
+// GitHub-dimmed palette, matching the app's dark theme.
+const DARK_CSS = `
+    :root { color-scheme: dark; }
+    body { color: #adbac7; background: #22272e; }
+    td, th { border-color: #444c56; }
+    th { background: #2d333b; }
+    blockquote { border-left-color: #444c56; color: #768390; }
+    code { background: #2d333b; }
+    a { color: #539bf5; }
+    hr { border-top-color: #444c56; }
+`
+
+export function srcdocDocument(bodyHtml: string, colorScheme: 'light' | 'dark'): string {
+    const css = colorScheme === 'dark' ? BASE_CSS + DARK_CSS : BASE_CSS
+    return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${bodyHtml}</body></html>`
 }

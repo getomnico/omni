@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import httpx
 
+from outbound import outbound_client
 from provider_registry import ProviderSpec
 
 from .base import (
@@ -22,7 +23,7 @@ class ExaSearchProvider(WebSearchProvider):
     def __init__(self, api_key: str, base_url: str | None = None) -> None:
         self.api_key = api_key
         self.base_url = (base_url or "https://api.exa.ai").rstrip("/")
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0))
+        self.client = outbound_client(timeout=httpx.Timeout(20.0, connect=5.0))
 
     async def search(self, request: WebSearchRequest) -> WebSearchResponse:
         try:
@@ -48,7 +49,9 @@ class ExaSearchProvider(WebSearchProvider):
             if not url or not title:
                 continue
             highlights = item.get("highlights")
-            snippet = item.get("text") or ("\n".join(highlights) if isinstance(highlights, list) else None)
+            snippet = item.get("text") or (
+                "\n".join(highlights) if isinstance(highlights, list) else None
+            )
             results.append(
                 WebSearchResult(
                     title=title,
@@ -59,11 +62,15 @@ class ExaSearchProvider(WebSearchProvider):
                     metadata={"score": item.get("score")},
                 )
             )
-        return WebSearchResponse(query=request.query, results=results, provider=self.provider_type)
+        return WebSearchResponse(
+            query=request.query, results=results, provider=self.provider_type
+        )
 
     async def health_check(self) -> bool:
         try:
-            response = await self.search(WebSearchRequest(query="connection test", limit=1))
+            response = await self.search(
+                WebSearchRequest(query="connection test", limit=1)
+            )
             return bool(response.results)
         except Exception:
             return False
@@ -75,7 +82,7 @@ class ExaFetchProvider(WebFetchProvider):
     def __init__(self, api_key: str, base_url: str | None = None) -> None:
         self.api_key = api_key
         self.base_url = (base_url or "https://api.exa.ai").rstrip("/")
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+        self.client = outbound_client(timeout=httpx.Timeout(30.0, connect=5.0))
 
     async def fetch(self, url: str) -> FetchedWebPage:
         try:
@@ -106,7 +113,10 @@ class ExaFetchProvider(WebFetchProvider):
             title=item.get("title"),
             content=content,
             description=item.get("summary"),
-            metadata={"author": item.get("author"), "published_date": item.get("publishedDate")},
+            metadata={
+                "author": item.get("author"),
+                "published_date": item.get("publishedDate"),
+            },
         )
 
     async def health_check(self) -> bool:
@@ -122,7 +132,8 @@ web_search_providers.register(
         featured=True,
         order=10,
         factory=lambda config: ExaSearchProvider(
-            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+            api_key=config.require_str("apiKey"),
+            base_url=config.optional_str("baseUrl"),
         ),
     )
 )
@@ -136,7 +147,8 @@ web_fetch_providers.register(
         featured=True,
         order=10,
         factory=lambda config: ExaFetchProvider(
-            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+            api_key=config.require_str("apiKey"),
+            base_url=config.optional_str("baseUrl"),
         ),
     )
 )

@@ -90,6 +90,9 @@
         "image": {
           "type": "string"
         },
+        "imageOverride": {
+          "type": "string"
+        },
         "redis": {
           "type": "boolean"
         },
@@ -204,14 +207,20 @@
         "aiAnswerEnabled": {
           "type": "boolean"
         },
-        "agentsEnabled": {
+        "updateCheckEnabled": {
           "type": "boolean"
+        },
+        "agentsEnabled": {
+          "type": "boolean",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "memoryEnabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "memoryProvider": {
-          "type": "string"
+          "type": "string",
+          "description": "No longer used. Accepted so that existing values files still upgrade."
         },
         "doclingEnabled": {
           "type": "boolean"
@@ -278,6 +287,36 @@
             }
           },
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "serviceSecrets": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "databaseServiceLogin": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "username": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "passwordKey": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -494,6 +533,15 @@
           "minimum": 1,
           "maximum": 65535
         },
+        "clientIp": {
+          "type": "object",
+          "properties": {
+            "trustedProxies": { "type": "string" },
+            "proxyCount": { "type": "integer", "minimum": 1 },
+            "header": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
         "bodySizeLimit": {
           "type": "string"
         },
@@ -627,6 +675,34 @@
             "http"
           ]
         },
+        "extractionWorkers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ocr": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "languages": {
+              "type": "string",
+              "minLength": 1
+            },
+            "images": {
+              "type": "boolean"
+            },
+            "maxPages": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
         "persistence": {
           "type": "object",
           "properties": {
@@ -685,7 +761,7 @@
         },
         "extractionConcurrency": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1
         },
         "extractionRetryAfterSeconds": {
           "type": "integer",

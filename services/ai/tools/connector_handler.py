@@ -11,13 +11,14 @@ from typing import Literal, TypedDict
 from urllib.parse import urlencode
 
 import httpx
+from callers import caller_headers
 from anthropic.types import ToolParam
 
 from db.connection import get_db_pool
 from db.documents import DocumentsRepository
 from db.models import Source, filter_sources_for_user, parse_allowed_action_origins
 from tools.omni_tool_result import OAuthRequiredPayload, encode_oauth_required
-from tools.registry import ToolContext, ToolResult
+from tools.registry import ToolCallSource, ToolContext, ToolResult
 from tools.sandbox import (
     is_textual_content_type,
     text_result_or_sandbox,
@@ -30,7 +31,6 @@ _TOOL_NAME_SAFE_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 SourceMode = Literal["read", "write"]
 # Maps source_id -> list of modes allowed for that source.
-SourceFilter = dict[str, list[SourceMode]]
 ConnectorCatalog = list[dict[str, object]]
 
 
@@ -92,7 +92,10 @@ async def fetch_active_sources_from_connector_manager(
     (integration_type, source_type) without re-enabling sync.
     """
     async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.get(f"{connector_manager_url.rstrip('/')}/sources/active")
+        resp = await client.get(
+            f"{connector_manager_url.rstrip('/')}/sources/active",
+            headers=caller_headers(),
+        )
         resp.raise_for_status()
         return sources_from_sync_overview_response(resp.json())
 
@@ -151,8 +154,6 @@ class ConnectorToolHandler:
         connector_manager_url: str,
         user_id: str,
         prefetched_sources: list[Source] | None = None,
-        source_filter: SourceFilter | None = None,
-        action_whitelist: list[str] | None = None,
         documents_repo: DocumentsRepository | None = None,
         sandbox_url: str | None = None,
         is_admin: bool = False,
@@ -162,8 +163,6 @@ class ConnectorToolHandler:
         self._user_id = user_id
         self._prefetched_sources = prefetched_sources
         self._connector_catalog: ConnectorCatalog | None = None
-        self._source_filter = source_filter
-        self._action_whitelist = action_whitelist  # ["gmail__send_email"]
         self._documents_repo = documents_repo
         self._is_admin = is_admin
         self._actions: dict[str, ConnectorAction] = {}
@@ -195,7 +194,8 @@ class ConnectorToolHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 # Fetch connector info (includes manifests)
                 connectors_resp = await client.get(
-                    f"{self._connector_manager_url}/connectors"
+                    f"{self._connector_manager_url}/connectors",
+                    headers=caller_headers(),
                 )
                 connectors_resp.raise_for_status()
                 # connector-manager lists manifests in Redis SCAN order, which can
@@ -370,22 +370,8 @@ class ConnectorToolHandler:
             ):
                 continue
 
-            # Apply source_filter: skip actions not in allowed sources or modes
-            if self._source_filter is not None:
-                if action.source_id not in self._source_filter:
-                    continue
-                if action.mode not in self._source_filter[action.source_id]:
-                    continue
-
             # Namespace: {source_type}__{action_name}
             base_tool_name = f"{action.source_type}__{action.action_name}"
-
-            # Apply action_whitelist: skip actions not in whitelist
-            if (
-                self._action_whitelist is not None
-                and base_tool_name not in self._action_whitelist
-            ):
-                continue
 
             occurrence = base_name_counts.get(base_tool_name, 0)
             base_name_counts[base_tool_name] = occurrence + 1
@@ -460,11 +446,22 @@ class ConnectorToolHandler:
         action = self._actions.get(tool_name)
         if not action:
             return True
-        # Every write action requires interactive approval, regardless of
-        # source filters or action whitelists.
-        if self._source_filter is not None or self._action_whitelist is not None:
-            return False if action.mode == "read" else True
         return action.mode == "write"
+
+    def tool_call_source(self, tool_name: str) -> ToolCallSource | None:
+        action = self._actions.get(tool_name)
+        if action is None:
+            return None
+        return ToolCallSource(
+            source_id=action.source_id,
+            source_type=action.source_type,
+            source_name=action.source_name,
+            action_name=action.action_name,
+            description=action.description,
+            is_write=action.mode == "write",
+            uses_shared_account=action.admin_only
+            or not (action.supports_user_oauth or action.actor_scoped),
+        )
 
     async def check_oauth_required(
         self, tool_name: str, _tool_input: dict, context: ToolContext
@@ -478,7 +475,6 @@ class ConnectorToolHandler:
             # OAuth prompt — skip the credential/scopes queries entirely.
             or not action.supports_user_oauth
             or context.user_id is None
-            or context.skip_permission_check
         ):
             return None
 
@@ -594,7 +590,7 @@ class ConnectorToolHandler:
 
         # If this action references a document, check user permissions
         document_id = tool_input.get("document_id")
-        if document_id and self._documents_repo and not context.skip_permission_check:
+        if document_id and self._documents_repo:
             user_email = context.user_email
             if user_email is None:
                 return ToolResult(
@@ -609,7 +605,6 @@ class ConnectorToolHandler:
             doc = await self._documents_repo.get_by_id(
                 document_id,
                 user_email=user_email,
-                user_groups=context.user_groups,
             )
             if doc is None:
                 return ToolResult(
@@ -626,6 +621,7 @@ class ConnectorToolHandler:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/action",
+                    headers=caller_headers(),
                     json={
                         "source_id": action.source_id,
                         "user_id": self._user_id,

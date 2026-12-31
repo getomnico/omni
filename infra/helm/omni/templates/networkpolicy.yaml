@@ -144,9 +144,9 @@ spec:
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "indexer" "port" $v.indexer.port "from" (list "web") "to" (list (dict "component" "ai" "port" $v.ai.port)) "db" true "redis" true) }}
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "ai" "port" $v.ai.port "from" (list "web" "searcher" "indexer") "to" (concat (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "connector-manager" "port" $v.connectorManager.port)) (ternary (list (dict "component" "sandbox" "port" $v.sandbox.port)) (list) $v.sandbox.enabled) (ternary (list (dict "component" "embeddings" "port" $v.embeddings.port)) (list) $v.embeddings.enabled)) "db" true "redis" true "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "ai" "port" $v.ai.port "from" (list "web" "searcher" "indexer" "connector-manager") "to" (concat (list (dict "component" "searcher" "port" $v.searcher.port) (dict "component" "connector-manager" "port" $v.connectorManager.port) (dict "component" "docling" "port" $v.docling.port)) (ternary (list (dict "component" "sandbox" "port" $v.sandbox.port)) (list) $v.sandbox.enabled) (ternary (list (dict "component" "embeddings" "port" $v.embeddings.port)) (list) $v.embeddings.enabled)) "db" true "redis" true "internet" true) }}
 ---
-{{ include "omni.np.policy" (dict "root" . "component" "connector-manager" "port" $v.connectorManager.port "from" (concat (list "web" "ai") $connectorNames) "to" (concat $connectors (list (dict "component" "docling" "port" $v.docling.port))) "db" true "redis" true "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "connector-manager" "port" $v.connectorManager.port "from" (concat (list "web" "ai") $connectorNames) "to" (concat $connectors (list (dict "component" "ai" "port" $v.ai.port))) "db" true "redis" true "internet" true) }}
 {{- if $v.sandbox.enabled }}
 ---
 {{ include "omni.np.policy" (dict "root" . "component" "sandbox" "port" $v.sandbox.port "from" (list "ai")) }}
@@ -158,7 +158,7 @@ spec:
 {{- if $v.docling.enabled }}
 ---
 {{- /* Internet egress lets Docling download its models on first start. */}}
-{{ include "omni.np.policy" (dict "root" . "component" "docling" "port" $v.docling.port "from" (list "web" "connector-manager") "internet" true) }}
+{{ include "omni.np.policy" (dict "root" . "component" "docling" "port" $v.docling.port "from" (list "web" "ai") "internet" true) }}
 {{- end }}
 {{- if $v.embeddings.enabled }}
 ---

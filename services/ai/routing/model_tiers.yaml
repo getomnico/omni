@@ -7,6 +7,8 @@
 #   - OpenAI: https://developers.openai.com/api/docs/models
 #   - Google: https://ai.google.dev/gemini-api/docs/models
 #   - Amazon: https://docs.aws.amazon.com/nova/latest/nova2-userguide/what-is-nova-2.html
+#   - Amazon Ergo: https://aws.amazon.com/products/ergo/
+#   - Qwen, Kimi, GLM, MiniMax, Inkling, DeepSeek: Artificial Analysis index plus each vendor's API docs
 #
 # Patterns are shell-style globs matched against the normalized model id (see tiers.py):
 # lower case, without provider prefixes, dates or version tags. The longest matching
@@ -15,8 +17,8 @@
 #
 # Bump `version` and `updated` whenever an entry changes.
 
-version: 1
-updated: 2026-12-11
+version: 2
+updated: 2026-12-12
 
 models:
   # Anthropic Claude
@@ -83,7 +85,7 @@ models:
   - { patterns: ["nova-2-lite*"], tier: fast, score: 45, vision: true, context_tokens: 1000000 }
   - { patterns: ["nova-2-pro*"], tier: balanced, score: 40, vision: true, context_tokens: 1000000 }
 
-  # Open families, rated by size. A name without a size or a known variant stays unrated.
+  # Open and Chinese-lab families, rated by size or variant. A name without a size or a known variant stays unrated.
 
   # Qwen
   - patterns: ["qwen*-0.5b*", "qwen*-0.6b*", "qwen*-0.8b*", "qwen*-1.5b*", "qwen*-1.7b*", "qwen*-1.8b*", "qwen*-2b*", "qwen*-3b*", "qwen*-4b*", "qwen*-7b*", "qwen*-8b*", "qwen*-9b*", "qwen*-14b*"]
@@ -97,6 +99,7 @@ models:
     vision: unknown
     context_tokens: unknown
   - { patterns: ["qwen*-235b*", "qwen*-397b*", "qwen*-480b*", "qwen*-2.4t*"], tier: frontier, score: 35, vision: unknown, context_tokens: unknown }
+  - { patterns: ["qwen*-flash*", "qwen*-turbo*", "qwen*-30b-a3b*", "qwen*-35b-a3b*"], tier: fast, score: 35, vision: unknown, context_tokens: unknown }
   - { patterns: ["qwen*-max*"], tier: frontier, score: 45, vision: unknown, context_tokens: unknown }
   - { patterns: ["qwen*-plus*"], tier: balanced, score: 45, vision: unknown, context_tokens: unknown }
 
@@ -121,5 +124,40 @@ models:
   - { patterns: ["deepseek*-1.5b*", "deepseek*-7b*", "deepseek*-8b*", "deepseek*-14b*"], tier: fast, score: 25, vision: false, context_tokens: unknown }
   - { patterns: ["deepseek*-32b*", "deepseek*-70b*"], tier: balanced, score: 30, vision: false, context_tokens: unknown }
   - { patterns: ["deepseek-r1*", "deepseek-v3*"], tier: frontier, score: 30, vision: false, context_tokens: unknown }
-  - { patterns: ["deepseek-v4*-flash*"], tier: balanced, score: 55, vision: unknown, context_tokens: unknown }
-  - { patterns: ["deepseek-v4.1-flash*", "deepseek-v4-pro*"], tier: frontier, score: 40, vision: unknown, context_tokens: unknown }
+  - { patterns: ["deepseek-v4*-flash*", "deepseek-flash*", "deepseek-chat", "deepseek-reasoner"], tier: fast, score: 55, vision: unknown, context_tokens: unknown }
+  - { patterns: ["deepseek-v4-pro*"], tier: frontier, score: 40, vision: unknown, context_tokens: unknown }
+
+  # Moonshot Kimi
+  - { patterns: ["kimi-k3*"], tier: frontier, score: 70, vision: unknown, context_tokens: 1000000 }
+  - { patterns: ["kimi-k2*"], tier: balanced, score: 50, vision: unknown, context_tokens: 256000 }
+  - { patterns: ["kimi-linear*"], tier: fast, score: 20, vision: false, context_tokens: unknown }
+
+  # Z.ai GLM
+  - { patterns: ["glm-4*"], tier: balanced, score: 25, vision: unknown, context_tokens: unknown }
+  - { patterns: ["glm-5*"], tier: balanced, score: 60, vision: unknown, context_tokens: 1000000 }
+  - { patterns: ["glm-*-flash*", "glm-*-air*"], tier: fast, score: 40, vision: unknown, context_tokens: unknown }
+
+  # MiniMax
+  - { patterns: ["minimax-m2*", "minimax-m3"], tier: balanced, score: 40, vision: unknown, context_tokens: unknown }
+  - { patterns: ["minimax-m3*"], tier: balanced, score: 50, vision: unknown, context_tokens: 1000000 }
+  - { patterns: ["minimax-m4*"], tier: frontier, score: 70, vision: unknown, context_tokens: unknown }
+  - { patterns: ["minimax-m3*-flash*"], tier: fast, score: 55, vision: unknown, context_tokens: 1000000 }
+
+  # Thinking Machines Inkling
+  - { patterns: ["inkling*"], tier: fast, score: 15, vision: unknown, context_tokens: unknown }
+  - { patterns: ["inkling-2-mini*"], tier: fast, score: 25, vision: unknown, context_tokens: unknown }
+  - { patterns: ["inkling-2-small*"], tier: balanced, score: 50, vision: unknown, context_tokens: unknown }
+
+  # Amazon Ergo (open weights, 1.1T MoE)
+  - { patterns: ["ergo*"], tier: balanced, score: 70, vision: unknown, context_tokens: 1000000 }
+
+  # Tencent Hy
+  - { patterns: ["hy4*", "tencent-hy4*"], tier: balanced, score: 50, vision: unknown, context_tokens: unknown }
+  - { patterns: ["hy4*-flash*", "tencent-hy4*-flash*"], tier: fast, score: 40, vision: unknown, context_tokens: unknown }
+
+  # Xiaomi MiMo
+  - { patterns: ["mimo-v2*-pro*"], tier: balanced, score: 45, vision: unknown, context_tokens: unknown }
+  - { patterns: ["mimo-v2*-flash*"], tier: fast, score: 40, vision: unknown, context_tokens: unknown }
+
+  # Gemma
+  - { patterns: ["gemma*"], tier: fast, score: 30, vision: unknown, context_tokens: unknown }

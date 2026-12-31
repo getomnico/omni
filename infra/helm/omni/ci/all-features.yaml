@@ -4,8 +4,6 @@ imagePullSecrets:
 config:
   appUrl: https://omni.example.com
   aiAnswerEnabled: true
-  agentsEnabled: true
-  memoryEnabled: true
   storage:
     backend: s3
     s3Bucket: omni-files
@@ -58,8 +56,6 @@ connectors:
     enabled: true
   slack:
     enabled: true
-    redis: true
-    encryption: true
     env:
       LOG_FORMAT: json
   google-ads:
@@ -80,6 +76,9 @@ connectors:
     enabled: true
     port: 4099
     image: omni-custom-connector
+    redis: true
+    encryption: true
+    database: true
 ingress:
   enabled: true
   className: nginx

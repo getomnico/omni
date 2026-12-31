@@ -3,6 +3,45 @@ import { db } from './db'
 import { approvedDomains, user, type ApprovedDomain } from './db/schema'
 import { ulid } from 'ulid'
 
+// Anyone can get an address at these, so they never count as an organization's own domain.
+const PUBLIC_EMAIL_DOMAINS = new Set([
+    'gmail.com',
+    'googlemail.com',
+    'outlook.com',
+    'hotmail.com',
+    'live.com',
+    'msn.com',
+    'yahoo.com',
+    'ymail.com',
+    'aol.com',
+    'icloud.com',
+    'me.com',
+    'mac.com',
+    'proton.me',
+    'protonmail.com',
+    'pm.me',
+    'gmx.com',
+    'gmx.net',
+    'gmx.de',
+    'web.de',
+    'mail.com',
+    'mail.ru',
+    'yandex.com',
+    'yandex.ru',
+    'zoho.com',
+    'fastmail.com',
+    'tutanota.com',
+    'hey.com',
+    'qq.com',
+    '163.com',
+    '126.com',
+    'rediffmail.com',
+])
+
+export function isPublicEmailDomain(domain: string): boolean {
+    return PUBLIC_EMAIL_DOMAINS.has(domain.toLowerCase())
+}
+
 export interface DomainResult {
     success: boolean
     domain?: ApprovedDomain
@@ -17,6 +56,8 @@ export interface DomainListResult {
 
 export class DomainService {
     static async isDomainApproved(domain: string): Promise<boolean> {
+        // Older installs approved the first admin's domain even when it was a public one.
+        if (isPublicEmailDomain(domain)) return false
         try {
             const result = await db
                 .select({ id: approvedDomains.id })
@@ -32,6 +73,9 @@ export class DomainService {
     }
 
     static async approveDomain(domain: string, approvedBy: string): Promise<DomainResult> {
+        if (isPublicEmailDomain(domain)) {
+            return { success: false, error: 'Anyone can get an address at this domain' }
+        }
         try {
             // Check if domain is already approved
             const existing = await db

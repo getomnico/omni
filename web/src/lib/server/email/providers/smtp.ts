@@ -19,10 +19,7 @@ export class SMTPEmailProvider extends EmailProvider {
             host: config.host,
             port: config.port || 587,
             secure: config.secure || false,
-            auth: {
-                user: config.user,
-                pass: config.password,
-            },
+            auth: config.user ? { user: config.user, pass: config.password } : undefined,
         })
     }
 

@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -6,6 +7,7 @@ import { getConfig } from '$lib/server/config'
 import { getOAuthManifestForSourceType } from '$lib/server/oauth/connectorOAuth'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { SourceType } from '$lib/types'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     const { user } = requireAdmin(locals)
@@ -46,7 +48,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals }) => {
+    default: async (event) => {
+        const { request, params, locals } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -69,12 +72,13 @@ export const actions: Actions = {
                 isActive,
                 config: source.config || {},
             })
+            await emitSourceUpdated(event, source)
 
             const config = (source.config ?? {}) as Record<string, unknown>
             if (isActive && config.sync_enabled !== false) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

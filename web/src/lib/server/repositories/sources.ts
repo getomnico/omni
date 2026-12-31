@@ -1,6 +1,6 @@
 import { db } from '$lib/server/db'
-import { sources } from '$lib/server/db/schema'
-import { eq, desc, sql, and, or } from 'drizzle-orm'
+import { documents, sources } from '$lib/server/db/schema'
+import { count, eq, desc, sql, and, or, inArray } from 'drizzle-orm'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 
 export class SourcesRepository {
@@ -10,6 +10,21 @@ export class SourcesRepository {
             .from(sources)
             .where(eq(sources.isDeleted, false))
             .orderBy(desc(sources.createdAt))
+    }
+
+    /** The sources a user may know about: all for admins, else shared ones and their own. */
+    async getVisibleTo(user: { id: string; role: string }): Promise<Source[]> {
+        return await db
+            .select()
+            .from(sources)
+            .where(
+                and(
+                    eq(sources.isDeleted, false),
+                    user.role === 'admin'
+                        ? undefined
+                        : or(eq(sources.scope, 'org'), eq(sources.createdBy, user.id)),
+                ),
+            )
     }
 
     async getVisibleActiveForUser(userId: string): Promise<Source[]> {
@@ -65,6 +80,20 @@ export class SourcesRepository {
             .orderBy(desc(sources.createdAt))
     }
 
+    async getUserScopeBySourceTypes(sourceTypes: string[]): Promise<Source[]> {
+        if (sourceTypes.length === 0) return []
+        return await db
+            .select()
+            .from(sources)
+            .where(
+                and(
+                    eq(sources.scope, 'user'),
+                    eq(sources.isDeleted, false),
+                    inArray(sources.sourceType, sourceTypes),
+                ),
+            )
+    }
+
     async getOrgWide(): Promise<Source[]> {
         return await db
             .select()
@@ -104,6 +133,14 @@ export class SourcesRepository {
         `)
 
         return new Map(rows.map((sync) => [sync.sourceId, sync]))
+    }
+
+    async getDocumentCount(sourceId: string): Promise<number> {
+        const [row] = await db
+            .select({ count: count() })
+            .from(documents)
+            .where(eq(documents.sourceId, sourceId))
+        return row.count
     }
 }
 

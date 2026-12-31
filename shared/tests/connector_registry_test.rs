@@ -17,6 +17,7 @@ mod tests {
         ConnectorRegistration {
             id: id.to_string(),
             display_name: id.to_string(),
+            description: None,
             origin: Some(ConnectorOrigin::External),
             delivery_mode,
             source_types: types
@@ -151,6 +152,36 @@ mod tests {
             .register(&registration("scim", DeliveryMode::Pull, &[("scim", &[])]))
             .await;
         assert!(error.is_err());
+    }
+
+    #[tokio::test]
+    async fn pull_connectors_are_listed_with_their_description() {
+        let (_env, repo) = repo().await;
+        let mut acme = registration(
+            "acme",
+            DeliveryMode::Pull,
+            &[("acme_docs", &[]), ("acme_tickets", &[])],
+        );
+        acme.description = Some("Search Acme docs and tickets".to_string());
+        repo.register(&acme).await.unwrap();
+        repo.register(&registration("scim", DeliveryMode::Push, &[("scim", &[])]))
+            .await
+            .unwrap();
+
+        let connectors = repo.list_pull_connectors().await.unwrap();
+        let listed = connectors
+            .iter()
+            .find(|connector| connector.id == "acme")
+            .expect("acme is listed");
+        assert_eq!(
+            listed.description.as_deref(),
+            Some("Search Acme docs and tickets")
+        );
+        assert_eq!(listed.origin, ConnectorOrigin::External);
+        let mut source_types = listed.source_types.clone();
+        source_types.sort();
+        assert_eq!(source_types, ["acme_docs", "acme_tickets"]);
+        assert!(connectors.iter().all(|connector| connector.id != "scim"));
     }
 
     #[tokio::test]

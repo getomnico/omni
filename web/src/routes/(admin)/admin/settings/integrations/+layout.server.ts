@@ -1,4 +1,14 @@
+import { serviceFetch } from '$lib/server/service-secret'
+import { requireAdmin } from '$lib/server/authHelpers'
 import { getConfig } from '$lib/server/config'
+import type { ConnectorDeployment } from '$lib/connector-enablement'
+import {
+    fetchConnectorDeployment,
+    fetchConnectorRunState,
+    type ConnectorRunState,
+} from '$lib/server/connector-catalog'
+import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
+import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import type { LayoutServerLoad } from './$types.js'
 
@@ -46,13 +56,19 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
     }
 }
 
-export const load: LayoutServerLoad = async ({ params }) => {
+export const load: LayoutServerLoad = async ({ params, locals }) => {
+    requireAdmin(locals)
+
     if (!params.sourceId) {
         return {
             source: null,
             health: 'healthy' as const,
             syncRuns: [],
             hasWriteTools: false,
+            documentCount: null,
+            connectorRunState: null,
+            connector: null,
+            connectorDeployment: null,
         }
     }
 
@@ -61,7 +77,7 @@ export const load: LayoutServerLoad = async ({ params }) => {
     // drift from connector-manager's rules for manual runs, cancelled runs, and
     // realtime sync noise.
     const config = getConfig()
-    const overviewResponse = await fetch(
+    const overviewResponse = await serviceFetch(
         `${config.services.connectorManagerUrl}/sources/${params.sourceId}`,
     )
 
@@ -71,15 +87,44 @@ export const load: LayoutServerLoad = async ({ params }) => {
             health: 'healthy' as const,
             syncRuns: [],
             hasWriteTools: false,
+            documentCount: null,
+            connectorRunState: null,
+            connector: null,
+            connectorDeployment: null,
         }
     }
 
-    const overview = (await overviewResponse.json()) as ConnectorManagerSourceOverview
+    const [overview, documentCount, connectorRunState, connectorDeployment] = await Promise.all([
+        overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
+        sourcesRepository.getDocumentCount(params.sourceId),
+        fetchConnectorRunState().catch((error): ConnectorRunState | null => {
+            // The page still works without it; the source just shows no waiting state.
+            locals.logger.warn('Failed to check whether the connector is running', error)
+            return null
+        }),
+        fetchConnectorDeployment().catch((error): ConnectorDeployment | null => {
+            locals.logger.warn('Failed to read how connectors are deployed', error)
+            return null
+        }),
+    ])
+    const source = mapSource(overview.source)
+    const connector = connectorDeployment
+        ? await loadConnectorSetupForSourceType(source.sourceType)
+              .then((setup) => setup.info)
+              .catch((error) => {
+                  locals.logger.warn('Failed to load the connector for this source', error)
+                  return null
+              })
+        : null
 
     return {
-        source: mapSource(overview.source),
+        source,
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
         hasWriteTools: overview.has_write_tools,
+        documentCount,
+        connectorRunState,
+        connector,
+        connectorDeployment,
     }
 }

@@ -9,8 +9,6 @@ x-dev-db-config: &dev-db-config
 x-dev-database-url: &dev-database-url
   DATABASE_HOST: postgres
   DATABASE_PORT: 5432
-  DATABASE_USERNAME: omni_dev
-  DATABASE_PASSWORD: omni_dev_password
   DATABASE_NAME: omni_dev
 
 services:
@@ -53,6 +51,8 @@ services:
       dockerfile: services/migrations/Dockerfile
     environment:
       <<: *dev-database-url
+      DATABASE_USERNAME: omni_dev
+      DATABASE_PASSWORD: omni_dev_password
 
   searcher:
     image: omni-searcher:dev
@@ -81,6 +81,8 @@ services:
     build:
       context: ../services/ai
       dockerfile: Dockerfile
+      args:
+        OCR_LANGUAGE_PACKS: ${OCR_LANGUAGE_PACKS:-eng}
     ports:
       - "${AI_SERVICE_PORT}:${AI_SERVICE_PORT}"
     environment:
@@ -252,7 +254,6 @@ services:
       context: ..
       dockerfile: connectors/filesystem/Dockerfile
     environment:
-      <<: *dev-database-url
       RUST_BACKTRACE: full
 
   paperless-connector:

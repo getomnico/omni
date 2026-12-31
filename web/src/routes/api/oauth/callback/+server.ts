@@ -1,4 +1,5 @@
-import { error, redirect } from '@sveltejs/kit'
+import { serviceFetch } from '$lib/server/service-secret'
+import { error, isHttpError, isRedirect, redirect, type RequestEvent } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
 import { serviceCredentials, sources } from '$lib/server/db/schema'
@@ -12,14 +13,29 @@ import {
     type OAuthSourceBinding,
 } from '$lib/server/oauth/connectorOAuth'
 import { OAuthStateManager } from '$lib/server/oauth/state'
+import {
+    claimBrowserBinding,
+    OAUTH_LINK_COOKIE,
+    recordStartLinkResult,
+    resultFromLocation,
+    type StartLinkResult,
+} from '$lib/server/oauth/startLink'
+import { userRepository } from '$lib/server/db/users'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
 import { logger } from '$lib/server/logger'
 import { getConfig } from '$lib/server/config'
-import { getSourceById, getSourcesByType } from '$lib/server/db/sources'
+import { getSourceById, getSourcesByType, updateSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { getSourceDisplayName } from '$lib/utils/icons'
+import {
+    emitCredentialsSaved,
+    emitSourceEvent,
+    emitSourceUpdated,
+} from '$lib/server/extensions/admin-events'
 import { IntegrationType, SourceType } from '$lib/types'
+import { canTurnOnSync } from '$lib/server/sources/can-sync'
+import { hasSyncChoices } from '$lib/utils/sources'
 
 function isSafeLocalPath(value: string): boolean {
     return value.startsWith('/') && !value.startsWith('//')
@@ -74,14 +90,63 @@ function returnToFromStateMetadata(metadata: Record<string, unknown> | undefined
     return typeof returnTo === 'string' && isSafeLocalPath(returnTo) ? returnTo : null
 }
 
+interface CallbackUser {
+    id: string
+    email: string
+    role: string
+}
+
 /// Unified OAuth callback. Provider-agnostic — dispatches based on the flow
 /// stored in the OAuth state.
-export const GET: RequestHandler = async ({ url, locals, fetch }) => {
-    if (!locals.user) {
-        throw error(401, 'Unauthorized')
-    }
-    const user = locals.user
+export const GET: RequestHandler = async (event) => {
+    const stateToken = event.url.searchParams.get('state')
+    const linkId = stateToken
+        ? await claimBrowserBinding(stateToken, event.cookies.get(OAUTH_LINK_COOKIE))
+        : null
 
+    if (!linkId || !stateToken) {
+        if (!event.locals.user) {
+            throw error(401, 'Unauthorized')
+        }
+        return completeCallback(event, event.locals.user)
+    }
+
+    // Started from a desktop link in a browser with no workspace session: the flow
+    // belongs to the user who made the link, which the OAuth state records.
+    const result = await completeLinkedCallback(event, stateToken)
+    await recordStartLinkResult(linkId, result)
+    const params = new URLSearchParams({ ok: String(result.ok) })
+    if (result.message) params.set('message', result.message)
+    throw redirect(302, `/oauth/done?${params}`)
+}
+
+async function completeLinkedCallback(
+    event: RequestEvent,
+    stateToken: string,
+): Promise<StartLinkResult> {
+    const failure = (message: string): StartLinkResult => ({
+        ok: false,
+        sourceId: null,
+        approvalId: null,
+        message,
+        location: null,
+    })
+    const state = await OAuthStateManager.getState(stateToken)
+    const user = state?.user_id ? await userRepository.findById(state.user_id) : undefined
+    if (!user || !user.isActive) {
+        return failure('This sign-in link is no longer valid. Start again from Omni.')
+    }
+    try {
+        return await completeCallback(event, user)
+    } catch (err) {
+        if (isRedirect(err)) return resultFromLocation(err.location)
+        if (isHttpError(err)) return failure(err.body.message)
+        throw err
+    }
+}
+
+async function completeCallback(event: RequestEvent, user: CallbackUser): Promise<never> {
+    const { url } = event
     const code = url.searchParams.get('code')
     const stateToken = url.searchParams.get('state')
     const oauthError = url.searchParams.get('error')
@@ -243,7 +308,7 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
     ): Promise<Record<string, unknown> | null> => {
         try {
             const cmUrl = getConfig().services.connectorManagerUrl
-            const resp = await fetch(`${cmUrl}/oauth/credential-ready`, {
+            const resp = await serviceFetch(`${cmUrl}/oauth/credential-ready`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
@@ -329,10 +394,21 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
             })
         })
 
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: null,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: existing?.config ?? {},
+            secretReplaced: true,
+        })
+
         const credentialReady = await notifyOAuthCredentialReady(flow.sourceId)
 
         if (source.integrationType === IntegrationType.REMOTE_MCP) {
             if (credentialReady?.status !== 'completed') {
+                await emitSourceUpdated(event, source)
                 throw redirect(
                     302,
                     withErrorParam(
@@ -345,17 +421,43 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 .update(sources)
                 .set({ isActive: true, updatedAt: new Date() })
                 .where(eq(sources.id, flow.sourceId))
+            await emitSourceUpdated(event, source)
             throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
         }
+        // A source signed in for the first time with nothing to choose starts now.
+        // Signing in again leaves a paused source paused.
+        const canSync = await canTurnOnSync(source)
+        const firstSignIn = !existingCredentials.access_token && !existingCredentials.refresh_token
+        if (canSync && firstSignIn && !source.isActive && !hasSyncChoices(source.sourceType)) {
+            await updateSourceById(source.id, { isActive: true })
+        }
+        await emitSourceUpdated(event, source)
 
-        try {
-            await fetch(`/api/sources/${flow.sourceId}/sync`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ sync_mode: 'full' }),
-            })
-        } catch (syncError) {
-            logger.warn('Failed to trigger post-OAuth sync', { sourceId: flow.sourceId, syncError })
+        // Called directly rather than through /api/sources/:id/sync, which needs a
+        // session the browser may not have when the flow came from a desktop link.
+        // Only pull connectors sync: a push source's data is sent in by an extension.
+        if (canSync) {
+            try {
+                const syncResponse = await serviceFetch(
+                    `${getConfig().services.connectorManagerUrl}/sync`,
+                    {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ source_id: flow.sourceId, sync_mode: 'full' }),
+                    },
+                )
+                if (!syncResponse.ok && syncResponse.status !== 409) {
+                    logger.warn('Failed to trigger post-OAuth sync', {
+                        sourceId: flow.sourceId,
+                        status: syncResponse.status,
+                    })
+                }
+            } catch (syncError) {
+                logger.warn('Failed to trigger post-OAuth sync', {
+                    sourceId: flow.sourceId,
+                    syncError,
+                })
+            }
         }
 
         throw redirect(302, flow.returnTo ?? '/admin/settings/integrations?success=connected')
@@ -466,6 +568,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 expiresAt: credentialExpiryFor(existingCredentials),
             })
         }
+        await emitSourceUpdated(event, source)
+        await emitCredentialsSaved(event, {
+            sourceId: flow.sourceId,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: existing,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: storedGrantedScopes },
+            secretReplaced: true,
+        })
         if (flow.type === 'user_write' && flow.approvalId) {
             if (!flow.approvalChatId || !flow.sourceType) {
                 throw error(400, 'OAuth approval state is incomplete')
@@ -560,6 +672,17 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                         .delete(serviceCredentials)
                         .where(eq(serviceCredentials.sourceId, existing.id))
                 })
+                await emitSourceEvent(event, 'source.deleted', existing)
+                await emitSourceEvent(event, 'source.created', { ...existing, id: replacementId })
+                await emitCredentialsSaved(event, {
+                    sourceId: replacementId,
+                    provider: credentialProvider,
+                    ownerUserId: user.id,
+                    before: null,
+                    principalEmail: principalEmail ?? null,
+                    config: { granted_scopes: effectiveGrantedScopes },
+                    secretReplaced: true,
+                })
                 connectedSourceIds.push(replacementId)
                 continue
             }
@@ -613,6 +736,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                     config: { granted_scopes: effectiveGrantedScopes },
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
+            })
+            await emitSourceUpdated(event, existing)
+            await emitCredentialsSaved(event, {
+                sourceId: existing.id,
+                provider: credentialProvider,
+                ownerUserId: user.id,
+                before: existingCredential,
+                principalEmail: principalEmail ?? null,
+                config: { granted_scopes: effectiveGrantedScopes },
+                secretReplaced: true,
             })
             connectedSourceIds.push(existing.id)
             if (sourceType === SourceType.GOOGLE_DRIVE) {
@@ -682,6 +815,16 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
                 .where(eq(sources.id, newSource.id))
         }
         connectedSourceIds.push(newSource.id)
+        await emitSourceEvent(event, 'source.created', newSource)
+        await emitCredentialsSaved(event, {
+            sourceId: newSource.id,
+            provider: credentialProvider,
+            ownerUserId: user.id,
+            before: null,
+            principalEmail: principalEmail ?? null,
+            config: { granted_scopes: effectiveGrantedScopes },
+            secretReplaced: true,
+        })
 
         logger.info(`Created personal source ${newSource.id} (${sourceType}) for user ${user.id}`)
     }
@@ -701,12 +844,12 @@ export const GET: RequestHandler = async ({ url, locals, fetch }) => {
         }
         try {
             const syncResponse = incrementalSyncSourceIds.has(sourceId)
-                ? await fetch(`${connectorManagerUrl}/sync`, {
+                ? await serviceFetch(`${connectorManagerUrl}/sync`, {
                       method: 'POST',
                       headers: { 'content-type': 'application/json' },
                       body: JSON.stringify({ source_id: sourceId, sync_mode: 'incremental' }),
                   })
-                : await fetch(`${connectorManagerUrl}/sync/${sourceId}`, {
+                : await serviceFetch(`${connectorManagerUrl}/sync/${sourceId}`, {
                       method: 'POST',
                   })
             if (!syncResponse.ok && syncResponse.status !== 409) {

@@ -9,15 +9,15 @@ from .models import ChatMessage, ChatMessageError
 from .connection import get_db_pool
 
 
-def _sanitize_jsonb_value(value: Any) -> Any:
+def sanitize_jsonb_value(value: Any) -> Any:
     # Postgres JSONB rejects NUL bytes, but tool/sandbox output can contain them.
     # Preserve the payload shape while escaping NULs before JSON serialization.
     if isinstance(value, str):
         return value.replace("\x00", "\\x00")
     if isinstance(value, list):
-        return [_sanitize_jsonb_value(item) for item in value]
+        return [sanitize_jsonb_value(item) for item in value]
     if isinstance(value, dict):
-        return {key: _sanitize_jsonb_value(item) for key, item in value.items()}
+        return {key: sanitize_jsonb_value(item) for key, item in value.items()}
     return value
 
 
@@ -38,6 +38,17 @@ def _extract_content_text(message: Dict[str, Any]) -> Optional[str]:
         joined = "\n".join(p for p in parts if p)
         return joined or None
     return None
+
+
+def owner_replied(messages: List[ChatMessage]) -> bool:
+    """Whether the owner of a scheduled run's chat has written in it.
+
+    The first message is the task's instructions, and tool results have no text.
+    """
+    return any(
+        message.message["role"] == "user" and _extract_content_text(message.message)
+        for message in messages[1:]
+    )
 
 
 class MessagesRepository:
@@ -61,7 +72,7 @@ class MessagesRepository:
         the finalization write.
         """
         pool = await self._get_pool()
-        message = _sanitize_jsonb_value(message)
+        message = sanitize_jsonb_value(message)
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE chat_messages SET message = $1 WHERE id = $2",
@@ -95,7 +106,7 @@ class MessagesRepository:
         produced (so the row carries the error without a content update).
         """
         pool = await self._get_pool()
-        serialized = _sanitize_jsonb_value(error)
+        serialized = sanitize_jsonb_value(error)
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
@@ -123,9 +134,9 @@ class MessagesRepository:
         content without its error (or vice versa).
         """
         pool = await self._get_pool()
-        message = _sanitize_jsonb_value(message)
+        message = sanitize_jsonb_value(message)
         content_text = _extract_content_text(message)
-        serialized_error = _sanitize_jsonb_value(error)
+        serialized_error = sanitize_jsonb_value(error)
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
@@ -164,9 +175,9 @@ class MessagesRepository:
             WHERE chat_id = $1
         """
 
-        message = _sanitize_jsonb_value(message)
+        message = sanitize_jsonb_value(message)
         content_text = _extract_content_text(message)
-        serialized_error = _sanitize_jsonb_value(error)
+        serialized_error = sanitize_jsonb_value(error)
 
         async with pool.acquire() as conn:
             next_seq = await conn.fetchval(seq_query, chat_id)
@@ -213,9 +224,7 @@ class MessagesRepository:
         """
         pool = await self._get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(
-                "DELETE FROM chat_messages WHERE id = $1", message_id
-            )
+            await conn.execute("DELETE FROM chat_messages WHERE id = $1", message_id)
 
     async def get_by_chat(self, chat_id: str) -> List[ChatMessage]:
         """Get all messages for a chat"""

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { env } from '$env/dynamic/private'
 import { createLogger } from './logger.js'
 
@@ -23,6 +25,12 @@ export interface AppConfig {
     }
     app: {
         publicUrl: string
+    }
+    connectors: {
+        /// Connector ids this deployment doesn't offer, from HIDDEN_CONNECTORS.
+        hidden: string[]
+        /// ENABLED_CONNECTORS, which only Docker Compose passes to the web app.
+        compose: string[] | null
     }
 }
 
@@ -52,6 +60,13 @@ function validateUrl(url: string, name: string): string {
     }
 }
 
+function parseListEnv(key: string): string[] {
+    return (env[key] ?? '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+}
+
 function validatePositiveNumber(value: string, name: string): number {
     const num = parseInt(value, 10)
     if (isNaN(num) || num <= 0) {
@@ -61,11 +76,22 @@ function validatePositiveNumber(value: string, name: string): number {
     return num
 }
 
+/**
+ * A part of the database login, from its environment variable or else from the file with the
+ * same name in DATABASE_LOGIN_DIR, where the migrator saves the login for the services.
+ */
+function getDatabaseLogin(key: 'DATABASE_USERNAME' | 'DATABASE_PASSWORD'): string {
+    if (env[key] || !env.DATABASE_LOGIN_DIR) return getRequiredEnv(key)
+    const value = readFileSync(join(env.DATABASE_LOGIN_DIR, key), 'utf8').trim()
+    if (!value) throw new Error(`${key} in ${env.DATABASE_LOGIN_DIR} is empty`)
+    return value
+}
+
 export function constructDatabaseUrl(): string {
     const databaseHost = getRequiredEnv('DATABASE_HOST')
-    const databaseUsername = getRequiredEnv('DATABASE_USERNAME')
+    const databaseUsername = getDatabaseLogin('DATABASE_USERNAME')
     const databaseName = getRequiredEnv('DATABASE_NAME')
-    const databasePassword = getRequiredEnv('DATABASE_PASSWORD')
+    const databasePassword = getDatabaseLogin('DATABASE_PASSWORD')
     const databasePort = getOptionalEnv('DATABASE_PORT', '5432')
     const requireSsl = getOptionalEnv('DATABASE_SSL', 'false') === 'true'
 
@@ -102,6 +128,7 @@ function loadConfig(): AppConfig {
                 durationDays: 7,
             },
             app: { publicUrl: 'http://placeholder' },
+            connectors: { hidden: [], compose: null },
         }
     }
 
@@ -157,6 +184,11 @@ function loadConfig(): AppConfig {
         },
         app: {
             publicUrl: publicAppUrl,
+        },
+        connectors: {
+            hidden: parseListEnv('HIDDEN_CONNECTORS'),
+            compose:
+                env.ENABLED_CONNECTORS === undefined ? null : parseListEnv('ENABLED_CONNECTORS'),
         },
     }
 }

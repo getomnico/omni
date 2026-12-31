@@ -22,7 +22,10 @@ RUN mkdir /migrations
 
 COPY services/migrations/*.sql ./migrations/
 COPY services/migrations/run-migrations.sh /usr/local/bin/run-migrations
+COPY services/migrations/create-service-login.sh /usr/local/bin/create-service-login
+COPY services/migrations/restrict-document-reads.sh /usr/local/bin/restrict-document-reads
 
-RUN chmod +x /usr/local/bin/run-migrations
+RUN chmod +x /usr/local/bin/run-migrations /usr/local/bin/create-service-login \
+    /usr/local/bin/restrict-document-reads
 
 CMD ["run-migrations"]

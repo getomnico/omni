@@ -106,6 +106,8 @@ async def create_test_document(
     content_type: str | None = None,
     content_id: str | None = None,
     external_id: str | None = None,
+    url: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     """Create a test document (for search tests). Returns doc_id.
 
@@ -127,8 +129,8 @@ async def create_test_document(
         await conn.execute(
             """INSERT INTO documents
                  (id, source_id, external_id, title, content, permissions,
-                  content_type, content_id)
-               VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)""",
+                  content_type, content_id, url, metadata)
+               VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb)""",
             doc_id,
             source_id,
             external_id if external_id is not None else f"ext-{doc_id}",
@@ -137,8 +139,29 @@ async def create_test_document(
             json.dumps(permissions or {}),
             content_type,
             content_id,
+            url,
+            json.dumps(metadata or {}),
         )
     return doc_id
+
+
+async def add_group_member(
+    db_pool, source_id: str, group_email: str, member_email: str
+) -> None:
+    """Put a person in a group of a source, as a connector's sync does."""
+    group_id = str(ULID())
+    await db_pool.execute(
+        "INSERT INTO groups (id, source_id, email) VALUES ($1, $2, $3)",
+        group_id,
+        source_id,
+        group_email,
+    )
+    await db_pool.execute(
+        "INSERT INTO group_memberships (id, group_id, member_email) VALUES ($1, $2, $3)",
+        str(ULID()),
+        group_id,
+        member_email,
+    )
 
 
 async def enqueue_document(db_pool, document_id: str) -> str:
@@ -347,6 +370,29 @@ def empty_text_response_events():
     yield RawMessageStopEvent(type="message_stop")
 
 
+def chunked_text_llm(chunks: list[str]):
+    """Return a mock LLMProvider that streams its answer as one delta per chunk."""
+    start, block_start, delta, *rest = text_response_events("")
+
+    async def stream_response(*_args, **_kwargs):
+        yield start
+        yield block_start
+        for chunk in chunks:
+            yield delta.model_copy(
+                update={"delta": TextDelta(type="text_delta", text=chunk)}
+            )
+        for evt in rest:
+            yield evt
+
+    provider = AsyncMock()
+    provider.stream_response = stream_response
+    provider.health_check.return_value = True
+    provider.get_context_window_tokens.return_value = ContextWindowInfo(
+        tokens=SAFE_DEFAULT_CONTEXT_WINDOW_TOKENS, source="safe_default"
+    )
+    return provider
+
+
 def create_mock_llm(
     tool_call_json: dict[str, Any],
     response_text: str = "Here are the results.",
@@ -416,6 +462,7 @@ async def stream_sse(
     client,
     chat_id: str,
     headers: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
 ):
     """Async generator yielding (event_type, data, sse_id) triples from the
     chat SSE endpoint using httpx streaming, so the caller can react to events
@@ -434,6 +481,7 @@ async def stream_sse(
             test app).
         chat_id: The chat ID.
         headers: Optional request headers (e.g. ``{"Last-Event-ID": "1234-0"}``).
+        params: Optional query parameters, such as the desktop folder for a run.
 
     Yields:
         ``(event_type: str | None, data: str, sse_id: str | None)``. The
@@ -441,7 +489,7 @@ async def stream_sse(
         entry (``None`` for heartbeats and synthetic events).
     """
     url = f"/chat/{chat_id}/stream"
-    async with client.stream("GET", url, headers=headers) as response:
+    async with client.stream("GET", url, headers=headers, params=params) as response:
         assert response.status_code == 200, f"Expected 200, got {response.status_code}"
         lines: list[str] = []
         sse_id: str | None = None
@@ -471,6 +519,7 @@ async def collect_sse_events(
     chat_id: str,
     headers: dict[str, str] | None = None,
     timeout: float = 30,
+    params: dict[str, str] | None = None,
 ) -> list[tuple[str | None, str, str | None]]:
     """Convenience helper: read all SSE events from the stream until a
     terminal event (``end_of_stream``, ``stream_error``, ``not_resumable``) is
@@ -480,7 +529,9 @@ async def collect_sse_events(
     other actions (like ``POST /cancel``) while the stream is active.
     """
     events: list[tuple[str | None, str, str | None]] = []
-    async for event_type, data, sse_id in stream_sse(client, chat_id, headers=headers):
+    async for event_type, data, sse_id in stream_sse(
+        client, chat_id, headers=headers, params=params
+    ):
         events.append((event_type, data, sse_id))
         if event_type in ("end_of_stream", "stream_error", "not_resumable"):
             break
@@ -512,10 +563,9 @@ def assert_sse_wire(events: list[tuple[str | None, str, str | None]]) -> None:
         seen_ids.append(sse_id)
     # Verify monotonic ordering
     for i in range(1, len(seen_ids)):
-        assert seen_ids[i] > seen_ids[i - 1], (
-            f"sse_id not strictly increasing at position {i}: "
-            f"{seen_ids[i - 1]} -> {seen_ids[i]}"
-        )
+        assert (
+            seen_ids[i] > seen_ids[i - 1]
+        ), f"sse_id not strictly increasing at position {i}: {seen_ids[i - 1]} -> {seen_ids[i]}"
 
 
 # =============================================================================
@@ -586,6 +636,8 @@ class GatedRecordingLLM:
 
     def release(self, call_idx: int) -> None:
         """Open the gate for the call, letting it proceed."""
+        # The producer may not have reached the call yet.
+        self._held.pop(call_idx, None)
         gate = self._gates.get(call_idx)
         if gate is not None:
             gate.set()
@@ -661,7 +713,7 @@ class GatedRecordingLLM:
         )
 
 
-_REQUEST_TIME_TAGS = ("<sent_at>", "<untrusted-memory>", "<agent-memory>")
+_REQUEST_TIME_TAGS = ("<sent_at>", "<untrusted-memory>")
 
 
 def without_sent_at(message: dict[str, Any]) -> dict[str, Any]:

@@ -56,12 +56,19 @@ Why one container per connector? To allow developers full control over packaging
 3. If an embedding provider is configured, omni-ai's batch processor writes embeddings for semantic search
 4. omni-web calls omni-searcher for index queries; the agent harness (omni-ai) gives LLM agents tools for search, file download, and bash/python execution, then loops until it answers
 
+## Email
+
+The admin UI (Settings > Email, the `email_providers` table) is the way to configure email. `EMAIL_SMTP_*`, `EMAIL_FROM` and `EMAIL_DAILY_LIMIT` are not a second way to do it. They define a bootstrap default sender, for a deployment that has to send email before any admin has connected a provider. The operator of a hosted install can use it so new users get a sign-in link or password reset on day one. Any provider connected in the UI replaces it, and the daily limit applies to it alone. Don't add other settings to this env path. New provider types and options belong in the UI.
+
+The fallback is read in `web/src/lib/server/email/env.ts` and `services/ai/email_service/repository.py` (`get_env_email_config`).
+
 ## Core Principles
 
 Some core development principles that should be kept in mind when developing Omni:
 
 - One Writer Per Table: only one service should be responsible for writing to a table, but there can be multiple readers
 - Connectors must never directly interact with *any* omni service. Everything goes through the connector manager, via the appropriate SDK method/API.
+- Reading documents for a user always goes through `DocumentRead` (Rust), `document_read` (Python) or `readDocumentsAs` (TypeScript). They call the `begin_document_read` database function, which decides what the user can read, and Postgres enforces it with row level security. Add the condition they return to every query on `documents`, and never build permission terms anywhere else.
 
 ## Coding/Testing Principles
 
@@ -98,7 +105,7 @@ Some core development principles that should be kept in mind when developing Omn
 
 ### Testing:
 - Prefer integration tests. Most services have an integ harness; use it.
-- Integration tests spawn testcontainers, so avoid running too many tests in parallel. Limit test parallelism to 2.
+- Integration tests share one Postgres and one Redis per test binary or run, and each test or file gets its own database. Don't start these containers per test. Run one suite at a time, with up to 4 tests in parallel.
 - Use testcontainers with real Postgres/Redis (the existing infra already does this).
 - Python connector suites use the harness in sdk/python/omni_connector/testing.
 

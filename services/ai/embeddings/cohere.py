@@ -6,6 +6,7 @@ import cohere
 from . import EmbeddingProvider, Chunk
 from .options import resolve_chunk_size
 from .usage import EmbeddingUsage, record_embedding_usage
+from outbound import outbound_client
 from processing import Chunker
 from provider_registry import ProviderSpec
 from .registry import (
@@ -49,6 +50,7 @@ class CohereEmbeddingProvider(EmbeddingProvider):
         self.client = cohere.AsyncClientV2(
             api_key=self.api_key,
             base_url=api_url or None,
+            httpx_client=outbound_client(timeout=300, follow_redirects=True),
         )
 
         logger.info(

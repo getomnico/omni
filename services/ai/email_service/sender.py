@@ -12,6 +12,7 @@ import httpx
 from asyncpg import Pool
 from azure.communication.email import EmailClient
 
+from .daily_limit import daily_limit, take_daily_slot
 from .repository import (
     ACSConfig,
     EmailProviderConfig,
@@ -130,7 +131,8 @@ class SMTPEmailProvider(EmailProvider):
                 username=self._user,
                 password=self._password,
                 use_tls=self._secure,
-                start_tls=not self._secure,
+                # With a login, STARTTLS is required, so the password never goes in plain text.
+                start_tls=False if self._secure else (True if self._user else None),
             )
 
             return SendResult(success=True)
@@ -155,6 +157,7 @@ class EmailSender:
     def __init__(self, pool: Optional[Pool] = None):
         self._pool = pool
         self._provider: Optional[EmailProvider] = None
+        self._limit = 0
 
     async def send(
         self, to: str, subject: str, html: str, text: Optional[str] = None
@@ -164,6 +167,10 @@ class EmailSender:
             if not config:
                 return SendResult(success=False, error="No email provider configured")
             self._provider = _build_provider(config)
+            self._limit = daily_limit() if getattr(config, "from_env", False) else 0
+
+        if self._limit and not await take_daily_slot(self._limit):
+            return SendResult(success=False, error="Daily email limit reached")
 
         return await self._provider.send(to, subject, html, text)
 

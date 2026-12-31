@@ -12,9 +12,10 @@ module "networking" {
 module "secrets" {
   source = "./modules/secrets"
 
-  customer_name     = var.customer_name
-  environment       = var.environment
-  database_username = var.database_username
+  customer_name      = var.customer_name
+  environment        = var.environment
+  database_username  = var.database_username
+  enabled_connectors = var.enabled_connectors
 }
 
 module "monitoring" {
@@ -141,6 +142,8 @@ module "compute" {
   alb_target_group_arn = module.loadbalancer.target_group_arn
   alb_dns_name         = module.loadbalancer.dns_name
   custom_domain        = var.custom_domain
+  # web only accepts connections from the ALB, which lives in the VPC.
+  trusted_proxies = var.vpc_cidr
 
   task_cpu      = var.ecs_task_cpu
   task_memory   = var.ecs_task_memory
@@ -157,9 +160,12 @@ module "compute" {
   log_group_name = module.monitoring.log_group_name
   region         = var.region
 
-  database_password_arn = module.secrets.database_password_arn
-  encryption_key_arn    = module.secrets.encryption_key_arn
-  encryption_salt_arn   = module.secrets.encryption_salt_arn
+  database_password_arn         = module.secrets.database_password_arn
+  encryption_key_arn            = module.secrets.encryption_key_arn
+  database_service_password_arn = module.secrets.database_service_password_arn
+  encryption_salt_arn           = module.secrets.encryption_salt_arn
+  service_secret_arns           = module.secrets.service_secret_arns
+  connector_secrets_arn         = module.secrets.connector_secrets_arn
 
   # AI service configuration
   embedding_model         = var.embedding_model
@@ -184,8 +190,7 @@ module "compute" {
   stale_sync_timeout_minutes      = var.stale_sync_timeout_minutes
 
   # Google connector configuration
-  google_max_age_days                    = var.google_max_age_days
-  webhook_renewal_check_interval_seconds = var.webhook_renewal_check_interval_seconds
+  google_max_age_days = var.google_max_age_days
 
   # Slack connector configuration
   slack_max_age_days = var.slack_max_age_days
@@ -197,15 +202,14 @@ module "compute" {
   session_cookie_name        = var.session_cookie_name
   session_duration_days      = var.session_duration_days
   ai_answer_enabled          = var.ai_answer_enabled
-  agents_enabled             = var.agents_enabled
 
-  enabled_connectors           = var.enabled_connectors
+  enabled_connectors          = var.enabled_connectors
   windshift_base_url          = var.windshift_base_url
   windshift_internal_base_url = var.windshift_internal_base_url
-  sandbox_url                  = var.sandbox_url
-  agent_max_iterations     = var.agent_max_iterations
-  default_max_tokens       = var.default_max_tokens
-  approval_timeout_seconds = var.approval_timeout_seconds
+  sandbox_url                 = var.sandbox_url
+  agent_max_iterations        = var.agent_max_iterations
+  default_max_tokens          = var.default_max_tokens
+  approval_timeout_seconds    = var.approval_timeout_seconds
 
   # Storage resources for S3 and batch inference
   content_bucket_arn     = module.storage.content_bucket_arn

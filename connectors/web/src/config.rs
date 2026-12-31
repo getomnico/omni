@@ -18,6 +18,9 @@ pub struct WebSourceConfig {
     pub blacklist_patterns: Vec<String>,
     #[serde(default)]
     pub include_subdomains: bool,
+    /// Whether the site may have a private address. Only admins can set this.
+    #[serde(default)]
+    pub private_network: bool,
 }
 
 fn default_max_depth() -> usize {
@@ -84,20 +87,82 @@ fn spider_cloud_from_env() -> Option<SpiderCloudConfig> {
     Some(cloud)
 }
 
+/// Operator-set limits that override a source's own crawl settings, so a
+/// hosted plan can bound what users configure.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CrawlCaps {
+    pub force_robots_txt: bool,
+    pub max_pages: Option<usize>,
+    pub max_depth: Option<usize>,
+}
+
+static CRAWL_CAPS: std::sync::OnceLock<CrawlCaps> = std::sync::OnceLock::new();
+
+fn crawl_caps() -> CrawlCaps {
+    *CRAWL_CAPS.get_or_init(|| CrawlCaps {
+        force_robots_txt: env_flag("WEB_CONNECTOR_FORCE_ROBOTS_TXT"),
+        max_pages: env_cap("WEB_CONNECTOR_MAX_PAGES_CAP"),
+        max_depth: env_cap("WEB_CONNECTOR_MAX_DEPTH_CAP"),
+    })
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+/// A cap that is unset, empty or not a positive integer is ignored.
+fn env_cap(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()?
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
 impl WebSourceConfig {
+    /// The robots.txt, page and depth settings a crawl will use, after caps.
+    /// A `max_pages` of 0 means unlimited, so a page cap replaces it.
+    pub fn effective_limits(&self, caps: CrawlCaps) -> (bool, usize, usize) {
+        let respect_robots = self.respect_robots_txt || caps.force_robots_txt;
+        let max_pages = match caps.max_pages {
+            Some(cap) if self.max_pages == 0 => cap,
+            Some(cap) => self.max_pages.min(cap),
+            None => self.max_pages,
+        };
+        // Spider also treats a depth of 0 as unlimited.
+        let max_depth = match caps.max_depth {
+            Some(cap) if self.max_depth == 0 => cap,
+            Some(cap) => self.max_depth.min(cap),
+            None => self.max_depth,
+        };
+        (respect_robots, max_pages, max_depth)
+    }
+
+    /// The most pages a crawl may fetch.
+    pub fn page_limit(&self) -> usize {
+        match self.effective_limits(crawl_caps()) {
+            (_, 0, _) => usize::MAX,
+            (_, max_pages, _) => max_pages,
+        }
+    }
+
     pub fn from_json(config: &serde_json::Value) -> Result<Self> {
         serde_json::from_value(config.clone()).context("Failed to parse web source configuration")
     }
 
     pub fn build_spider_website(&self) -> Result<Website> {
         let mut website = Website::new(&self.root_url);
+        let (respect_robots, max_pages, max_depth) = self.effective_limits(crawl_caps());
 
         website
-            .with_respect_robots_txt(self.respect_robots_txt)
+            .with_respect_robots_txt(respect_robots)
             .with_subdomains(self.include_subdomains)
-            .with_depth(self.max_depth)
+            .with_depth(max_depth)
             // Spider treats a limit of 0 as unlimited, matching `max_pages: 0`.
-            .with_limit(self.max_pages.min(u32::MAX as usize) as u32)
+            .with_limit(max_pages.min(u32::MAX as usize) as u32)
             .with_delay(300);
 
         if let Some(user_agent) = &self.user_agent {
@@ -112,7 +177,8 @@ impl WebSourceConfig {
 
         // Opt-in only: without SPIDER_CLOUD_API_KEY this is a no-op and the
         // crawl uses the same direct-fetch path as before.
-        if let Some(cloud) = spider_cloud() {
+        // A private site isn't reachable from there, and its URLs shouldn't leave the network.
+        if let Some(cloud) = spider_cloud().filter(|_| !self.private_network) {
             tracing::info!(
                 "Spider Cloud enabled ({:?}) for {}",
                 cloud.mode,
@@ -177,10 +243,44 @@ mod tests {
             user_agent: Some("TestBot/1.0".to_string()),
             blacklist_patterns: vec!["/admin".to_string()],
             include_subdomains: false,
+            private_network: false,
         };
 
         let website = config.build_spider_website();
         assert!(website.is_ok());
+    }
+
+    #[test]
+    fn test_caps_override_source_settings() {
+        let config = WebSourceConfig {
+            root_url: "https://example.com".to_string(),
+            max_depth: 8,
+            max_pages: 0,
+            respect_robots_txt: false,
+            user_agent: None,
+            blacklist_patterns: vec![],
+            include_subdomains: false,
+            private_network: false,
+        };
+        let caps = CrawlCaps {
+            force_robots_txt: true,
+            max_pages: Some(100),
+            max_depth: Some(3),
+        };
+        assert_eq!(config.effective_limits(caps), (true, 100, 3));
+        let unlimited_depth = WebSourceConfig {
+            max_depth: 0,
+            ..config.clone()
+        };
+        assert_eq!(unlimited_depth.effective_limits(caps), (true, 100, 3));
+        assert_eq!(config.effective_limits(CrawlCaps::default()), (false, 0, 8));
+
+        let small = WebSourceConfig {
+            max_pages: 20,
+            max_depth: 2,
+            ..config
+        };
+        assert_eq!(small.effective_limits(caps), (true, 20, 2));
     }
 
     #[test]
@@ -193,6 +293,7 @@ mod tests {
             user_agent: None,
             blacklist_patterns: vec![],
             include_subdomains: false,
+            private_network: false,
         };
 
         let website = config.build_spider_website().unwrap();
@@ -204,7 +305,7 @@ mod tests {
 
         assert_eq!(budget.get(&CaseInsensitiveString::from("*")), Some(&42));
     }
-    
+
     #[test]
     fn test_parse_spider_cloud_mode() {
         assert_eq!(parse_spider_cloud_mode("proxy"), SpiderCloudMode::Proxy);

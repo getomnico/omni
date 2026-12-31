@@ -175,8 +175,16 @@ class TaskQueueRepository:
                 return Task.from_row(row)
         raise RuntimeError(f"task {task.id or '<generated>'} was not enqueued")
 
-    async def enqueue_bulk(self, tasks: list[EnqueueTaskRequest]) -> list[Task]:
-        """Enqueue tasks, returning only the rows actually inserted."""
+    async def enqueue_bulk(
+        self,
+        tasks: list[EnqueueTaskRequest],
+        *,
+        connection: Connection | None = None,
+    ) -> list[Task]:
+        """Enqueue tasks, returning only the rows actually inserted.
+
+        Pass ``connection`` to enqueue in the transaction that writes the
+        records the tasks are about."""
         if not tasks:
             return []
 
@@ -197,7 +205,7 @@ class TaskQueueRepository:
         max_attempts = [task.max_attempts for task in tasks]
         deduplication_keys = [task.deduplication_key for task in tasks]
 
-        pool = await self._get_pool()
+        pool = connection or await self._get_pool()
         rows = await pool.fetch(
             "SELECT * FROM task_enqueue_bulk($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             ids,
@@ -259,9 +267,13 @@ class TaskQueueRepository:
             claim_token,
             claimed_by,
         )
-        return TaskClaim(claim_token=claim_token, tasks=[Task.from_row(r) for r in rows])
+        return TaskClaim(
+            claim_token=claim_token, tasks=[Task.from_row(r) for r in rows]
+        )
 
-    async def heartbeat(self, task_id: str, claim_token: str, lease_seconds: int) -> bool:
+    async def heartbeat(
+        self, task_id: str, claim_token: str, lease_seconds: int
+    ) -> bool:
         """Renew a running task's lease. Returns False when the task is no
         longer running under this token or its lease has expired; the worker
         must then stop processing it."""
@@ -327,6 +339,16 @@ class TaskQueueRepository:
         tables can synchronize."""
         pool = await self._get_pool()
         rows = await pool.fetch("SELECT * FROM task_recover_expired()")
+        return [Task.from_row(row) for row in rows]
+
+    async def recover_stale(self, task_type: str, timeout_seconds: int) -> list[Task]:
+        """Like ``recover_expired``, for one task type."""
+        pool = await self._get_pool()
+        rows = await pool.fetch(
+            "SELECT * FROM task_recover_stale_for_type($1, $2)",
+            task_type,
+            timeout_seconds,
+        )
         return [Task.from_row(row) for row in rows]
 
     async def stats(self, task_type: str | None = None) -> list[TaskStats]:

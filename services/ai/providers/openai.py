@@ -118,7 +118,6 @@ class OpenAIProvider(LLMProvider):
     sends_prompt_cache_key: bool = True
 
     def __init__(self, api_key: str, model: str):
-        self.api_key = api_key
         self.client = AsyncOpenAI(api_key=api_key)
         self.model = model
         self.model_name = model

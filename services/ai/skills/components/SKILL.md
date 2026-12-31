@@ -1,15 +1,14 @@
 # Omni interactive components
 
-Use this skill for an interactive chart or custom UI that should appear inline in chat.
+Use this skill for a custom component that `render_widget`'s built-in elements (metrics, charts, tables, forms and so on) can't express. Try the built-in elements first.
 
 ## Build workflow
 
 1. Create `components/App.svelte` with `write_file` (use `edit_file` for revisions).
 2. Use only the fixed SDK imports below. The compiler rejects other packages; do not create Vite config, package files, or install dependencies.
-3. Call `build_component(source_path="components/App.svelte", output_path="components/result.html")`.
-4. Call `present_artifact(path="components/result.html", title="...", display_mode="inline", inline_height=...)`.
+3. Call `render_widget(component_path="components/App.svelte", title="...", height=...)`. It compiles the component and shows it inline in the chat. If the build fails, fix the source and call it again.
 
-The output is a single offline HTML file. Do not use fetch, external URLs, remote fonts, CDN scripts, or server-side code. Browser APIs and local component state are available. Keep inline components focused; use panel mode for large documents or dashboards.
+The output is a single offline HTML file. Do not use fetch, external URLs, remote fonts, CDN scripts, or server-side code. Browser APIs and local component state are available. Keep components focused; for a large document or dashboard, write an HTML file and open it with `present_artifact` instead.
 
 ## SDK imports
 

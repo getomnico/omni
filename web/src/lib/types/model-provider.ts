@@ -10,20 +10,10 @@ export type ProviderType =
     | 'azure_foundry'
     | 'openai_compatible'
 
-export interface TestModelRequest {
-    api_key?: string | null
-    model?: string | null
-    region_name?: string | null
-    model_id?: string | null
-    region?: string | null
-    project_id?: string | null
-    endpoint_url?: string | null
-    base_url?: string | null
-}
-
 export interface TestModelResponse {
     ok: boolean
     error: string | null
+    detail: string | null
     provider: ProviderType | null
     status_code: number | null
     model: string | null

@@ -1,69 +1,44 @@
-import { error, fail } from '@sveltejs/kit'
-import { env } from '$env/dynamic/private'
+import { fail } from '@sveltejs/kit'
 import { requireAdmin } from '$lib/server/authHelpers'
 import {
     GLOBAL_CONFIGURATION_KEYS,
     getTypedGlobal,
     setTypedGlobal,
-    type MemoryMode,
 } from '$lib/server/db/configuration'
-import { listAllActiveModels } from '$lib/server/db/model-providers'
-import { getCurrentProvider } from '$lib/server/db/embedding-providers'
+import { DEFAULT_WORKSPACE_MEMORY_MODE } from '$lib/types/configuration'
 import type { PageServerLoad, Actions } from './$types'
-
-const VALID_MODES = ['off', 'chat', 'full'] as const
-
-function isMemoryMode(mode: string): mode is MemoryMode {
-    return VALID_MODES.includes(mode as MemoryMode)
-}
+import { emitSettingsChanged } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals }) => {
     requireAdmin(locals)
-    if (env.MEMORY_ENABLED !== 'true') throw error(404)
-
-    const [orgDefaultConfig, memoryLlmConfig, models, embedder] = await Promise.all([
-        getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT),
-        getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_LLM_ID),
-        listAllActiveModels(),
-        getCurrentProvider(),
-    ])
-
-    const orgDefault = orgDefaultConfig?.value ?? 'off'
-    const memoryLlmId = memoryLlmConfig?.value ?? ''
-    const embedderAvailable = embedder !== null
-
-    return { orgDefault, memoryLlmId, models, embedderAvailable }
+    const config = await getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT)
+    return { enabled: (config?.value ?? DEFAULT_WORKSPACE_MEMORY_MODE) === 'on' }
 }
 
 export const actions: Actions = {
-    save: async ({ request, locals }) => {
+    save: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
-        if (env.MEMORY_ENABLED !== 'true') throw error(404)
 
-        const formData = await request.formData()
-        const mode = formData.get('mode') as string
-        const llmId = (formData.get('llmId') as string) ?? ''
-
-        if (!isMemoryMode(mode)) {
-            return fail(400, { error: 'Invalid memory mode' })
-        }
-
-        const embedder = await getCurrentProvider()
-        if (!embedder && mode !== 'off') {
-            return fail(400, {
-                error: 'Configure an embedding provider in Admin → Embeddings before enabling memory.',
-            })
+        const mode = (await request.formData()).get('mode')
+        if (mode !== 'on' && mode !== 'off') {
+            return fail(400, { error: 'Invalid setting' })
         }
 
         try {
-            await Promise.all([
-                setTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT, { value: mode }),
-                setTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_LLM_ID, { value: llmId }),
-            ])
+            const before = await getTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT)
+            await setTypedGlobal(GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT, { value: mode })
+            await emitSettingsChanged(event, {
+                area: 'workspace',
+                setting: GLOBAL_CONFIGURATION_KEYS.MEMORY_MODE_DEFAULT,
+                before: { value: before?.value ?? DEFAULT_WORKSPACE_MEMORY_MODE },
+                after: { value: mode },
+                safe: ['value'],
+            })
             return { success: true }
         } catch (err) {
             console.error('Failed to update memory settings:', err)
-            return fail(500, { error: 'Failed to save settings' })
+            return fail(500, { error: "Couldn't save the setting" })
         }
     },
 }

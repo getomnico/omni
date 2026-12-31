@@ -17,6 +17,7 @@ vi.mock('$lib/server/db/sources', () => ({
     getSourceById: mocks.getSourceById,
     updateSourceById: mocks.updateSourceById,
 }))
+vi.mock('$lib/server/db/model-providers', () => ({ getModel: vi.fn() }))
 vi.mock('$lib/server/config', () => ({
     getConfig: () => ({ services: { connectorManagerUrl: 'http://connector-manager' } }),
 }))

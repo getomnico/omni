@@ -14,6 +14,23 @@ from routing.tiers import ModelTier
 logger = logging.getLogger(__name__)
 
 
+class ApprovalMode(str, Enum):
+    """What a chat does before it changes something in a connected app."""
+
+    ASK = "ask"
+    AUTO = "auto"
+
+
+@dataclass(frozen=True)
+class AllowedAction:
+    """An action the person always allows, with the call they approved as the
+    example that later calls are compared with."""
+
+    source_id: str
+    action_name: str
+    example: dict[str, Any]
+
+
 class DoclingQualityPreset(str, Enum):
     FAST = "fast"
     BALANCED = "balanced"
@@ -193,21 +210,28 @@ def _normalize_timezone(timezone: str) -> str | None:
 class GlobalConfiguration:
     docling_enabled: bool = False
     docling_quality_preset: DoclingQualityPreset = DoclingQualityPreset.BALANCED
-    memory_mode_default: MemoryMode = MemoryMode.OFF
-    memory_llm_id: str | None = None
+    memory_mode_default: MemoryMode = MemoryMode.ON
+    # Whether people may use auto-approve mode and always-allowed actions.
+    skip_approvals_enabled: bool = True
+    scheduled_tasks_enabled: bool = True
 
     @classmethod
     def from_rows(cls, rows: list[dict[str, Any]]) -> "GlobalConfiguration":
         values = {row["key"]: row.get("value") for row in rows}
 
         docling_enabled = _read_configuration_bool(values.get("docling_enabled"))
+        skip_approvals_enabled = _read_configuration_bool(
+            values.get("skip_approvals_enabled")
+        )
+        scheduled_tasks_enabled = _read_configuration_bool(
+            values.get("scheduled_tasks_enabled")
+        )
         raw_preset = _read_configuration_string(
             values.get("docling_quality_preset"), "preset"
         )
         raw_memory_mode = _read_configuration_string(
             values.get("memory_mode_default"), "mode"
         )
-        memory_llm_id = _read_configuration_string(values.get("memory_llm_id"))
 
         try:
             docling_quality_preset = (
@@ -229,8 +253,9 @@ class GlobalConfiguration:
         return cls(
             docling_enabled=docling_enabled if docling_enabled is not None else False,
             docling_quality_preset=docling_quality_preset,
-            memory_mode_default=memory_mode_default or MemoryMode.OFF,
-            memory_llm_id=memory_llm_id,
+            memory_mode_default=memory_mode_default or MemoryMode.ON,
+            skip_approvals_enabled=skip_approvals_enabled is not False,
+            scheduled_tasks_enabled=scheduled_tasks_enabled is not False,
         )
 
 
@@ -415,13 +440,14 @@ class Chat:
     model_id: str | None
     created_at: datetime
     updated_at: datetime
-    agent_id: str | None = None
     project_id: str | None = None
+    # The run of a scheduled task that started this chat, if any.
+    scheduled_run_id: str | None = None
 
     @property
     def needs_routing(self) -> bool:
         """A chat created without a model gets one from its first message."""
-        return self.model_id is None and self.agent_id is None
+        return self.model_id is None
 
     @classmethod
     def from_row(cls, row: dict) -> "Chat":
@@ -436,8 +462,8 @@ class Chat:
             model_id=model_id,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
-            agent_id=row.get("agent_id"),
             project_id=row.get("project_id"),
+            scheduled_run_id=row.get("scheduled_run_id"),
         )
 
     def to_dict(self) -> dict:
@@ -447,35 +473,32 @@ class Chat:
             "user_id": self.user_id,
             "title": self.title,
             "model_id": self.model_id,
-            "agent_id": self.agent_id,
             "project_id": self.project_id,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
 
 
-@dataclass(frozen=True)
-class ChatSearchHit:
-    """Compact result returned by the user-scoped chat history search."""
+@dataclass
+class ChatListItem:
+    """One chat in a date-ordered listing of a user's chat history."""
 
     chat_id: str
     title: str | None
-    updated_at: datetime
+    project_id: str | None
+    project_name: str | None
+    last_activity_at: datetime
     message_count: int
-    snippet: str | None
-    source: str
-    matched_message_id: str | None = None
 
     @classmethod
-    def from_row(cls, row: Mapping[str, object]) -> "ChatSearchHit":
+    def from_row(cls, row: Mapping[str, object]) -> "ChatListItem":
         return cls(
             chat_id=cast(str, row["id"]),
             title=cast(str | None, row.get("title")),
-            updated_at=cast(datetime, row["updated_at"]),
+            project_id=cast(str | None, row.get("project_id")),
+            project_name=cast(str | None, row.get("project_name")),
+            last_activity_at=cast(datetime, row["last_activity_at"]),
             message_count=cast(int, row["message_count"]),
-            snippet=cast(str | None, row.get("snippet")),
-            source=cast(str, row["source"]),
-            matched_message_id=cast(str | None, row.get("matched_message_id")),
         )
 
 

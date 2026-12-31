@@ -1,29 +1,19 @@
 <script lang="ts">
-    import { onMount } from 'svelte'
+    import { onMount, type Snippet } from 'svelte'
     import { ResizablePane } from '$lib/components/ui/resizable'
-    import ArtifactPane from './artifact-pane.svelte'
-    import type { ArtifactData } from '$lib/utils/artifacts'
 
     type Props = {
-        artifact: ArtifactData
         // Width (%) to animate to when the pane mounts.
         initialWidth: number
         // True while the pane slides out (reverse animation) before unmount.
         closing?: boolean
         onWidthChange: (size: number) => void
-        onClose: () => void
         // Called when the slide-out flex-grow transition has finished.
         onClosed: () => void
+        children: Snippet
     }
 
-    let {
-        artifact,
-        initialWidth,
-        closing = false,
-        onWidthChange,
-        onClose,
-        onClosed,
-    }: Props = $props()
+    let { initialWidth, closing = false, onWidthChange, onClosed, children }: Props = $props()
 
     // While `.artifact-opening` is present, the layout CSS forces the group to
     // the closed state (chat 100%, pane 0%). Removing it one frame later lets
@@ -98,6 +88,6 @@
             .filter(Boolean)
             .join(' ')}
         style:width={pinnedWidth ? `${pinnedWidth}px` : undefined}>
-        <ArtifactPane {artifact} {onClose} />
+        {@render children()}
     </div>
 </ResizablePane>

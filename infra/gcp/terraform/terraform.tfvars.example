@@ -25,7 +25,7 @@ custom_domain  = "omni.acme-corp.com"
 # ai_workers              = "1"
 
 # Optional: Searcher Configuration
-# semantic_search_timeout_ms = "1000"
+# semantic_search_timeout_ms = "5000"
 # rag_context_window         = "2"
 
 # Optional: Connector Manager Configuration
@@ -36,7 +36,6 @@ custom_domain  = "omni.acme-corp.com"
 
 # Optional: Google Connector Configuration
 # google_max_age_days                    = "730"
-# webhook_renewal_check_interval_seconds = "3600"
 
 # Optional: Slack Connector Configuration
 # slack_max_age_days                     = "730"
@@ -48,4 +47,3 @@ custom_domain  = "omni.acme-corp.com"
 # session_cookie_name        = "auth-session"
 # session_duration_days      = "7"
 # ai_answer_enabled          = "true"
-# agents_enabled             = "false"

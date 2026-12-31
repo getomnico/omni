@@ -19,7 +19,7 @@ async def test_private_repo_group_membership_emitted(
     mock_github_api.set_user_email("bob", "bob@acme.com")
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -51,7 +51,7 @@ async def test_public_repo_no_group_membership(
     mock_github_api.add_repo("acme", "open-source")
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -76,7 +76,7 @@ async def test_collaborator_without_email_skipped(
     mock_github_api.set_user_email("no-email-user", None)
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -104,7 +104,7 @@ async def test_private_repo_documents_get_repo_group(
     mock_github_api.set_user_email("alice", "alice@acme.com")
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
