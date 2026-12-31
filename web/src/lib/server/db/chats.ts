@@ -50,7 +50,7 @@ const firstUserTextColumn = sql<string | null>`(
 )`
 
 // The chats of scheduled runs are on the Scheduled page. One joins the chat list once its
-// owner stars it or replies in it. The task's instructions are the message without a parent,
+// owner pins it or replies in it. The task's instructions are the message without a parent,
 // and tool results have no text.
 const belongsInChatList = sql`(
     "listed_chats"."scheduled_run_id" IS NULL

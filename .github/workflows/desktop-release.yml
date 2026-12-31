@@ -1,38 +1,55 @@
 name: Desktop release
 
+# Builds the desktop app for each Omni release and attaches it to that release, with the same
+# version. It runs apart from CI, so a failed desktop build never holds up the server release.
 on:
   push:
-    tags:
-      - 'desktop-v*'
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Omni release tag to build and attach the app to, such as v0.2.6
+        required: true
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # Platforms whose installers go on the release: any of linux, macos, windows. The macOS and
+  # Windows builds are unsigned, so people get security warnings opening them. Linux only for now.
+  PLATFORMS: linux
+
 jobs:
+  platforms:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        run: |
+          all='[
+            {"id":"linux","os":"ubuntu-22.04","rust-targets":"","args":""},
+            {"id":"macos","os":"macos-latest","rust-targets":"aarch64-apple-darwin,x86_64-apple-darwin","args":"--target universal-apple-darwin"},
+            {"id":"windows","os":"windows-latest","rust-targets":"","args":""}
+          ]'
+          wanted=$(jq -cn --arg p "$PLATFORMS" '$p | split(",") | map(gsub(" "; ""))')
+          echo "matrix=$(jq -c --argjson w "$wanted" '{include: map(select(.id as $id | $w | index($id)))}' <<< "$all")" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Build ${{ matrix.name }}
+    name: Build ${{ matrix.id }}
+    needs: platforms
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: macOS
-            os: macos-latest
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin
-          - name: Windows
-            os: windows-latest
-            rust-targets: ''
-            args: ''
-          - name: Linux
-            os: ubuntu-22.04
-            rust-targets: ''
-            args: ''
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
 
       - uses: actions/setup-node@v6
         with:
@@ -54,13 +71,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      # The version comes from the tag. Without a signing key the build has no updater files,
+      # The version comes from the tag. Without a signing key the build has no update files,
       # and the app doesn't check for updates.
       - name: Release config
         env:
           SIGNING_KEY: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          version="${GITHUB_REF_NAME#desktop-v}"
+          version="${TAG#v}"
           if [ -n "$SIGNING_KEY" ]; then updater=true; else updater=false; fi
           printf '{"version":"%s","bundle":{"createUpdaterArtifacts":%s}}\n' "$version" "$updater" > desktop/src-tauri/release.conf.json
           cat desktop/src-tauri/release.conf.json
@@ -68,17 +85,93 @@ jobs:
       - run: npm ci
         working-directory: desktop
 
-      - uses: tauri-apps/tauri-action@v0
+      # Release builds leave out the cloud feature, so they sign in to a server by its address.
+      - name: Build
+        working-directory: desktop
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.DESKTOP_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           OMNI_UPDATER_PUBKEY: ${{ vars.DESKTOP_TAURI_UPDATER_PUBKEY }}
+        run: npx tauri build --config src-tauri/release.conf.json ${{ matrix.args }}
+
+      - name: Collect installers
+        run: |
+          mkdir -p out
+          bundle=$(find desktop/target -type d -path '*/release/bundle' | head -1)
+          case "${{ matrix.id }}" in
+            linux)
+              cp "$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage out/
+              cp "$bundle"/appimage/*.AppImage.sig out/ 2>/dev/null || true ;;
+            macos)
+              cp "$bundle"/dmg/*.dmg out/
+              cp "$bundle"/macos/*.app.tar.gz "$bundle"/macos/*.app.tar.gz.sig out/ 2>/dev/null || true ;;
+            windows)
+              cp "$bundle"/nsis/*-setup.exe out/
+              cp "$bundle"/nsis/*-setup.exe.sig out/ 2>/dev/null || true ;;
+          esac
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
         with:
-          projectPath: desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: Omni desktop ${{ github.ref_name }}
-          releaseBody: Unsigned build.
-          releaseDraft: true
-          prerelease: false
-          args: --config src-tauri/release.conf.json ${{ matrix.args }}
+          name: desktop-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+
+  attach:
+    name: Attach to the release
+    needs: build
+    # Attach what built, even if one platform failed.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: out
+          merge-multiple: true
+
+      # The updater reads latest.json. It's only written when the build was signed.
+      - name: Update feed
+        run: |
+          base="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          entry() {
+            local file sig
+            file=$(ls out/$2 2>/dev/null | head -1)
+            [ -n "$file" ] && [ -f "$file.sig" ] || return 0
+            jq -n --arg p "$1" --arg sig "$(cat "$file.sig")" --arg url "$base/$(basename "$file")" \
+              '{($p): {signature: $sig, url: $url}}'
+          }
+          platforms=$( {
+            entry linux-x86_64 '*.AppImage'
+            entry darwin-aarch64 '*.app.tar.gz'
+            entry darwin-x86_64 '*.app.tar.gz'
+            entry windows-x86_64 '*-setup.exe'
+          } | jq -s 'add // {}')
+          if [ "$platforms" != "{}" ]; then
+            jq -n --arg v "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+              '{version: $v, notes: "", pub_date: $date, platforms: $p}' > out/latest.json
+            cat out/latest.json
+          fi
+          ls -la out
+
+      # CI creates the release once the server images are out, which can take a while.
+      - name: Wait for the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          until gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; do
+            echo "Waiting for release $TAG"
+            sleep 60
+          done
+
+      # latest.json goes last: once it's there, installed apps start updating to this release.
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(find out -type f ! -name latest.json)
+          gh release upload "$TAG" $files --clobber --repo "${{ github.repository }}"
+          if [ -f out/latest.json ]; then
+            gh release upload "$TAG" out/latest.json --clobber --repo "${{ github.repository }}"
+          fi
