@@ -53,6 +53,7 @@ jobs:
       docling: ${{ steps.filter.outputs.docling }}
       deployment: ${{ steps.filter.outputs.deployment }}
       cli: ${{ steps.filter.outputs.cli }}
+      desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - uses: actions/checkout@v6
 
@@ -290,6 +291,9 @@ jobs:
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
               - '.github/workflows/build-cli.yml'
+            desktop:
+              - 'desktop/**'
+              - '.github/workflows/ci.yml'
 
   # ---------------------------------------------------------------------------
   # Fast tests: no Docker, so they finish while the images build. Docker is
@@ -896,6 +900,24 @@ jobs:
       needs.detect-changes.outputs.is-tag == 'true' ||
       needs.detect-changes.outputs.cli == 'true'
     uses: ./.github/workflows/build-cli.yml
+
+  # Only checks that the Linux app compiles. Release builds run in desktop-release.yml.
+  check-desktop:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.desktop == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: cargo check --locked --all-targets
+        working-directory: desktop
 
   # ---------------------------------------------------------------------------
   # Deployment packaging
