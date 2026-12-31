@@ -16,6 +16,7 @@ const server = setupServer();
 
 beforeAll(() => {
   vi.stubEnv('CONNECTOR_MANAGER_URL', BASE_URL);
+  vi.stubEnv('CONNECTOR_SECRET', 'test.connector-secret-0123456789abcdef');
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => server.resetHandlers());

@@ -11,6 +11,7 @@ from ulid import ULID
 
 from config import SUBAGENT_TIMEOUT_SECONDS
 from db.connection import get_db_pool
+from db.messages import sanitize_jsonb_value
 from subagents.models import SubagentRun, SubagentStatus
 
 # A run can't outlive its wall-clock limit, so one still marked running well
@@ -23,15 +24,16 @@ SUBAGENT_TRIGGER = "subagent"
 # Sub-agent runs reuse the agent_runs columns for the report (summary), the
 # error (error_message) and the end time (completed_at).
 _COLUMNS = """
-    r.id, r.chat_id, r.message_id, r.tool_call_id, r.task_index, r.title,
+    r.id, r.chat_id, r.message_id, r.tool_call_id, r.waiting_tool_call_id,
+    r.task_index, r.title,
     r.instructions, r.model_id, r.model_name, r.allowed_tools, r.status,
     r.summary, r.error_message, r.input_tokens, r.output_tokens, r.started_at,
     r.completed_at,
     COALESCE(
         (
-            SELECT jsonb_agg(l.message ORDER BY l.message_seq_num)
-            FROM agent_run_logs l
-            WHERE l.run_id = r.id
+            SELECT jsonb_agg(m.message ORDER BY m.message_seq_num)
+            FROM chat_messages m
+            WHERE m.chat_id = r.transcript_chat_id
         ),
         '[]'::jsonb
     ) AS transcript
@@ -56,6 +58,7 @@ def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
         chat_id=cast(str, _strip(row["chat_id"])),
         message_id=_strip(row["message_id"]),
         tool_call_id=cast(str, row["tool_call_id"]),
+        waiting_tool_call_id=cast(str | None, row["waiting_tool_call_id"]),
         task_index=cast(int, row["task_index"]),
         title=cast(str, row["title"]),
         instructions=cast(str, row["instructions"]),
@@ -75,29 +78,41 @@ def _run_from_row(row: Mapping[str, object]) -> SubagentRun:
     )
 
 
-async def _append_logs(
+async def _append_messages(
     conn: Connection, run_id: str, transcript: list[MessageParam]
 ) -> None:
-    """Write the transcript messages not yet in agent_run_logs. The transcript
-    only grows, so the stored rows are always a prefix of it."""
-    stored = cast(
-        int,
-        await conn.fetchval(
-            "SELECT COUNT(*) FROM agent_run_logs WHERE run_id = $1", run_id
-        ),
+    """Write the transcript messages not yet in the run's own chat. The transcript
+    only grows, so the stored rows are always a prefix of it.
+
+    They get no content_text, which keeps them out of chat search."""
+    chat_id = await conn.fetchval(
+        "SELECT transcript_chat_id FROM agent_runs WHERE id = $1 FOR UPDATE", run_id
     )
-    new_messages = transcript[stored:]
-    if not new_messages:
-        return
+    if chat_id is None:
+        raise ValueError(f"agent run {run_id} has no chat for its messages")
+    stored_ids = [
+        cast(str, row["id"])
+        for row in await conn.fetch(
+            "SELECT id FROM chat_messages WHERE chat_id = $1 ORDER BY message_seq_num",
+            chat_id,
+        )
+    ]
+    new_messages = transcript[len(stored_ids) :]
+    ids = stored_ids + [str(ULID()) for _ in new_messages]
     await conn.executemany(
         """
-        INSERT INTO agent_run_logs (id, run_id, message_seq_num, message)
-        VALUES ($1, $2, $3, $4::jsonb)
-        ON CONFLICT (run_id, message_seq_num) DO NOTHING
+        INSERT INTO chat_messages (id, chat_id, parent_id, message_seq_num, message)
+        VALUES ($1, $2, $3, $4, $5::jsonb)
         """,
         [
-            (str(ULID()), run_id, stored + offset, json.dumps(message))
-            for offset, message in enumerate(new_messages)
+            (
+                ids[index],
+                chat_id,
+                ids[index - 1] if index > 0 else None,
+                index + 1,
+                json.dumps(sanitize_jsonb_value(message)),
+            )
+            for index, message in enumerate(new_messages, start=len(stored_ids))
         ],
     )
 
@@ -123,18 +138,23 @@ class SubagentRunsRepository:
         model_name: str | None,
         allowed_tools: list[str] | None,
     ) -> SubagentRun:
-        """Insert a running sub-agent. The assistant message that holds the
+        """Insert a running sub-agent, with a chat for its messages. The assistant message that holds the
         `delegate` call is already persisted when tools run, so it is found by
         its tool call id."""
         pool = await self._get_pool()
         query = f"""
+            WITH own_chat AS (
+                INSERT INTO chats (id, user_id, parent_chat_id)
+                SELECT $12, user_id, id FROM chats WHERE id = $2
+                RETURNING id
+            )
             INSERT INTO agent_runs AS r (
-                id, trigger_type, status, started_at, chat_id, message_id,
+                id, transcript_chat_id, trigger_type, status, started_at, chat_id, message_id,
                 tool_call_id, task_index, title, instructions, model_id,
                 model_name, allowed_tools
             )
             VALUES (
-                $1, $10, $11, NOW(), $2,
+                $1, (SELECT id FROM own_chat), $10, $11, NOW(), $2,
                 (
                     SELECT m.id FROM chat_messages m
                     WHERE m.chat_id = $2
@@ -163,6 +183,7 @@ class SubagentRunsRepository:
                 allowed_tools,
                 SUBAGENT_TRIGGER,
                 SubagentStatus.RUNNING.value,
+                str(ULID()),
             )
         return _run_from_row(dict(row))
 
@@ -176,7 +197,7 @@ class SubagentRunsRepository:
     ) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as conn, conn.transaction():
-            await _append_logs(conn, run_id, transcript)
+            await _append_messages(conn, run_id, transcript)
             await conn.execute(
                 """
                 UPDATE agent_runs
@@ -201,7 +222,7 @@ class SubagentRunsRepository:
     ) -> None:
         pool = await self._get_pool()
         async with pool.acquire() as conn, conn.transaction():
-            await _append_logs(conn, run_id, transcript)
+            await _append_messages(conn, run_id, transcript)
             await conn.execute(
                 """
                 UPDATE agent_runs
@@ -229,7 +250,7 @@ class SubagentRunsRepository:
         connection. Running its `delegate` call again continues it."""
         pool = await self._get_pool()
         async with pool.acquire() as conn, conn.transaction():
-            await _append_logs(conn, run_id, transcript)
+            await _append_messages(conn, run_id, transcript)
             await conn.execute(
                 """
                 UPDATE agent_runs
@@ -258,29 +279,41 @@ class SubagentRunsRepository:
                 SubagentStatus.WAITING_FOR_APPROVAL.value,
             )
 
-    async def list_for_delegate(
-        self, chat_id: str, tool_call_id: str
-    ) -> list[SubagentRun]:
+    async def list_for_call(self, chat_id: str, tool_call_id: str) -> list[SubagentRun]:
+        """Runs the chat's tool call waits on: the ones a `wait`
+        call paused on, or else the ones its `delegate` call started."""
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 f"""
                 SELECT {_COLUMNS} FROM agent_runs r
-                WHERE r.chat_id = $1 AND r.tool_call_id = $2
-                ORDER BY r.task_index
+                WHERE r.chat_id = $1
+                  AND COALESCE(r.waiting_tool_call_id, r.tool_call_id) = $2
+                ORDER BY r.started_at, r.task_index
                 """,
                 chat_id,
                 tool_call_id,
             )
         return [_run_from_row(dict(row)) for row in rows]
 
-    async def waiting_delegate_calls(self, chat_id: str) -> set[str]:
-        """`delegate` calls in the chat with a sub-agent waiting for the user."""
+    async def set_waiting_call(self, run_ids: list[str], tool_call_id: str) -> None:
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE agent_runs SET waiting_tool_call_id = $2 WHERE id = ANY($1)",
+                run_ids,
+                tool_call_id,
+            )
+
+    async def waiting_calls(self, chat_id: str) -> set[str]:
+        """Tool calls in the chat with a sub-agent waiting for the user."""
         pool = await self._get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT DISTINCT tool_call_id FROM agent_runs
+                SELECT DISTINCT COALESCE(waiting_tool_call_id, tool_call_id)
+                    AS tool_call_id
+                FROM agent_runs
                 WHERE chat_id = $1 AND status = $2
                 """,
                 chat_id,

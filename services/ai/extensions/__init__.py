@@ -7,12 +7,20 @@ from .loader import (
     start_extensions,
     stop_extensions,
 )
-from .registry import extension_router
+from .registry import (
+    extension_router,
+    extension_tool_handlers,
+    extension_toolset_handlers,
+)
 from .types import (
+    PEOPLE_TOOLSET,
     AIExtension,
     Allow,
     Deny,
     GateDecision,
+    ToolCallEvent,
+    ToolCallOutcome,
+    ToolsetHandler,
     UsageAttribution,
     UsageEnricher,
     UsageGate,
@@ -32,6 +40,10 @@ __all__ = [
     "Deny",
     "ExtensionLoadError",
     "GateDecision",
+    "PEOPLE_TOOLSET",
+    "ToolCallEvent",
+    "ToolCallOutcome",
+    "ToolsetHandler",
     "UsageAttribution",
     "UsageDeniedError",
     "UsageEnricher",
@@ -39,6 +51,8 @@ __all__ = [
     "discover_extensions",
     "enforce_usage_gates",
     "extension_router",
+    "extension_tool_handlers",
+    "extension_toolset_handlers",
     "start_extensions",
     "stop_extensions",
     "usage_team_id",

@@ -1,8 +1,11 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { fail, type ActionFailure } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
+import { withDraftProvider } from '$lib/server/db/embedding-providers'
 import { logger } from '$lib/server/logger'
 import {
     providerCatalogSchema,
+    testConnectionResponseSchema,
     validateConfigResponseSchema,
     type ConfiguredProvider,
     type ProviderConfigValues,
@@ -14,7 +17,7 @@ export type CatalogResult = { specs: ProviderSpec[]; error: null } | { specs: nu
 
 export async function fetchProviderCatalog(kind: ProviderKind): Promise<CatalogResult> {
     try {
-        const response = await fetch(`${env.AI_SERVICE_URL}/provider-catalog/${kind}`)
+        const response = await serviceFetch(`${env.AI_SERVICE_URL}/provider-catalog/${kind}`)
         if (!response.ok) {
             return { specs: null, error: `AI service returned ${response.status}` }
         }
@@ -35,20 +38,15 @@ async function validateWithAIService(
     providerType: string,
     config: ProviderConfigValues,
     existingConfig: ProviderConfigValues | null,
-    testConnection: boolean,
 ): Promise<{ config: ProviderConfigValues } | { error: string }> {
     let response: Response
     try {
-        response = await fetch(
+        response = await serviceFetch(
             `${env.AI_SERVICE_URL}/provider-catalog/${kind}/${encodeURIComponent(providerType)}/validate`,
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    config,
-                    existing_config: existingConfig,
-                    test_connection: testConnection,
-                }),
+                body: JSON.stringify({ config, existing_config: existingConfig }),
             },
         )
     } catch (err) {
@@ -64,6 +62,28 @@ async function validateWithAIService(
         return { error: parsed.data.error ?? 'Invalid provider configuration' }
     }
     return { config: parsed.data.config }
+}
+
+/** Tests an embedding config before it's saved. Returns what went wrong, if anything. */
+export async function testEmbeddingConnection(
+    providerType: string,
+    config: ProviderConfigValues,
+): Promise<string | null> {
+    return withDraftProvider({ name: 'Connection test', providerType, config }, async (id) => {
+        try {
+            const response = await serviceFetch(
+                `${env.AI_SERVICE_URL}/provider-catalog/embedding/saved/${id}/test`,
+                { method: 'POST' },
+            )
+            if (!response.ok) return `AI service returned ${response.status}`
+            const parsed = testConnectionResponseSchema.safeParse(await response.json())
+            if (!parsed.success) return 'AI service returned an invalid response'
+            return parsed.data.ok ? null : `Connection failed: ${parsed.data.error}`
+        } catch (err) {
+            logger.error('Failed to test embedding provider', err)
+            return 'Could not reach the AI service'
+        }
+    })
 }
 
 const CONFIG_FIELD_PREFIX = 'config.'
@@ -83,7 +103,11 @@ interface StoredProvider {
     providerType: string
     config: unknown
     isCurrent: boolean
+    /** Set by the deployment's environment; admins can't edit or delete it. */
+    managed?: boolean
 }
+
+const MANAGED_PROVIDER_ERROR = "This provider is set by your deployment and can't be changed here"
 
 /** The DB helpers for each provider table share this shape. */
 export interface ProviderStore {
@@ -125,8 +149,9 @@ export function toConfiguredProviders(
         return {
             id: row.id,
             providerType: row.providerType,
-            label: spec?.label ?? row.name,
+            label: row.managed ? row.name : (spec?.label ?? row.name),
             isCurrent: row.isCurrent,
+            managed: row.managed === true,
             publicConfig,
             storedSecrets: [...secretKeys].filter((key) => !!config[key]),
         }
@@ -137,11 +162,13 @@ type ActionResult =
     | { success: true; message: string; providerId: string }
     | ActionFailure<{ error: string }>
 
+type ConnectionTest = (providerType: string, config: ProviderConfigValues) => Promise<string | null>
+
 export async function addProvider(
     kind: ProviderKind,
     store: ProviderStore,
     formData: FormData,
-    opts: { testConnection: boolean },
+    testConnection?: ConnectionTest,
 ): Promise<ActionResult> {
     const providerType = formData.get('providerType')
     if (typeof providerType !== 'string' || !providerType) {
@@ -157,9 +184,10 @@ export async function addProvider(
         providerType,
         submittedConfig(formData),
         null,
-        opts.testConnection,
     )
     if ('error' in validated) return fail(400, { error: validated.error })
+    const connectionError = await testConnection?.(providerType, validated.config)
+    if (connectionError) return fail(400, { error: connectionError })
 
     try {
         const provider = await store.createProvider({
@@ -178,21 +206,23 @@ export async function editProvider(
     kind: ProviderKind,
     store: ProviderStore,
     formData: FormData,
-    opts: { testConnection: boolean },
+    testConnection?: ConnectionTest,
 ): Promise<ActionResult> {
     const id = formData.get('id')
     if (typeof id !== 'string' || !id) return fail(400, { error: 'Provider ID is required' })
     const existing = await store.getProvider(id)
     if (!existing) return fail(404, { error: 'Provider not found' })
+    if (existing.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
 
     const validated = await validateWithAIService(
         kind,
         existing.providerType,
         submittedConfig(formData),
         asConfigValues(existing.config),
-        opts.testConnection,
     )
     if ('error' in validated) return fail(400, { error: validated.error })
+    const connectionError = await testConnection?.(existing.providerType, validated.config)
+    if (connectionError) return fail(400, { error: connectionError })
 
     try {
         await store.updateProvider(id, { config: validated.config })
@@ -209,6 +239,8 @@ export async function removeProvider(
 ): Promise<ActionResult> {
     const id = formData.get('id')
     if (typeof id !== 'string' || !id) return fail(400, { error: 'Provider ID is required' })
+    const existing = await store.getProvider(id)
+    if (existing?.managed) return fail(403, { error: MANAGED_PROVIDER_ERROR })
     await store.deleteProvider(id)
     return { success: true, message: 'Provider removed', providerId: id }
 }

@@ -9,10 +9,11 @@ import time
 import pytest
 import routers.chat as chat_module
 from db import MessagesRepository
-from streaming.run import cancel_key, stream_key
+from streaming.run import cancel_key, run_lock_key, stream_key
 from tests.helpers import (
     GatedRecordingLLM,
     assert_sse_wire,
+    chunked_text_llm,
     collect_sse_events,
     stream_sse,
 )
@@ -22,7 +23,6 @@ from tests.integration.chat_stream.support import (
     _build_chat_app,
     _client,
 )
-
 
 pytestmark = pytest.mark.integration
 
@@ -267,6 +267,11 @@ class TestMultiTurn:
         app = _build_chat_app(llm, redis_client, model_id)
         async with _client(app) as client:
             events = await collect_sse_events(client, chat_id)
+            # The client gets the last event just before the run lets go of its
+            # lock, and a request in between replays the run that just ended.
+            async with asyncio.timeout(5):
+                while await redis_client.exists(run_lock_key(chat_id)):
+                    await asyncio.sleep(0.01)
             reloaded_events = await collect_sse_events(client, chat_id)
 
         assert [e[0] for e in events][-1] == "stream_error"
@@ -747,3 +752,29 @@ class TestInterruptedToolCall:
         assert (
             tool_results[0]["is_error"] is True
         ), "Repair tool_result should have is_error=True"
+
+
+class TestLongRunReplay:
+    @pytest.mark.asyncio
+    async def test_replay_from_start_keeps_the_beginning_of_a_long_answer(
+        self, seeded_chat, redis_client, redis_keys
+    ):
+        """A reload replays from "0" and rebuilds the answer from the deltas,
+        so none of them may have been trimmed away."""
+        chat_id, _, model_id = seeded_chat
+        chunks = [f"{i} " for i in range(8000)]
+        app = _build_chat_app(chunked_text_llm(chunks), redis_client, model_id)
+
+        async with _client(app) as client:
+            await collect_sse_events(client, chat_id)
+            replay = await collect_sse_events(
+                client, chat_id, headers={"Last-Event-ID": "0"}
+            )
+
+        replayed = [
+            payload["delta"]["text"]
+            for event_type, data, _ in replay
+            if event_type == "message"
+            and (payload := json.loads(data))["type"] == "content_block_delta"
+        ]
+        assert replayed == chunks

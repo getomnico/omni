@@ -28,12 +28,15 @@ dotenvy = { workspace = true }
 tower-http = { workspace = true }
 base64 = "0.22"
 mime_guess = "2"
+tempfile = "3"
+tokio-util = { workspace = true, features = ["io"] }
 nix = { version = "0.29", features = ["process", "fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
 
 [dev-dependencies]
+shared = { path = "../../shared" }
 axum-test = { workspace = true }
 testcontainers = { workspace = true }
 reqwest = { workspace = true }

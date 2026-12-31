@@ -821,7 +821,7 @@ mod tests {
         };
         let client = DarwinboxClient::new(&config, credentials).unwrap();
         let ctx = SyncContext::new(
-            SdkClient::new(&server.uri()),
+            SdkClient::new(&server.uri(), "test-connector-secret").unwrap(),
             "run-1".to_string(),
             "source-1".to_string(),
             "darwinbox",
@@ -885,7 +885,7 @@ mod tests {
             };
             let client = DarwinboxClient::new(&config, credentials).unwrap();
             let ctx = SyncContext::new(
-                SdkClient::new(&server.uri()),
+                SdkClient::new(&server.uri(), "test-connector-secret").unwrap(),
                 "run-1".to_string(),
                 "source-1".to_string(),
                 "darwinbox",
@@ -929,7 +929,7 @@ mod tests {
         }))
         .unwrap();
         let ctx = SyncContext::new(
-            SdkClient::new(&server.uri()),
+            SdkClient::new(&server.uri(), "test-connector-secret").unwrap(),
             "run-1".to_string(),
             "source-1".to_string(),
             "darwinbox",
@@ -1035,7 +1035,7 @@ mod tests {
         };
         let client = DarwinboxClient::new(&config, credentials).unwrap();
         let ctx = SyncContext::new(
-            SdkClient::new(&server.uri()),
+            SdkClient::new(&server.uri(), "test-connector-secret").unwrap(),
             "run-1".to_string(),
             "source-1".to_string(),
             "darwinbox",
@@ -1155,7 +1155,7 @@ mod tests {
         };
         let client = DarwinboxClient::new(&config, credentials).unwrap();
         let ctx = SyncContext::new(
-            SdkClient::new(&server.uri()),
+            SdkClient::new(&server.uri(), "test-connector-secret").unwrap(),
             "run-1".to_string(),
             "source-1".to_string(),
             "darwinbox",

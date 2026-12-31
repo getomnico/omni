@@ -1,39 +1,78 @@
 <script lang="ts">
+    import { onDestroy, onMount } from 'svelte'
     import { goto } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { z } from 'zod'
     import { toast } from 'svelte-sonner'
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import { resolvePreferredModelId, setPreferredModelId } from '$lib/preferences'
-    import { newChatModelFields } from '$lib/model-selection'
+    import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
+    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import {
+        fetchAppFolders,
+        folderBridge,
+        projectDefaultRootId,
+        setProjectDefaultRootId,
+        type ChatFolder,
+    } from '$lib/desktop/folders'
+    import { resolvePreferredModelId, setPreferredModelId, userPreferences } from '$lib/preferences'
+    import { imageSupportFor, newChatModelFields } from '$lib/model-selection'
+    import {
+        isModelImage,
+        pickerImageHint,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
     import type { MentionedDocument } from '$lib/types/message'
 
     let {
         projectId,
         models,
         autoAvailable,
+        skipApprovalsEnabled,
         disabled = false,
     }: {
         projectId: string
         models: ModelOption[]
         autoAvailable: boolean
+        skipApprovalsEnabled: boolean
         disabled?: boolean
     } = $props()
 
     const chatResponse = z.object({ chatId: z.string().min(1) })
-    const uploadResponse = z.object({ id: z.string().min(1), filename: z.string().min(1) })
+    const uploadResponse = z.object({
+        id: z.string().min(1),
+        filename: z.string().min(1),
+        content_type: z.string(),
+    })
     const messageResponse = z.object({ messageId: z.string().min(1) })
-    type PendingUpload = { id: string; filename: string; uploading: boolean }
+    type PendingUpload = {
+        id: string
+        filename: string
+        contentType: string
+        uploading: boolean
+        previewUrl?: string
+    }
 
     let value = $state('')
     let mentionedDocs = $state<MentionedDocument[]>([])
     let uploads = $state<PendingUpload[]>([])
     let uploadInput = $state<HTMLInputElement>()
+    let pendingFolder = $state<ChatFolder | null>(null)
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+    })
     let submitting = $state(false)
     let createdChatId = $state<string | null>(null)
     let messageSent = $state(false)
     let selectedModelId = $state<string | null>(resolvePreferredModelId(models, autoAvailable))
+    const imageSupport = $derived(imageSupportFor(models, selectedModelId))
+    onDestroy(() => uploads.forEach(revokePreview))
     const canSubmit = $derived(
         !disabled &&
             !submitting &&
@@ -41,11 +80,38 @@
             (value.trim().length > 0 || mentionedDocs.length > 0 || uploads.length > 0),
     )
 
-    async function attachFiles(files: FileList | null) {
+    $effect(() => {
+        const defaultRootId = canUseFolders ? projectDefaultRootId(projectId) : null
+        if (defaultRootId === null) return
+        fetchAppFolders()
+            .then((folders) => {
+                pendingFolder ??= folders?.find((f) => f.rootId === defaultRootId) ?? null
+            })
+            .catch((error) => console.error('Failed to load the default folder', error))
+    })
+
+    function chooseFolder(folder: ChatFolder | null) {
+        pendingFolder = folder
+        setProjectDefaultRootId(projectId, folder?.rootId ?? null)
+    }
+
+    async function attachFiles(files: FileList | File[] | null) {
         if (!files || disabled || submitting || messageSent) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            imageSupport,
+            pickerImageHint(models, selectedModelId),
+        )
+        for (const file of accepted) {
             const placeholderId = crypto.randomUUID()
-            uploads.push({ id: placeholderId, filename: file.name, uploading: true })
+            const previewUrl = previewUrlFor(file)
+            uploads.push({
+                id: placeholderId,
+                filename: file.name,
+                contentType: file.type,
+                uploading: true,
+                previewUrl,
+            })
             try {
                 const body = new FormData()
                 body.append('file', file)
@@ -53,9 +119,18 @@
                 if (!response.ok) throw new Error('Upload failed')
                 const uploaded = uploadResponse.parse(await response.json())
                 uploads = uploads.map((u) =>
-                    u.id === placeholderId ? { ...uploaded, uploading: false } : u,
+                    u.id === placeholderId
+                        ? {
+                              id: uploaded.id,
+                              filename: uploaded.filename,
+                              contentType: uploaded.content_type,
+                              uploading: false,
+                              previewUrl,
+                          }
+                        : u,
                 )
             } catch {
+                revokePreview({ previewUrl })
                 uploads = uploads.filter((u) => u.id !== placeholderId)
                 toast.error(`Failed to upload ${file.name}`)
             }
@@ -65,6 +140,12 @@
 
     async function submit() {
         if (!canSubmit) return
+        if (imageSupport === false && uploads.some((u) => isModelImage(u.contentType))) {
+            toast.error("Can't send images to this model", {
+                description: pickerImageHint(models, selectedModelId),
+            })
+            return
+        }
         submitting = true
         try {
             // Reuse the chat if sending its first message failed, rather than creating duplicates.
@@ -72,10 +153,15 @@
                 const response = await fetch('/api/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ projectId, ...newChatModelFields(selectedModelId) }),
+                    body: JSON.stringify({
+                        projectId,
+                        approvalMode: userPreferences.get('approvalMode'),
+                        ...newChatModelFields(selectedModelId),
+                    }),
                 })
                 if (!response.ok) throw new Error('Failed to create chat. Please try again.')
                 createdChatId = chatResponse.parse(await response.json()).chatId
+                if (pendingFolder) chatFolders.setFolder(createdChatId, pendingFolder)
             }
             if (!messageSent) {
                 const response = await fetch(`/api/chat/${createdChatId}/messages`, {
@@ -116,14 +202,16 @@
 
 {#snippet attachments()}
     {#if uploads.length > 0}
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-center gap-2">
             {#each uploads as upload (upload.id)}
                 <UploadChip
                     filename={upload.filename}
                     uploading={upload.uploading}
+                    previewUrl={upload.previewUrl}
                     onRemove={() => {
-                        if (!submitting && !messageSent)
-                            uploads = uploads.filter((u) => u.id !== upload.id)
+                        if (submitting || messageSent) return
+                        revokePreview(upload)
+                        uploads = uploads.filter((u) => u.id !== upload.id)
                     }} />
             {/each}
         </div>
@@ -135,10 +223,10 @@
         bind:value
         bind:mentionedDocs
         inputMode="chat"
-        modeSelectorEnabled={false}
         onSubmit={submit}
         onInput={(input) => (value = input)}
         onAttachClick={() => uploadInput?.click()}
+        addMenuItems={canUseFolders ? folderMenuItems : undefined}
         onFilesDropped={attachFiles}
         {attachments}
         {models}
@@ -153,6 +241,24 @@
             selectedModelId = id
             setPreferredModelId(id)
         }} />
+    {#snippet folderMenuItems({ close }: { close: () => void })}
+        <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
+    {/snippet}
+    <div class="mt-1 flex items-center gap-2">
+        {#if canUseFolders && pendingFolder}
+            <ChatFolderMenu
+                class="min-w-0"
+                folder={pendingFolder}
+                emptyLabel="Work in a folder"
+                onChoose={chooseFolder} />
+        {/if}
+        <ApprovalModeMenu
+            class="ml-auto"
+            mode={userPreferences.get('approvalMode')}
+            autoAllowed={skipApprovalsEnabled}
+            hasLocalFolder={pendingFolder !== null}
+            onChange={(mode) => userPreferences.set('approvalMode', mode)} />
+    </div>
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"

@@ -6,6 +6,7 @@ Function-scoped: seed helper, source_id, httpx client.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import socket
@@ -22,6 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
@@ -342,6 +344,7 @@ class MockGitHubAPI:
         self.collaborators: dict[str, list[dict[str, Any]]] = {}
         self.user_emails: dict[str, str | None] = {}
         self.should_fail_auth: bool = False
+        self.comments_delay_seconds: float = 0
         self.api_versions: set[str | None] = set()
         self.authenticated_user: str = "testbot"
 
@@ -356,6 +359,7 @@ class MockGitHubAPI:
         self.collaborators.clear()
         self.user_emails.clear()
         self.should_fail_auth = False
+        self.comments_delay_seconds = 0
         self.api_versions.clear()
 
     def add_repo(
@@ -533,6 +537,7 @@ class MockGitHubAPI:
             return _paginated(request, mock.pull_requests.get(full_name, []))
 
         async def list_issue_comments(request: Request) -> JSONResponse:
+            await asyncio.sleep(mock.comments_delay_seconds)
             if mock.should_fail_auth:
                 return JSONResponse({"message": "Bad credentials"}, status_code=401)
             owner = request.path_params["owner"]
@@ -672,6 +677,7 @@ def connector_server(connector_port: int) -> str:
     import os
 
     os.environ.setdefault("CONNECTOR_MANAGER_URL", "http://localhost:0")
+    os.environ["CONNECTOR_SECRET"] = connector_secret("github")
     os.environ.setdefault("CONNECTOR_HOST_NAME", "host.docker.internal")
     os.environ.setdefault("PORT", str(connector_port))
 
@@ -743,6 +749,6 @@ async def source_id(
 async def cm_client(harness: OmniTestHarness) -> httpx.AsyncClient:
     """Async httpx client pointed at the connector-manager."""
     async with httpx.AsyncClient(
-        base_url=harness.connector_manager_url, timeout=30
+        base_url=harness.connector_manager_url, timeout=30, headers=WEB_CALLER_HEADERS
     ) as client:
         yield client

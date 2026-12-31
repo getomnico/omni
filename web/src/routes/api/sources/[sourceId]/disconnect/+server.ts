@@ -3,8 +3,10 @@ import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
 import { sources, serviceCredentials } from '$lib/server/db/schema'
 import { and, eq } from 'drizzle-orm'
+import { emitSourceEvent } from '$lib/server/extensions/admin-events'
 
-export const POST: RequestHandler = async ({ params, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { params, locals } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -36,6 +38,7 @@ export const POST: RequestHandler = async ({ params, locals }) => {
             updatedAt: new Date(),
         })
         .where(eq(sources.id, sourceId))
+    if (!source.isDeleted) await emitSourceEvent(event, 'source.disconnected', source)
 
     return json({ success: true })
 }

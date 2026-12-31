@@ -19,7 +19,7 @@ async def test_full_sync_creates_all_documents(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -42,7 +42,7 @@ async def test_full_sync_saves_checkpoint(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -63,7 +63,7 @@ async def test_full_sync_scanned_count(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)

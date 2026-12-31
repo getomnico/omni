@@ -24,7 +24,9 @@ publicly routable.
 To keep server-to-server traffic (client registration, token exchange,
 user-info, sync, MCP) off the public network, set `WINDSHIFT_INTERNAL_BASE_URL`
 on the connector container to a private route to the same Windshift instance,
-e.g. `http://windshift:8080` on the compose network. This is intentionally
+e.g. `http://windshift:8080`. With Docker Compose, attach Windshift to both
+`connector-net` (the connector's sync and MCP calls) and `omni-network` (the web
+service's OAuth calls). This is intentionally
 env-only — it is not configurable in the UI. When set, the connector advertises
 it in its manifest and Omni's OAuth flow allows that exact origin (scheme + host
 + port) to resolve to private (RFC1918) addresses; loopback, link-local/metadata,

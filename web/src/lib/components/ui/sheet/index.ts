@@ -7,6 +7,7 @@ import Header from "./sheet-header.svelte";
 import Footer from "./sheet-footer.svelte";
 import Title from "./sheet-title.svelte";
 import Description from "./sheet-description.svelte";
+import Body from "./sheet-body.svelte";
 
 const Root = SheetPrimitive.Root;
 const Portal = SheetPrimitive.Portal;
@@ -22,6 +23,7 @@ export {
 	Footer,
 	Title,
 	Description,
+	Body,
 	//
 	Root as Sheet,
 	Close as SheetClose,
@@ -33,4 +35,5 @@ export {
 	Footer as SheetFooter,
 	Title as SheetTitle,
 	Description as SheetDescription,
+	Body as SheetBody,
 };

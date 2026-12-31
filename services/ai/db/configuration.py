@@ -13,7 +13,9 @@ from typing import Any
 from asyncpg import Pool
 
 from .connection import get_db_pool
-from .models import GlobalConfiguration
+from .models import AllowedAction, GlobalConfiguration
+
+ALWAYS_ALLOWED_ACTIONS_KEY = "always_allowed_actions"
 
 
 def _decode_value(value: Any) -> dict | str | None:
@@ -70,3 +72,16 @@ class ConfigurationRepository:
             return None
         decoded = _decode_value(row["value"])
         return decoded if isinstance(decoded, dict) else None
+
+    async def get_always_allowed_actions(self, user_id: str) -> list[AllowedAction]:
+        value = await self.get_user(user_id, ALWAYS_ALLOWED_ACTIONS_KEY)
+        if value is None:
+            return []
+        return [
+            AllowedAction(
+                source_id=entry["source_id"],
+                action_name=entry["action_name"],
+                example=entry["example"],
+            )
+            for entry in value["actions"]
+        ]

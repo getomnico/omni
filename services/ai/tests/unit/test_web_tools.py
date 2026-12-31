@@ -14,6 +14,7 @@ pytestmark = pytest.mark.unit
 
 class FakeSearchProvider:
     provider_type = "fake"
+    supports_objective = False
 
     async def search(self, request):
         return WebSearchResponse(
@@ -34,6 +35,7 @@ class FakeSearchProvider:
 
 class FailingSearchProvider:
     provider_type = "fake"
+    supports_objective = False
 
     async def search(self, request):
         raise WebProviderError("search failed")
@@ -128,3 +130,49 @@ async def test_validate_public_web_url_enforces_blocklist(monkeypatch):
             "https://docs.example.com/private",
             WebAccessPolicy(blocklist=["*.example.com"]),
         )
+
+
+class ObjectiveSearchProvider(FakeSearchProvider):
+    supports_objective = True
+
+    def __init__(self) -> None:
+        self.requests = []
+
+    async def search(self, request):
+        self.requests.append(request)
+        return await super().search(request)
+
+
+def _search_properties(handler: WebToolHandler) -> set[str]:
+    return set(handler.get_tools()[0]["input_schema"]["properties"])
+
+
+def test_web_search_schema_hides_objective_unless_provider_supports_it():
+    assert _search_properties(WebToolHandler(search_provider=FakeSearchProvider())) == {"query", "limit"}
+    assert _search_properties(WebToolHandler(search_provider=ObjectiveSearchProvider())) == {
+        "query",
+        "limit",
+        "objective",
+    }
+
+
+@pytest.mark.asyncio
+async def test_web_search_passes_objective_only_to_supporting_provider():
+    provider = ObjectiveSearchProvider()
+    handler = WebToolHandler(search_provider=provider)
+
+    await handler.execute("web_search", {"query": "docs", "objective": "  Find X.  "}, _context())
+    await handler.execute("web_search", {"query": "docs", "objective": "   "}, _context())
+
+    assert [r.objective for r in provider.requests] == ["Find X.", None]
+
+
+@pytest.mark.asyncio
+async def test_web_search_drops_objective_for_other_providers():
+    provider = FakeSearchProvider()
+    provider.search = AsyncMock(wraps=provider.search)
+    handler = WebToolHandler(search_provider=provider)
+
+    await handler.execute("web_search", {"query": "docs", "objective": "Find X."}, _context())
+
+    assert provider.search.await_args.args[0].objective is None

@@ -1,6 +1,7 @@
 """Integration tests: each Microsoft 365 source type syncs independently."""
 
 import os
+from datetime import date
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +13,9 @@ from tests.conftest import _create_ms_source
 GROUP_ID = "grp-eng-001"
 
 pytestmark = pytest.mark.integration
+
+# The connector skips anything older than two years, so fixed dates would stop working.
+LAST_YEAR = date.today().year - 1
 
 USER_ID = "user-001"
 DRIVE_ID = "drive-abc"
@@ -44,8 +48,8 @@ async def test_onedrive_sync(
             "file": {"mimeType": "text/plain"},
             "size": 1024,
             "webUrl": "https://contoso-my.sharepoint.com/personal/alice/Documents/report.txt",
-            "createdDateTime": "2024-03-10T08:00:00Z",
-            "lastModifiedDateTime": "2024-06-15T12:30:00Z",
+            "createdDateTime": f"{LAST_YEAR}-03-10T08:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-15T12:30:00Z",
             "parentReference": {
                 "driveId": DRIVE_ID,
                 "path": "/drive/root:/Documents",
@@ -56,7 +60,7 @@ async def test_onedrive_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": onedrive_source_id, "sync_type": "full"},
+        json={"source_id": onedrive_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -110,8 +114,8 @@ async def test_onedrive_paged_delta_sync(
                     "file": {"mimeType": "text/plain"},
                     "size": 100,
                     "webUrl": "https://contoso.com/paged.txt",
-                    "createdDateTime": "2026-03-01T08:00:00Z",
-                    "lastModifiedDateTime": "2026-03-01T12:00:00Z",
+                    "createdDateTime": f"{LAST_YEAR}-03-01T08:00:00Z",
+                    "lastModifiedDateTime": f"{LAST_YEAR}-03-01T12:00:00Z",
                     "parentReference": {"driveId": DRIVE_ID, "path": "/drive/root:/"},
                 }
             ],
@@ -120,7 +124,7 @@ async def test_onedrive_paged_delta_sync(
     mock_graph_api.set_file_content(DRIVE_ID, "paged-file", b"paged content")
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     row = await wait_for_sync(harness.db_pool, resp.json()["sync_run_id"], timeout=60)
@@ -166,8 +170,8 @@ async def test_outlook_sync(
                 }
             ],
             "ccRecipients": [],
-            "receivedDateTime": "2024-06-20T09:00:00Z",
-            "sentDateTime": "2024-06-20T08:55:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-06-20T09:00:00Z",
+            "sentDateTime": f"{LAST_YEAR}-06-20T08:55:00Z",
             "webLink": "https://outlook.office365.com/mail/inbox/msg-001",
             "hasAttachments": False,
         },
@@ -175,7 +179,7 @@ async def test_outlook_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": outlook_source_id, "sync_type": "full"},
+        json={"source_id": outlook_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -220,14 +224,14 @@ async def test_outlook_deleted_delta_emits_document_deleted(
             "from": {"emailAddress": {"address": "bob@contoso.com"}},
             "toRecipients": [{"emailAddress": {"address": "alice@contoso.com"}}],
             "ccRecipients": [],
-            "receivedDateTime": "2026-03-15T09:00:00Z",
-            "sentDateTime": "2026-03-15T08:55:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-15T09:00:00Z",
+            "sentDateTime": f"{LAST_YEAR}-03-15T08:55:00Z",
             "hasAttachments": False,
         },
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     row = await wait_for_sync(harness.db_pool, resp.json()["sync_run_id"], timeout=60)
     assert row["status"] == "completed", row.get("error_message")
@@ -241,7 +245,7 @@ async def test_outlook_deleted_delta_emits_document_deleted(
     ]
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "incremental"}
+        "/sync", json={"source_id": source_id, "sync_mode": "incremental"}
     )
     row = await wait_for_sync(harness.db_pool, resp.json()["sync_run_id"], timeout=60)
     assert row["status"] == "completed", row.get("error_message")
@@ -269,8 +273,8 @@ async def test_outlook_calendar_sync(
             "id": EVENT_ID,
             "subject": "Sprint Planning",
             "body": {"contentType": "text", "content": "Discuss sprint goals."},
-            "start": {"dateTime": "2024-06-25T10:00:00", "timeZone": "UTC"},
-            "end": {"dateTime": "2024-06-25T11:00:00", "timeZone": "UTC"},
+            "start": {"dateTime": f"{LAST_YEAR}-06-25T10:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": f"{LAST_YEAR}-06-25T11:00:00", "timeZone": "UTC"},
             "location": {"displayName": "Conference Room A"},
             "organizer": {
                 "emailAddress": {"name": "Alice Smith", "address": "alice@contoso.com"}
@@ -289,7 +293,7 @@ async def test_outlook_calendar_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": outlook_calendar_source_id, "sync_type": "full"},
+        json={"source_id": outlook_calendar_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -336,8 +340,8 @@ async def test_sharepoint_sync(
             "file": {"mimeType": "text/markdown"},
             "size": 2048,
             "webUrl": "https://contoso.sharepoint.com/sites/engineering/Documents/design-doc.md",
-            "createdDateTime": "2024-04-01T10:00:00Z",
-            "lastModifiedDateTime": "2024-06-10T14:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-04-01T10:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-10T14:00:00Z",
             "parentReference": {
                 "driveId": SP_DRIVE_ID,
                 "path": "/drive/root:/Documents",
@@ -350,7 +354,7 @@ async def test_sharepoint_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": sharepoint_source_id, "sync_type": "full"},
+        json={"source_id": sharepoint_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -412,8 +416,8 @@ async def test_sharepoint_multi_drive_and_folder_sync(
             "name": "Designs",
             "folder": {"childCount": 1},
             "webUrl": "https://contoso.sharepoint.com/sites/multi/Documents/Designs",
-            "createdDateTime": "2024-04-01T10:00:00Z",
-            "lastModifiedDateTime": "2024-06-10T14:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-04-01T10:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-10T14:00:00Z",
             "parentReference": {"driveId": drive_a, "path": "/drive/root:"},
         },
     )
@@ -425,8 +429,8 @@ async def test_sharepoint_multi_drive_and_folder_sync(
             "file": {"mimeType": "text/markdown"},
             "size": 100,
             "webUrl": "https://contoso.sharepoint.com/sites/multi/Documents/intro.md",
-            "createdDateTime": "2024-04-01T10:00:00Z",
-            "lastModifiedDateTime": "2024-06-10T14:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-04-01T10:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-10T14:00:00Z",
             "parentReference": {"driveId": drive_a, "path": "/drive/root:"},
         },
     )
@@ -439,8 +443,8 @@ async def test_sharepoint_multi_drive_and_folder_sync(
             "file": {"mimeType": "text/markdown"},
             "size": 200,
             "webUrl": "https://contoso.sharepoint.com/sites/multi/Specs/spec.md",
-            "createdDateTime": "2024-04-01T10:00:00Z",
-            "lastModifiedDateTime": "2024-06-10T14:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-04-01T10:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-10T14:00:00Z",
             "parentReference": {"driveId": drive_b, "path": "/drive/root:"},
         },
     )
@@ -448,7 +452,7 @@ async def test_sharepoint_multi_drive_and_folder_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": sharepoint_source_id, "sync_type": "full"},
+        json={"source_id": sharepoint_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -496,8 +500,8 @@ async def test_sharepoint_delta_resync_on_410(
             "file": {"mimeType": "text/markdown"},
             "size": 50,
             "webUrl": "https://contoso.sharepoint.com/sites/resync/Documents/doc.md",
-            "createdDateTime": "2024-04-01T10:00:00Z",
-            "lastModifiedDateTime": "2024-06-10T14:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-04-01T10:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-06-10T14:00:00Z",
             "parentReference": {"driveId": drive_id, "path": "/drive/root:"},
         },
     )
@@ -506,7 +510,7 @@ async def test_sharepoint_delta_resync_on_410(
     # First sync — populates a delta token.
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": sharepoint_source_id, "sync_type": "full"},
+        json={"source_id": sharepoint_source_id, "sync_mode": "full"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=60)
@@ -522,7 +526,7 @@ async def test_sharepoint_delta_resync_on_410(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": sharepoint_source_id, "sync_type": "incremental"},
+        json={"source_id": sharepoint_source_id, "sync_mode": "incremental"},
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=60)
@@ -570,8 +574,8 @@ async def test_group_membership_sync(
             "file": {"mimeType": "text/plain"},
             "size": 100,
             "webUrl": "https://contoso.com/doc.txt",
-            "createdDateTime": "2026-01-01T00:00:00Z",
-            "lastModifiedDateTime": "2026-01-01T00:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-01-01T00:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-01-01T00:00:00Z",
             "parentReference": {"driveId": DRIVE_ID, "path": "/drive/root:/"},
         },
     )
@@ -579,7 +583,7 @@ async def test_group_membership_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": onedrive_source_id, "sync_type": "full"},
+        json={"source_id": onedrive_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -650,7 +654,7 @@ def _make_message(
     text: str,
     sender_name: str = "Alice Smith",
     sender_id: str = USER_ID,
-    created: str = "2025-01-15T10:00:00Z",
+    created: str = f"{LAST_YEAR}-01-15T10:00:00Z",
     reply_to: str | None = None,
     attachments: list | None = None,
 ) -> dict:
@@ -699,13 +703,13 @@ async def test_teams_basic_sync(
             "Sprint update looks good",
             sender_name="Bob Jones",
             sender_id="user-002",
-            created="2025-01-15T11:00:00Z",
+            created=f"{LAST_YEAR}-01-15T11:00:00Z",
         ),
     )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": ms_teams_source_id, "sync_type": "full"},
+        json={"source_id": ms_teams_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -768,14 +772,14 @@ async def test_teams_thread_sync(
             "I am! Almost done with the endpoint changes.",
             sender_name="Bob Jones",
             sender_id="user-002",
-            created="2025-01-15T10:05:00Z",
+            created=f"{LAST_YEAR}-01-15T10:05:00Z",
             reply_to="msg-root",
         ),
     )
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": ms_teams_source_id, "sync_type": "full"},
+        json={"source_id": ms_teams_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -840,7 +844,7 @@ async def test_teams_private_channel_permissions(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": ms_teams_source_id, "sync_type": "full"},
+        json={"source_id": ms_teams_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -881,8 +885,8 @@ async def test_teams_system_messages_filtered(
             "messageType": "systemEventMessage",
             "body": {"contentType": "html", "content": "<systemEventMessage/>"},
             "from": None,
-            "createdDateTime": "2025-01-15T09:00:00Z",
-            "lastModifiedDateTime": "2025-01-15T09:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-01-15T09:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-01-15T09:00:00Z",
             "attachments": [],
             "mentions": [],
             "reactions": [],
@@ -891,7 +895,7 @@ async def test_teams_system_messages_filtered(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": ms_teams_source_id, "sync_type": "full"},
+        json={"source_id": ms_teams_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -948,8 +952,8 @@ async def test_teams_file_attachment(
             "file": {"mimeType": "application/pdf"},
             "size": 4096,
             "webUrl": content_url,
-            "createdDateTime": "2025-01-10T08:00:00Z",
-            "lastModifiedDateTime": "2025-01-14T12:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-01-10T08:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-01-14T12:00:00Z",
             "parentReference": {
                 "driveId": attachment_drive_id,
                 "siteId": attachment_site_id,
@@ -980,7 +984,7 @@ async def test_teams_file_attachment(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": ms_teams_source_id, "sync_type": "full"},
+        json={"source_id": ms_teams_source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -1040,8 +1044,8 @@ async def test_outlook_attachment_sync(
                 }
             ],
             "ccRecipients": [],
-            "receivedDateTime": "2026-03-15T09:00:00Z",
-            "sentDateTime": "2026-03-15T08:55:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-15T09:00:00Z",
+            "sentDateTime": f"{LAST_YEAR}-03-15T08:55:00Z",
             "webLink": "https://outlook.office365.com/mail/inbox/msg-with-att",
             "hasAttachments": True,
         },
@@ -1062,7 +1066,7 @@ async def test_outlook_attachment_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -1120,8 +1124,8 @@ async def test_mail_max_age_filters_old_messages(
                 }
             ],
             "ccRecipients": [],
-            "receivedDateTime": "2026-03-01T09:00:00Z",
-            "sentDateTime": "2026-03-01T08:55:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-01T09:00:00Z",
+            "sentDateTime": f"{LAST_YEAR}-03-01T08:55:00Z",
             "webLink": "https://outlook.office365.com/mail/inbox/msg-recent",
             "hasAttachments": False,
         },
@@ -1162,7 +1166,7 @@ async def test_mail_max_age_filters_old_messages(
         try:
             resp = await cm_client.post(
                 "/sync",
-                json={"source_id": source_id, "sync_type": "full"},
+                json={"source_id": source_id, "sync_mode": "full"},
             )
             assert resp.status_code == 200, resp.text
             sync_run_id = resp.json()["sync_run_id"]
@@ -1206,8 +1210,8 @@ async def test_onedrive_max_age_filters_old_files(
             "file": {"mimeType": "text/plain"},
             "size": 100,
             "webUrl": "https://contoso.com/recent.txt",
-            "createdDateTime": "2026-03-01T08:00:00Z",
-            "lastModifiedDateTime": "2026-03-01T12:00:00Z",
+            "createdDateTime": f"{LAST_YEAR}-03-01T08:00:00Z",
+            "lastModifiedDateTime": f"{LAST_YEAR}-03-01T12:00:00Z",
             "parentReference": {"driveId": DRIVE_ID, "path": "/drive/root:/"},
         },
     )
@@ -1235,7 +1239,7 @@ async def test_onedrive_max_age_filters_old_files(
     try:
         resp = await cm_client.post(
             "/sync",
-            json={"source_id": source_id, "sync_type": "full"},
+            json={"source_id": source_id, "sync_mode": "full"},
         )
         assert resp.status_code == 200, resp.text
         sync_run_id = resp.json()["sync_run_id"]
@@ -1296,7 +1300,7 @@ async def test_whitelist_filters_users(
             "internetMessageId": "<alice-msg@contoso.com>",
             "subject": "Alice's email",
             "bodyPreview": "From Alice",
-            "receivedDateTime": "2026-03-01T10:00:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-01T10:00:00Z",
             "from": {"emailAddress": {"address": "alice@contoso.com"}},
             "toRecipients": [],
         },
@@ -1308,14 +1312,14 @@ async def test_whitelist_filters_users(
             "internetMessageId": "<bob-msg@contoso.com>",
             "subject": "Bob's email",
             "bodyPreview": "From Bob",
-            "receivedDateTime": "2026-03-01T10:00:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-01T10:00:00Z",
             "from": {"emailAddress": {"address": "bob@contoso.com"}},
             "toRecipients": [],
         },
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -1332,10 +1336,10 @@ async def test_whitelist_filters_users(
         if e["event_type"] == "document_created"
     }
     assert any(
-        "msg-alice" in did for did in doc_ids
+        "alice-msg@" in did for did in doc_ids
     ), f"Alice's message should be indexed, got {doc_ids}"
     assert not any(
-        "msg-bob" in did for did in doc_ids
+        "bob-msg@" in did for did in doc_ids
     ), f"Bob's message should NOT be indexed, got {doc_ids}"
 
 
@@ -1361,7 +1365,7 @@ async def test_blacklist_filters_users(
             "internetMessageId": "<alice-bl@contoso.com>",
             "subject": "Alice's email",
             "bodyPreview": "From Alice",
-            "receivedDateTime": "2026-03-01T10:00:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-01T10:00:00Z",
             "from": {"emailAddress": {"address": "alice@contoso.com"}},
             "toRecipients": [],
         },
@@ -1373,14 +1377,14 @@ async def test_blacklist_filters_users(
             "internetMessageId": "<bob-bl@contoso.com>",
             "subject": "Bob's email",
             "bodyPreview": "From Bob",
-            "receivedDateTime": "2026-03-01T10:00:00Z",
+            "receivedDateTime": f"{LAST_YEAR}-03-01T10:00:00Z",
             "from": {"emailAddress": {"address": "bob@contoso.com"}},
             "toRecipients": [],
         },
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -1397,8 +1401,8 @@ async def test_blacklist_filters_users(
         if e["event_type"] == "document_created"
     }
     assert any(
-        "msg-alice-bl" in did for did in doc_ids
+        "alice-bl@" in did for did in doc_ids
     ), f"Alice's message should be indexed, got {doc_ids}"
     assert not any(
-        "msg-bob-bl" in did for did in doc_ids
+        "bob-bl@" in did for did in doc_ids
     ), f"Bob's message should NOT be indexed, got {doc_ids}"

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import pathlib
+import socket
+import subprocess
+import threading
 import time
 
 import asyncpg
+import uvicorn
+from fastapi import FastAPI, Request
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.waiting_utils import wait_for_logs
 from testcontainers.redis import RedisContainer
 
 from .seed import SeedHelper
@@ -24,6 +29,19 @@ POSTGRES_DB = "omni_test"
 
 ENCRYPTION_KEY = "test_master_key_that_is_long_enough_32_chars"
 ENCRYPTION_SALT = "test_salt_16_chars"
+WEB_SERVICE_SECRET = "test-web-secret-0123456789abcdef0123"
+# For tests that call the connector manager the way the web app does.
+WEB_CALLER_HEADERS = {"Omni-Caller-Secret": WEB_SERVICE_SECRET}
+CONNECTOR_SECRETS_KEY = "test-connector-secrets-key-0123456789"
+
+
+def connector_secret(connector_id: str) -> str:
+    """The CONNECTOR_SECRET that the harness's connector manager accepts for a connector."""
+
+    def digest(value: str) -> str:
+        return hashlib.sha256(f"{CONNECTOR_SECRETS_KEY}:{value}".encode()).hexdigest()
+
+    return f"{connector_id}.{digest(digest(connector_id))}"
 
 
 def _find_project_root() -> pathlib.Path:
@@ -33,6 +51,42 @@ def _find_project_root() -> pathlib.Path:
         if (parent / "Cargo.toml").exists():
             return parent
     raise RuntimeError("Cannot find project root (no Cargo.toml found)")
+
+
+class _StandInAIService:
+    """Answers the connector manager's text extraction calls without a real AI service.
+
+    Text files come back as they are, and other files come back without text.
+    """
+
+    def __init__(self) -> None:
+        app = FastAPI()
+
+        @app.post("/extract")
+        async def extract(request: Request) -> dict[str, str]:
+            async with request.form() as form:
+                data = await form["file"].read()
+                is_text = str(form["mime_type"]).startswith("text/")
+            return {"text": data.decode() if is_text else ""}
+
+        self._socket = socket.socket()
+        self._socket.bind(("0.0.0.0", 0))
+        self.port: int = self._socket.getsockname()[1]
+        self._server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        self._thread = threading.Thread(
+            target=self._server.run, kwargs={"sockets": [self._socket]}, daemon=True
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+        while not self._server.started:
+            if not self._thread.is_alive():
+                raise RuntimeError("The stand-in AI service did not start")
+            time.sleep(0.05)
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._thread.join(timeout=5)
 
 
 class OmniTestHarness:
@@ -48,6 +102,7 @@ class OmniTestHarness:
         self._pg_container: DockerContainer | None = None
         self._redis_container: RedisContainer | None = None
         self._cm_container: DockerContainer | None = None
+        self._ai_service: _StandInAIService | None = None
         self._db_pool: asyncpg.Pool | None = None
         self._pg_port: int = 0
         self._redis_port: int = 0
@@ -81,13 +136,6 @@ class OmniTestHarness:
             .with_env("POSTGRES_PASSWORD", POSTGRES_PASSWORD)
         )
         self._pg_container.start()
-        wait_for_logs(
-            self._pg_container,
-            "database system is ready to accept connections",
-            timeout=60,
-        )
-        # ParadeDB logs the "ready" message twice (once during init, once after restart)
-        time.sleep(5)
         self._pg_port = int(self._pg_container.get_exposed_port(5432))
 
         self._redis_container = RedisContainer()
@@ -98,18 +146,45 @@ class OmniTestHarness:
             f"postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}"
             f"@localhost:{self._pg_port}/{POSTGRES_DB}"
         )
-        self._db_pool = await asyncpg.create_pool(
-            dsn, min_size=2, max_size=10, ssl="disable"
-        )
+        self._db_pool = await self._connect_when_ready(dsn)
 
         await self._run_migrations()
         await self._drop_encryption_constraint()
 
+    async def _connect_when_ready(self, dsn: str, timeout: float = 60) -> asyncpg.Pool:
+        """Connect once the database has started.
+
+        ParadeDB restarts during its first start, and only listens on the network
+        after that, so a connection that works means it is ready.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return await asyncpg.create_pool(
+                    dsn, min_size=2, max_size=10, ssl="disable"
+                )
+            except (
+                OSError,
+                asyncpg.ConnectionDoesNotExistError,
+                asyncpg.CannotConnectNowError,
+            ):
+                if time.monotonic() > deadline:
+                    raise
+                await asyncio.sleep(0.5)
+
     async def start_connector_manager(
-        self, connector_env_vars: dict[str, str] | None = None
+        self,
+        connector_env_vars: dict[str, str] | None = None,
+        *,
+        wait_for_connector: bool = True,
     ) -> None:
-        """Build and start the connector-manager Docker container."""
+        """Build and start the connector-manager Docker container.
+
+        Pass wait_for_connector=False if the connector starts after the manager.
+        """
         pg_host = self._host_accessible_address()
+        self._ai_service = _StandInAIService()
+        self._ai_service.start()
 
         env = {
             "DATABASE_HOST": pg_host,
@@ -119,6 +194,11 @@ class OmniTestHarness:
             "DATABASE_NAME": POSTGRES_DB,
             "REDIS_URL": f"redis://{pg_host}:{self._redis_port}",
             "PORT": "8090",
+            "AI_SERVICE_URL": f"http://{pg_host}:{self._ai_service.port}",
+            "WEB_SERVICE_SECRET": WEB_SERVICE_SECRET,
+            "AI_SERVICE_SECRET": "test-ai-secret-0123456789abcdef01234",
+            "CONNECTOR_MANAGER_SERVICE_SECRET": "test-manager-secret-0123456789abcdef",
+            "CONNECTOR_SECRETS_KEY": CONNECTOR_SECRETS_KEY,
             "ENCRYPTION_KEY": ENCRYPTION_KEY,
             "ENCRYPTION_SALT": ENCRYPTION_SALT,
             "SCHEDULER_INTERVAL_SECONDS": "3600",
@@ -129,9 +209,7 @@ class OmniTestHarness:
         if connector_env_vars:
             env.update(connector_env_vars)
 
-        dockerfile_context = str(self._project_root)
-
-        image_tag = self._build_connector_manager_image(dockerfile_context)
+        image_tag = self._build_connector_manager_image()
 
         self._cm_container = DockerContainer(image_tag).with_exposed_ports(8090)
         for k, v in env.items():
@@ -146,13 +224,12 @@ class OmniTestHarness:
         self._cm_port = int(self._cm_container.get_exposed_port(8090))
 
         self._wait_for_cm_healthy()
-        # Point the SDK server(s) at the manager, then block until the
-        # connector manifest lands in the registry. The manager health-checks
-        # connectors during registration, so a freshly started manager may
-        # briefly serve requests before the connector is registered;
-        # sync-triggering tests must not race that window.
         os.environ["CONNECTOR_MANAGER_URL"] = self.connector_manager_url
-        await self._wait_for_connector_registration()
+        if wait_for_connector:
+            # The manager health-checks connectors during registration, so it
+            # may briefly serve requests before the connector is registered;
+            # sync-triggering tests must not race that window.
+            await self._wait_for_connector_registration()
 
     async def _wait_for_connector_registration(self, timeout: float = 60) -> None:
         """Wait until at least one connector is registered with the manager.
@@ -168,7 +245,7 @@ class OmniTestHarness:
         while time.monotonic() < deadline:
             try:
                 async with httpx.AsyncClient(timeout=2) as client:
-                    response = await client.get(url)
+                    response = await client.get(url, headers=WEB_CALLER_HEADERS)
                 if response.status_code == 200 and isinstance(response.json(), list):
                     if response.json():
                         logger.info("Connector registered with connector-manager")
@@ -181,24 +258,34 @@ class OmniTestHarness:
             f"{last_error}"
         )
 
-    def _build_connector_manager_image(self, context: str) -> str:
+    def _build_connector_manager_image(self) -> str:
         """Build the connector-manager Docker image and return the tag."""
-        import docker
-
         tag = "omni-connector-manager:test"
-        client = docker.from_env()
-
         logger.info(
             "Building connector-manager image (this may take a while on first run)..."
         )
-        client.images.build(
-            path=context,
-            dockerfile="services/connector-manager/Dockerfile",
-            tag=tag,
-            buildargs={"BUILD_MODE": "release"},
-            rm=True,
+        # The CLI, unlike the Docker SDK, builds with BuildKit and only asks for
+        # registry credentials when it needs them.
+        build = subprocess.run(
+            [
+                "docker",
+                "build",
+                "--file",
+                "services/connector-manager/Dockerfile",
+                "--build-arg",
+                "BUILD_MODE=debug",
+                "--tag",
+                tag,
+                ".",
+            ],
+            cwd=self._project_root,
+            capture_output=True,
+            text=True,
         )
-        logger.info("Connector-manager image built successfully")
+        if build.returncode != 0:
+            raise RuntimeError(
+                f"Could not build the connector-manager image:\n{build.stderr[-4000:]}"
+            )
         return tag
 
     def _wait_for_cm_healthy(self, timeout: float = 60) -> None:
@@ -254,6 +341,8 @@ class OmniTestHarness:
             await self._db_pool.close()
         if self._cm_container:
             self._cm_container.stop()
+        if self._ai_service:
+            self._ai_service.stop()
         if self._redis_container:
             self._redis_container.stop()
         if self._pg_container:

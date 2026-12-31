@@ -16,6 +16,7 @@ from db.usage_rollup import (
     roll_up_batch,
     usage_rows_sql,
 )
+from tests.helpers import create_test_user
 
 pytestmark = pytest.mark.integration
 
@@ -67,7 +68,6 @@ async def test_insert_round_trips_every_column(db_pool):
         provider_type="anthropic",
         user_id=str(ULID()),
         chat_id=str(ULID()),
-        agent_id=str(ULID()),
         agent_run_id=str(ULID()),
         model_id=str(ULID()),
         model_name="some-model",
@@ -91,7 +91,7 @@ async def test_insert_round_trips_every_column(db_pool):
     assert row["purpose"] == "chat"
     assert row["user_id"] == event.user_id
     assert row["chat_id"] == event.chat_id
-    assert row["agent_id"] == event.agent_id
+    assert row["agent_id"] is None
     assert row["agent_run_id"] == event.agent_run_id
     assert row["model_id"] == event.model_id
     assert row["model_name"] == "some-model"
@@ -127,8 +127,8 @@ async def test_insert_stores_cost_when_given(db_pool):
 
 
 @pytest.mark.asyncio
-async def test_backfill_copies_model_usage_rows_unrolled(db_session):
-    conn = db_session
+async def test_backfill_copies_model_usage_rows_unrolled(admin_transaction):
+    conn = admin_transaction
     # model_usage is dropped by the same migration; recreate it from its own
     # migration inside this rolled-back transaction to seed the copy.
     await conn.execute(_migration_sql("080_create_model_usage_table.sql"))
@@ -306,24 +306,56 @@ async def test_rollup_adds_each_row_to_every_tier_once(db_pool, rollup_user):
     assert unrolled == 0
 
 
+@pytest.fixture
+async def task_chats(db_pool):
+    """Two chats, each started by a run of its own scheduled task: {task id: chat id}."""
+    user_id, _ = await create_test_user(db_pool)
+    chats: dict[str, str] = {}
+    for _ in range(2):
+        task_id, run_id, chat_id = (str(ULID()) for _ in range(3))
+        await db_pool.execute(
+            "INSERT INTO scheduled_tasks (id, user_id, name, instructions, cron, timezone) "
+            "VALUES ($1, $2, 'Morning brief', 'Say hi.', '0 9 * * *', 'UTC')",
+            task_id,
+            user_id,
+        )
+        await db_pool.execute(
+            "INSERT INTO scheduled_task_runs (id, task_id, trigger, status, scheduled_for) "
+            "VALUES ($1, $2, 'schedule', 'completed', NOW())",
+            run_id,
+            task_id,
+        )
+        await db_pool.execute(
+            "INSERT INTO chats (id, user_id, scheduled_run_id) VALUES ($1, $2, $3)",
+            chat_id,
+            user_id,
+            run_id,
+        )
+        chats[task_id] = chat_id
+    yield chats
+    await db_pool.execute("DELETE FROM chats WHERE user_id = $1", user_id)
+    await db_pool.execute("DELETE FROM scheduled_tasks WHERE user_id = $1", user_id)
+    await db_pool.execute("DELETE FROM users WHERE id = $1", user_id)
+
+
 @pytest.mark.asyncio
-async def test_rollup_keeps_agents_apart_and_counts_unpriced_requests(
-    db_pool, rollup_user
+async def test_rollup_keeps_scheduled_tasks_apart_and_counts_unpriced_requests(
+    db_pool, rollup_user, task_chats
 ):
     repo = UsageEventsRepository(db_pool)
     at = datetime(2026, 5, 4, 8, tzinfo=UTC)
-    agent_a, agent_b = str(ULID()), str(ULID())
+    (task_a, chat_a), (task_b, chat_b) = task_chats.items()
     await repo.insert(
-        _event(rollup_user, at, 1, agent_id=agent_a, cost_cents=Decimal("0.25"))
+        _event(rollup_user, at, 1, chat_id=chat_a, cost_cents=Decimal("0.25"))
     )
-    await repo.insert(_event(rollup_user, at, 2, agent_id=agent_a, request_count=2))
+    await repo.insert(_event(rollup_user, at, 2, chat_id=chat_a, request_count=2))
     await repo.insert(
-        _event(rollup_user, at, 4, agent_id=agent_b, cost_cents=Decimal("0.5"))
+        _event(rollup_user, at, 4, chat_id=chat_b, cost_cents=Decimal("0.5"))
     )
     await _roll_up_all(db_pool)
-    # A second batch for agent_a adds into the same total.
+    # A second batch for task_a adds into the same total.
     await repo.insert(
-        _event(rollup_user, at, 8, agent_id=agent_a, cost_cents=Decimal("1"))
+        _event(rollup_user, at, 8, chat_id=chat_a, cost_cents=Decimal("1"))
     )
     await _roll_up_all(db_pool)
 
@@ -334,8 +366,8 @@ async def test_rollup_keeps_agents_apart_and_counts_unpriced_requests(
             rollup_user,
         )
     assert {r["agent_id"]: tuple(r)[1:] for r in rows} == {
-        agent_a: (11, 4, Decimal("1.25"), 2),
-        agent_b: (4, 1, Decimal("0.5"), 0),
+        task_a: (11, 4, Decimal("1.25"), 2),
+        task_b: (4, 1, Decimal("0.5"), 0),
     }
 
 
@@ -364,8 +396,10 @@ async def test_usage_rows_sql_reads_totals_and_unrolled_rows_once(db_pool, rollu
 
 
 @pytest.mark.asyncio
-async def test_failed_rollup_keeps_rows_unrolled_and_totals_unchanged(db_session):
-    conn = db_session
+async def test_failed_rollup_keeps_rows_unrolled_and_totals_unchanged(
+    admin_transaction,
+):
+    conn = admin_transaction
     user_id = str(ULID())
     event = _event(user_id, datetime(2026, 3, 10, 10, 15, tzinfo=UTC), 100)
     await conn.execute(

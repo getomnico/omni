@@ -5,11 +5,18 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from .config import SdkConfig
+from .config import SdkConfig, read_connector_secret
 from .exceptions import SdkClientError, ServiceOverloadedError
 from .models import ConnectorEvent, SdkSourceSyncData
 
 logger = logging.getLogger(__name__)
+
+# Extraction can OCR a scanned file for minutes, and the AI service stops
+# working on a file once its client gave up, so extraction waits longer than
+# other requests: longer than the AI service's own limit per file
+# (OCR_TIMEOUT_SECONDS plus 5 minutes, 15 minutes by default) plus time in
+# its queue.
+EXTRACT_TIMEOUT_SECONDS = 30 * 60
 
 
 def _response_field(response: httpx.Response, field: str) -> str:
@@ -36,6 +43,7 @@ class SdkClient:
             manager_url = base_url or os.environ.get("CONNECTOR_MANAGER_URL", "")
             config = SdkConfig(
                 connector_manager_url=manager_url,
+                connector_secret=read_connector_secret(),
                 request_timeout=timeout,
             )
         self.config = config
@@ -49,7 +57,10 @@ class SdkClient:
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=self._timeout)
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                headers={"Omni-Caller-Secret": self.config.connector_secret},
+            )
         return self._client
 
     async def fetch_source_sync_data(self, source_id: str) -> SdkSourceSyncData:
@@ -168,6 +179,7 @@ class SdkClient:
             f"{self.base_url}/sdk/extract-content",
             data=form_data,
             files=files,
+            timeout=max(self._timeout, EXTRACT_TIMEOUT_SECONDS),
         )
 
         if response.status_code == 429:
@@ -220,6 +232,7 @@ class SdkClient:
             f"{self.base_url}/sdk/extract-text",
             data=form_data,
             files=files,
+            timeout=max(self._timeout, EXTRACT_TIMEOUT_SECONDS),
         )
 
         if response.status_code == 429:

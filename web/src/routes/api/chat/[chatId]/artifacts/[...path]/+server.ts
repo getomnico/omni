@@ -1,8 +1,10 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { env } from '$env/dynamic/private'
 import { error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { chatRepository } from '$lib/server/db/chats.js'
 import { artifactResponseHeaders } from '$lib/server/artifacts.js'
+import { encodeUpstreamPath } from '$lib/server/ai-service-path.js'
 
 export const GET: RequestHandler = async ({ params, url, locals }) => {
     const { chatId, path } = params
@@ -10,6 +12,11 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
     if (!chatId || !path) {
         throw error(400, 'Missing chatId or path')
+    }
+
+    const upstreamPath = encodeUpstreamPath(path)
+    if (!upstreamPath) {
+        throw error(400, 'Invalid artifact path')
     }
 
     // Auth check: verify chat exists and belongs to user
@@ -23,11 +30,18 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
     }
 
     const version = url.searchParams.get('v')
-    const versionSuffix = version ? `?v=${encodeURIComponent(version)}` : ''
+    const preview = url.searchParams.get('preview')
+    if (preview !== null && preview !== 'pdf') {
+        throw error(400, 'Unsupported preview type')
+    }
+    const query = new URLSearchParams()
+    if (version) query.set('v', version)
+    if (preview) query.set('preview', preview)
+    const versionSuffix = query.size > 0 ? `?${query}` : ''
 
     try {
-        const response = await fetch(
-            `${env.AI_SERVICE_URL}/chat/${chatId}/artifacts/${path}${versionSuffix}`,
+        const response = await serviceFetch(
+            `${env.AI_SERVICE_URL}/chat/${chatId}/artifacts/${upstreamPath}${versionSuffix}`,
         )
 
         if (!response.ok) {
@@ -43,7 +57,6 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
         if (!contentType) {
             throw error(502, 'Artifact response did not include a content type')
         }
-        const body = await response.arrayBuffer()
         // Version-pinned artifact URLs are immutable; unpinned ones track the
         // latest file content and must not be cached long.
         const cacheControl = version
@@ -52,7 +65,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
         // Generated HTML gets a CSP sandbox as a second isolation boundary;
         // it applies even when the artifact URL is opened directly.
-        return new Response(body, {
+        return new Response(response.body, {
             headers: artifactResponseHeaders(contentType, cacheControl),
         })
     } catch (err) {

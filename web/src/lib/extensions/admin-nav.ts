@@ -1,6 +1,14 @@
 import type { AdminNavItem, OmniExtension } from './types'
 
 /**
+ * For `data-sveltekit-preload-data`. Loading an extension's page can have an effect, such as
+ * recording that it was opened, so hovering or tapping its link mustn't load it.
+ */
+export function navPreloadData(item: AdminNavItem, extensions: OmniExtension[]): 'off' | undefined {
+    return extensions.some((ext) => ext.adminNav?.includes(item)) ? 'off' : undefined
+}
+
+/**
  * Combines core nav items with extension items. Extension items are appended
  * in `order`; one whose id matches a core item replaces it in place.
  */

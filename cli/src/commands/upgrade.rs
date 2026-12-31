@@ -1,13 +1,26 @@
-use crate::compose::{check_docker_available, Deployment};
+use crate::UpgradeArgs;
+use crate::compose::{Deployment, check_docker_available};
 use crate::diagnostics;
-use crate::env_file::{image_tag_from_release_tag, EnvFile};
+use crate::env_file::{EnvFile, image_tag_from_release_tag};
 use crate::managed_files;
 use crate::output;
 use crate::releases::{self, DOCKER_COMPOSE_ASSET};
-use crate::UpgradeArgs;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use inquire::{Confirm, Text};
 use std::path::{Path, PathBuf};
+
+/// Memory limits that older releases wrote into `.env.example`. An upgrade keeps
+/// them in `.env`, which leaves extraction in omni-ai with too little memory.
+const OLD_MEMORY_LIMITS: [(&str, &str); 2] = [
+    ("OMNI_AI_MEMORY", "1g"),
+    ("OMNI_CONNECTOR_MANAGER_MEMORY", "3g"),
+];
+
+const SEARCH_TIMEOUT_KEY: &str = "SEMANTIC_SEARCH_TIMEOUT_MS";
+/// Older releases wrote this into `.env.example`. It is too short for a remote
+/// embedding provider, so search quietly falls back to keyword results. A value
+/// of 1000 that the user picked looks the same and is raised too.
+const OLD_SEARCH_TIMEOUT_MS: &str = "1000";
 
 pub async fn run(args: UpgradeArgs) -> Result<()> {
     let deployment = Deployment::discover(args.install.install_dir.clone())?;
@@ -47,7 +60,22 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     )
     .await?;
     let target_env_example = extract_dir.join(".env.example");
-    let env_plan = build_env_plan(&deployment.env_file, &target_env_example, &image_tag)?;
+    let release_compose = [
+        extract_dir.join("docker/docker-compose.yml"),
+        extract_dir.join("docker/docker-compose.local-inference.yml"),
+    ];
+    // On a downgrade the installed .env.example is the newer one, so what it has
+    // and the target lacks was not dropped.
+    let downgrade = releases::is_semver_tag(&current_version)
+        && releases::compare_versions(&current_version, &release.tag_name).is_gt();
+    let env_plan = build_env_plan(
+        &deployment.env_file,
+        (!downgrade).then_some(deployment.env_example.as_path()),
+        &target_env_example,
+        &release_compose,
+        &deployment.overrides,
+        &image_tag,
+    )?;
 
     println!("\nManaged file changes:");
     output::print_file_changes(&file_changes);
@@ -76,9 +104,10 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
         return Ok(());
     }
 
-    let backup_dir = managed_files::create_backup(&deployment.root, &[".env"])?;
+    let backup_dir = managed_files::create_backup(&deployment.root, &[".env", ".env.example"])?;
     println!("Created backup at {}", backup_dir.display());
 
+    let memory_warnings = env_plan.memory_warnings.clone();
     apply_env_plan(&deployment.env_file, env_plan, args.yes)?;
     managed_files::replace_managed_files(&deployment.root, &extract_dir, false)?;
 
@@ -98,6 +127,7 @@ pub async fn run(args: UpgradeArgs) -> Result<()> {
     output::print_doctor_report(&report);
 
     println!("\nUpgrade complete.");
+    print_memory_warnings(&memory_warnings);
     println!("Rollback files are in {}", backup_dir.display());
     println!(
         "To roll back manually, restore files from that directory, ensure OMNI_VERSION={} in .env, then run:\n  {}\n  {}",
@@ -200,10 +230,110 @@ async fn apply_first_upgrade_local_edit_detection(
 struct EnvPlan {
     image_tag: String,
     missing: Vec<(String, String)>,
-    removed: Vec<String>,
+    /// `None` on a downgrade, or when there is no installed `.env.example` to
+    /// tell the variables a release dropped from those the user added.
+    dropped: Option<DroppedVariables>,
+    /// The new value, when `.env` still has the old default search timeout.
+    search_timeout: Option<String>,
+    memory_warnings: Vec<String>,
 }
 
-fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -> Result<EnvPlan> {
+/// Variables the installed release listed in `.env.example` that the target
+/// release no longer uses, grouped by what the upgrade does with them in `.env`.
+#[derive(Debug, Default)]
+struct DroppedVariables {
+    remove: Vec<String>,
+    /// The user changed the value, so the line is kept as a comment.
+    comment_out: Vec<String>,
+    /// Removing the first line of a multi-line value would break the file.
+    multiline: Vec<String>,
+}
+
+impl DroppedVariables {
+    fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.comment_out.is_empty()
+    }
+}
+
+fn dropped_variables(
+    local: &EnvFile,
+    installed: &EnvFile,
+    target: &EnvFile,
+    release_compose: &str,
+    overrides: &str,
+) -> DroppedVariables {
+    let local_keys = local.keys();
+    let target_keys = target.keys();
+    let mut dropped = DroppedVariables::default();
+    for key in installed.keys() {
+        if !local_keys.contains(&key)
+            || target_keys.contains(&key)
+            || target.has_commented_key(&key)
+            || key.starts_with("COMPOSE_")
+            || key == "OMNI_VERSION"
+            || compose_reads(release_compose, &key)
+            // Overrides are the user's and can pass a variable through in many
+            // forms, so any mention of it keeps it.
+            || mentions(overrides, &key)
+        {
+            continue;
+        }
+        if local.is_multiline(&key) {
+            dropped.multiline.push(key);
+        } else if local
+            .values(&key)
+            .iter()
+            .all(|value| installed.value(&key).as_ref() == Some(value))
+        {
+            dropped.remove.push(key);
+        } else {
+            dropped.comment_out.push(key);
+        }
+    }
+    dropped
+}
+
+fn is_name_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn mentions(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        !text[..at].ends_with(is_name_char) && !text[at + name.len()..].starts_with(is_name_char)
+    })
+}
+
+/// Whether a release Compose file interpolates the variable or passes it through.
+fn compose_reads(compose: &str, key: &str) -> bool {
+    [format!("${key}"), format!("${{{key}"), format!("- {key}")]
+        .iter()
+        .any(|reference| {
+            compose
+                .match_indices(reference.as_str())
+                .any(|(at, _)| !compose[at + reference.len()..].starts_with(is_name_char))
+        })
+}
+
+fn read_all(files: &[PathBuf]) -> Result<String> {
+    let mut text = String::new();
+    for file in files.iter().filter(|file| file.exists()) {
+        text.push_str(
+            &std::fs::read_to_string(file)
+                .with_context(|| format!("failed to read {}", file.display()))?,
+        );
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn build_env_plan(
+    env_path: &Path,
+    installed_env_example: Option<&Path>,
+    target_env_example: &Path,
+    release_compose: &[PathBuf],
+    overrides: &[PathBuf],
+    image_tag: &str,
+) -> Result<EnvPlan> {
     let local = EnvFile::load(env_path)?;
     let target = EnvFile::load(target_env_example).with_context(|| {
         format!(
@@ -220,10 +350,36 @@ fn build_env_plan(env_path: &Path, target_env_example: &Path, image_tag: &str) -
             (key, default)
         })
         .collect();
+    let dropped = match installed_env_example.filter(|path| path.exists()) {
+        Some(path) => Some(dropped_variables(
+            &local,
+            &EnvFile::load(path)?,
+            &target,
+            &read_all(release_compose)?,
+            &read_all(overrides)?,
+        )),
+        None => None,
+    };
+    let memory_warnings = OLD_MEMORY_LIMITS
+        .iter()
+        .filter_map(|(key, old)| {
+            let new = target.value(key)?;
+            let unchanged = local.value(key)?.eq_ignore_ascii_case(old);
+            (unchanged && !new.eq_ignore_ascii_case(old)).then(|| {
+                format!("{key} in .env is still the old example value {old}; set it to {new}")
+            })
+        })
+        .collect();
+    let search_timeout = target
+        .value(SEARCH_TIMEOUT_KEY)
+        .filter(|new| new != OLD_SEARCH_TIMEOUT_MS)
+        .filter(|_| local.values(SEARCH_TIMEOUT_KEY) == [OLD_SEARCH_TIMEOUT_MS]);
     Ok(EnvPlan {
+        search_timeout,
+        memory_warnings,
         image_tag: image_tag.to_string(),
         missing,
-        removed: diff.removed,
+        dropped,
     })
 }
 
@@ -242,17 +398,66 @@ fn print_env_plan(plan: &EnvPlan) {
             }
         }
     }
-    if !plan.removed.is_empty() {
-        println!("  - variables no longer present in target template (left untouched):");
-        for key in &plan.removed {
-            println!("    {key}");
+    if let Some(new) = &plan.search_timeout {
+        println!(
+            "  - raise {SEARCH_TIMEOUT_KEY} from the old default {OLD_SEARCH_TIMEOUT_MS} to {new}"
+        );
+    }
+    match &plan.dropped {
+        None => println!("  - no variables are removed (downgrade, or no installed .env.example)"),
+        Some(dropped) => {
+            for (heading, keys) in [
+                (
+                    "variables this release dropped (to be removed)",
+                    &dropped.remove,
+                ),
+                (
+                    "dropped variables you had changed (to be commented out)",
+                    &dropped.comment_out,
+                ),
+                (
+                    "dropped variables with multi-line values (remove by hand)",
+                    &dropped.multiline,
+                ),
+            ] {
+                if !keys.is_empty() {
+                    println!("  - {heading}:");
+                    for key in keys {
+                        println!("    {key}");
+                    }
+                }
+            }
         }
+    }
+    print_memory_warnings(&plan.memory_warnings);
+}
+
+fn print_memory_warnings(warnings: &[String]) {
+    for warning in warnings {
+        println!("\nWarning: {warning}");
     }
 }
 
 fn apply_env_plan(env_path: &Path, plan: EnvPlan, yes: bool) -> Result<()> {
     let mut env = EnvFile::load(env_path)?;
+    if let Some(dropped) = plan.dropped.filter(|dropped| !dropped.is_empty()) {
+        if yes || confirm("Take the dropped variables out of .env?", true)? {
+            for key in &dropped.remove {
+                env.remove(key);
+            }
+            let note = format!(
+                "No longer used since {}; commented out by omni upgrade",
+                plan.image_tag
+            );
+            for key in &dropped.comment_out {
+                env.comment_out(key, &note);
+            }
+        }
+    }
     env.set("OMNI_VERSION", plan.image_tag);
+    if let Some(new) = plan.search_timeout {
+        env.set(SEARCH_TIMEOUT_KEY, new);
+    }
 
     let mut additions = Vec::new();
     if !plan.missing.is_empty() {
@@ -283,3 +488,119 @@ fn confirm(message: &str, default: bool) -> Result<bool> {
 
 #[allow(dead_code)]
 fn _assert_paths(_: PathBuf) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const TEMPLATE: &str = "OMNI_AI_MEMORY=3g\nOMNI_CONNECTOR_MANAGER_MEMORY=1g\nSECRET=\nADDED=yes\n# OPTIONAL=1\n\
+        SEMANTIC_SEARCH_TIMEOUT_MS=5000 # Time limit\n";
+    const INSTALLED: &str = "SECRET=\nDROPPED=off\nCHANGED=off\nOPTIONAL=1\nSTILL_INTERPOLATED=\n\
+        COMPOSE_PROFILES=\nPEM=\nPASSED_BY_OVERRIDE=\nTWICE=off\n";
+
+    fn plan_for(env: &str) -> (tempfile::TempDir, PathBuf, EnvPlan) {
+        let tmp = tempfile::tempdir().unwrap();
+        let env_path = tmp.path().join(".env");
+        let template_path = tmp.path().join(".env.example");
+        fs::write(&env_path, env).unwrap();
+        fs::write(&template_path, TEMPLATE).unwrap();
+        let installed_path = tmp.path().join("installed.env.example");
+        fs::write(&installed_path, INSTALLED).unwrap();
+        let compose_path = tmp.path().join("docker-compose.yml");
+        fs::write(&compose_path, "X: ${STILL_INTERPOLATED:-}\n").unwrap();
+        let override_path = tmp.path().join("docker-compose.override.yml");
+        fs::write(&override_path, "environment:\n  PASSED_BY_OVERRIDE:").unwrap();
+        let plan = build_env_plan(
+            &env_path,
+            Some(&installed_path),
+            &template_path,
+            &[compose_path],
+            &[override_path],
+            "9.9.9",
+        )
+        .unwrap();
+        (tmp, env_path, plan)
+    }
+
+    #[test]
+    fn keeps_user_values_and_appends_missing_variables() {
+        let (_tmp, env_path, plan) = plan_for(
+            "# mine\nSECRET=hunter2 # note\nOMNI_AI_MEMORY=8g\nOMNI_CONNECTOR_MANAGER_MEMORY=2g\n",
+        );
+        assert!(plan.memory_warnings.is_empty());
+        assert!(!format!("{plan:?}").contains("hunter2"));
+
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(written.starts_with("# mine\nSECRET=hunter2 # note\nOMNI_AI_MEMORY=8g\n"));
+        assert!(written.contains("ADDED=yes"));
+        assert!(written.contains("OMNI_VERSION=9.9.9"));
+    }
+
+    #[test]
+    fn raises_only_the_old_default_search_timeout() {
+        let (_tmp, env_path, plan) = plan_for("SEMANTIC_SEARCH_TIMEOUT_MS=1000 # Time limit\n");
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(written.starts_with("SEMANTIC_SEARCH_TIMEOUT_MS=5000\n"));
+
+        for kept in ["1500", "10000"] {
+            let (_tmp, _, plan) = plan_for(&format!("SEMANTIC_SEARCH_TIMEOUT_MS={kept}\n"));
+            assert_eq!(plan.search_timeout, None, "{kept} was raised");
+        }
+    }
+
+    #[test]
+    fn warns_about_old_example_memory_limits() {
+        let (_tmp, _, plan) = plan_for("OMNI_AI_MEMORY=\"1G\"\nOMNI_CONNECTOR_MANAGER_MEMORY=3g\n");
+        assert_eq!(plan.memory_warnings.len(), 2);
+        assert!(plan.memory_warnings[0].contains("OMNI_AI_MEMORY"));
+        assert!(plan.memory_warnings[0].ends_with("set it to 3g"));
+    }
+
+    #[test]
+    fn takes_out_only_variables_the_release_dropped() {
+        let (_tmp, env_path, plan) = plan_for(
+            "DROPPED=off\nCHANGED=hunter2\nOPTIONAL=1\nSTILL_INTERPOLATED=a\n\
+             COMPOSE_PROFILES=web\nMINE=keep\nPEM=\"first\nsecond\"\nPASSED_BY_OVERRIDE=a\n\
+             TWICE=off\nTWICE=on\n",
+        );
+        assert!(!format!("{plan:?}").contains("hunter2"));
+
+        apply_env_plan(&env_path, plan, true).unwrap();
+        let written = fs::read_to_string(&env_path).unwrap();
+        assert!(!written.contains("DROPPED="));
+        assert!(written.contains("\n# CHANGED=hunter2\n"));
+        assert!(written.contains("\n# TWICE=on\n"));
+        for kept in [
+            "OPTIONAL=1",
+            "STILL_INTERPOLATED=a",
+            "COMPOSE_PROFILES=web",
+            "PASSED_BY_OVERRIDE=a",
+            "MINE=keep",
+            "PEM=\"first\nsecond\"",
+        ] {
+            assert!(written.contains(kept), "{kept} was taken out");
+        }
+    }
+
+    #[test]
+    fn removes_nothing_without_an_installed_template() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env_path = tmp.path().join(".env");
+        let template_path = tmp.path().join("target.env.example");
+        fs::write(&env_path, "DROPPED=off\n").unwrap();
+        fs::write(&template_path, TEMPLATE).unwrap();
+        let plan = build_env_plan(
+            &env_path,
+            Some(&tmp.path().join(".env.example")),
+            &template_path,
+            &[],
+            &[],
+            "9.9.9",
+        )
+        .unwrap();
+        assert!(plan.dropped.is_none());
+    }
+}

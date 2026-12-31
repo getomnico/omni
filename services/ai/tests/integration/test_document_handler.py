@@ -10,24 +10,23 @@ import pytest
 from ulid import ULID
 
 from db.documents import DocumentsRepository
-from tests.helpers import create_test_document, create_test_source, create_test_user
+from tests.helpers import (
+    add_group_member,
+    create_test_document,
+    create_test_source,
+    create_test_user,
+)
 from tools.document_handler import DocumentToolHandler
 from tools.registry import ToolContext
 
 pytestmark = pytest.mark.integration
 
 
-def _ctx(
-    user_email: str | None,
-    skip: bool = False,
-    user_groups: list[str] | None = None,
-) -> ToolContext:
+def _ctx(user_email: str | None) -> ToolContext:
     return ToolContext(
         chat_id="test-chat",
         user_id="test-user",
         user_email=user_email,
-        user_groups=user_groups,
-        skip_permission_check=skip,
     )
 
 
@@ -129,6 +128,7 @@ class TestDocumentHandlerPermissions:
     @pytest.mark.asyncio
     async def test_group_access_works(self, db_pool, doc_handler, test_user_id):
         source_id = await create_test_source(db_pool, test_user_id, "google_drive")
+        await add_group_member(db_pool, source_id, "eng@co.com", "member@co.com")
         doc_id = await create_test_document(
             db_pool,
             source_id,
@@ -140,27 +140,7 @@ class TestDocumentHandlerPermissions:
         result = await doc_handler.execute(
             "read_document",
             {"id": doc_id, "name": "eng-only.txt"},
-            _ctx("alice@co.com", user_groups=["eng@co.com"]),
-        )
-        assert "not found" not in result.content[0]["text"].lower()
-
-    @pytest.mark.asyncio
-    async def test_skip_permission_check_bypasses(
-        self, db_pool, doc_handler, test_user_id
-    ):
-        source_id = await create_test_source(db_pool, test_user_id, "google_drive")
-        doc_id = await create_test_document(
-            db_pool,
-            source_id,
-            "secret.txt",
-            "content",
-            permissions={"public": False, "users": ["alice@co.com"], "groups": []},
-        )
-
-        result = await doc_handler.execute(
-            "read_document",
-            {"id": doc_id, "name": "secret.txt"},
-            _ctx("bob@co.com", skip=True),
+            _ctx("member@co.com"),
         )
         assert "not found" not in result.content[0]["text"].lower()
 
@@ -259,6 +239,44 @@ class TestReadDocumentByExternalId:
         assert result.content[0]["source"]["data"] == "Q3 revenue grew 14% YoY."
         mock_storage.get_text.assert_awaited_once_with(content_id)
         assert doc_id  # sanity: the doc was actually inserted under a real ULID
+
+    @pytest.mark.asyncio
+    async def test_document_block_carries_link_metadata(self, db_pool, test_user_id):
+        source_id = await create_test_source(db_pool, test_user_id, "fireflies")
+        content_id = str(ULID())
+        doc_id = await create_test_document(
+            db_pool,
+            source_id,
+            "Renewal Review",
+            "Pricing stays flat.",
+            permissions={"public": True, "users": [], "groups": []},
+            content_type="meeting_transcript",
+            content_id=content_id,
+            url="https://app.fireflies.ai/view/abc",
+            metadata={"updated_at": "2026-06-26T10:00:00Z"},
+        )
+
+        mock_storage = AsyncMock()
+        mock_storage.get_text.return_value = "Pricing stays flat."
+        handler = DocumentToolHandler(
+            content_storage=mock_storage,
+            documents_repo=DocumentsRepository(db_pool),
+        )
+
+        result = await handler.execute(
+            "read_document",
+            {"id": doc_id, "name": "Renewal Review"},
+            _ctx("anyone@co.com"),
+        )
+
+        assert not result.is_error
+        block = result.content[0]
+        assert block["type"] == "document"
+        assert block["document_id"] == doc_id
+        assert block["url"] == "https://app.fireflies.ai/view/abc"
+        assert block["source_type"] == "fireflies"
+        assert block["date"] == "2026-06-26T10:00:00+00:00"
+        assert block["content_type"] == "meeting_transcript"
 
     @pytest.mark.asyncio
     async def test_external_id_respects_permissions(self, db_pool, test_user_id):

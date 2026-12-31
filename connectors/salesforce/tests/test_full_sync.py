@@ -12,8 +12,12 @@ from tests.conftest import set_source_config
 pytestmark = pytest.mark.integration
 
 
-async def _run_sync(cm_client: httpx.AsyncClient, source_id: str, sync_type: str) -> dict:
-    resp = await cm_client.post("/sync", json={"source_id": source_id, "sync_type": sync_type})
+async def _run_sync(
+    cm_client: httpx.AsyncClient, source_id: str, sync_type: str
+) -> dict:
+    resp = await cm_client.post(
+        "/sync", json={"source_id": source_id, "sync_mode": sync_type}
+    )
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -21,7 +25,9 @@ async def _run_sync(cm_client: httpx.AsyncClient, source_id: str, sync_type: str
 async def _sync_docs(harness, cm_client, source_id, sync_type="full") -> dict:
     run = await _run_sync(cm_client, source_id, sync_type)
     row = await wait_for_sync(harness.db_pool, run["sync_run_id"], timeout=40)
-    assert row["status"] == "completed", f"status={row['status']} err={row.get('error_message')}"
+    assert (
+        row["status"] == "completed"
+    ), f"status={row['status']} err={row.get('error_message')}"
     events = await get_events(harness.db_pool, source_id)
     docs: dict[str, dict] = {}
     for event in events:
@@ -44,7 +50,9 @@ async def test_account_and_contact_are_private_by_default(
     assert docs["Account:001000000000001"]["permissions"]["public"] is False
     assert docs["Contact:003000000000001"]["permissions"]["public"] is False
     # The owner is still granted explicitly.
-    assert "owner@example.com" in docs["Account:001000000000001"]["permissions"]["users"]
+    assert (
+        "owner@example.com" in docs["Account:001000000000001"]["permissions"]["users"]
+    )
 
 
 async def test_explicit_public_read_configuration(
@@ -145,9 +153,15 @@ async def test_full_sync_emits_people_and_groups(
     assert row["status"] == "completed"
 
     events = await get_events(harness.db_pool, source_id)
-    person_events = [e["payload"] for e in events if e["payload"]["type"] == "person_sync"]
+    person_events = [
+        e["payload"] for e in events if e["payload"]["type"] == "person_sync"
+    ]
     active_emails = {e["person"]["email"] for e in person_events}
-    assert active_emails == {"owner@example.com", "agent@example.com", "manager@example.com"}
+    assert active_emails == {
+        "owner@example.com",
+        "agent@example.com",
+        "manager@example.com",
+    }
 
     group_payloads = [
         e["payload"] for e in events if e["payload"]["type"] == "group_membership_sync"

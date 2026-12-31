@@ -54,28 +54,25 @@ function group(overrides: Partial<ProviderGroup>): ProviderGroup {
 }
 
 describe('ProviderCatalog SSR', () => {
-    it('shows featured providers, then a searchable list of the rest', () => {
+    it('lists featured providers before the rest, each with a Connect button', () => {
         const { body } = render(ProviderCatalog, {
             props: { groups: [group({})] },
         })
 
-        expect(body).toContain('Featured')
-        expect(body).toContain('More providers')
-        expect(body).toContain('Search providers')
+        expect(body).toContain('aria-label="Connect Exa"')
         expect(body).not.toContain('Community')
-        expect(body).not.toContain('By Omni')
         expect(body).not.toContain('role="tablist"')
-        expect(body.indexOf('Exa')).toBeLessThan(body.indexOf('More providers'))
-        expect(body.indexOf('More providers')).toBeLessThan(body.indexOf('Keenable'))
+        expect(body.indexOf('Exa')).toBeLessThan(body.indexOf('Keenable'))
     })
 
-    it('moves connected providers out of the catalog', () => {
+    it('moves connected providers out of the available list', () => {
         const providers: ConfiguredProvider[] = [
             {
                 id: 'p1',
                 providerType: 'exa',
                 label: 'Exa',
                 isCurrent: true,
+                managed: false,
                 publicConfig: {},
                 storedSecrets: ['apiKey'],
             },
@@ -85,17 +82,37 @@ describe('ProviderCatalog SSR', () => {
         })
 
         expect(body).toContain('Current')
-        expect(body).toContain('Connected')
-        expect(body.split('>Exa<').length - 1).toBe(1)
+        expect(body).not.toContain('aria-label="Connect Exa"')
     })
 
-    it('shows category tabs when there is more than one group', () => {
+    it('shows a managed provider without actions and keeps its type available', () => {
+        const providers: ConfiguredProvider[] = [
+            {
+                id: 'p1',
+                providerType: 'exa',
+                label: 'Included search',
+                isCurrent: true,
+                managed: true,
+                publicConfig: {},
+                storedSecrets: ['apiKey'],
+            },
+        ]
+        const { body } = render(ProviderCatalog, {
+            props: { groups: [group({ providers })] },
+        })
+
+        expect(body).toContain('Included')
+        expect(body).not.toContain('aria-label="Actions for Included search"')
+        expect(body).toContain('aria-label="Connect Exa"')
+    })
+
+    it('titles each section by group when there is more than one', () => {
         const { body } = render(ProviderCatalog, {
             props: { groups: [group({}), group({ id: 'web_fetch', label: 'Web fetch' })] },
         })
 
-        expect(body).toContain('role="tablist"')
-        expect(body).toContain('>All<')
+        expect(body).toContain('>Web search<')
+        expect(body).toContain('>Web fetch<')
     })
 
     it('explains when the catalog cannot be loaded', () => {
@@ -105,6 +122,6 @@ describe('ProviderCatalog SSR', () => {
             },
         })
 
-        expect(body).toContain("We couldn't load the list of web search providers")
+        expect(body).toContain("Couldn't load web search providers")
     })
 })

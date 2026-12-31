@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 import pytest
+from db.connection import get_db_pool
 from ulid import ULID
 from db import MessagesRepository
 from db.tool_approvals import (
@@ -16,6 +17,7 @@ from db.tool_approvals import (
 from streaming.run import enqueue_steering_message, run_lock_key
 from tests.helpers import GatedRecordingLLM, collect_sse_events, user_text
 from tools import ToolResult
+from tools.ask_user_handler import TOOL_NAME as ASK_USER_TOOL_NAME, AskUserHandler
 from tools.omni_tool_result import OAuthRequiredPayload
 from tests.integration.chat_stream.support import (
     MultiActionHandler,
@@ -251,6 +253,92 @@ class TestInterventionResume:
         assert len(tool_result_messages) == 1
         assert len(llm.calls) == 2
         assert llm.calls[1]["messages"][-1] == tool_result_messages[0].message
+
+    @pytest.mark.asyncio
+    async def test_user_question_waits_then_returns_the_answer(
+        self, seeded_chat, redis_client, redis_keys, monkeypatch
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        _install_scripted_registry(monkeypatch, AskUserHandler())
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": ASK_USER_TOOL_NAME,
+                        "input": {
+                            "question": "Which format?",
+                            "options": [{"label": "Onsite"}, {"label": "Remote"}],
+                        },
+                        "id": "toolu_question",
+                    },
+                ),
+                ("text", "Remote it is."),
+            ],
+            model_id,
+        )
+        app = _build_chat_app(llm, redis_client, model_id)
+
+        async with _client(app) as client:
+            paused_events = await collect_sse_events(client, chat_id)
+            assert any(
+                event_type == "approval_required" for event_type, _, _ in paused_events
+            )
+            assert len(llm.calls) == 1
+
+            approvals = await _interventions(
+                chat_id, ToolApprovalType.APPROVAL, {ToolApprovalStatus.PENDING}
+            )
+            assert [approval.tool_name for approval in approvals] == [
+                ASK_USER_TOOL_NAME
+            ]
+            pool = await get_db_pool()
+            await pool.execute(
+                "UPDATE tool_approvals SET status = 'approved', answer = $2::jsonb WHERE id = $1",
+                approvals[0].id,
+                json.dumps({"selected": ["Remote"], "text": "with a day trip"}),
+            )
+
+            await collect_sse_events(client, chat_id)
+
+        assert len(llm.calls) == 2
+        result = llm.calls[1]["messages"][-1]["content"][0]
+        assert result["tool_use_id"] == "toolu_question"
+        assert not result.get("is_error")
+        assert json.loads(result["content"][0]["text"]) == {
+            "selected": ["Remote"],
+            "text": "with a day trip",
+        }
+
+    @pytest.mark.asyncio
+    async def test_invalid_user_question_is_rejected_without_asking(
+        self, seeded_chat, redis_client, redis_keys, monkeypatch
+    ):
+        chat_id, _user_id, model_id = seeded_chat
+        _install_scripted_registry(monkeypatch, AskUserHandler())
+        llm = GatedRecordingLLM(
+            [
+                (
+                    "tool_call",
+                    {
+                        "name": ASK_USER_TOOL_NAME,
+                        "input": {"question": "Which?", "options": []},
+                        "id": "toolu_bad_question",
+                    },
+                ),
+                ("text", "Never mind."),
+            ],
+            model_id,
+        )
+        app = _build_chat_app(llm, redis_client, model_id)
+
+        async with _client(app) as client:
+            events = await collect_sse_events(client, chat_id)
+
+        assert not any(event_type == "approval_required" for event_type, _, _ in events)
+        result = llm.calls[1]["messages"][-1]["content"][0]
+        assert result["is_error"] is True
+        assert "options" in result["content"][0]["text"]
 
     @pytest.mark.asyncio
     async def test_denied_action_is_persisted_without_execution(

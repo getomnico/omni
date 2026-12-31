@@ -20,14 +20,14 @@ class UsagePurpose(StrEnum):
     CHAT = "chat"
     TITLE_GENERATION = "title_generation"
     COMPACTION = "compaction"
-    AGENT_RUN = "agent_run"
-    AGENT_SUMMARY = "agent_summary"
     SEARCH_SUMMARY = "search_summary"
     SUGGESTED_QUESTIONS = "suggested_questions"
     EMBEDDING_INDEX = "embedding_index"
     EMBEDDING_QUERY = "embedding_query"
     SUBAGENT = "subagent"
     MODEL_ROUTING = "model_routing"
+    MEMORY_REVIEW = "memory_review"
+    APPROVAL_CHECK = "approval_check"
 
 
 @dataclass
@@ -40,6 +40,7 @@ class UsageContext:
     provider_type: str
     purpose: UsagePurpose
     chat_id: str | None = None
+    # Always None since agents became scheduled tasks. Kept while extensions still read it.
     agent_id: str | None = None
     agent_run_id: str | None = None
 
@@ -68,7 +69,6 @@ async def _persist_usage(
                 provider_type=ctx.provider_type,
                 user_id=ctx.user_id,
                 chat_id=ctx.chat_id,
-                agent_id=ctx.agent_id,
                 agent_run_id=ctx.agent_run_id,
                 team_id=await usage_team_id(ctx),
                 model_id=ctx.model_id,

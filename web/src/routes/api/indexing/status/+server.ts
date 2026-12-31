@@ -3,9 +3,8 @@ import { documents } from '$lib/server/db/schema.js'
 import { sql, type SQL } from 'drizzle-orm'
 import { error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
-import postgres from 'postgres'
-import { constructDatabaseUrl } from '$lib/server/config.js'
 import { logger } from '$lib/server/logger.js'
+import { onSyncRunUpdate } from '$lib/server/sync-run-updates.js'
 
 type SourceId = string
 
@@ -78,19 +77,13 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
     const encoder = new TextEncoder()
     let isClosed = false
-    let listenSql: postgres.Sql | null = null
+    let unsubscribe: (() => void) | null = null
     let pollingInterval: ReturnType<typeof setInterval> | null = null
 
-    const cleanup = async () => {
+    const cleanup = () => {
         isClosed = true
-        if (listenSql) {
-            try {
-                await listenSql.end()
-            } catch (error) {
-                logger.error('Error closing listen connection:', error)
-            }
-            listenSql = null
-        }
+        unsubscribe?.()
+        unsubscribe = null
         if (pollingInterval) {
             clearInterval(pollingInterval)
             pollingInterval = null
@@ -188,23 +181,12 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
             const setupNotifications = async () => {
                 try {
-                    listenSql = postgres(constructDatabaseUrl(), {
-                        max: 1,
-                        idle_timeout: 0,
-                    })
-
-                    // Listen for sync_runs updates
-                    await listenSql.listen('sync_run_update', async () => {
-                        logger.debug('Received sync_run_update notification')
-                        if (!isClosed) {
-                            // Fetch and send updated status when we receive notification (throttled)
-                            await throttledFetchStatus()
-                        }
-                    })
-
-                    logger.info('PostgreSQL LISTEN/NOTIFY setup successful')
+                    unsubscribe = await onSyncRunUpdate(() => void throttledFetchStatus())
+                    // The browser may have gone while this was connecting.
+                    if (isClosed) cleanup()
                 } catch (error) {
                     logger.error('Error setting up PostgreSQL notifications:', error)
+                    if (isClosed) return
                     // Fall back to polling if LISTEN/NOTIFY fails
                     pollingInterval = setInterval(() => {
                         if (!isClosed) {

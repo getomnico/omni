@@ -225,7 +225,7 @@ class ClickUpConnector(Connector):
         actor_email: str | None = None,
     ):
         if action == "search_spaces":
-            return await self._search_spaces(params, credentials)
+            return await self._search_spaces(params, credentials, source)
         return await super().execute_action(
             action,
             dict(params),
@@ -235,7 +235,10 @@ class ClickUpConnector(Connector):
         )
 
     async def _search_spaces(
-        self, params: Mapping[str, object], credentials: Mapping[str, object]
+        self,
+        params: Mapping[str, object],
+        credentials: Mapping[str, object],
+        source: Source | None,
     ):
         token = self._rest_api_token(credentials)
         if not token:
@@ -244,8 +247,9 @@ class ClickUpConnector(Connector):
             ).to_response(status_code=400)
 
         query = str(params.get("query") or "").strip().lower()
+        # The token goes to this address, so it never comes from the caller's params.
         api_url = (
-            params.get("api_url") if isinstance(params.get("api_url"), str) else None
+            ClickUpSourceConfig.from_mapping(source.config).api_url if source else None
         )
         client = ClickUpClient(token=token, base_url=api_url)
         spaces: list[dict[str, str]] = []

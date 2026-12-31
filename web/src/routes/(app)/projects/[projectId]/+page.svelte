@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { responseErrorMessage } from '$lib/utils/response-error'
+    import { chatDisplayTitle } from '$lib/utils/chat-title'
     import { goto, invalidateAll } from '$app/navigation'
     import { resolve } from '$app/paths'
     import { toast } from 'svelte-sonner'
@@ -80,11 +82,10 @@
                 toast.success('Instructions saved')
                 invalidateAll()
             } else {
-                const body: { error?: string } = await res.json()
-                toast.error(body.error || 'Failed to save instructions')
+                toast.error(await responseErrorMessage(res, "Couldn't save the instructions"))
             }
         } catch {
-            toast.error('Failed to save instructions')
+            toast.error("Couldn't save the instructions")
         } finally {
             savingInstructions = false
         }
@@ -108,8 +109,7 @@
             docResults = []
             invalidateAll()
         } else {
-            const body: { error?: string } = await res.json()
-            toast.error(body.error || 'Failed to attach document')
+            toast.error(await responseErrorMessage(res, "Couldn't attach the document"))
         }
     }
 
@@ -123,8 +123,7 @@
             toast.success('Attachment removed')
             invalidateAll()
         } else {
-            const body: { error?: string } = await res.json()
-            toast.error(body.error || 'Failed to remove attachment')
+            toast.error(await responseErrorMessage(res, "Couldn't remove the attachment"))
         }
     }
 
@@ -138,8 +137,7 @@
             toast.success(data.project.isArchived ? 'Project unarchived' : 'Project archived')
             invalidateAll()
         } else {
-            const body: { error?: string } = await res.json()
-            toast.error(body.error || 'Failed to update project')
+            toast.error(await responseErrorMessage(res, "Couldn't update the project"))
         }
     }
 
@@ -149,8 +147,7 @@
             toast.success('Project deleted. Its chats were kept and moved to unorganized.')
             await goto(resolve('/projects'))
         } else {
-            const body: { error?: string } = await res.json()
-            toast.error(body.error || 'Failed to delete project')
+            toast.error(await responseErrorMessage(res, "Couldn't delete the project"))
         }
     }
 </script>
@@ -184,6 +181,18 @@
                     Add instructions to guide every conversation.
                 </p>
             {/if}
+        </section>
+
+        <section class="border-t pt-6">
+            <h3 class="text-sm font-semibold">Memory</h3>
+            <p class="text-muted-foreground mt-1 text-xs">
+                What Omni remembers in this project's chats.
+            </p>
+            <a
+                href={resolve(`/projects/${data.project.id}/memory`)}
+                class="text-link focus-visible:ring-ring mt-3 inline-block rounded-sm text-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2">
+                View project memory
+            </a>
         </section>
 
         <section class="border-t pt-6">
@@ -269,7 +278,7 @@
     </div>
 {/snippet}
 
-<svelte:head><title>{data.project.name} · Projects · Omni</title></svelte:head>
+<svelte:head><title>{data.project.name} - Projects - Omni</title></svelte:head>
 
 <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
     <div class="mb-8 flex items-center justify-between gap-4">
@@ -310,7 +319,7 @@
                         {/if}
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
-                        class="text-destructive cursor-pointer"
+                        variant="destructive"
                         onclick={() => (showDeleteConfirm = true)}>
                         <Trash2 class="mr-2 h-4 w-4" /> Delete
                     </DropdownMenu.Item>
@@ -328,7 +337,7 @@
                 <h1 class="text-2xl font-semibold tracking-tight break-words sm:text-3xl">
                     {data.project.name}
                 </h1>
-                {#if data.project.isArchived}<Badge variant="outline">Archived</Badge>{/if}
+                {#if data.project.isArchived}<Badge>Archived</Badge>{/if}
             </div>
             {#if data.project.description}
                 <p class="text-muted-foreground mt-2 text-sm">{data.project.description}</p>
@@ -349,6 +358,7 @@
                         projectId={data.project.id}
                         models={data.models}
                         autoAvailable={data.autoAvailable}
+                        skipApprovalsEnabled={data.skipApprovalsEnabled}
                         disabled={data.project.isArchived} />
                 {/key}
             </div>
@@ -383,7 +393,7 @@
                                     <MessageSquare class="text-muted-foreground h-4 w-4 shrink-0" />
                                     <div class="min-w-0 flex-1">
                                         <p class="truncate text-sm font-medium">
-                                            {chat.title ?? 'Untitled chat'}
+                                            {chatDisplayTitle(chat.title, chat.firstUserText)}
                                         </p>
                                         <p class="text-muted-foreground mt-1 text-xs">
                                             {formatDateTime(

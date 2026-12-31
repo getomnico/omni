@@ -7,7 +7,12 @@ document access based on public/users/groups, using a real ParadeDB instance.
 import pytest
 
 from db.documents import DocumentsRepository
-from tests.helpers import create_test_document, create_test_source, create_test_user
+from tests.helpers import (
+    add_group_member,
+    create_test_document,
+    create_test_source,
+    create_test_user,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -21,6 +26,13 @@ async def user_id(db_pool) -> str:
 @pytest.fixture
 def repo(db_pool) -> DocumentsRepository:
     return DocumentsRepository(db_pool)
+
+
+async def _member_of(db_pool, user_id: str, group: str) -> str:
+    source_id = await create_test_source(db_pool, user_id, "google_drive")
+    # Members keep the case that the app gave them.
+    await add_group_member(db_pool, source_id, group, "Member@co.com")
+    return "member@co.com"
 
 
 async def _doc(db_pool, user_id: str, permissions: dict) -> str:
@@ -40,7 +52,7 @@ class TestGetByIdPermissionFilter:
         doc_id = await _doc(
             db_pool, user_id, {"public": False, "users": ["alice@co.com"], "groups": []}
         )
-        doc = await repo.get_by_id(doc_id)
+        doc = await repo.get_by_id(doc_id, user_email=None)
         assert doc is not None
         assert doc.id == doc_id
 
@@ -73,8 +85,7 @@ class TestGetByIdPermissionFilter:
         assert (
             await repo.get_by_id(
                 doc_id,
-                user_email="alice@co.com",
-                user_groups=["eng@co.com"],
+                user_email=await _member_of(db_pool, user_id, "eng@co.com"),
             )
             is not None
         )
@@ -113,10 +124,12 @@ class TestGetByIdPermissionFilter:
             doc_id,
         )
         assert await repo.get_by_id(doc_id, user_email="alice@co.com") is None
-        assert await repo.get_by_id(doc_id) is None
+        assert await repo.get_by_id(doc_id, user_email=None) is None
 
     @pytest.mark.asyncio
-    async def test_external_id_uses_same_permission_filter(self, db_pool, user_id, repo):
+    async def test_external_id_uses_same_permission_filter(
+        self, db_pool, user_id, repo
+    ):
         doc_id = await _doc(
             db_pool, user_id, {"public": False, "users": [], "groups": ["eng@co.com"]}
         )
@@ -126,12 +139,14 @@ class TestGetByIdPermissionFilter:
         assert (
             await repo.get_by_external_id(
                 external_id,
-                user_email="alice@co.com",
-                user_groups=["eng@co.com"],
+                user_email=await _member_of(db_pool, user_id, "eng@co.com"),
             )
             is not None
         )
-        assert await repo.get_by_external_id(external_id, user_email="bob@other.com") is None
+        assert (
+            await repo.get_by_external_id(external_id, user_email="bob@other.com")
+            is None
+        )
 
     @pytest.mark.asyncio
     async def test_nonexistent_doc_returns_none(self, repo):

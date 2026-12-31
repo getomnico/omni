@@ -1,5 +1,6 @@
 use crate::config::ConnectorManagerConfig;
 use crate::connector_client::{ClientError, ConnectorClient};
+use crate::connector_demand::ConnectorDemand;
 use crate::handlers::get_connector_url_for_source;
 use crate::models::SyncRequest;
 pub use crate::models::TriggerType;
@@ -37,6 +38,7 @@ pub struct SyncManager {
     /// connector manifest. A short grace window prevents a transient heartbeat
     /// miss from immediately being counted as a lost sync.
     missing_manifest_observations: Arc<DashMap<String, usize>>,
+    connector_demand: Arc<ConnectorDemand>,
 }
 
 impl SyncManager {
@@ -47,12 +49,13 @@ impl SyncManager {
     ) -> Self {
         Self {
             pool: db_pool.pool().clone(),
-            config,
             redis_client,
             connector_client: ConnectorClient::new(),
             sync_run_repo: SyncRunRepository::new(db_pool.pool()),
             resume_attempts: Arc::new(DashMap::new()),
             missing_manifest_observations: Arc::new(DashMap::new()),
+            connector_demand: Arc::new(ConnectorDemand::new(config.connector_demand_url.clone())),
+            config,
         }
     }
 
@@ -109,11 +112,15 @@ impl SyncManager {
         }
 
         // Get connector URL from registry
-        let connector_url = get_connector_url_for_source(&self.redis_client, &source.source_type)
-            .await
-            .ok_or_else(|| {
-                SyncError::ConnectorNotConfigured(format!("{:?}", source.source_type))
-            })?;
+        let Some(connector_url) =
+            get_connector_url_for_source(&self.redis_client, &source.source_type).await
+        else {
+            self.connector_demand.request(&source.source_type);
+            return Err(SyncError::ConnectorNotConfigured(format!(
+                "{:?}",
+                source.source_type
+            )));
+        };
 
         // Check last completed sync to determine effective sync type and last_sync_at
         let last_completed = self
@@ -211,6 +218,11 @@ impl SyncManager {
                 })
             }
         }
+    }
+
+    /// Asks the deployment to start the connector for `source_type`.
+    pub fn request_connector(&self, source_type: &str) {
+        self.connector_demand.request(source_type);
     }
 
     pub async fn cancel_sync(&self, sync_run_id: &str) -> Result<(), SyncError> {

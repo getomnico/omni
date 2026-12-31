@@ -6,6 +6,15 @@ SSL_PARAM=$([ "${DATABASE_SSL:-false}" = "true" ] && echo "?sslmode=require" || 
 export DATABASE_URL="postgresql://${DATABASE_USERNAME}:${ENCODED_PASSWORD}@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}${SSL_PARAM}"
 
 MIGRATIONS_DIR="/migrations"
+
+wait_until=$((SECONDS + ${DATABASE_WAIT_SECONDS:-60}))
+until pg_isready -q -h "$DATABASE_HOST" -p "$DATABASE_PORT"; do
+    if (( SECONDS >= wait_until )); then
+        echo "ERROR: no answer from the database at $DATABASE_HOST:$DATABASE_PORT" >&2
+        exit 1
+    fi
+    sleep 2
+done
 PARADEDB_023_MIGRATION="$MIGRATIONS_DIR/085_upgrade_paradedb_to_0.23.1.sql"
 
 version_ge() {
@@ -64,3 +73,6 @@ if [[ -n "$pg_search_version" ]] && version_ge "$pg_search_version" "0.24.0" && 
 fi
 
 sqlx migrate run --source "$MIGRATIONS_DIR"
+
+create-service-login
+restrict-document-reads

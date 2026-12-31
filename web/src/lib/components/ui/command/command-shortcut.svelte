@@ -13,7 +13,7 @@
 <span
 	bind:this={ref}
 	data-slot="command-shortcut"
-	class={cn("text-muted-foreground group-data-selected/command-item:text-foreground ml-auto text-xs tracking-widest", className)}
+	class={cn("text-faint-foreground ml-auto pl-6 text-xs", className)}
 	{...restProps}
 >
 	{@render children?.()}

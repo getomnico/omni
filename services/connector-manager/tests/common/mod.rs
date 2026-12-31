@@ -1,16 +1,24 @@
 pub mod mock_connector;
 
 use anyhow::Result;
+use axum::{
+    Router,
+    extract::Request,
+    http::HeaderValue,
+    middleware::{Next, from_fn},
+};
 use mock_connector::MockConnector;
 use omni_connector_manager::{
-    AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
-    sync_manager::SyncManager,
+    AppState, config::ConnectorManagerConfig, connector_auth::ConnectorSecrets, create_app,
+    remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager,
 };
 use redis::{AsyncCommands, Client as RedisClient};
-use shared::ObjectStorage;
+use shared::callers::CALLER_SECRET_HEADER;
 use shared::models::{ConnectorManifest, IntegrationType, SyncType};
 use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
+use shared::test_utils::{TEST_AI_SECRET, TEST_CALLER_SECRET, TEST_WEB_SECRET, test_callers};
+use shared::{AIClient, ObjectStorage};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -29,13 +37,16 @@ impl TestFixture {
         omni_indexer::AppState {
             db_pool: self.state.db_pool.clone(),
             redis_client: self.state.redis_client.clone(),
-            ai_client: shared::AIClient::new(self.test_env.mock_ai_server.base_url.clone()),
             content_storage: self.state.content_storage.clone(),
             embedding_queue: shared::embedding_queue::EmbeddingQueue::new(
                 self.state.db_pool.pool().clone(),
             ),
         }
     }
+}
+
+pub fn connector_secrets() -> ConnectorSecrets {
+    ConnectorSecrets::new("test-connector-secrets-key")
 }
 
 pub async fn setup_test_fixture() -> Result<TestFixture> {
@@ -56,6 +67,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         database: test_env.database_config(),
         redis: test_env.redis_config(),
         port: 0,
+        ai_service_url: test_env.mock_ai_server.base_url.clone(),
         max_concurrent_syncs: 2,
         max_concurrent_syncs_per_type: 3,
         scheduler_interval_seconds: 600,
@@ -65,6 +77,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         sync_backoff_base_seconds: 30,
         sync_backoff_max_seconds: 3600,
         sync_max_consecutive_failures: 10,
+        connector_demand_url: None,
     };
 
     let redis_client = RedisClient::open(config.redis.redis_url.clone())?;
@@ -128,13 +141,19 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         db_pool: test_env.db_pool.clone(),
         redis_client,
         extraction_semaphore: Arc::new(Semaphore::new(config.extraction_concurrency)),
+        ai_client: AIClient::new(
+            config.ai_service_url.clone(),
+            TEST_CALLER_SECRET.to_string(),
+        ),
+        callers: test_callers(),
+        connector_secrets: connector_secrets(),
         config,
         sync_manager,
         remote_mcp_gateway,
         content_storage,
     };
 
-    let app = create_app(app_state.clone());
+    let app = with_caller_secrets(create_app(app_state.clone()));
 
     Ok(TestFixture {
         state: app_state,
@@ -142,4 +161,35 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
         mock_connector,
         test_env,
     })
+}
+
+pub fn connector_header(connector_id: &str) -> HeaderValue {
+    let secret = connector_secrets().secret_for(connector_id).unwrap();
+    HeaderValue::from_str(&secret).unwrap()
+}
+
+/// Adds the secret of the service that uses the route, unless the test sent one itself.
+fn with_caller_secrets(app: Router) -> Router {
+    app.layer(from_fn(|mut request: Request, next: Next| async move {
+        // The sources in these tests belong to the filesystem connector.
+        if request.uri().path().starts_with("/sdk/") {
+            let secret = connector_header("filesystem");
+            request
+                .headers_mut()
+                .entry(CALLER_SECRET_HEADER)
+                .or_insert(secret);
+            return next.run(request).await;
+        }
+        let secret = match request.uri().path() {
+            "/action" | "/sources/active" | "/resource" | "/prompt" | "/skill" | "/skills" => {
+                TEST_AI_SECRET
+            }
+            _ => TEST_WEB_SECRET,
+        };
+        request
+            .headers_mut()
+            .entry(CALLER_SECRET_HEADER)
+            .or_insert(HeaderValue::from_static(secret));
+        next.run(request).await
+    }))
 }

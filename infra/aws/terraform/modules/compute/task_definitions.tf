@@ -1,4 +1,6 @@
 locals {
+  database_service_username = "${var.database_username}_service"
+
   database_url = "postgresql://${var.database_username}@${var.database_endpoint}:${var.database_port}/${var.database_name}?sslmode=disable"
   redis_url    = "redis://${var.redis_endpoint}:${var.redis_port}"
 
@@ -20,7 +22,7 @@ locals {
     { name = "DATABASE_HOST", value = var.database_endpoint },
     { name = "DATABASE_PORT", value = tostring(var.database_port) },
     { name = "DATABASE_NAME", value = var.database_name },
-    { name = "DATABASE_USERNAME", value = var.database_username },
+    { name = "DATABASE_USERNAME", value = local.database_service_username },
     { name = "DATABASE_SSL", value = "false" },
     { name = "DB_MAX_CONNECTIONS", value = var.db_max_connections },
     { name = "DB_ACQUIRE_TIMEOUT_SECONDS", value = var.db_acquire_timeout_seconds }
@@ -28,8 +30,12 @@ locals {
 
   common_environment = concat(local.db_environment, local.redis_environment, local.otel_environment)
 
+  service_secrets = {
+    for name, arn in var.service_secret_arns : name => { name = "${name}_SERVICE_SECRET", valueFrom = arn }
+  }
+
   common_secrets = [
-    { name = "DATABASE_PASSWORD", valueFrom = "${var.database_password_arn}:password::" }
+    { name = "DATABASE_PASSWORD", valueFrom = var.database_service_password_arn }
   ]
 
   connector_base_environment = concat(local.otel_environment, [
@@ -61,8 +67,15 @@ resource "aws_ecs_task_definition" "migrator" {
       }
     }
 
-    environment = local.common_environment
-    secrets     = local.common_secrets
+    # The migrator uses the admin login, and creates the one that the services use.
+    environment = concat([for e in local.common_environment : e if e.name != "DATABASE_USERNAME"], [
+      { name = "DATABASE_USERNAME", value = var.database_username },
+      { name = "DATABASE_SERVICE_USERNAME", value = local.database_service_username }
+    ])
+    secrets = [
+      { name = "DATABASE_PASSWORD", valueFrom = "${var.database_password_arn}:password::" },
+      { name = "DATABASE_SERVICE_PASSWORD", valueFrom = var.database_service_password_arn }
+    ]
   }])
 
   tags = merge(local.common_tags, {
@@ -109,11 +122,12 @@ resource "aws_ecs_task_definition" "web" {
       { name = "OMNI_DOMAIN", value = var.custom_domain },
       { name = "ORIGIN", value = local.app_url },
       { name = "APP_URL", value = local.app_url },
-      { name = "AI_ANSWER_ENABLED", value = var.ai_answer_enabled },
-      { name = "AGENTS_ENABLED", value = var.agents_enabled }
+      { name = "TRUSTED_PROXIES", value = var.trusted_proxies },
+      { name = "AI_ANSWER_ENABLED", value = var.ai_answer_enabled }
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["WEB"],
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])
@@ -164,7 +178,9 @@ resource "aws_ecs_task_definition" "searcher" {
       { name = "S3_REGION", value = var.region }
     ])
 
-    secrets = local.common_secrets
+    secrets = concat(local.common_secrets, [
+      local.service_secrets["SEARCHER"]
+    ])
   }])
 
   tags = merge(local.common_tags, {
@@ -273,13 +289,17 @@ resource "aws_ecs_task_definition" "ai" {
       { name = "EMBEDDING_BATCH_ACCUMULATION_TIMEOUT_SECONDS", value = var.embedding_batch_accumulation_timeout_seconds },
       { name = "EMBEDDING_BATCH_ACCUMULATION_POLL_INTERVAL", value = var.embedding_batch_accumulation_poll_interval },
       { name = "EMBEDDING_BATCH_MONITOR_POLL_INTERVAL", value = var.embedding_batch_monitor_poll_interval },
+      { name = "APP_URL", value = local.app_url },
       { name = "AGENT_MAX_ITERATIONS", value = var.agent_max_iterations },
       { name = "DEFAULT_MAX_TOKENS", value = var.default_max_tokens },
-      { name = "APPROVAL_TIMEOUT_SECONDS", value = var.approval_timeout_seconds },
-      { name = "AGENTS_ENABLED", value = var.agents_enabled }
+      { name = "APPROVAL_TIMEOUT_SECONDS", value = var.approval_timeout_seconds }
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["AI"],
+      local.service_secrets["WEB"],
+      local.service_secrets["SEARCHER"],
+      local.service_secrets["CONNECTOR_MANAGER"],
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])
@@ -321,6 +341,7 @@ resource "aws_ecs_task_definition" "connector_manager" {
 
     environment = concat(local.common_environment, [
       { name = "PORT", value = "3004" },
+      { name = "AI_SERVICE_URL", value = "http://ai.omni-${var.customer_name}.local:3003" },
       { name = "MAX_CONCURRENT_SYNCS", value = var.max_concurrent_syncs },
       { name = "MAX_CONCURRENT_SYNCS_PER_TYPE", value = var.max_concurrent_syncs_per_type },
       { name = "SCHEDULER_POLL_INTERVAL_SECONDS", value = var.scheduler_poll_interval_seconds },
@@ -332,6 +353,10 @@ resource "aws_ecs_task_definition" "connector_manager" {
     ])
 
     secrets = concat(local.common_secrets, [
+      local.service_secrets["CONNECTOR_MANAGER"],
+      local.service_secrets["WEB"],
+      local.service_secrets["AI"],
+      { name = "CONNECTOR_SECRETS_KEY", valueFrom = "${var.connector_secrets_arn}:key::" },
       { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
       { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
     ])
@@ -373,18 +398,14 @@ resource "aws_ecs_task_definition" "google_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4001" },
       { name = "CONNECTOR_HOST_NAME", value = "google-connector" },
       { name = "GOOGLE_MAX_AGE_DAYS", value = var.google_max_age_days },
       { name = "OMNI_DOMAIN", value = var.custom_domain },
-      { name = "WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS", value = var.webhook_renewal_check_interval_seconds }
     ])
 
-    secrets = [
-      { name = "ENCRYPTION_KEY", valueFrom = "${var.encryption_key_arn}:key::" },
-      { name = "ENCRYPTION_SALT", valueFrom = "${var.encryption_salt_arn}:salt::" }
-    ]
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:google::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -423,12 +444,12 @@ resource "aws_ecs_task_definition" "atlassian_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4003" },
       { name = "CONNECTOR_HOST_NAME", value = "atlassian-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:atlassian::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -467,12 +488,12 @@ resource "aws_ecs_task_definition" "web_connector" {
       }
     }
 
-    environment = concat(local.connector_base_environment, local.redis_environment, [
+    environment = concat(local.connector_base_environment, [
       { name = "PORT", value = "4004" },
       { name = "CONNECTOR_HOST_NAME", value = "web-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:web::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -517,7 +538,7 @@ resource "aws_ecs_task_definition" "slack_connector" {
       { name = "SLACK_MAX_AGE_DAYS", value = var.slack_max_age_days }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:slack::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -561,7 +582,7 @@ resource "aws_ecs_task_definition" "github_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "github-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:github::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -605,7 +626,7 @@ resource "aws_ecs_task_definition" "hubspot_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "hubspot-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:hubspot::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -649,7 +670,7 @@ resource "aws_ecs_task_definition" "google_ads_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "google-ads-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:google_ads::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -693,7 +714,7 @@ resource "aws_ecs_task_definition" "microsoft_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "microsoft-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:microsoft::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -737,7 +758,7 @@ resource "aws_ecs_task_definition" "notion_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "notion-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:notion::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -781,7 +802,7 @@ resource "aws_ecs_task_definition" "darwinbox_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "darwinbox-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:darwinbox::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -824,7 +845,7 @@ resource "aws_ecs_task_definition" "zendesk_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "zendesk-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:zendesk::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -867,7 +888,7 @@ resource "aws_ecs_task_definition" "fireflies_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "fireflies-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:fireflies::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -911,7 +932,7 @@ resource "aws_ecs_task_definition" "imap_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "imap-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:imap::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -955,7 +976,7 @@ resource "aws_ecs_task_definition" "linear_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "linear-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:linear::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1001,7 +1022,7 @@ resource "aws_ecs_task_definition" "windshift_connector" {
       { name = "WINDSHIFT_INTERNAL_BASE_URL", value = var.windshift_internal_base_url }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:windshift::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1045,7 +1066,7 @@ resource "aws_ecs_task_definition" "clickup_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "clickup-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:clickup::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1089,7 +1110,7 @@ resource "aws_ecs_task_definition" "filesystem_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "filesystem-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:filesystem::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1133,7 +1154,7 @@ resource "aws_ecs_task_definition" "nextcloud_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "nextcloud-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:nextcloud::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1177,7 +1198,7 @@ resource "aws_ecs_task_definition" "snowflake_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "snowflake-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:snowflake::" }]
   }])
 
   tags = merge(local.common_tags, {
@@ -1221,7 +1242,7 @@ resource "aws_ecs_task_definition" "paperless_connector" {
       { name = "CONNECTOR_HOST_NAME", value = "paperless-connector" }
     ])
 
-    secrets = []
+    secrets = [{ name = "CONNECTOR_SECRET", valueFrom = "${var.connector_secrets_arn}:paperless::" }]
   }])
 
   tags = merge(local.common_tags, {

@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -10,6 +11,7 @@ import { getConfig } from '$lib/server/config'
 import { AuthType, SourceType } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { GOOGLE_SA_DIRECT_SCOPES } from '$lib/utils/google-scopes'
+import { emitCredentialsSaved, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -132,7 +134,8 @@ function parseFolderPathFilters(formData: FormData): Record<string, unknown>[] {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals, fetch }) => {
+    default: async (event) => {
+        const { request, params, locals, fetch } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -221,7 +224,7 @@ export const actions: Actions = {
                             ? (existingCreds.config as Record<string, unknown>)
                             : {}
 
-                    await serviceCredentialsRepository.updateBySourceId(source.id, {
+                    const updated = await serviceCredentialsRepository.updateBySourceId(source.id, {
                         principalEmail: null,
                         config: {
                             ...existingCredConfig,
@@ -232,6 +235,17 @@ export const actions: Actions = {
                             ? { service_account_key: serviceAccountJson }
                             : null,
                     })
+                    if (updated) {
+                        await emitCredentialsSaved(event, {
+                            sourceId: source.id,
+                            provider: updated.provider,
+                            ownerUserId: null,
+                            before: existingCreds,
+                            principalEmail: updated.principalEmail,
+                            config: updated.config,
+                            secretReplaced: Boolean(serviceAccountJson),
+                        })
+                    }
 
                     await updateSourceById(source.id, {
                         isActive,
@@ -240,6 +254,7 @@ export const actions: Actions = {
                         userBlacklist,
                         config: mergedConfig,
                     })
+                    await emitSourceUpdated(event, source)
                 } else {
                     if (
                         isActive &&
@@ -278,13 +293,24 @@ export const actions: Actions = {
                             ? (existingCreds.config as Record<string, unknown>)
                             : {}
 
-                    await serviceCredentialsRepository.updateBySourceId(source.id, {
+                    const updated = await serviceCredentialsRepository.updateBySourceId(source.id, {
                         principalEmail,
                         config: { ...existingCredConfig, domain },
                         credentials: serviceAccountJson
                             ? { service_account_key: serviceAccountJson }
                             : null,
                     })
+                    if (updated) {
+                        await emitCredentialsSaved(event, {
+                            sourceId: source.id,
+                            provider: updated.provider,
+                            ownerUserId: null,
+                            before: existingCreds,
+                            principalEmail: updated.principalEmail,
+                            config: updated.config,
+                            secretReplaced: Boolean(serviceAccountJson),
+                        })
+                    }
 
                     await updateSourceById(source.id, {
                         isActive,
@@ -293,6 +319,7 @@ export const actions: Actions = {
                         userBlacklist,
                         config: mergedConfig,
                     })
+                    await emitSourceUpdated(event, source)
                 }
             } else {
                 // OAuth or other auth types — admin can only toggle enabled.
@@ -310,12 +337,13 @@ export const actions: Actions = {
                     isActive,
                     config: mergedConfig,
                 })
+                await emitSourceUpdated(event, source)
             }
 
             if (isActive) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

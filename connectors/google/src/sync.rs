@@ -155,6 +155,9 @@ fn build_drive_groups(filter_entries: &[crate::models::FolderPathFilterEntry]) -
     drive_groups.into_values().collect()
 }
 
+const WEBHOOK_SOURCE_LOOKUP_CONCURRENCY: usize = 4;
+const WEBHOOK_SOURCE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn google_webhook_debounce_duration_ms() -> u64 {
     std::env::var("GOOGLE_WEBHOOK_DEBOUNCE_SECONDS")
         .ok()
@@ -938,6 +941,7 @@ pub struct SyncManager {
     webhook_url: Option<String>,
     pub webhook_debounce: DashMap<String, WebhookDebounce>,
     webhook_notify: Arc<Notify>,
+    webhook_source_lookups: Semaphore,
     drive_buffer_memory_budget: Arc<Semaphore>,
     pub debounce_duration_ms: AtomicU64,
 }
@@ -981,6 +985,7 @@ impl SyncManager {
             webhook_url,
             webhook_debounce: DashMap::new(),
             webhook_notify: Arc::new(Notify::new()),
+            webhook_source_lookups: Semaphore::new(WEBHOOK_SOURCE_LOOKUP_CONCURRENCY),
             drive_buffer_memory_budget: Arc::new(Semaphore::new(GOOGLE_BUFFER_PERMITS)),
             debounce_duration_ms: AtomicU64::new(debounce_duration_ms),
         }
@@ -4661,7 +4666,8 @@ impl SyncManager {
 
         loop {
             if ctx.is_cancelled() {
-                break;
+                // Stopping here must skip the stale segment deletion below.
+                return Ok(());
             }
             let response = self
                 .chat_client
@@ -4804,6 +4810,10 @@ impl SyncManager {
             )
             .await?;
         }
+        if ctx.is_cancelled() {
+            // Keep the watermark so these events are applied by a later run.
+            return Ok(());
+        }
         checkpoint.last_event_time = Some(changes.latest_event_time);
         checkpoint.pending_event_watermark = None;
         checkpoint.incremental_event_page_token = None;
@@ -4873,7 +4883,7 @@ impl SyncManager {
             let mut page_token: Option<String> = None;
             loop {
                 if ctx.is_cancelled() {
-                    break;
+                    return Ok(());
                 }
                 let response = self
                     .chat_client
@@ -5438,6 +5448,11 @@ impl SyncManager {
                 );
             }
             "add" | "update" | "remove" | "trash" | "untrash" | "change" => {
+                if !self.is_known_webhook_source(&source_id).await? {
+                    debug!("Ignoring webhook notification for an unknown source");
+                    return Ok(());
+                }
+
                 let now = Instant::now();
                 let mut entry = self
                     .webhook_debounce
@@ -5467,6 +5482,35 @@ impl SyncManager {
         }
 
         Ok(())
+    }
+
+    /// Anyone can call the webhook route, so only the ids of real sources may be buffered.
+    async fn is_known_webhook_source(&self, source_id: &str) -> Result<bool> {
+        if self.webhook_debounce.contains_key(source_id) {
+            return Ok(true);
+        }
+        // The id becomes part of a URL path below, so it must have the shape of a ULID.
+        if source_id.len() != 26 || !source_id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Ok(false);
+        }
+        // Forged notifications must not tie up the connector manager.
+        let _permit = self
+            .webhook_source_lookups
+            .try_acquire()
+            .context("Too many webhook notifications at once")?;
+        let lookup = tokio::time::timeout(
+            WEBHOOK_SOURCE_LOOKUP_TIMEOUT,
+            self.sdk_client.get_source(source_id),
+        )
+        .await
+        .context("Timed out looking up the webhook's source")?;
+        match lookup {
+            Ok(source) => {
+                Ok(source.is_active && !source.is_deleted && source.source_type == "google_drive")
+            }
+            Err(error) if error.is_not_found() => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Background loop that coalesces rapid webhook notifications.
@@ -6581,14 +6625,18 @@ impl SyncManager {
         for group in &groups {
             group_emails.insert(group.email.to_lowercase());
 
-            let members = self
+            // The event replaces the group's members, so an incomplete list must not be sent.
+            let members = match self
                 .admin_client
                 .list_all_group_members(access_token, &group.email)
                 .await
-                .unwrap_or_else(|e| {
+            {
+                Ok(members) => members,
+                Err(e) => {
                     warn!("Failed to list members for group {}: {}", group.email, e);
-                    vec![]
-                });
+                    continue;
+                }
+            };
 
             let member_emails: Vec<String> = members
                 .into_iter()

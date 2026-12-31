@@ -10,7 +10,17 @@ import asyncpg
 import pytest
 from ulid import ULID
 
-from db import ChatsRepository, ProjectAttachmentsRepository, ProjectsRepository, UsersRepository
+import db.connection
+import routers.chat as chat_module
+
+from db import (
+    ChatsRepository,
+    ProjectAttachmentsRepository,
+    ProjectsRepository,
+    UsersRepository,
+)
+
+from tests.helpers import create_test_document, create_test_source
 
 pytestmark = pytest.mark.integration
 
@@ -41,7 +51,9 @@ async def _insert_project(db_pool, user_id: str, name: str) -> str:
     return project_id
 
 
-async def _insert_document_attachment(db_pool, project_id: str) -> str:
+async def _insert_document_attachment(
+    db_pool, project_id: str, document_id: str | None = None
+) -> str:
     attachment_id = str(ULID())
     async with db_pool.acquire() as conn:
         await conn.execute(
@@ -52,7 +64,7 @@ async def _insert_document_attachment(db_pool, project_id: str) -> str:
             """,
             attachment_id,
             project_id,
-            str(ULID()),
+            document_id or str(ULID()),
         )
     return attachment_id
 
@@ -69,7 +81,9 @@ async def test_get_returns_live_project_and_hides_deleted(db_pool, project_user)
     assert fetched.is_archived is False
 
     async with db_pool.acquire() as conn:
-        await conn.execute("UPDATE projects SET is_deleted = TRUE WHERE id = $1", project_id)
+        await conn.execute(
+            "UPDATE projects SET is_deleted = TRUE WHERE id = $1", project_id
+        )
     assert await projects.get(project_id) is None
 
 
@@ -87,7 +101,9 @@ async def test_list_attachments_joins_live_projects_only(db_pool, project_user):
 
     # Deleted projects yield no attachments.
     async with db_pool.acquire() as conn:
-        await conn.execute("UPDATE projects SET is_deleted = TRUE WHERE id = $1", project_id)
+        await conn.execute(
+            "UPDATE projects SET is_deleted = TRUE WHERE id = $1", project_id
+        )
     assert await attachments.list_for_project(project_id) == []
 
     # The DB shape check still rejects mixed payloads (defense in depth).
@@ -106,31 +122,52 @@ async def test_list_attachments_joins_live_projects_only(db_pool, project_user):
 
 
 @pytest.mark.asyncio
-async def test_chat_search_scopes_to_project(db_pool, project_user):
-    projects = ProjectsRepository(pool=db_pool)
-    chats = ChatsRepository(pool=db_pool)
+async def test_project_context_lists_only_readable_documents(
+    db_pool, project_user, monkeypatch
+):
+    monkeypatch.setattr(db.connection, "_db_pool", db_pool)
+    source_id = await create_test_source(db_pool, project_user.id, "google_drive")
+    group_id = str(ULID())
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO groups (id, source_id, email) VALUES ($1, $2, $3)",
+            group_id,
+            source_id,
+            "team@groups.test",
+        )
+        await conn.execute(
+            "INSERT INTO group_memberships (id, group_id, member_email) VALUES ($1, $2, $3)",
+            str(ULID()),
+            group_id,
+            project_user.email,
+        )
 
-    project = await projects.get(
-        await _insert_project(db_pool, project_user.id, "Scoped")
+    project_id = await _insert_project(db_pool, project_user.id, "Context")
+    documents: dict[str, str] = {}
+    for title, permissions in {
+        "Public": {"public": True, "users": [], "groups": []},
+        "Shared": {
+            "public": False,
+            "users": [project_user.email.lower()],
+            "groups": [],
+        },
+        "Group": {"public": False, "users": [], "groups": ["team@groups.test"]},
+        "Other": {"public": False, "users": ["other@test.example"], "groups": []},
+    }.items():
+        documents[title] = await create_test_document(
+            db_pool, source_id, title, "content", permissions=permissions
+        )
+        await _insert_document_attachment(db_pool, project_id, documents[title])
+
+    chat = await ChatsRepository(pool=db_pool).create(
+        project_user.id, project_id=project_id
     )
-    in_project = await chats.create(
-        project_user.id, title="Zebra roadmap", project_id=project.id
-    )
-    outside = await chats.create(project_user.id, title="Zebra outside")
-    other_project = await projects.get(
-        await _insert_project(db_pool, project_user.id, "Other scope")
-    )
-    other_project_chat = await chats.create(
-        project_user.id, title="Zebra elsewhere", project_id=other_project.id
+    instructions, lines = await chat_module._load_project_context(
+        chat, project_user.email
     )
 
-    hits = await chats.search(project_user.id, "zebra", limit=10, project_id=project.id)
-    hit_ids = {hit.chat_id for hit in hits}
-    assert hit_ids == {in_project.id}
-
-    unscoped = await chats.search(project_user.id, "zebra", limit=10)
-    assert {hit.chat_id for hit in unscoped} >= {
-        in_project.id,
-        outside.id,
-        other_project_chat.id,
-    }
+    assert instructions == "Always answer in German."
+    assert sorted(lines or []) == [
+        f"{title} [_ref:{documents[title]}]" for title in ("Group", "Public", "Shared")
+    ]
+    assert await chat_module._load_project_context(chat, None) == (instructions, None)

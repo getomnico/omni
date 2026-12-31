@@ -33,7 +33,7 @@ async def test_workspace_group_membership_emitted(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
@@ -85,7 +85,7 @@ async def test_private_space_group_membership_emitted(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -116,7 +116,7 @@ async def test_task_in_public_space_gets_workspace_group(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -152,7 +152,7 @@ async def test_task_in_private_space_gets_space_group(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)
@@ -187,7 +187,7 @@ async def test_member_without_email_skipped(
     )
 
     resp = await cm_client.post(
-        "/sync", json={"source_id": source_id, "sync_type": "full"}
+        "/sync", json={"source_id": source_id, "sync_mode": "full"}
     )
     sync_run_id = resp.json()["sync_run_id"]
     row = await wait_for_sync(harness.db_pool, sync_run_id, timeout=30)

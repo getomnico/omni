@@ -7,7 +7,14 @@ import { hashPassword, generateSecurePassword } from '$lib/server/password-utils
 import { userRepository } from '$lib/server/db/users'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
+import { twoFactorRepository } from '$lib/server/db/two-factor'
+import { resetTwoFactor } from '$lib/server/two-factor'
+import { revokeAllDesktopDevices } from '$lib/server/desktop'
+import { getEmailProvider } from '$lib/server/email/factory'
+import { app } from '$lib/server/config'
+import { sendInvite } from '$lib/server/invites'
 import type { PageServerLoad, Actions } from './$types'
+import { emitAdminEvent } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
     requireAdmin(locals)
@@ -31,15 +38,43 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         usersQuery = usersQuery.where(or(like(table.user.email, `%${searchQuery}%`)))
     }
 
-    const users = await usersQuery.orderBy(table.user.createdAt)
+    const [rows, withSecondFactor, emailProvider] = await Promise.all([
+        usersQuery.orderBy(table.user.createdAt),
+        twoFactorRepository.listUserIdsWithSecondFactor(),
+        getEmailProvider(),
+    ])
+    const users = rows.map((row) => ({ ...row, twoFactor: withSecondFactor.has(row.id) }))
 
     return {
         users,
         searchQuery,
+        emailEnabled: emailProvider !== null,
     }
 }
 
 export const actions: Actions = {
+    resetTwoFactor: async (event) => {
+        const { request, locals } = event
+        const { user: currentUser } = requireAdmin(locals)
+        const userId = (await request.formData()).get('userId')
+        if (typeof userId !== 'string' || !userId) {
+            return fail(400, { error: 'User ID is required' })
+        }
+        if (userId === currentUser.id) {
+            return fail(400, {
+                error: 'Manage your own two-step verification in Security settings',
+            })
+        }
+        const target = await userRepository.findById(userId)
+        if (!target) {
+            return fail(404, { error: 'User not found' })
+        }
+        await resetTwoFactor(userId)
+        await revokeAllDesktopDevices(userId)
+        await emitAdminEvent(event, 'user.twoFactorReset', { userId, email: target.email })
+        return { success: true, action: 'resetTwoFactor' }
+    },
+
     createUser: async (event) => {
         const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
@@ -73,7 +108,7 @@ export const actions: Actions = {
             const password = generateSecurePassword()
             const passwordHash = await hashPassword(password)
             const newUserEmail = email.toLowerCase()
-            await createUser({
+            const created = await createUser({
                 email: newUserEmail,
                 role: role as UserRole,
                 method: 'admin',
@@ -84,11 +119,18 @@ export const actions: Actions = {
                 request: requestInfo(event),
             })
 
+            const invite = await sendInvite(created, app.publicUrl, currentUser.email)
+            if (invite === 'sent') {
+                return { success: true, action: 'createUser', email: newUserEmail, invited: true }
+            }
+            // Without email, the admin shares the temporary password themselves.
             return {
                 success: true,
                 action: 'createUser',
-                password,
                 email: newUserEmail,
+                invited: false,
+                inviteFailed: invite === 'failed',
+                password,
             }
         } catch (error) {
             console.error('Error creating user:', error)
@@ -96,7 +138,27 @@ export const actions: Actions = {
         }
     },
 
-    resetPassword: async ({ request, locals }) => {
+    resendInvite: async ({ request, locals }) => {
+        const { user: currentUser } = requireAdmin(locals)
+        const userId = (await request.formData()).get('userId')
+        if (typeof userId !== 'string' || !userId) {
+            return fail(400, { error: 'User ID is required' })
+        }
+        const targetUser = await userRepository.findById(userId)
+        if (!targetUser) return fail(404, { error: 'User not found' })
+        if (targetUser.lastActiveAt) {
+            return fail(400, { error: 'This person has already signed in' })
+        }
+        const invite = await sendInvite(targetUser, app.publicUrl, currentUser.email)
+        if (invite === 'no_email') {
+            return fail(400, { error: "Email isn't set up, so Omni can't send invites" })
+        }
+        if (invite === 'failed') return fail(502, { error: "Couldn't send the invite email" })
+        return { success: true, action: 'resendInvite' }
+    },
+
+    resetPassword: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -126,6 +188,11 @@ export const actions: Actions = {
                 passwordHash,
                 mustChangePassword: true,
                 updatedAt: new Date(),
+            })
+            await emitAdminEvent(event, 'user.passwordChanged', {
+                userId,
+                email: targetUser.email,
+                method: 'admin_reset',
             })
 
             return {
@@ -205,7 +272,7 @@ export const actions: Actions = {
             })
             await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
-                emitEvent('user.roleChanged', {
+                await emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
                     userId,
                     email: updatedEmail,
@@ -225,7 +292,8 @@ export const actions: Actions = {
         }
     },
 
-    deleteUser: async ({ request, locals }) => {
+    deleteUser: async (event) => {
+        const { request, locals } = event
         const { user: currentUser } = requireAdmin(locals)
 
         const formData = await request.formData()
@@ -263,6 +331,11 @@ export const actions: Actions = {
             }
 
             await db.delete(table.user).where(eq(table.user.id, userId))
+            await emitAdminEvent(event, 'user.deleted', {
+                userId,
+                email: targetUser.email,
+                role: targetUser.role,
+            })
 
             return {
                 success: true,

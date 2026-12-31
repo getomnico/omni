@@ -32,6 +32,8 @@ from message_types import (
     OmniMentionBlock,
     OmniUploadBlock,
     UploadId,
+    as_omni_quote,
+    quote_text_block,
 )
 from storage import ContentStorage
 from tools.document_handler import DocumentToolHandler
@@ -232,9 +234,7 @@ async def _expand_omni_mention(
     doc_handler: DocumentToolHandler,
     user_id: str | None,
     user_email: str | None,
-    skip_permission_check: bool,
     cache: dict[DocumentId, tuple[bool, list[ContentBlockParam]]],
-    user_groups: list[str] | None = None,
 ) -> list[ContentBlockParam]:
     # cache stores (is_error, content_blocks) — the content blocks are
     # the raw ToolResult content (no label). The label is built fresh
@@ -249,8 +249,6 @@ async def _expand_omni_mention(
         chat_id=chat_id,
         user_id=user_id,
         user_email=user_email,
-        user_groups=user_groups,
-        skip_permission_check=skip_permission_check,
     )
 
     try:
@@ -308,18 +306,22 @@ def _has_mention_source(block: ContentBlockParam) -> bool:
     return isinstance(source, dict) and source.get("type") == "omni_mention"
 
 
+def _has_quote_source(block: ContentBlockParam) -> bool:
+    source = block.get("source")
+    return isinstance(source, dict) and source.get("type") == "omni_quote"
+
+
 async def expand_mentions(
     messages: list[MessageParam],
     chat_id: str,
     doc_handler: DocumentToolHandler,
     user_id: str | None,
     user_email: str | None,
-    skip_permission_check: bool = False,
-    user_groups: list[str] | None = None,
 ) -> list[MessageParam]:
-    """Return a new message list with all omni_mention blocks expanded.
+    """Return a new message list with all omni_mention and omni_quote blocks
+    expanded.
 
-    Each mention block is replaced by a short label plus the document's
+    Each quote block becomes the quoted text. Each mention block is replaced by a short label plus the document's
     content (or an error notice if the document isn't accessible).
     The expansion reuses ``DocumentToolHandler.execute("read_document", ...)``
     so text inlining, sandbox staging for large/binary files, and permission
@@ -344,6 +346,9 @@ async def expand_mentions(
                         new_blocks.append(
                             _text_block("[Invalid document mention omitted]")
                         )
+                        changed = True
+                    elif _has_quote_source(block):
+                        new_blocks.append(_text_block("[Invalid quote omitted]"))
                         changed = True
                     else:
                         new_blocks.append(block)
@@ -372,9 +377,7 @@ async def expand_mentions(
                         doc_handler,
                         user_id,
                         user_email,
-                        skip_permission_check,
                         cache,
-                        user_groups=user_groups,
                     )
                 )
                 changed = True
@@ -382,6 +385,12 @@ async def expand_mentions(
                 # Invalid mention structure in user message — replace with
                 # safe text rather than passing a malformed custom block.
                 new_blocks.append(_text_block("[Invalid document mention omitted]"))
+                changed = True
+            elif (quote_block := as_omni_quote(block)) is not None:
+                new_blocks.append(quote_text_block(quote_block["source"]["text"]))
+                changed = True
+            elif _has_quote_source(block):
+                new_blocks.append(_text_block("[Invalid quote omitted]"))
                 changed = True
             else:
                 new_blocks.append(block)

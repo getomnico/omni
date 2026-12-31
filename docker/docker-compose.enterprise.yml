@@ -10,7 +10,9 @@ services:
     image: omni-web-enterprise:dev
     pull_policy: never
     build: !reset null
-    volumes: !reset []
+    volumes: !override
+      - web_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     command: !reset null
     environment:
       NODE_ENV: production

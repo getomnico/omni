@@ -11,13 +11,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from callers import caller_headers
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from db.models import Source, filter_sources_for_user
 from tools.connector_handler import (
     ConnectorCatalog,
-    SourceFilter,
     sources_from_sync_overview_response,
 )
 from tools.omni_tool_result import OAuthRequiredPayload, encode_oauth_required
@@ -143,7 +143,6 @@ class McpCapabilityHandler:
         searcher_client: SearcherClient | None = None,
         prefetched_sources: list[Source] | None = None,
         prefetched_connectors: ConnectorCatalog | None = None,
-        source_filter: SourceFilter | None = None,
         user_id: str | None = None,
     ) -> None:
         self._connector_manager_url = connector_manager_url.rstrip("/")
@@ -151,7 +150,6 @@ class McpCapabilityHandler:
         self._prefetched_sources = prefetched_sources
         self._user_id = user_id
         self._prefetched_connectors = prefetched_connectors
-        self._source_filter = source_filter
         self._resources: dict[str, McpResourceRecord] = {}
         self._prompts: dict[str, McpPromptRecord] = {}
         self._publisher_source_ids: set[str] = set()
@@ -174,7 +172,8 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 if connectors is None:
                     connectors_resp = await client.get(
-                        f"{self._connector_manager_url}/connectors"
+                        f"{self._connector_manager_url}/connectors",
+                        headers=caller_headers(),
                     )
                     connectors_resp.raise_for_status()
                     connectors = _CONNECTORS_RESPONSE_ADAPTER.validate_python(
@@ -185,7 +184,8 @@ class McpCapabilityHandler:
                     sources = self._prefetched_sources
                 else:
                     sources_resp = await client.get(
-                        f"{self._connector_manager_url}/sources/active"
+                        f"{self._connector_manager_url}/sources/active",
+                        headers=caller_headers(),
                     )
                     sources_resp.raise_for_status()
                     sources = sources_from_sync_overview_response(sources_resp.json())
@@ -198,8 +198,6 @@ class McpCapabilityHandler:
         active_sources_by_identity: dict[tuple[str, str], list[Source]] = {}
         for source in sources:
             if not source.is_active or source.is_deleted:
-                continue
-            if not self._source_allows_read(source.id):
                 continue
             active_sources_by_identity.setdefault(
                 (source.integration_type, source.source_type), []
@@ -236,7 +234,9 @@ class McpCapabilityHandler:
                     ),
                     None,
                 )
-                source_resources = source_group.resources if source_group is not None else []
+                source_resources = (
+                    source_group.resources if source_group is not None else []
+                )
                 source_resource_uris = {
                     resource.uri_template for resource in source_resources
                 }
@@ -248,7 +248,9 @@ class McpCapabilityHandler:
                         if resource.uri_template not in source_resource_uris
                     ),
                 ]
-                source_prompts = source_group.prompts if source_group is not None else []
+                source_prompts = (
+                    source_group.prompts if source_group is not None else []
+                )
                 source_prompt_names = {prompt.name for prompt in source_prompts}
                 prompt_defs = [
                     *source_prompts,
@@ -442,7 +444,9 @@ class McpCapabilityHandler:
                             CapabilitiesSyncRequest(
                                 publisher_id=publisher_id,
                                 capability_type=capability_type,
-                                capabilities=grouped.get((publisher_id, capability_type), []),
+                                capabilities=grouped.get(
+                                    (publisher_id, capability_type), []
+                                ),
                             )
                         )
             except Exception as e:
@@ -612,6 +616,7 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/resource",
+                    headers=caller_headers(),
                     json={
                         "source_id": record.source_id,
                         "user_id": context.user_id,
@@ -692,6 +697,7 @@ class McpCapabilityHandler:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{self._connector_manager_url}/prompt",
+                    headers=caller_headers(),
                     json={
                         "source_id": record.source_id,
                         "user_id": context.user_id,
@@ -846,14 +852,6 @@ class McpCapabilityHandler:
             name=prompt_def.name,
             description=prompt_def.description or "",
             arguments=prompt_def.arguments,
-        )
-
-    def _source_allows_read(self, source_id: str) -> bool:
-        if self._source_filter is None:
-            return True
-        return (
-            source_id in self._source_filter
-            and "read" in self._source_filter[source_id]
         )
 
     @staticmethod

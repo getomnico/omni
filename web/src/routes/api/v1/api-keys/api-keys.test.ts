@@ -6,6 +6,7 @@ vi.mock('$lib/server/apiKeys', () => ({
     revokeApiKey: vi.fn(async () => true),
     deleteApiKey: vi.fn(async () => true),
 }))
+vi.mock('$lib/server/limits.js', () => ({ enforceLimit: vi.fn(async () => null), LIMITS: {} }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
     ...(await importOriginal<typeof import('$lib/server/extensions/events')>()),
     emitEvent: vi.fn(),
@@ -80,5 +81,24 @@ describe('API key events', () => {
             userId: 'user-1',
             deleted: true,
         })
+    })
+})
+
+describe('creating a key with an API key', () => {
+    afterEach(() => vi.clearAllMocks())
+
+    it.each([
+        ['public', null, { scope: 'user' }, 403],
+        ['user', ['web'], { scope: 'user' }, 403],
+        ['user', ['web'], { scope: 'user', allowed_sources: ['web', 'gmail'] }, 403],
+        ['user', ['web'], { scope: 'user', allowed_sources: [] }, 400],
+        ['user', ['web'], { scope: 'public', allowed_sources: ['web'] }, 201],
+        ['user', null, { scope: 'user' }, 201],
+    ])('%s key limited to %j asking for %j gets %i', async (scope, allowed, body, status) => {
+        const event = makeEvent('POST', { name: 'ci', ...body })
+        event.locals.apiKeyScope = scope as 'public' | 'user'
+        event.locals.apiKeyAllowedSources = allowed
+
+        expect((await POST(event)).status).toBe(status)
     })
 })

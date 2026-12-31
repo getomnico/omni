@@ -5,8 +5,7 @@
     import ArtifactKindIcon from './artifact-kind-icon.svelte'
     import ArtifactPdfViewer from './viewers/artifact-pdf-viewer.svelte'
     import ArtifactHtmlViewer from './viewers/artifact-html-viewer.svelte'
-    import ArtifactDocxViewer from './viewers/artifact-docx-viewer.svelte'
-    import ArtifactXlsxViewer from './viewers/artifact-xlsx-viewer.svelte'
+    import ArtifactOfficeViewer from './viewers/artifact-office-viewer.svelte'
     import ArtifactMarkdownViewer from './viewers/artifact-markdown-viewer.svelte'
     import ArtifactTextViewer from './viewers/artifact-text-viewer.svelte'
     import ArtifactGenericViewer from './viewers/artifact-generic-viewer.svelte'
@@ -70,10 +69,8 @@
                     <ArtifactPdfViewer {artifact} />
                 {:else if kind === 'html'}
                     <ArtifactHtmlViewer {artifact} />
-                {:else if kind === 'docx'}
-                    <ArtifactDocxViewer {artifact} />
-                {:else if kind === 'xlsx'}
-                    <ArtifactXlsxViewer {artifact} />
+                {:else if kind === 'docx' || kind === 'xlsx' || kind === 'pptx'}
+                    <ArtifactOfficeViewer {artifact} {kind} />
                 {:else if kind === 'markdown'}
                     <ArtifactMarkdownViewer {artifact} />
                 {:else if kind === 'text'}

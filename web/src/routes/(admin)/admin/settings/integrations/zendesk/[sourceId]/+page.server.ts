@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
@@ -8,6 +9,7 @@ import { serviceCredentialsRepository } from '$lib/server/repositories/service-c
 import { db } from '$lib/server/db'
 import { serviceCredentials } from '$lib/server/db/schema'
 import { eq } from 'drizzle-orm'
+import { emitCredentialsSaved, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     requireAdmin(locals)
@@ -34,7 +36,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 }
 
 export const actions: Actions = {
-    default: async ({ request, params, locals, fetch }) => {
+    default: async (event) => {
+        const { request, params, locals, fetch } = event
         const user = locals.user
         if (!user || user.role !== 'admin') {
             throw error(403, 'Admin access required')
@@ -96,6 +99,7 @@ export const actions: Actions = {
             }
 
             await updateSourceById(source.id, { isActive, config })
+            await emitSourceUpdated(event, source)
 
             const newCredential = isAccessToken
                 ? accessToken
@@ -113,18 +117,28 @@ export const actions: Actions = {
                     }
                   : null
             if (newCredential) {
-                await serviceCredentialsRepository.create({
+                const previous = await serviceCredentialsRepository.getOrgCredsBySourceId(source.id)
+                const stored = await serviceCredentialsRepository.create({
                     sourceId: source.id,
                     provider: ServiceProvider.ZENDESK,
                     ...newCredential,
                     config: {},
+                })
+                await emitCredentialsSaved(event, {
+                    sourceId: source.id,
+                    provider: stored.provider,
+                    ownerUserId: null,
+                    before: previous,
+                    principalEmail: stored.principalEmail,
+                    config: stored.config,
+                    secretReplaced: true,
                 })
             }
 
             if (isActive) {
                 const connectorManagerUrl = getConfig().services.connectorManagerUrl
                 try {
-                    await fetch(`${connectorManagerUrl}/sync/${source.id}`, {
+                    await serviceFetch(`${connectorManagerUrl}/sync/${source.id}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                     })

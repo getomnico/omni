@@ -1,9 +1,10 @@
+# The services read their username and password from DATABASE_LOGIN_DIR, where the migrator saves
+# them. DATABASE_USERNAME and DATABASE_PASSWORD are the admin login that only the migrator uses.
 x-db-config: &db-config
   DATABASE_HOST: ${DATABASE_HOST}
   DATABASE_PORT: ${DATABASE_PORT}
-  DATABASE_USERNAME: ${DATABASE_USERNAME}
-  DATABASE_PASSWORD: ${DATABASE_PASSWORD}
   DATABASE_NAME: ${DATABASE_NAME}
+  DATABASE_LOGIN_DIR: /run/omni-database
 
 x-db-pool-config: &db-pool-config
   DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-10}
@@ -23,6 +24,9 @@ x-storage-config: &storage-config
   # Only required if STORAGE_BACKEND=s3
   S3_BUCKET: ${S3_BUCKET}
   S3_REGION: ${S3_REGION}
+
+x-service-secrets-config: &service-secrets-config
+  SERVICE_SECRETS_DIR: /run/omni-secrets
 
 x-docling-config: &docling-config
   DOCLING_URL: ${DOCLING_URL:-http://docling:8003}
@@ -102,6 +106,76 @@ services:
       retries: 5
     logging: *default-logging
 
+  # Creates the secrets that Omni's services use to prove who they are to each other, and gives
+  # each service only the ones it needs. Runs once and keeps the ones that exist.
+  service-secrets:
+    image: redis:7-alpine
+    <<: *resources-normal
+    container_name: omni-service-secrets
+    network_mode: none
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        umask 077
+        # The AI service needs all of them, so its volume is where they are created.
+        for name in WEB AI SEARCHER CONNECTOR_MANAGER; do
+          file="/secrets/ai/$${name}_SERVICE_SECRET"
+          [ -s "$$file" ] && continue
+          head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$file.tmp"
+          mv "$$file.tmp" "$$file"
+        done
+        give() {
+          to="$$1"; shift
+          for name in "$$@"; do
+            cp "/secrets/ai/$${name}_SERVICE_SECRET" "/secrets/$$to/"
+          done
+        }
+        give web WEB
+        give searcher SEARCHER
+        give connector-manager CONNECTOR_MANAGER WEB AI
+
+        # Each connector's secret is computed from one key, the same way as in
+        # services/connector-manager/src/connector_auth.rs.
+        key_file=/secrets/connector-manager/CONNECTOR_SECRETS_KEY
+        if [ ! -s "$$key_file" ]; then
+          head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$key_file.tmp"
+          mv "$$key_file.tmp" "$$key_file"
+        fi
+        key="$$(cat "$$key_file")"
+        hash() { printf '%s' "$$key:$$1" | sha256sum | cut -d ' ' -f 1; }
+        for dir in /secrets/connectors/*; do
+          id="$${dir##*/}"
+          printf '%s' "$$id.$$(hash "$$(hash "$$id")")" > "$$dir/CONNECTOR_SECRET.tmp"
+          mv "$$dir/CONNECTOR_SECRET.tmp" "$$dir/CONNECTOR_SECRET"
+        done
+    volumes:
+      - web_secrets:/secrets/web
+      - ai_secrets:/secrets/ai
+      - searcher_secrets:/secrets/searcher
+      - connector_manager_secrets:/secrets/connector-manager
+      - google_connector_secret:/secrets/connectors/google
+      - slack_connector_secret:/secrets/connectors/slack
+      - atlassian_connector_secret:/secrets/connectors/atlassian
+      - web_connector_secret:/secrets/connectors/web
+      - github_connector_secret:/secrets/connectors/github
+      - notion_connector_secret:/secrets/connectors/notion
+      - hubspot_connector_secret:/secrets/connectors/hubspot
+      - google_ads_connector_secret:/secrets/connectors/google_ads
+      - darwinbox_connector_secret:/secrets/connectors/darwinbox
+      - fireflies_connector_secret:/secrets/connectors/fireflies
+      - imap_connector_secret:/secrets/connectors/imap
+      - nextcloud_connector_secret:/secrets/connectors/nextcloud
+      - paperless_connector_secret:/secrets/connectors/paperless_ngx
+      - linear_connector_secret:/secrets/connectors/linear
+      - windshift_connector_secret:/secrets/connectors/windshift
+      - salesforce_connector_secret:/secrets/connectors/salesforce
+      - snowflake_connector_secret:/secrets/connectors/snowflake
+      - zendesk_connector_secret:/secrets/connectors/zendesk
+      - microsoft_connector_secret:/secrets/connectors/microsoft
+      - clickup_connector_secret:/secrets/connectors/clickup
+      - filesystem_connector_secret:/secrets/connectors/filesystem
+    logging: *default-logging
+
   migrator:
     image: ghcr.io/getomnico/omni/omni-migrator:${OMNI_VERSION:-latest}
     <<: *resources-background
@@ -110,6 +184,12 @@ services:
     container_name: omni-migrator
     environment:
       <<: *db-config
+      DATABASE_USERNAME: ${DATABASE_USERNAME}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      DATABASE_SERVICE_USERNAME: ${DATABASE_SERVICE_USERNAME:-}
+      DATABASE_SERVICE_PASSWORD: ${DATABASE_SERVICE_PASSWORD:-}
+    volumes:
+      - database_login:/run/omni-database
     networks:
       - omni-network
     depends_on:
@@ -128,14 +208,19 @@ services:
     expose:
       - "${SEARCHER_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${SEARCHER_PORT}
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       SEMANTIC_SEARCH_TIMEOUT_MS: ${SEMANTIC_SEARCH_TIMEOUT_MS}
+    volumes:
+      - searcher_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -160,6 +245,8 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
+    volumes:
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
@@ -176,12 +263,12 @@ services:
     image: ghcr.io/getomnico/omni/omni-ai:${OMNI_VERSION:-latest}
     <<: *resources-high
     cpus: ${OMNI_AI_CPUS:-0.75}
-    mem_limit: ${OMNI_AI_MEMORY:-1g}
+    mem_limit: ${OMNI_AI_MEMORY:-3g}
     container_name: omni-ai
     expose:
       - "${AI_SERVICE_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *storage-config, *docling-config, *service-secrets-config]
       # Service configuration
       PORT: ${AI_SERVICE_PORT}
       MODEL_PATH: ${MODEL_PATH}
@@ -190,22 +277,38 @@ services:
       SEARCHER_URL: ${SEARCHER_URL}
       AWS_REGION: ${AWS_REGION:-}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
+      APP_URL: ${APP_URL}
       SANDBOX_URL: ${SANDBOX_URL:-}
-      MEMORY_ENABLED: ${MEMORY_ENABLED:-false}
-      MEMORY_PROVIDER: ${MEMORY_PROVIDER:-mem0}
+      ALLOW_PRIVATE_ADDRESSES: ${ALLOW_PRIVATE_ADDRESSES:-}
+      AI_EXTRACTION_WORKERS: ${AI_EXTRACTION_WORKERS:-2}
+      OCR_ENABLED: ${OCR_ENABLED:-true}
+      OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+      OCR_IMAGES_ENABLED: ${OCR_IMAGES_ENABLED:-false}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-20}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-600}
+      EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-}
+      EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-}
+      EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
+      EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_SMTP_SECURE: ${EMAIL_SMTP_SECURE:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_DAILY_LIMIT: ${EMAIL_DAILY_LIMIT:-}
       MODEL_ROUTING_SHADOW_MODE: ${MODEL_ROUTING_SHADOW_MODE:-false}
       AGENT_MAX_ITERATIONS: ${AGENT_MAX_ITERATIONS:-50}
       DEFAULT_MAX_TOKENS: ${DEFAULT_MAX_TOKENS:-32768}
       APPROVAL_TIMEOUT_SECONDS: ${APPROVAL_TIMEOUT_SECONDS:-600}
-      AGENTS_ENABLED: ${AGENTS_ENABLED:-false}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
     networks:
       - omni-network
       - sandbox-net
     volumes:
+      - ai_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
       - ai_models:/models
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -256,14 +359,15 @@ services:
     image: ghcr.io/getomnico/omni/omni-connector-manager:${OMNI_VERSION:-latest}
     <<: *resources-normal
     cpus: ${OMNI_CONNECTOR_MANAGER_CPUS:-0.5}
-    mem_limit: ${OMNI_CONNECTOR_MANAGER_MEMORY:-3g}
+    mem_limit: ${OMNI_CONNECTOR_MANAGER_MEMORY:-1g}
     container_name: omni-connector-manager
     expose:
       - "${CONNECTOR_MANAGER_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${CONNECTOR_MANAGER_PORT}
+      AI_SERVICE_URL: ${AI_SERVICE_URL}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
       MAX_CONCURRENT_SYNCS: ${MAX_CONCURRENT_SYNCS:-10}
@@ -275,9 +379,16 @@ services:
       CONNECTOR_MANAGER_SPREADSHEET_MAX_INDEXED_ROWS: ${CONNECTOR_MANAGER_SPREADSHEET_MAX_INDEXED_ROWS:-1000}
       SCHEDULER_POLL_INTERVAL_SECONDS: ${SCHEDULER_POLL_INTERVAL_SECONDS:-60}
       STALE_SYNC_TIMEOUT_MINUTES: ${STALE_SYNC_TIMEOUT_MINUTES:-10}
+      CONNECTOR_DEMAND_URL: ${CONNECTOR_DEMAND_URL:-}
+    volumes:
+      - connector_manager_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
+      - connector-net
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -368,7 +479,7 @@ services:
     expose:
       - "${GOOGLE_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${GOOGLE_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
@@ -380,14 +491,11 @@ services:
       GOOGLE_DRIVE_PARALLEL_USERS: ${GOOGLE_DRIVE_PARALLEL_USERS:-3}
       GOOGLE_WEBHOOK_DEBOUNCE_SECONDS: ${GOOGLE_WEBHOOK_DEBOUNCE_SECONDS:-14400}
       OMNI_DOMAIN: ${OMNI_DOMAIN}
-      WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS: ${WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS:-3600}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      ENCRYPTION_SALT: ${ENCRYPTION_SALT}
+    volumes:
+      - google_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      redis:
-        condition: service_healthy
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -404,14 +512,16 @@ services:
     expose:
       - "${SLACK_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${SLACK_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: slack-connector
       SLACK_MAX_AGE_DAYS: ${SLACK_MAX_AGE_DAYS:-730}
+    volumes:
+      - slack_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -429,16 +539,16 @@ services:
     expose:
       - "${ATLASSIAN_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${ATLASSIAN_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: atlassian-connector
+    volumes:
+      - atlassian_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      redis:
-        condition: service_healthy
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -455,18 +565,22 @@ services:
     expose:
       - "${WEB_CONNECTOR_PORT}"
     environment:
-      <<: [*redis-config, *otel-config]
+      <<: [*otel-config, *service-secrets-config]
       RUST_LOG: ${RUST_LOG}
       PORT: ${WEB_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: web-connector
+      ALLOW_PRIVATE_ADDRESSES: ${ALLOW_PRIVATE_ADDRESSES:-}
+      WEB_CONNECTOR_FORCE_ROBOTS_TXT: ${WEB_CONNECTOR_FORCE_ROBOTS_TXT:-}
+      WEB_CONNECTOR_MAX_PAGES_CAP: ${WEB_CONNECTOR_MAX_PAGES_CAP:-}
+      WEB_CONNECTOR_MAX_DEPTH_CAP: ${WEB_CONNECTOR_MAX_DEPTH_CAP:-}
+    volumes:
+      - web_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
-      redis:
-        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging
 
@@ -481,12 +595,14 @@ services:
     expose:
       - "${GITHUB_CONNECTOR_PORT:-8010}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${GITHUB_CONNECTOR_PORT:-8010}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: github-connector
+    volumes:
+      - github_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -504,12 +620,14 @@ services:
     expose:
       - "${NOTION_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${NOTION_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: notion-connector
+    volumes:
+      - notion_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -527,12 +645,14 @@ services:
     expose:
       - "${HUBSPOT_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${HUBSPOT_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: hubspot-connector
+    volumes:
+      - hubspot_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -550,12 +670,14 @@ services:
     expose:
       - "${GOOGLE_ADS_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${GOOGLE_ADS_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: google-ads-connector
+    volumes:
+      - google_ads_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -573,12 +695,14 @@ services:
     expose:
       - "${DARWINBOX_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${DARWINBOX_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: darwinbox-connector
+    volumes:
+      - darwinbox_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -596,12 +720,14 @@ services:
     expose:
       - "${FIREFLIES_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${FIREFLIES_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: fireflies-connector
+    volumes:
+      - fireflies_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -619,12 +745,14 @@ services:
     expose:
       - "${IMAP_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${IMAP_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: imap-connector
+    volumes:
+      - imap_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -642,12 +770,14 @@ services:
     expose:
       - "${NEXTCLOUD_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${NEXTCLOUD_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: nextcloud-connector
+    volumes:
+      - nextcloud_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -668,12 +798,14 @@ services:
     expose:
       - "${PAPERLESS_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${PAPERLESS_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: paperless-connector
+    volumes:
+      - paperless_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -691,12 +823,14 @@ services:
     expose:
       - "${LINEAR_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${LINEAR_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: linear-connector
+    volumes:
+      - linear_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -714,7 +848,7 @@ services:
     expose:
       - "${WINDSHIFT_CONNECTOR_PORT:-4018}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${WINDSHIFT_CONNECTOR_PORT:-4018}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: windshift-connector
@@ -724,8 +858,10 @@ services:
       # env-only: an optional private route for server-to-server traffic.
       WINDSHIFT_BASE_URL: ${WINDSHIFT_BASE_URL:-}
       WINDSHIFT_INTERNAL_BASE_URL: ${WINDSHIFT_INTERNAL_BASE_URL:-}
+    volumes:
+      - windshift_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -743,12 +879,14 @@ services:
     expose:
       - "${SALESFORCE_CONNECTOR_PORT:-4019}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${SALESFORCE_CONNECTOR_PORT:-4019}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: salesforce-connector
+    volumes:
+      - salesforce_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -766,12 +904,14 @@ services:
     expose:
       - "${SNOWFLAKE_CONNECTOR_PORT:-4020}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${SNOWFLAKE_CONNECTOR_PORT:-4020}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: snowflake-connector
+    volumes:
+      - snowflake_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -789,12 +929,14 @@ services:
     expose:
       - "${ZENDESK_CONNECTOR_PORT:-4021}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${ZENDESK_CONNECTOR_PORT:-4021}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: zendesk-connector
+    volumes:
+      - zendesk_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -812,12 +954,14 @@ services:
     expose:
       - "${MICROSOFT_CONNECTOR_PORT}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${MICROSOFT_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: microsoft-connector
+    volumes:
+      - microsoft_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -835,12 +979,14 @@ services:
     expose:
       - "${CLICKUP_CONNECTOR_PORT:-8011}"
     environment:
-      <<: *otel-config
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${CLICKUP_CONNECTOR_PORT:-8011}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: clickup-connector
+    volumes:
+      - clickup_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
       connector-manager:
         condition: service_started
@@ -858,17 +1004,15 @@ services:
     expose:
       - "${FILESYSTEM_CONNECTOR_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *otel-config]
+      <<: [*otel-config, *service-secrets-config]
       PORT: ${FILESYSTEM_CONNECTOR_PORT}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       CONNECTOR_HOST_NAME: filesystem-connector
+    volumes:
+      - filesystem_connector_secret:/run/omni-secrets:ro
     networks:
-      - omni-network
+      - connector-net
     depends_on:
-      postgres:
-        condition: service_healthy
-      migrator:
-        condition: service_completed_successfully
       connector-manager:
         condition: service_started
     restart: unless-stopped
@@ -884,25 +1028,57 @@ services:
     expose:
       - "${WEB_PORT}"
     environment:
-      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config]
+      <<: [*db-config, *db-pool-config, *redis-config, *otel-config, *docling-config, *service-secrets-config]
+      RATE_LIMIT_CHAT_PER_MINUTE_USER: ${RATE_LIMIT_CHAT_PER_MINUTE_USER:-}
+      RATE_LIMIT_CHAT_PER_MINUTE_WORKSPACE: ${RATE_LIMIT_CHAT_PER_MINUTE_WORKSPACE:-}
+      RATE_LIMIT_UPLOADS_PER_DAY_USER: ${RATE_LIMIT_UPLOADS_PER_DAY_USER:-}
+      RATE_LIMIT_UPLOADS_PER_DAY_WORKSPACE: ${RATE_LIMIT_UPLOADS_PER_DAY_WORKSPACE:-}
+      RATE_LIMIT_UPLOAD_BYTES_PER_DAY_USER: ${RATE_LIMIT_UPLOAD_BYTES_PER_DAY_USER:-}
+      RATE_LIMIT_UPLOAD_BYTES_PER_DAY_WORKSPACE: ${RATE_LIMIT_UPLOAD_BYTES_PER_DAY_WORKSPACE:-}
+      RATE_LIMIT_API_KEYS_PER_DAY_USER: ${RATE_LIMIT_API_KEYS_PER_DAY_USER:-}
+      RATE_LIMIT_API_KEYS_PER_DAY_WORKSPACE: ${RATE_LIMIT_API_KEYS_PER_DAY_WORKSPACE:-}
+      RATE_LIMIT_SOURCES_PER_HOUR_USER: ${RATE_LIMIT_SOURCES_PER_HOUR_USER:-}
+      RATE_LIMIT_SOURCES_PER_HOUR_WORKSPACE: ${RATE_LIMIT_SOURCES_PER_HOUR_WORKSPACE:-}
+      RATE_LIMIT_SYNCS_PER_HOUR_USER: ${RATE_LIMIT_SYNCS_PER_HOUR_USER:-}
+      RATE_LIMIT_SYNCS_PER_HOUR_WORKSPACE: ${RATE_LIMIT_SYNCS_PER_HOUR_WORKSPACE:-}
       SEARCHER_URL: ${SEARCHER_URL}
       INDEXER_URL: ${INDEXER_URL}
       AI_SERVICE_URL: ${AI_SERVICE_URL}
       CONNECTOR_MANAGER_URL: ${CONNECTOR_MANAGER_URL}
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME}
       SESSION_DURATION_DAYS: ${SESSION_DURATION_DAYS}
+      SIGN_IN_TOKEN_ISSUER: ${SIGN_IN_TOKEN_ISSUER:-}
+      SIGN_IN_TOKEN_PUBLIC_KEY: ${SIGN_IN_TOKEN_PUBLIC_KEY:-}
       APP_URL: ${APP_URL}
       ORIGIN: ${APP_URL}
+      # Only the bundled Caddy may say who the client is. Set TRUSTED_PROXIES for another proxy.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES-caddy}
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-forwarded-for}
       AI_ANSWER_ENABLED: ${AI_ANSWER_ENABLED}
-      AGENTS_ENABLED: ${AGENTS_ENABLED:-false}
-      MEMORY_ENABLED: ${MEMORY_ENABLED:-false}
+      UPDATE_CHECK_ENABLED: ${UPDATE_CHECK_ENABLED:-true}
+      EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-}
+      EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-}
+      EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
+      EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_SMTP_SECURE: ${EMAIL_SMTP_SECURE:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_DAILY_LIMIT: ${EMAIL_DAILY_LIMIT:-}
       DOCLING_ENABLED: ${DOCLING_ENABLED:-false}
       BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-50M}
+      HIDDEN_CONNECTORS: ${HIDDEN_CONNECTORS:-}
+      # Lets the app say how to enable a connector that isn't running.
+      ENABLED_CONNECTORS: ${ENABLED_CONNECTORS-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       ENCRYPTION_SALT: ${ENCRYPTION_SALT}
+    volumes:
+      - web_secrets:/run/omni-secrets:ro
+      - database_login:/run/omni-database:ro
     networks:
       - omni-network
     depends_on:
+      service-secrets:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -941,6 +1117,7 @@ services:
       ATLASSIAN_CONNECTOR_PORT: ${ATLASSIAN_CONNECTOR_PORT}
     networks:
       - omni-network
+      - connector-net
     depends_on:
       - web
     restart: unless-stopped
@@ -948,6 +1125,10 @@ services:
 
 networks:
   omni-network:
+    driver: bridge
+  # Connectors, the connector manager they call, and Caddy, which forwards webhooks to them.
+  # Keeps connectors off the network that Postgres, Redis and the other services use.
+  connector-net:
     driver: bridge
   sandbox-net:
     driver: bridge
@@ -958,6 +1139,58 @@ volumes:
     name: omni-postgres-data
   redis_data:
     name: omni-redis-data
+  web_secrets:
+    name: omni-web-secrets
+  ai_secrets:
+    name: omni-ai-secrets
+  searcher_secrets:
+    name: omni-searcher-secrets
+  connector_manager_secrets:
+    name: omni-connector-manager-secrets
+  database_login:
+    name: omni-database-login
+  google_connector_secret:
+    name: omni-google-connector-secret
+  slack_connector_secret:
+    name: omni-slack-connector-secret
+  atlassian_connector_secret:
+    name: omni-atlassian-connector-secret
+  web_connector_secret:
+    name: omni-web-connector-secret
+  github_connector_secret:
+    name: omni-github-connector-secret
+  notion_connector_secret:
+    name: omni-notion-connector-secret
+  hubspot_connector_secret:
+    name: omni-hubspot-connector-secret
+  google_ads_connector_secret:
+    name: omni-google-ads-connector-secret
+  darwinbox_connector_secret:
+    name: omni-darwinbox-connector-secret
+  fireflies_connector_secret:
+    name: omni-fireflies-connector-secret
+  imap_connector_secret:
+    name: omni-imap-connector-secret
+  nextcloud_connector_secret:
+    name: omni-nextcloud-connector-secret
+  paperless_connector_secret:
+    name: omni-paperless-connector-secret
+  linear_connector_secret:
+    name: omni-linear-connector-secret
+  windshift_connector_secret:
+    name: omni-windshift-connector-secret
+  salesforce_connector_secret:
+    name: omni-salesforce-connector-secret
+  snowflake_connector_secret:
+    name: omni-snowflake-connector-secret
+  zendesk_connector_secret:
+    name: omni-zendesk-connector-secret
+  microsoft_connector_secret:
+    name: omni-microsoft-connector-secret
+  clickup_connector_secret:
+    name: omni-clickup-connector-secret
+  filesystem_connector_secret:
+    name: omni-filesystem-connector-secret
   ai_models:
     name: omni-ai-models
   tei_models:

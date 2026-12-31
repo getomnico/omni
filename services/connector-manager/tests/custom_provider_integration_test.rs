@@ -1,8 +1,9 @@
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderName, StatusCode};
 use axum_test::{TestServer, TestServerConfig};
 use serde_json::json;
+use shared::callers::CALLER_SECRET_HEADER;
 use shared::db::repositories::ServiceCredentialsRepo;
 use shared::models::{AuthType, ConnectorManifest, IntegrationType, ServiceCredential, SyncType};
 use time::OffsetDateTime;
@@ -47,6 +48,10 @@ async fn registered_custom_provider_credentials_reach_sync_config_and_dispatch()
     connector.set_manifest(serde_json::to_value(&manifest).unwrap());
     server
         .post("/sdk/register")
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            common::connector_header("custom-acme"),
+        )
         .json(&manifest)
         .await
         .assert_status(StatusCode::OK);
@@ -75,14 +80,6 @@ async fn registered_custom_provider_credentials_reach_sync_config_and_dispatch()
         .await
         .unwrap();
 
-    let config: serde_json::Value = server
-        .get(&format!("/sdk/source/{source_id}/sync-config"))
-        .await
-        .json();
-    assert_eq!(config["source_type"], "acme_crm");
-    assert_eq!(config["config"]["region"], "west");
-    assert_eq!(config["credentials"], json!({}));
-
     fixture
         .state
         .sync_manager
@@ -93,6 +90,18 @@ async fn registered_custom_provider_credentials_reach_sync_config_and_dispatch()
         )
         .await
         .unwrap();
+    let config: serde_json::Value = server
+        .get(&format!("/sdk/source/{source_id}/sync-config"))
+        .add_header(
+            HeaderName::from_static(CALLER_SECRET_HEADER),
+            common::connector_header("custom-acme"),
+        )
+        .await
+        .json();
+    assert_eq!(config["source_type"], "acme_crm");
+    assert_eq!(config["config"]["region"], "west");
+    assert_eq!(config["credentials"], json!({}));
+
     let requests = connector.get_sync_requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].source_id, source_id);

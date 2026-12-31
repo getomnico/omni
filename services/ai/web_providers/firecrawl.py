@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import httpx
 
+from outbound import outbound_client
 from provider_registry import ProviderSpec
 
 from .base import FetchedWebPage, WebFetchProvider, WebProviderError
@@ -15,13 +16,16 @@ class FirecrawlFetchProvider(WebFetchProvider):
         self.api_key = api_key
         root = (base_url or "https://api.firecrawl.dev").rstrip("/")
         self.base_url = root if root.endswith("/v1") else f"{root}/v1"
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(40.0, connect=5.0))
+        self.client = outbound_client(timeout=httpx.Timeout(40.0, connect=5.0))
 
     async def fetch(self, url: str) -> FetchedWebPage:
         try:
             response = await self.client.post(
                 f"{self.base_url}/scrape",
-                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
                 json={"url": url, "formats": ["markdown"]},
             )
             response.raise_for_status()
@@ -35,7 +39,9 @@ class FirecrawlFetchProvider(WebFetchProvider):
             raise WebProviderError(f"Firecrawl fetch failed: {e}") from e
 
         if payload.get("success") is False:
-            raise WebProviderError(str(payload.get("error") or "Firecrawl returned an error"))
+            raise WebProviderError(
+                str(payload.get("error") or "Firecrawl returned an error")
+            )
 
         data = payload.get("data") or payload
         content = data.get("markdown") or data.get("content")
@@ -43,7 +49,9 @@ class FirecrawlFetchProvider(WebFetchProvider):
             raise WebProviderError("Firecrawl returned empty content for URL")
         metadata = data.get("metadata") or {}
         title = metadata.get("title") if isinstance(metadata, dict) else None
-        description = metadata.get("description") if isinstance(metadata, dict) else None
+        description = (
+            metadata.get("description") if isinstance(metadata, dict) else None
+        )
         source_url = metadata.get("sourceURL") if isinstance(metadata, dict) else None
         status_code = metadata.get("statusCode") if isinstance(metadata, dict) else None
         return FetchedWebPage(
@@ -68,7 +76,8 @@ web_fetch_providers.register(
         featured=True,
         order=20,
         factory=lambda config: FirecrawlFetchProvider(
-            api_key=config.require_str("apiKey"), base_url=config.optional_str("baseUrl")
+            api_key=config.require_str("apiKey"),
+            base_url=config.optional_str("baseUrl"),
         ),
     )
 )

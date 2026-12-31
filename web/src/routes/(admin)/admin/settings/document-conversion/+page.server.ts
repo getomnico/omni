@@ -3,6 +3,7 @@ import { env } from '$env/dynamic/private'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { SystemSettings } from '$lib/server/system-flags'
+import { emitSettingsChanged } from '$lib/server/extensions/admin-events'
 
 const VALID_PRESETS = ['fast', 'balanced', 'quality']
 
@@ -35,14 +36,23 @@ export const load: PageServerLoad = async ({ locals }) => {
 }
 
 export const actions: Actions = {
-    updateDocling: async ({ request, locals }) => {
+    updateDocling: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
         const enabled = formData.get('enabled') === 'true'
 
         try {
+            const before = await SystemSettings.isDoclingEnabled()
             await SystemSettings.setDoclingEnabled(enabled)
+            await emitSettingsChanged(event, {
+                area: 'workspace',
+                setting: 'docling_enabled',
+                before: { enabled: before },
+                after: { enabled },
+                safe: ['enabled'],
+            })
             return {
                 success: true,
                 message: enabled
@@ -55,7 +65,8 @@ export const actions: Actions = {
         }
     },
 
-    updateQualityPreset: async ({ request, locals }) => {
+    updateQualityPreset: async (event) => {
+        const { request, locals } = event
         requireAdmin(locals)
 
         const formData = await request.formData()
@@ -68,7 +79,15 @@ export const actions: Actions = {
         }
 
         try {
+            const before = await SystemSettings.getDoclingQualityPreset()
             await SystemSettings.setDoclingQualityPreset(preset)
+            await emitSettingsChanged(event, {
+                area: 'workspace',
+                setting: 'docling_quality_preset',
+                before: { preset: before },
+                after: { preset },
+                safe: ['preset'],
+            })
             return {
                 success: true,
                 message: `Quality preset updated to "${preset}"`,

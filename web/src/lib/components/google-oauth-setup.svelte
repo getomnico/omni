@@ -1,6 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Section, SourceLogo, StatusBadge } from '$lib/components/app'
+    import googleLogo from '$lib/images/icons/google.svg'
+    import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Checkbox } from '$lib/components/ui/checkbox'
     import { toast } from 'svelte-sonner'
     import googleDriveLogo from '$lib/images/icons/google-drive.svg'
@@ -9,21 +10,35 @@
     interface Props {
         open: boolean
         connectedSourceTypes?: string[]
+        coveredSourceTypes?: string[]
         onSuccess?: () => void
         onCancel?: () => void
+        /** Where to land after Google sends the person back. Defaults to the Integrations page. */
+        returnTo?: string
     }
 
-    let { open = false, connectedSourceTypes = [], onSuccess, onCancel }: Props = $props()
+    let {
+        open = false,
+        connectedSourceTypes = [],
+        coveredSourceTypes = [],
+        onSuccess,
+        onCancel,
+        returnTo,
+    }: Props = $props()
 
     let driveAlreadyConnected = $derived(connectedSourceTypes.includes('google_drive'))
     let gmailAlreadyConnected = $derived(connectedSourceTypes.includes('gmail'))
+    let driveCovered = $derived(coveredSourceTypes.includes('google_drive'))
+    let gmailCovered = $derived(coveredSourceTypes.includes('gmail'))
 
     let connectDrive = $state(true)
     let connectGmail = $state(true)
     let isSubmitting = $state(false)
+    let driveSelected = $derived(connectDrive && !driveCovered)
+    let gmailSelected = $derived(connectGmail && !gmailCovered)
 
     async function handleConnect() {
-        if (!connectDrive && !connectGmail) {
+        if (!driveSelected && !gmailSelected) {
             toast.error('Please select at least one service to connect')
             return
         }
@@ -31,10 +46,14 @@
         isSubmitting = true
 
         const serviceTypes = []
-        if (connectDrive) serviceTypes.push('google_drive')
-        if (connectGmail) serviceTypes.push('gmail')
+        if (driveSelected) serviceTypes.push('google_drive')
+        if (gmailSelected) serviceTypes.push('gmail')
 
-        window.location.href = `/api/oauth/start?source_types=${serviceTypes.join(',')}`
+        const returnParam = returnTo ? `&return_to=${encodeURIComponent(returnTo)}` : ''
+        void openConnectorOAuth(
+            `/api/oauth/start?source_types=${serviceTypes.join(',')}${returnParam}`,
+            (url) => (window.location.href = url),
+        )
     }
 
     function handleCancel() {
@@ -44,77 +63,66 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-md">
-        <Dialog.Header>
-            <Dialog.Title>Connect with Google</Dialog.Title>
-            <Dialog.Description>
-                Choose which Google services to connect. You'll be redirected to Google to authorize
-                access.
-            </Dialog.Description>
-        </Dialog.Header>
-
-        <div class="space-y-4 py-4">
+<ConnectorSheet
+    {open}
+    title="Add Google"
+    logo={googleLogo}
+    description="Choose which Google services to connect. You will be sent to Google to authorize read-only access to your own data."
+    submitLabel="Continue to Google"
+    submitting={isSubmitting}
+    submitDisabled={(!driveSelected && !gmailSelected) ||
+        ((driveAlreadyConnected || driveCovered) && (gmailAlreadyConnected || gmailCovered))}
+    onSubmit={handleConnect}
+    onCancel={handleCancel}>
+    <Section title="1. Choose services">
+        <div class="space-y-3">
             <label
-                class="flex items-center gap-3 rounded-lg border p-3 {driveAlreadyConnected
+                class="flex items-center gap-3 rounded-lg border p-3 {driveAlreadyConnected ||
+                driveCovered
                     ? 'opacity-60'
                     : 'hover:bg-muted/50 cursor-pointer'}">
-                <Checkbox bind:checked={connectDrive} disabled={driveAlreadyConnected} />
-                <img src={googleDriveLogo} alt="Google Drive" class="h-5 w-5" />
+                <Checkbox
+                    bind:checked={connectDrive}
+                    disabled={driveAlreadyConnected || driveCovered} />
+                <SourceLogo src={googleDriveLogo} size={5} />
                 <div class="flex-1">
                     <div class="flex items-center gap-2">
                         <span class="font-medium">Google Drive</span>
-                        {#if driveAlreadyConnected}
-                            <span
-                                class="inline-flex items-center rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-900/20 dark:text-green-400">
-                                Already connected
-                            </span>
+                        {#if driveCovered}
+                            <StatusBadge tone="neutral" label="Provided by your organization" />
+                        {:else if driveAlreadyConnected}
+                            <StatusBadge tone="info" label="Already connected" />
                         {/if}
                     </div>
                     <div class="text-muted-foreground text-sm">
-                        Index your Drive documents, spreadsheets, and presentations. You will choose
+                        Index your Drive documents, spreadsheets and presentations. You will choose
                         the folders after connecting.
                     </div>
                 </div>
             </label>
-
             <label
-                class="flex items-center gap-3 rounded-lg border p-3 {gmailAlreadyConnected
+                class="flex items-center gap-3 rounded-lg border p-3 {gmailAlreadyConnected ||
+                gmailCovered
                     ? 'opacity-60'
                     : 'hover:bg-muted/50 cursor-pointer'}">
-                <Checkbox bind:checked={connectGmail} disabled={gmailAlreadyConnected} />
-                <img src={gmailLogo} alt="Gmail" class="h-5 w-5" />
+                <Checkbox
+                    bind:checked={connectGmail}
+                    disabled={gmailAlreadyConnected || gmailCovered} />
+                <SourceLogo src={gmailLogo} size={5} />
                 <div class="flex-1">
                     <div class="flex items-center gap-2">
                         <span class="font-medium">Gmail</span>
-                        {#if gmailAlreadyConnected}
-                            <span
-                                class="inline-flex items-center rounded-full bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-900/20 dark:text-green-400">
-                                Already connected
-                            </span>
+                        {#if gmailCovered}
+                            <StatusBadge tone="neutral" label="Provided by your organization" />
+                        {:else if gmailAlreadyConnected}
+                            <StatusBadge tone="info" label="Already connected" />
                         {/if}
                     </div>
                     <div class="text-muted-foreground text-sm">
-                        Index your email threads and conversations
+                        Index your email threads and conversations.
                     </div>
                 </div>
             </label>
-
-            <p class="text-muted-foreground text-xs">
-                Only your own data will be synced. Omni will have read-only access.
-            </p>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button
-                onclick={handleConnect}
-                disabled={isSubmitting ||
-                    (!connectDrive && !connectGmail) ||
-                    (driveAlreadyConnected && gmailAlreadyConnected)}
-                class="cursor-pointer">
-                {isSubmitting ? 'Connecting...' : 'Connect with Google'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

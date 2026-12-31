@@ -83,24 +83,6 @@ SANDBOX_TOOLS: list[ToolParam] = [
         },
     },
     {
-        "name": "build_component",
-        "description": "Compile a Svelte component source file into one self-contained HTML artifact using Omni's fixed, preinstalled component SDK. Create or edit the .svelte source with write_file/edit_file first. The compiler owns Vite configuration and dependencies; do not create config files or install packages. The output can be passed to present_artifact with display_mode='inline'.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "source_path": {
-                    "type": "string",
-                    "description": "Relative .svelte entry file in the scratch workspace (for example, 'components/App.svelte').",
-                },
-                "output_path": {
-                    "type": "string",
-                    "description": "Relative .html output path in the scratch workspace (for example, 'components/revenue.html').",
-                },
-            },
-            "required": ["source_path", "output_path"],
-        },
-    },
-    {
         "name": "run_bash",
         "description": "Run a bash command in the scratch workspace. The `excel` CLI is available for spreadsheet operations (run `excel --help` for usage). Use for file operations, data processing with standard unix tools, etc.",
         "input_schema": {
@@ -130,7 +112,7 @@ SANDBOX_TOOLS: list[ToolParam] = [
     },
     {
         "name": "present_artifact",
-        "description": "Present a generated file to the user so they can view or download it. The file must already exist in the scratch workspace; without calling this tool, users cannot see files you generate. Images render inline in chat by default. PDF, Word (.docx), Excel (.xlsx), Markdown (.md), and HTML files open in the viewer pane by default. To render an interactive chart or arbitrary component inline, create a self-contained HTML file and set display_mode='inline'. Inline HTML runs in a security-sandboxed iframe with scripts enabled. Other file types appear as downloadable cards. For written documents or notes, prefer Markdown. Make HTML files self-contained (inline CSS/JS, including library code) or reference assets by absolute URL.",
+        "description": "Present a generated file to the user so they can view or download it. The file must already exist in the scratch workspace; without calling this tool, users cannot see files you generate. Images render inline in chat. PDF, Word (.docx), Excel (.xlsx), Markdown (.md), and HTML files open in the viewer pane. Other file types appear as downloadable cards. For written documents or notes, prefer Markdown. Make HTML files self-contained (inline CSS/JS, including library code) or reference assets by absolute URL. To show a chart, table, form or custom component inside the conversation, use render_widget instead.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -142,17 +124,6 @@ SANDBOX_TOOLS: list[ToolParam] = [
                     "type": "string",
                     "description": "A short, descriptive title for the artifact (e.g., 'Sales Chart Q4')",
                 },
-                "display_mode": {
-                    "type": "string",
-                    "enum": ["inline", "panel"],
-                    "description": "Optional presentation override. Use 'inline' for an HTML interactive chart or component; omit it to use the default for the file type.",
-                },
-                "inline_height": {
-                    "type": "integer",
-                    "minimum": 160,
-                    "maximum": 800,
-                    "description": "Optional inline frame height in pixels (default: 420). Used only for inline HTML.",
-                },
             },
             "required": ["path", "title"],
         },
@@ -163,7 +134,6 @@ _TOOL_NAMES = {
     "write_file",
     "read_file",
     "edit_file",
-    "build_component",
     "run_bash",
     "run_python",
     "present_artifact",
@@ -185,48 +155,37 @@ class FileStatResult(TypedDict):
     version: str | None
 
 
-def _component_path(value: object, extension: str, name: str) -> str | None:
+def component_path_error(value: object, extension: str, name: str) -> str | None:
     if not isinstance(value, str) or not value or len(value) > 256:
         return f"{name} must be a non-empty relative path of at most 256 characters."
     if "\\" in value or "\x00" in value:
         return f"{name} must use relative POSIX path segments."
     parts = value.split("/")
-    if any(part in ("", ".", "..") for part in parts) or PurePosixPath(value).is_absolute():
+    if (
+        any(part in ("", ".", "..") for part in parts)
+        or PurePosixPath(value).is_absolute()
+    ):
         return f"{name} must not contain empty, '.', or '..' path segments."
     if not value.endswith(extension):
         return f"{name} must end in {extension}."
     return None
 
 
-def _relative_sandbox_path(value: object, name: str) -> str | None:
+def relative_path_error(value: object, name: str) -> str | None:
     if not isinstance(value, str) or not value or len(value) > 256:
         return f"{name} must be a non-empty relative path of at most 256 characters."
     if "\\" in value or "\x00" in value:
         return f"{name} must use relative POSIX path segments."
     parts = value.split("/")
-    if any(part in ("", ".", "..") for part in parts) or PurePosixPath(value).is_absolute():
+    if (
+        any(part in ("", ".", "..") for part in parts)
+        or PurePosixPath(value).is_absolute()
+    ):
         return f"{name} must not contain empty, '.', or '..' path segments."
     return None
 
 
-def _build_component_input(tool_input: dict) -> tuple[str, str] | str:
-    source_path = tool_input.get("source_path")
-    output_path = tool_input.get("output_path")
-    for value, extension, name in (
-        (source_path, ".svelte", "source_path"),
-        (output_path, ".html", "output_path"),
-    ):
-        error = _component_path(value, extension, name)
-        if error:
-            return error
-    assert isinstance(source_path, str)
-    assert isinstance(output_path, str)
-    if source_path == output_path:
-        return "source_path and output_path must be different files."
-    return source_path, output_path
-
-
-def _parse_component_build_result(payload: object) -> ComponentBuildResult | None:
+def parse_component_build_result(payload: object) -> ComponentBuildResult | None:
     if not isinstance(payload, dict):
         return None
     path = payload.get("path")
@@ -252,7 +211,7 @@ def _parse_component_build_result(payload: object) -> ComponentBuildResult | Non
     return result
 
 
-def _parse_file_stat(payload: object) -> FileStatResult | None:
+def parse_file_stat(payload: object) -> FileStatResult | None:
     if not isinstance(payload, dict):
         return None
     path = payload.get("path")
@@ -311,34 +270,21 @@ class SandboxToolHandler:
     ) -> ToolResult:
 
         try:
-            if tool_name == "build_component":
-                component_input = _build_component_input(tool_input)
-                if isinstance(component_input, str):
-                    return ToolResult(
-                        content=[{"type": "text", "text": component_input}],
-                        is_error=True,
-                    )
-            elif tool_name == "present_artifact":
-                path_error = _relative_sandbox_path(tool_input.get("path"), "path")
+            if tool_name == "present_artifact":
+                path_error = relative_path_error(tool_input.get("path"), "path")
                 title = tool_input.get("title")
-                display_mode = tool_input.get("display_mode")
-                inline_height = tool_input.get("inline_height")
                 if path_error:
-                    return ToolResult(content=[{"type": "text", "text": path_error}], is_error=True)
+                    return ToolResult(
+                        content=[{"type": "text", "text": path_error}], is_error=True
+                    )
                 if not isinstance(title, str) or not title or len(title) > 200:
                     return ToolResult(
-                        content=[{"type": "text", "text": "title must be a non-empty string of at most 200 characters."}],
-                        is_error=True,
-                    )
-                if display_mode not in (None, "inline", "panel"):
-                    return ToolResult(content=[{"type": "text", "text": "display_mode must be 'inline' or 'panel'."}], is_error=True)
-                if inline_height is not None and (
-                    not isinstance(inline_height, int)
-                    or isinstance(inline_height, bool)
-                    or not 160 <= inline_height <= 800
-                ):
-                    return ToolResult(
-                        content=[{"type": "text", "text": "inline_height must be an integer between 160 and 800."}],
+                        content=[
+                            {
+                                "type": "text",
+                                "text": "title must be a non-empty string of at most 200 characters.",
+                            }
+                        ],
                         is_error=True,
                     )
 
@@ -371,16 +317,6 @@ class SandboxToolHandler:
                             "old_string": tool_input["old_string"],
                             "new_string": tool_input["new_string"],
                             "replace_all": tool_input.get("replace_all", False),
-                            "chat_id": context.chat_id,
-                        },
-                    )
-                elif tool_name == "build_component":
-                    source_path, output_path = component_input
-                    resp = await client.post(
-                        f"{self._sandbox_url}/components/build",
-                        json={
-                            "source_path": source_path,
-                            "output_path": output_path,
                             "chat_id": context.chat_id,
                         },
                     )
@@ -418,7 +354,7 @@ class SandboxToolHandler:
                             content=[{"type": "text", "text": error_msg}],
                             is_error=True,
                         )
-                    stat = _parse_file_stat(resp.json())
+                    stat = parse_file_stat(resp.json())
                     if stat is None or stat["path"] != tool_input["path"]:
                         return ToolResult(
                             content=[
@@ -441,55 +377,15 @@ class SandboxToolHandler:
                             is_error=True,
                         )
 
-                    artifact_url = f"/api/chat/{context.chat_id}/artifacts/{tool_input['path']}"
+                    artifact_url = (
+                        f"/api/chat/{context.chat_id}/artifacts/{tool_input['path']}"
+                    )
                     # Pin the artifact to the committed version it was presented
                     # at, so later edits never change what this card shows.
                     version = stat["version"]
                     if version:
                         artifact_url = f"{artifact_url}?v={version}"
-                    display_mode = tool_input.get("display_mode")
-                    inline_height = tool_input.get("inline_height")
                     content_type = stat["content_type"]
-                    if display_mode not in (None, "inline", "panel"):
-                        return ToolResult(
-                            content=[
-                                {
-                                    "type": "text",
-                                    "text": "display_mode must be 'inline' or 'panel'.",
-                                }
-                            ],
-                            is_error=True,
-                        )
-                    if display_mode == "inline" and not (
-                        content_type.startswith("image/") or content_type == "text/html"
-                    ):
-                        return ToolResult(
-                            content=[
-                                {
-                                    "type": "text",
-                                    "text": (
-                                        "Inline artifacts must be an image or an HTML file. "
-                                        "Use an HTML wrapper for an interactive component."
-                                    ),
-                                }
-                            ],
-                            is_error=True,
-                        )
-                    if inline_height is not None and (
-                        not isinstance(inline_height, int)
-                        or isinstance(inline_height, bool)
-                        or not 160 <= inline_height <= 800
-                    ):
-                        return ToolResult(
-                            content=[
-                                {
-                                    "type": "text",
-                                    "text": "inline_height must be an integer between 160 and 800.",
-                                }
-                            ],
-                            is_error=True,
-                        )
-
                     artifact_info = {
                         "url": artifact_url,
                         "title": tool_input["title"],
@@ -497,10 +393,6 @@ class SandboxToolHandler:
                         "size_bytes": stat["size_bytes"],
                         "version": version,
                     }
-                    if display_mode is not None:
-                        artifact_info["display_mode"] = display_mode
-                    if inline_height is not None:
-                        artifact_info["inline_height"] = inline_height
                     return ToolResult(
                         content=[
                             {
@@ -530,22 +422,6 @@ class SandboxToolHandler:
                         is_error=True,
                     )
                 result = resp.json()
-
-                if tool_name == "build_component":
-                    component_result = _parse_component_build_result(result)
-                    if component_result is None or component_result["path"] != output_path:
-                        return ToolResult(
-                            content=[
-                                {
-                                    "type": "text",
-                                    "text": "Sandbox returned invalid component build metadata.",
-                                }
-                            ],
-                            is_error=True,
-                        )
-                    return ToolResult(
-                        content=[{"type": "text", "text": json.dumps(component_result)}],
-                    )
 
         except httpx.TimeoutException:
             return ToolResult(

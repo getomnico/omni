@@ -37,6 +37,28 @@ describe('ToolCallsGroup SSR', () => {
         expect(body).toContain('Here is the answer.')
     })
 
+    it('counts and labels changes that ran without asking', () => {
+        const { body } = render(ToolCallsGroup, {
+            props: {
+                content: [
+                    {
+                        id: 0,
+                        type: 'tool',
+                        status: 'completed',
+                        batchId: 'assistant-1',
+                        toolUse: { id: 'tool-1', name: 'jira__create_issue', input: {} },
+                        automaticApproval: { source: 'model_check', reason: 'You asked for it.' },
+                    },
+                    { id: 1, type: 'text', text: 'Done.' },
+                ],
+                isStreaming: false,
+                stripThinkingContent: (text: string) => text,
+            },
+        })
+
+        expect(body).toContain('1 change auto-approved')
+    })
+
     function artifactContent(artifactJson: string): MessageContent {
         return [
             {
@@ -123,5 +145,36 @@ describe('ToolCallsGroup SSR', () => {
         expect(body).toContain('sandbox="allow-scripts allow-downloads"')
         expect(body).not.toContain('allow-same-origin')
         expect(body).toContain('height: 500px')
+    })
+
+    it('keeps an answered question between the steps before and after it', () => {
+        const step = (id: number, name: string, input: object, answer: string) => ({
+            id,
+            type: 'tool' as const,
+            status: 'completed' as const,
+            batchId: `assistant-${id}`,
+            toolUse: { id: `tool-${id}`, name, input },
+            actionResult: { toolUseId: `tool-${id}`, text: answer },
+        })
+        const { body } = render(ToolCallsGroup, {
+            props: {
+                content: [
+                    step(0, 'read_file', { path: 'before.txt' }, 'ok'),
+                    step(
+                        1,
+                        'ask_user_question',
+                        { question: 'Which one?', options: [{ label: 'A' }, { label: 'B' }] },
+                        JSON.stringify({ selected: ['A'] }),
+                    ),
+                    step(2, 'run_bash', { command: 'after-command' }, 'ok'),
+                ],
+                isStreaming: true,
+                stripThinkingContent: (text: string) => text,
+            },
+        })
+
+        const question = body.indexOf('Which one?')
+        expect(question).toBeGreaterThan(body.indexOf('before.txt'))
+        expect(body.indexOf('after-command')).toBeGreaterThan(question)
     })
 })

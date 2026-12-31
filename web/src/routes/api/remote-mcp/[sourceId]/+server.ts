@@ -12,7 +12,14 @@ import {
     remoteMcpConfigFromInput,
     type RemoteMcpConfig,
 } from '$lib/server/mcp/client'
+import { refreshRemoteMcpCatalog } from '$lib/server/mcp/refreshCatalog'
 import { remoteMcpPutTransition } from '$lib/server/mcp/remoteMcpPutTransition'
+import {
+    emitAdminEvent,
+    emitCredentialsSaved,
+    emitSourceEvent,
+    emitSourceUpdated,
+} from '$lib/server/extensions/admin-events'
 
 function remoteMcpAuthType(source: Source): string | null {
     const config = source.config as Partial<RemoteMcpConfig>
@@ -118,7 +125,8 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     return json(sanitizeRemoteMcpSource(source, Boolean(credential)))
 }
 
-export const PUT: RequestHandler = async ({ params, request, locals, fetch }) => {
+export const PUT: RequestHandler = async (event) => {
+    const { params, request, locals, fetch } = event
     if (!locals.user) throw error(401, 'Unauthorized')
     if (locals.user.role !== 'admin') throw error(403, 'Admin access required')
 
@@ -217,8 +225,32 @@ export const PUT: RequestHandler = async ({ params, request, locals, fetch }) =>
         return rows
     })
 
+    await emitSourceUpdated(event, existing)
+    if (config.auth_type === AuthType.BEARER_TOKEN && providedBearerToken) {
+        await emitCredentialsSaved(event, {
+            sourceId: existing.id,
+            provider: ServiceProvider.REMOTE_MCP,
+            ownerUserId: null,
+            before: existingCredential ?? null,
+            principalEmail: existingCredential?.principalEmail ?? null,
+            config: existingCredential?.config ?? {},
+            secretReplaced: true,
+        })
+    } else if (shouldDeleteCredentials && existingCredential) {
+        await emitAdminEvent(event, 'serviceCredentials.changed', {
+            sourceId: existing.id,
+            provider: ServiceProvider.REMOTE_MCP,
+            action: 'removed',
+            ownerUserId: null,
+            changes: [{ field: 'credentials' }],
+        })
+    }
+
     if (existing.isActive && !updated.isActive) {
         await pruneRemoteMcpCapabilities(updated.id, fetch)
+    }
+    if (updated.isActive) {
+        await refreshRemoteMcpCatalog(updated.id)
     }
 
     const credential = await getOrgRemoteMcpCredential(updated.id)
@@ -227,7 +259,8 @@ export const PUT: RequestHandler = async ({ params, request, locals, fetch }) =>
 
 export const PATCH = PUT
 
-export const DELETE: RequestHandler = async ({ params, locals, fetch }) => {
+export const DELETE: RequestHandler = async (event) => {
+    const { params, locals, fetch } = event
     if (!locals.user) throw error(401, 'Unauthorized')
     if (locals.user.role !== 'admin') throw error(403, 'Admin access required')
 
@@ -243,6 +276,7 @@ export const DELETE: RequestHandler = async ({ params, locals, fetch }) => {
             .where(eq(sources.id, source.id))
     })
 
+    await emitSourceEvent(event, 'source.deleted', source)
     await pruneRemoteMcpCapabilities(source.id, fetch)
 
     return json({ success: true })

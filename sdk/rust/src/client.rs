@@ -1,5 +1,8 @@
-use anyhow::Result;
-use reqwest::{Client, Response, StatusCode};
+use anyhow::{Context, Result};
+use reqwest::{
+    Client, Response, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -7,6 +10,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tracing::{debug, error, warn};
 
+use shared::callers::{CALLER_SECRET_HEADER, read_secret};
 use shared::models::{ConnectorEvent, ConnectorManifest, ServiceCredential, Source, SyncType};
 
 /// Errors produced by [`SdkClient`]. Callers that use `anyhow::Result` can
@@ -121,12 +125,6 @@ struct StoreContentResponse {
     content_id: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct SyncConfigResponse {
-    connector_state: Option<serde_json::Value>,
-    checkpoint: Option<serde_json::Value>,
-}
-
 #[derive(Debug, Serialize)]
 struct FailRequest {
     error: String,
@@ -170,13 +168,23 @@ struct ExtractTextResponse {
 }
 
 impl SdkClient {
-    pub fn new(connector_manager_url: &str) -> Self {
-        Self {
-            client: Client::new(),
+    /// `connector_secret` proves to the connector manager which connector is calling.
+    pub fn new(connector_manager_url: &str, connector_secret: &str) -> Result<Self> {
+        let mut secret = HeaderValue::from_str(connector_secret)
+            .context("The connector secret has characters that a header can't carry")?;
+        secret.set_sensitive(true);
+        let client = Client::builder()
+            .default_headers(HeaderMap::from_iter([(
+                HeaderName::from_static(CALLER_SECRET_HEADER),
+                secret,
+            )]))
+            .build()?;
+        Ok(Self {
+            client,
             base_url: connector_manager_url.trim_end_matches('/').to_string(),
             event_buffer: Arc::new(Mutex::new(HashMap::new())),
             sync_types: Arc::new(Mutex::new(HashMap::new())),
-        }
+        })
     }
 
     /// Register a sync's type so subsequent `emit_event` calls apply the right
@@ -202,7 +210,7 @@ impl SdkClient {
     pub fn from_env() -> Result<Self> {
         let url = std::env::var("CONNECTOR_MANAGER_URL")
             .map_err(|_| anyhow::anyhow!("CONNECTOR_MANAGER_URL not set"))?;
-        Ok(Self::new(&url))
+        Self::new(&url, &read_secret("CONNECTOR_SECRET")?)
     }
 
     /// Build a multipart form for binary extraction endpoints.
@@ -682,34 +690,14 @@ impl SdkClient {
     ) -> SdkResult<Option<serde_json::Value>> {
         debug!("SDK: Getting connector state for source_id={}", source_id);
 
-        let response = self
-            .client
-            .get(format!(
-                "{}/sdk/source/{}/sync-config",
-                self.base_url, source_id
-            ))
-            .send()
-            .await?;
-        let response = ensure_ok(response, "get_connector_state").await?;
-        let config: SyncConfigResponse = response.json().await?;
-        Ok(config.connector_state)
+        Ok(self.get_source(source_id).await?.connector_state)
     }
 
     /// Get checkpoint for a source (latest successfully completed sync).
     pub async fn get_checkpoint(&self, source_id: &str) -> SdkResult<Option<serde_json::Value>> {
         debug!("SDK: Getting checkpoint for source_id={}", source_id);
 
-        let response = self
-            .client
-            .get(format!(
-                "{}/sdk/source/{}/sync-config",
-                self.base_url, source_id
-            ))
-            .send()
-            .await?;
-        let response = ensure_ok(response, "get_checkpoint").await?;
-        let config: SyncConfigResponse = response.json().await?;
-        Ok(config.checkpoint)
+        Ok(self.get_source(source_id).await?.checkpoint)
     }
 
     /// Get credentials for a source
@@ -937,6 +925,7 @@ mod tests {
     use super::*;
     use axum::{Router, http::StatusCode, routing::post};
     use shared::models::{ConnectorEvent, PersonSyncRecord, SyncType};
+    use shared::test_utils::TEST_CALLER_SECRET;
 
     fn person_event() -> ConnectorEvent {
         ConnectorEvent::PersonSync {
@@ -988,7 +977,7 @@ mod tests {
             .await
             .unwrap();
         });
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         client
             .sync_types
             .lock()
@@ -1048,7 +1037,7 @@ mod tests {
             .unwrap();
         });
 
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         for (sync_run_id, _source_id) in [("run-A", "source-A"), ("run-B", "source-B")] {
             client
                 .sync_types
@@ -1105,7 +1094,7 @@ mod tests {
             .unwrap();
         });
 
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         client
             .sync_types
             .lock()
@@ -1150,7 +1139,7 @@ mod tests {
             .unwrap();
         });
 
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         client
             .sync_types
             .lock()
@@ -1210,7 +1199,7 @@ mod tests {
             .unwrap();
         });
 
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         client
             .sync_types
             .lock()
@@ -1271,7 +1260,7 @@ mod tests {
             .unwrap();
         });
 
-        let client = SdkClient::new(&format!("http://{address}"));
+        let client = SdkClient::new(&format!("http://{address}"), TEST_CALLER_SECRET).unwrap();
         client
             .sync_types
             .lock()

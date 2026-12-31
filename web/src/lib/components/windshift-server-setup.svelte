@@ -1,8 +1,7 @@
 <script lang="ts">
-    import * as Dialog from '$lib/components/ui/dialog'
-    import { Button } from '$lib/components/ui/button'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
+    import windshiftLogo from '$lib/images/icons/windshift.png'
     import { Input } from '$lib/components/ui/input'
-    import { Label } from '$lib/components/ui/label'
     import { toast } from 'svelte-sonner'
 
     interface Props {
@@ -98,45 +97,37 @@
     }
 </script>
 
-<Dialog.Root {open} onOpenChange={(o) => !o && handleCancel()}>
-    <Dialog.Content class="max-w-lg">
-        <Dialog.Header>
-            <Dialog.Title>Windshift server</Dialog.Title>
-            <Dialog.Description>
-                Point Omni at your Windshift instance. Users can then connect Windshift from My
-                Integrations; the connector uses these URLs for OAuth, sync, and MCP actions.
-            </Dialog.Description>
-        </Dialog.Header>
-
+<ConnectorSheet
+    {open}
+    title="Configure Windshift server"
+    logo={windshiftLogo}
+    description="Point Omni at your Windshift instance. Users can then connect Windshift from My integrations. The connector uses this URL for OAuth, sync and MCP actions."
+    submitLabel="Save"
+    submitting={isSubmitting}
+    onSubmit={handleSubmit}
+    onCancel={handleCancel}>
+    <Section title="1. Enter the server URL">
         <div class="space-y-4">
-            <div class="space-y-2">
-                <Label for="windshift-base-url">Windshift URL</Label>
-                <Input
-                    id="windshift-base-url"
-                    bind:value={baseUrl}
-                    placeholder="https://windshift.example.com"
-                    required />
-                <p class="text-muted-foreground text-sm">
-                    The URL of your Windshift instance, reachable from the user's browser (OAuth
-                    consent, resource binding, document links). Include a context path if Windshift
-                    is served under one.
-                </p>
-            </div>
-
-            <p class="text-muted-foreground text-xs">
-                The URL is validated against SSRF: only publicly routable http(s) addresses are
-                accepted; loopback and private-network addresses are rejected. To route
-                server-to-server traffic (token exchange, sync, MCP) over a private network instead
-                of through this URL, set the WINDSHIFT_INTERNAL_BASE_URL environment variable on the
-                connector container.
+            <Field
+                label="Windshift URL"
+                id="windshift-base-url"
+                help="Must be reachable from the user's browser for OAuth consent, resource binding and document links. Include a context path if Windshift is served under one.">
+                {#snippet children({ describedBy, invalid })}
+                    <Input
+                        id="windshift-base-url"
+                        bind:value={baseUrl}
+                        placeholder="https://windshift.example.com"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid}
+                        required />
+                {/snippet}
+            </Field>
+            <p class="text-muted-foreground text-sm">
+                The URL is checked against SSRF: only publicly routable http(s) addresses are
+                accepted, and loopback and private-network addresses are rejected. To send
+                server-to-server traffic (token exchange, sync, MCP) over a private network instead,
+                set the WINDSHIFT_INTERNAL_BASE_URL environment variable on the connector container.
             </p>
         </div>
-
-        <Dialog.Footer>
-            <Button variant="outline" onclick={handleCancel} class="cursor-pointer">Cancel</Button>
-            <Button onclick={handleSubmit} disabled={isSubmitting} class="cursor-pointer">
-                {isSubmitting ? 'Saving...' : 'Save'}
-            </Button>
-        </Dialog.Footer>
-    </Dialog.Content>
-</Dialog.Root>
+    </Section>
+</ConnectorSheet>

@@ -1,25 +1,8 @@
 import type { Logger } from '$lib/server/logger'
 import type { ChatPageLoadContext, OmniServerExtension } from './types'
+import { withTimeout } from './timeout'
 
 export const CHAT_PAGE_LOAD_TIMEOUT_MS = 2000
-
-class ChatPageLoadTimeout extends Error {
-    constructor(timeoutMs: number) {
-        super(`chatPageLoad took longer than ${timeoutMs}ms`)
-    }
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ChatPageLoadTimeout(timeoutMs)), timeoutMs)
-    })
-    try {
-        return await Promise.race([promise, timeout])
-    } finally {
-        clearTimeout(timer)
-    }
-}
 
 /**
  * Runs each extension's `chatPageLoad` in parallel. A slow or failing
@@ -37,7 +20,7 @@ export async function loadChatPageExtensionData(
         extensions.map(async (ext) => {
             if (!ext.chatPageLoad) return
             try {
-                result[ext.id] = await withTimeout(ext.chatPageLoad(ctx), timeoutMs)
+                result[ext.id] = await withTimeout(ext.chatPageLoad(ctx), timeoutMs, 'chatPageLoad')
             } catch (err) {
                 logger.warn('Extension chatPageLoad failed', {
                     extensionId: ext.id,

@@ -1,13 +1,13 @@
 {{- range $name, $c := .Values.connectors }}
 {{- if $c.enabled }}
 {{- $component := printf "%s-connector" ($name | replace "_" "-") }}
-{{- $env := include "omni.connector.env" (dict "root" $ "component" $component "c" $c) }}
+{{- $env := include "omni.connector.env" (dict "root" $ "component" $component "id" (include "omni.connector.id" $name) "c" $c) }}
 {{- $repo := default (printf "omni-%s" $component) $c.image }}
 {{- $volumes := "" }}
 {{- with $c.volumes }}{{ $volumes = toYaml . }}{{ end }}
 {{- $mounts := "" }}
 {{- with $c.volumeMounts }}{{ $mounts = toYaml . }}{{ end }}
 ---
-{{ include "omni.workload" (dict "root" $ "component" $component "svc" $c "repository" $repo "env" $env "waitForMigrations" (default false $c.database) "volumes" $volumes "volumeMounts" $mounts "readOnlyRoot" true) }}
+{{ include "omni.workload" (dict "root" $ "component" $component "svc" $c "repository" $repo "image" $c.imageOverride "env" $env "waitForMigrations" (default false $c.database) "volumes" $volumes "volumeMounts" $mounts "readOnlyRoot" true) }}
 {{- end }}
 {{- end }}

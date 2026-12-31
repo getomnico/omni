@@ -1,4 +1,6 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 
@@ -15,13 +17,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         return json({ error: 'file field is required' }, { status: 400 })
     }
 
+    const userId = locals.user.id
+    const limited =
+        (await enforceLimit(LIMITS.uploadCountPerDay, userId)) ??
+        (await enforceLimit(LIMITS.uploadBytesPerDay, userId, file.size))
+    if (limited) return limited
+
     const forwarded = new FormData()
     forwarded.append('user_id', locals.user.id)
     forwarded.append('file', file, file.name)
 
     let resp: Response
     try {
-        resp = await fetch(`${env.AI_SERVICE_URL}/uploads`, {
+        resp = await serviceFetch(`${env.AI_SERVICE_URL}/uploads`, {
             method: 'POST',
             body: forwarded,
         })

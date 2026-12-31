@@ -1,4 +1,4 @@
-use crate::compose::{check_docker_available, CommandResult, Deployment};
+use crate::compose::{CommandResult, Deployment, check_docker_available};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -155,7 +155,8 @@ fn parse_compose_ps(stdout: &str) -> Vec<Check> {
             let state = text_field(&service, &["State"]).unwrap_or_else(|| "unknown".into());
             let health = text_field(&service, &["Health"]).unwrap_or_default();
             let good_state = state.eq_ignore_ascii_case("running")
-                || state.eq_ignore_ascii_case("exited") && name == "migrator";
+                || state.eq_ignore_ascii_case("exited")
+                    && matches!(name.as_str(), "migrator" | "service-secrets");
             let good_health = health.is_empty() || health.eq_ignore_ascii_case("healthy");
             Check {
                 name: format!("service:{name}"),
@@ -279,7 +280,9 @@ fn check_connector_manager(deployment: &Deployment, verbose: bool) -> Vec<Check>
     let mut checks = Vec::new();
     for endpoint in ["sources", "connectors"] {
         let script = format!(
-            "wget -qO- http://localhost:{port}/{endpoint} 2>/dev/null || curl -fsS http://localhost:{port}/{endpoint}"
+            "header=\"Omni-Caller-Secret: $(cat \"$SERVICE_SECRETS_DIR/WEB_SERVICE_SECRET\" 2>/dev/null)\"; \
+             wget -qO- --header \"$header\" http://localhost:{port}/{endpoint} 2>/dev/null \
+             || curl -fsS -H \"$header\" http://localhost:{port}/{endpoint}"
         );
         match deployment.compose_output(["exec", "-T", "connector-manager", "sh", "-c", &script]) {
             Ok(result) if result.success => checks.push(analyze_connector_manager_payload(

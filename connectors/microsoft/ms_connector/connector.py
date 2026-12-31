@@ -82,7 +82,7 @@ class MicrosoftConnector(Connector):
 
     @property
     def description(self) -> str:
-        return "Connect to OneDrive, SharePoint, Outlook mail, calendar, and Teams"
+        return "Search OneDrive, SharePoint, Outlook and Teams"
 
     @property
     def sync_modes(self) -> list[str]:
@@ -152,6 +152,7 @@ class MicrosoftConnector(Connector):
             ActionDefinition(
                 name="search_users",
                 description="Search Microsoft 365 users by name or email",
+                mode="read",
                 input_schema={
                     "type": "object",
                     "properties": {

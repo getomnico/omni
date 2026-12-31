@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { offerNotifications } from '$lib/notifications/notifier'
     import { toast } from 'svelte-sonner'
     import { Button } from '$lib/components/ui/button'
     import type {
@@ -6,36 +7,26 @@
         MessageStreamEvent,
         SearchResultBlockParam,
         TextBlockParam,
-        ToolUseBlock,
-        TextDelta,
-        CitationsDelta,
-        InputJSONDelta,
         TextCitationParam,
     } from '@anthropic-ai/sdk/resources/messages'
     import {
         Copy,
         ThumbsUp,
         ThumbsDown,
-        Share,
         Check,
-        CircleAlert,
-        CircleAlertIcon,
-        Globe,
-        ExternalLink,
         FileText,
-        Mail,
         Pencil,
         ChevronLeft,
         ChevronRight,
         RotateCcw,
         ArrowDown,
-        BookOpen,
-        X,
         ChevronsUpDown,
+        Reply,
+        X,
     } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js'
-    import { marked } from 'marked'
-    import { onDestroy, onMount } from 'svelte'
+    import { onDestroy, onMount, untrack } from 'svelte'
+    import { MediaQuery, SvelteMap } from 'svelte/reactivity'
     import type { PageProps } from './$types'
     import type {
         ProcessedMessage,
@@ -45,24 +36,49 @@
         MentionMessageContent,
         MessageContent,
         ApprovalRequiredEvent,
+        ApprovalRequiredItem,
         OAuthRequired,
         OAuthRequiredEvent,
         OmniUploadBlock,
         OmniMentionBlock,
+        OmniQuoteBlock,
+        QuoteMessageContent,
         ChatStreamError,
     } from '$lib/types/message'
     import { ToolApprovalStatus } from '$lib/types/message'
-    import type { MentionedDocument } from '$lib/types/message'
+    import { MAX_QUOTE_LENGTH, type MentionedDocument } from '$lib/types/message'
+    import QuoteSelection from '$lib/components/quote-selection.svelte'
     import { OmniToolResultKind, tryParseOmniEnvelope } from '$lib/types/omni-tool-result'
     import type { ArtifactData } from '$lib/utils/artifacts'
     import { collectPanelArtifacts } from '$lib/utils/artifacts'
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
+    import {
+        applyStreamedAssistantBlock,
+        endOfStreamReason,
+        upsertToolResult,
+        type StreamedAssistantBlock,
+        type StreamedBlockSlots,
+    } from '$lib/utils/streamed-content'
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
+    import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
-    import ToolApprovalCard from '$lib/components/tool-approval-card.svelte'
+    import ToolApprovalCard, {
+        type ApprovalDecision,
+    } from '$lib/components/tool-approval-card.svelte'
+    import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
+    import {
+        parseAutomaticApprovalSource,
+        type ApprovalMode,
+        type AutomaticApproval,
+        type ToolApprovedEvent,
+    } from '$lib/types/approvals'
+    import { chatFolders } from '$lib/desktop/chat-folder.svelte'
+    import { folderStreamParams } from '$lib/desktop/folders'
+    import QuestionCard from '$lib/components/question-card.svelte'
+    import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
-    import { artifactPaneState } from '$lib/stores/artifact-pane.svelte'
+    import { artifactPaneState, type PaneContent } from '$lib/stores/artifact-pane.svelte'
     import ThinkingIndicator from '$lib/components/thinking-indicator.svelte'
     import { cn } from '$lib/utils'
     import type { ToolResultBlockParam } from '@anthropic-ai/sdk/resources'
@@ -72,42 +88,57 @@
     import {
         normalizeCitation,
         citationIdFromCitation,
-        sourceIdentityFromCitation,
         type NormalizedCitation,
     } from '$lib/utils/citations'
     import {
         buildCitationDocumentIndex,
-        resolveCitationDocumentId,
+        resolveCitationDocument,
+        type CitationDocumentIndex,
     } from '$lib/utils/citation-documents'
-    import CitationDocumentDialog from '$lib/components/citation-document-dialog.svelte'
+    import SourcesSheet from '$lib/components/sources-sheet.svelte'
     import { afterNavigate, invalidate, invalidateAll } from '$app/navigation'
+    import { fade } from 'svelte/transition'
+    import { chatActivity } from '$lib/stores/chat-activity.svelte'
     import { ulid } from 'ulid'
     import { page } from '$app/state'
     import UserInput from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
-    import * as Alert from '$lib/components/ui/alert'
-    import type { Attachment } from 'svelte/attachments'
-    import * as HoverCard from '$lib/components/ui/hover-card'
-    import { copyTextToClipboard } from '$lib/utils'
     import {
-        getDocumentIconPath,
-        getIconFromSearchResult,
-        getSourceDisplayName,
-        inferSourceFromUrl,
-    } from '$lib/utils/icons'
+        chatImageHint,
+        isModelImage,
+        previewUrlFor,
+        revokePreview,
+        withoutUnreadableImages,
+    } from '$lib/attachments/images'
+    import { InlineAlert } from '$lib/components/app'
+    import { apiErrorMessage } from '$lib/api-error'
+    import { userPreferences } from '$lib/preferences'
+    import { describeChatError, TOKEN_ALLOWANCE_SCOPE } from '$lib/utils/chat-provider-error'
+    import { copyTextToClipboard } from '$lib/utils'
+    import { getDocumentIconPath, getSourceDisplayName } from '$lib/utils/icons'
     import { SourceType } from '$lib/types'
-    import MarkdownMessage from '$lib/components/markdown-message.svelte'
-    import ImapCitationSource from '$lib/components/search-results/imap-citation-source.svelte'
-    import * as Drawer from '$lib/components/ui/drawer'
     import { formatChatTimestamp } from '$lib/utils/datetime'
     import ExtensionSlot from '$lib/extensions/ExtensionSlot.svelte'
     import { z } from 'zod'
+    import { setWidgetHost } from '$lib/widgets/context'
+    import {
+        collectWidgetForms,
+        collectWidgetResponses,
+        parseWidgetResponse,
+        widgetFormKey,
+    } from '$lib/widgets/response'
+    import WidgetResponseBubble from '$lib/components/widgets/widget-response-bubble.svelte'
     import type { ChatFeedbackType } from '$lib/extensions/types'
 
     let { data }: PageProps = $props()
     const modelSelectedEvent = z.object({ displayName: z.string().min(1) })
     let chatMessages = $state<ChatMessage[]>([...data.messages])
+    // Replies the user had not seen when they came to the chat, or that arrived
+    // while the tab was hidden. The divider goes above the first of them.
+    let newMessageIds = $state.raw(assistantIdsAfter(data.messages, data.unreadAfterId))
+    let newDividerRef: HTMLDivElement | null = $state(null)
     let uploadFilenames = $state<Record<string, string>>({ ...data.uploadFilenames })
+    let uploadContentTypes = $state<Record<string, string>>({ ...data.uploadContentTypes })
     const subagents = new SubagentRunsState()
 
     // An Auto chat has no model until its first run, which announces it on the stream.
@@ -115,7 +146,7 @@
     let modelLabel = $derived(
         streamedModel?.chatId === data.chat.id
             ? streamedModel.displayName
-            : data.chat.modelId === null && data.chat.agentId === null
+            : data.chat.modelId === null
               ? 'Auto'
               : data.modelDisplayName,
     )
@@ -152,6 +183,7 @@
         clearReconnectState()
         artifactPaneState.unbind()
         subagents.dispose()
+        pendingUploads.forEach(revokePreview)
     })
 
     afterNavigate(() => {
@@ -177,26 +209,78 @@
             errorDetail = null
             stopThinkingText()
             chatMessages = [...data.messages]
+            newMessageIds = assistantIdsAfter(data.messages, data.unreadAfterId)
             pendingSteeringMessages = []
             branchSelections = {}
             activeStreamingMessageId = null
             editingMessageId = null
             uploadFilenames = { ...data.uploadFilenames }
+            uploadContentTypes = { ...data.uploadContentTypes }
             pendingApproval = pendingApprovalFromData()
             oauthEventByToolCallId = {}
             oauthBlockerActive = data.pendingOAuth !== null
             chosenArtifactKey = null
             artifactPaneOpen = false
             lastOpenedArtifact = null
+            previewedCitation = null
+        }
+
+        // The page stays mounted when the sidebar switches chats; everything the
+        // previous chat left behind must go, and the new chat may still be answering.
+        if (composerChatId !== null && composerChatId !== data.chat.id) {
+            streamStatusChecked = false
+            bottomPadding = null
+            loadComposerFor(data.chat.id)
+            if (!keepActiveStream) {
+                if ((page.state as { stream?: boolean }).stream) {
+                    streamResponse(data.chat.id)
+                } else {
+                    void resumeActiveStreamIfNeeded()
+                }
+            }
+            jumpToLatest()
         }
     })
 
+    // The chat the composer's contents belong to; null until mounted.
+    let composerChatId: string | null = null
+
+    const draftKey = (chatId: string) => `omni-chat-draft:${chatId}`
+    const quoteKey = (chatId: string) => `omni-chat-quote:${chatId}`
+
+    // Switching chats takes the composer's text along only as that chat's draft.
+    // Drafts live in sessionStorage, which survives a reload or a discarded tab.
+    function loadComposerFor(chatId: string) {
+        composerChatId = chatId
+        userMessage = sessionStorage.getItem(draftKey(chatId)) ?? ''
+        quote = sessionStorage.getItem(quoteKey(chatId))
+        mentionedDocs = []
+        pendingUploads.forEach(revokePreview)
+        pendingUploads = []
+        editingMessageId = null
+    }
+
+    $effect(() => {
+        const text = userMessage
+        if (composerChatId === null) return
+        if (text.trim()) sessionStorage.setItem(draftKey(composerChatId), text)
+        else sessionStorage.removeItem(draftKey(composerChatId))
+    })
+
+    $effect(() => {
+        const text = quote
+        if (composerChatId === null) return
+        if (text) sessionStorage.setItem(quoteKey(composerChatId), text)
+        else sessionStorage.removeItem(quoteKey(composerChatId))
+    })
+
     let userMessage = $state('')
+    let quote = $state<string | null>(null)
     let mentionedDocs = $state<MentionedDocument[]>([])
     let isSending = $state(false)
     let pendingSteeringMessages = $state<PendingSteeringMessage[]>([])
 
-    type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | TextBlockParam
+    type UserMessageBlock = OmniUploadBlock | OmniMentionBlock | OmniQuoteBlock | TextBlockParam
     type PendingSteeringMessage = {
         message: ChatMessage
         processed: ProcessedMessage
@@ -208,6 +292,7 @@
         contentType: string
         sizeBytes: number
         uploading: boolean
+        previewUrl?: string
     }
     type UploadResponse = {
         id: string
@@ -221,13 +306,19 @@
 
     async function handleFilesSelected(files: FileList | File[] | null) {
         if (!files) return
-        for (const file of Array.from(files)) {
+        const accepted = withoutUnreadableImages(
+            files,
+            data.imageSupport,
+            chatImageHint(modelLabel),
+        )
+        for (const file of accepted) {
             const placeholder: PendingUpload = {
                 id: crypto.randomUUID(),
                 filename: file.name,
                 contentType: file.type,
                 sizeBytes: file.size,
                 uploading: true,
+                previewUrl: previewUrlFor(file),
             }
             pendingUploads.push(placeholder)
             try {
@@ -244,10 +335,12 @@
                         contentType: data.content_type || file.type,
                         sizeBytes: data.size_bytes,
                         uploading: false,
+                        previewUrl: placeholder.previewUrl,
                     }
                 }
             } catch (err) {
                 console.error(err)
+                revokePreview(placeholder)
                 pendingUploads = pendingUploads.filter((u) => u.id !== placeholder.id)
                 toast.error(`Failed to upload ${file.name}`, {
                     classes: { title: 'break-all' },
@@ -258,12 +351,24 @@
     }
 
     function removePendingUpload(id: string) {
+        const removed = pendingUploads.find((u) => u.id === id)
+        if (removed) revokePreview(removed)
         pendingUploads = pendingUploads.filter((u) => u.id !== id)
     }
-    let chatContainerRef: HTMLDivElement
-    let chatContentRef: HTMLDivElement
+    let chatContainerRef: HTMLDivElement = $state()!
+    let chatContentRef: HTMLDivElement = $state()!
+    let composerRef: HTMLDivElement
     let lastUserMessageRef: HTMLDivElement | null = $state(null)
+    let chatAreaRef: HTMLDivElement | undefined = $state()
     let userInputRef: ReturnType<typeof UserInput>
+
+    const coarsePointer = new MediaQuery('pointer: coarse')
+
+    // On a phone, focusing the composer opens the keyboard over the answer
+    // that just arrived, so there the user taps into it when they want to reply.
+    function focusComposer() {
+        if (!coarsePointer.current) userInputRef?.focus()
+    }
 
     let isStreaming = $state(false)
     let stopInProgress = $state(false)
@@ -284,7 +389,16 @@
     // Re-opens the active chat's stream from streamLastEventId; set by streamResponse.
     let reconnectStream: (() => void) | null = null
     const MAX_RECONNECT_ATTEMPTS = 6
-    const STREAM_STALL_MS = 20000
+    // omni-ai sends a heartbeat every 15 s. While the page is in use, only a gap
+    // of two missed heartbeats means a dead socket: a slow mobile network can
+    // delay one, and a needless reconnect makes the answer replay.
+    const STREAM_STALL_MS = 35000
+    // On returning to a backgrounded tab the socket is often dead without saying
+    // so; there, one missed heartbeat is enough reason to reconnect.
+    const STREAM_RESUME_STALL_MS = 20000
+    // 'start' asks omni-ai to answer the chat (it starts a run if none is
+    // active); 'resume' only attaches to the run that is, or just was, active.
+    type StreamMode = 'start' | 'resume'
 
     function clearReconnectState() {
         reconnectAttempts = 0
@@ -302,16 +416,76 @@
 
     type StreamErrorPayload = ChatStreamError
 
+    function assistantIdsAfter(messages: ChatMessage[], messageId: string | null): Set<string> {
+        const seen = messages.find((m) => m.id === messageId)
+        if (!seen) return new Set()
+        return new Set(
+            messages
+                .filter(
+                    (m) => m.message.role === 'assistant' && m.messageSeqNum > seen.messageSeqNum,
+                )
+                .map((m) => m.id),
+        )
+    }
+
+    function markReadIfVisible(chatId: string) {
+        if (document.visibilityState === 'visible') void chatActivity.markRead(chatId)
+    }
+
+    let openChatId = $derived(data.chat.id)
+    $effect(() => {
+        const chatId = openChatId
+        untrack(() => markReadIfVisible(chatId))
+        return () => markReadIfVisible(chatId)
+    })
+
     async function resumeActiveStreamIfNeeded() {
         if (isStreaming || eventSource) return
+        const chatId = data.chat.id
         try {
-            const status = await fetchChatStreamStatus(data.chat.id)
-            if (status?.running || status?.pendingSteering) {
-                streamResponse(data.chat.id)
+            const status = await fetchChatStreamStatus(chatId)
+            // Another chat may be open by now, or a stream started meanwhile.
+            if (data.chat.id !== chatId || isStreaming || eventSource) return
+            if (status?.running) {
+                streamResponse(chatId, 'resume')
+            } else if (status?.pendingSteering) {
+                streamResponse(chatId)
+            } else if (status?.resumable) {
+                // A run that ended recently may have saved its answer after
+                // this page's messages were loaded.
+                await reloadPersistedMessages(chatId)
             }
         } catch (err) {
             console.warn('Failed to check chat stream status', err)
+        } finally {
+            if (data.chat.id === chatId) streamStatusChecked = true
         }
+    }
+
+    // Set once we know whether omni-ai is answering this chat, so that a last
+    // message without a response can be told apart from one still starting.
+    let streamStatusChecked = $state(false)
+
+    // Used when the stream can no longer say how the run ended (its buffer
+    // expired, or it had already finished): the database has the outcome.
+    async function reloadPersistedMessages(chatId: string) {
+        // When another refresh starts, SvelteKit drops this one and resolves it
+        // before the page has the new data, so ask again until it does.
+        const staleMessages = data.messages
+        for (let attempt = 0; attempt < 5; attempt++) {
+            await invalidate(`app:chat:${chatId}`)
+            if (data.chat.id !== chatId || isStreaming || eventSource) return
+            if (data.messages !== staleMessages) break
+        }
+        chatMessages = [...data.messages]
+        // Queued messages the run saved without the stream reporting it.
+        pendingSteeringMessages = pendingSteeringMessages.filter(
+            (pending) => !data.messages.some((m) => m.id === pending.message.id),
+        )
+        uploadFilenames = { ...data.uploadFilenames }
+        uploadContentTypes = { ...data.uploadContentTypes }
+        pendingApproval = pendingApprovalFromData()
+        oauthBlockerActive = data.pendingOAuth !== null
     }
 
     async function resumePendingSteeringAfterTerminal(chatId: string) {
@@ -390,7 +564,11 @@
         run_bash: ['Running command', 'Executing'],
         run_python: ['Running code', 'Executing script'],
         present_artifact: ['Preparing result', 'Finalizing'],
+        render_widget: ['Building widget', 'Laying it out'],
         send_email: ['Sending email', 'Preparing email'],
+        list_scheduled_tasks: ['Checking scheduled tasks'],
+        create_scheduled_task: ['Scheduling the task'],
+        update_scheduled_task: ['Changing the task'],
     }
 
     let thinkingText = $state(defaultVerbs[0])
@@ -468,7 +646,6 @@
     }
 
     let copiedMessageId = $state<number | null>(null)
-    let copiedUrl = $state(false)
     let messageFeedback = $state<Record<string, 'upvote' | 'downvote'>>({})
     function pendingApprovalFromData(): ApprovalRequiredEvent | null {
         const approvals = data.pendingApprovals.length > 0 ? data.pendingApprovals : []
@@ -484,6 +661,8 @@
             source_type: approval.sourceType,
             agent_run_id: approval.agentRunId,
             subagent_title: approval.subagentTitle,
+            review_reason: approval.reviewReason,
+            can_always_allow: approval.actionName !== null,
         }))
 
         return {
@@ -498,6 +677,8 @@
     // source display name; the persisted envelope on its own can render the
     // card in degraded mode (provider treated as "configured" optimistically).
     let oauthEventByToolCallId = $state<Record<string, OAuthRequiredEvent>>({})
+    // Calls that ran without asking since the page loaded, by tool call id.
+    let liveAutomaticApprovals = $state.raw<Record<string, AutomaticApproval>>({})
     let oauthBlockerActive = $state(data.pendingOAuth !== null)
 
     function oauthRequiredFromEvent(event: OAuthRequiredEvent): OAuthRequired {
@@ -529,7 +710,29 @@
     let minChatBottomPadding = $state<number | null>(null)
     let bottomPadding = $state<number | null>(null)
 
-    let processedMessages = $derived(processMessages(chatMessages))
+    let processedMessages = $derived(processMessagesStable(chatMessages))
+    let awaitingResponse = $derived(
+        streamStatusChecked &&
+            !isStreaming &&
+            !isSending &&
+            !pendingApproval &&
+            !oauthBlockerActive &&
+            !error &&
+            pendingSteeringMessages.length === 0 &&
+            processedMessages.at(-1)?.role === 'user',
+    )
+    let widgetForms = $derived(collectWidgetForms(processedMessages))
+    let widgetResponses = $derived(collectWidgetResponses(processedMessages))
+    setWidgetHost({
+        sendMessage: (text) => handleSubmit(ulid(), text),
+        responseFor: (widgetId, formId) =>
+            widgetResponses.get(widgetFormKey(widgetId, formId)) ?? null,
+    })
+    let firstNewMessageIndex = $derived(
+        processedMessages.findIndex(
+            (m) => m.role === 'assistant' && m.sourceMessageIds.some((id) => newMessageIds.has(id)),
+        ),
+    )
     let lastUserMessageIndex = $derived(processedMessages.findLastIndex((m) => m.role === 'user'))
     let assistantMessageIds = $derived(
         processedMessages.filter((m) => m.role === 'assistant').map((m) => m.origMessageId),
@@ -543,8 +746,10 @@
     // pane is open, the pane follows the newest one instead.
     let chosenArtifactKey = $state<string | null>(null)
     let artifactPaneOpen = $state(false)
+    // A cited source without a link, previewed in the pane instead of an artifact.
+    let previewedCitation = $state<NormalizedCitation | null>(null)
     let activeArtifactKey = $derived(
-        isStreaming && artifactPaneOpen && panelArtifacts.length > 0
+        isStreaming && artifactPaneOpen && !previewedCitation && panelArtifacts.length > 0
             ? (panelArtifacts[panelArtifacts.length - 1]?.key ?? chosenArtifactKey)
             : chosenArtifactKey,
     )
@@ -561,8 +766,15 @@
         } else {
             lastOpenedArtifact = artifact
             chosenArtifactKey = artifact.key
+            previewedCitation = null
             artifactPaneOpen = true
         }
+    }
+
+    function previewCitation(citation: NormalizedCitation) {
+        previewedCitation = citation
+        chosenArtifactKey = null
+        artifactPaneOpen = true
     }
 
     function closeArtifactPane() {
@@ -571,9 +783,16 @@
     }
 
     // Called by the layout when the pane's slide-out transition ends; the
-    // artifact is cleared, which unmounts the pane in the layout.
+    // content is cleared, which unmounts the pane in the layout.
     function closeArtifactPaneFinished() {
         lastOpenedArtifact = null
+        previewedCitation = null
+    }
+
+    function paneContent(): PaneContent | null {
+        if (previewedCitation) return { kind: 'citation', citation: previewedCitation }
+        const artifact = activeArtifact ?? lastOpenedArtifact
+        return artifact ? { kind: 'artifact', artifact } : null
     }
 
     // The streaming assistant message doubles as its own progress indicator once
@@ -592,18 +811,15 @@
             return false
         })
     })
-    let drawerOpenByKey = $state<Record<string, boolean>>({})
-    let citationPreview = $state<{
-        citation: NormalizedCitation
-        documentId: string | null
-    } | null>(null)
-    let citationPreviewOpen = $state(false)
 
     async function copyMessageToClipboard(message: ProcessedMessage) {
         const content = message.content
             .map((block) => {
                 if (block.type === 'text') {
-                    return (block as TextMessageContent).text
+                    // Citation markers only mean something to the renderer.
+                    return stripThinkingContent(block.text, 'thinking')
+                        .replace(/\s*\{omni-cit:[^}]+\}/g, '')
+                        .trim()
                 } else if (block.type === 'tool') {
                     const toolBlock = block as ToolMessageContent
 
@@ -631,20 +847,7 @@
             }, 2000)
         } catch (error) {
             console.error('Failed to copy message:', error)
-            toast.error('Failed to copy message')
-        }
-    }
-
-    async function copyCurrentUrlToClipboard() {
-        try {
-            await copyTextToClipboard(window.location.href)
-            copiedUrl = true
-            setTimeout(() => {
-                copiedUrl = false
-            }, 2000)
-        } catch (error) {
-            console.error('Failed to copy URL:', error)
-            toast.error('Failed to copy link')
+            toast.error("Couldn't copy the message")
         }
     }
 
@@ -664,11 +867,13 @@
         try {
             const response = await fetch(`/api/chat/${stopChatId}/stop`, { method: 'POST' })
             if (!response.ok) {
-                console.error('Failed to stop stream')
+                console.error('Failed to stop stream', { status: response.status })
+                toast.error("Couldn't stop the response. Try again.")
                 stopInProgress = false
             }
         } catch (err) {
             console.error('Failed to stop stream:', err)
+            toast.error("Couldn't stop the response. Check your connection and try again.")
             stopInProgress = false
         }
     }
@@ -720,36 +925,41 @@
         return res
     }
 
-    type CitedSource = { citation: TextCitationParam; normalized: NormalizedCitation }
+    // The index only reads tool calls, tool results and mentions. Streamed text
+    // replaces chatMessages but keeps those blocks, so it reuses the last index:
+    // a new one re-mounts the citation cards of every answer in the chat.
+    let citationIndexCache: { blocks: ContentBlockParam[]; index: CitationDocumentIndex } | null =
+        null
+    let citationDocumentIndex = $derived.by(() => {
+        const messages = getDisplayPath(chatMessages).map((message) => message.message)
+        const blocks = messages.flatMap((message) =>
+            Array.isArray(message.content)
+                ? (message.content as ContentBlockParam[]).filter((block) => block.type !== 'text')
+                : [],
+        )
+        if (citationIndexCache && sameItems(citationIndexCache.blocks, blocks)) {
+            return citationIndexCache.index
+        }
+        const index = buildCitationDocumentIndex(messages)
+        citationIndexCache = { blocks, index }
+        return index
+    })
 
-    function collectSources(message: ProcessedMessage): CitedSource[] {
-        const sources: CitedSource[] = []
-        const sourceSet = new Set<string>()
+    function resolveCitation(citation: TextCitationParam): NormalizedCitation {
+        return normalizeCitation(citation, resolveCitationDocument(citationDocumentIndex, citation))
+    }
+
+    function collectSources(message: ProcessedMessage): NormalizedCitation[] {
+        const sources = new Map<string, NormalizedCitation>()
         for (const block of message.content) {
             if (block.type === 'text' && block.citations) {
                 for (const citation of block.citations) {
-                    const sourceId = sourceIdentityFromCitation(citation)
-                    if (!sourceSet.has(sourceId)) {
-                        sourceSet.add(sourceId)
-                        sources.push({ citation, normalized: normalizeCitation(citation) })
-                    }
+                    const source = resolveCitation(citation)
+                    if (!sources.has(source.sourceId)) sources.set(source.sourceId, source)
                 }
             }
         }
-        return sources
-    }
-
-    // Resolved on click rather than reactively so streaming updates don't rebuild
-    // the index on every delta.
-    function openCitationPreview(citation: TextCitationParam) {
-        const index = buildCitationDocumentIndex(
-            getDisplayPath(chatMessages).map((message) => message.message),
-        )
-        citationPreview = {
-            citation: normalizeCitation(citation),
-            documentId: resolveCitationDocumentId(index, citation),
-        }
-        citationPreviewOpen = true
+        return [...sources.values()]
     }
 
     // Groups messages by parentId, sorted by seq num within each group
@@ -890,6 +1100,7 @@
                 toast.info('The previous response is still in progress. Reconnecting to it now.')
             } else {
                 console.error('Failed to edit message')
+                toast.error('Could not retry the message')
             }
             return
         }
@@ -1122,7 +1333,10 @@
                         ? [{ id: 0, type: 'text', text: message.content }]
                         : (
                               message.content as Array<
-                                  ContentBlockParam | OmniUploadBlock | OmniMentionBlock
+                                  | ContentBlockParam
+                                  | OmniUploadBlock
+                                  | OmniMentionBlock
+                                  | OmniQuoteBlock
                               >
                           )
                               .map((b, bi): MessageContent[number] | null => {
@@ -1139,6 +1353,13 @@
                                           type: 'upload',
                                           uploadId: b.source.upload_id,
                                       }
+                                  }
+                                  if (
+                                      b.type === 'document' &&
+                                      'source' in b &&
+                                      b.source.type === 'omni_quote'
+                                  ) {
+                                      return { id: bi, type: 'quote', text: b.source.text }
                                   }
                                   if (
                                       b.type === 'document' &&
@@ -1378,7 +1599,100 @@
             }
         }
 
+        // A live approval_required event arrives before the paused tool call has a persisted
+        // result, so without this its row reads as stopped while it waits.
+        for (const approval of actionApprovals()) {
+            updateApprovalRequired(approval.tool_call_id, approval.approval_id)
+        }
+
+        for (const [toolCallId, automaticApproval] of [
+            ...data.automaticApprovals.map(
+                ({ toolCallId, approval }) => [toolCallId, approval] as const,
+            ),
+            ...Object.entries(liveAutomaticApprovals),
+        ]) {
+            updateToolBlock(toolCallId, (block) => ({ ...block, automaticApproval }))
+        }
+
+        // A denied call's result is an error, so without this its row reads as failed.
+        for (const { toolCallId, approvalId } of [
+            ...data.deniedApprovals,
+            ...deniedThisVisit.values(),
+        ]) {
+            updateToolBlock(toolCallId, (block) => ({
+                ...block,
+                approval: { approvalId, status: ToolApprovalStatus.Denied },
+            }))
+        }
+
         return result
+    }
+
+    type ProcessedRowInputs = {
+        index: number
+        sources: (ChatMessage | undefined)[]
+        siblings: string
+        message: ProcessedMessage
+    }
+    let processedRowCache = new Map<string, ProcessedRowInputs>()
+    let processedRowContext: unknown[] = []
+
+    /**
+     * processMessages, but a display row whose inputs did not change keeps the
+     * object from the previous run. Every streamed delta replaces chatMessages;
+     * with fresh rows throughout, every earlier answer would re-render (and
+     * re-parse its markdown) once per token.
+     *
+     * A row's inputs are its source messages and its branch position. Tool
+     * results can update a row other than their own, and OAuth and approval state
+     * feeds every row, so any change to those starts all rows afresh; neither happens per token.
+     */
+    function processMessagesStable(messages: ChatMessage[]): ProcessedMessage[] {
+        const fresh = processMessages(messages)
+        const byId = new Map(messages.map((message) => [message.id, message]))
+        const context: unknown[] = [
+            oauthEventByToolCallId,
+            data.pendingOAuth,
+            pendingApproval,
+            data.deniedApprovals,
+            deniedThisVisit.size,
+            data.chat.id,
+            data.automaticApprovals,
+            liveAutomaticApprovals,
+            ...messages.filter(hasToolResult),
+        ]
+        const contextUnchanged = sameItems(context, processedRowContext)
+
+        // Not a SvelteMap: it is filled while processedMessages is derived, and
+        // nothing reads it reactively.
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity
+        const cache = new Map<string, ProcessedRowInputs>()
+        const rows = fresh.map((message, index) => {
+            const sources = message.sourceMessageIds.map((id) => byId.get(id))
+            const siblings = `${message.parentMessageId}:${message.siblingIndex}:${message.siblingIds?.join(',')}`
+            const cached = processedRowCache.get(message.renderKey)
+            const reusable =
+                contextUnchanged &&
+                cached !== undefined &&
+                cached.index === index &&
+                cached.siblings === siblings &&
+                sameItems(cached.sources, sources)
+            const row = reusable ? cached.message : message
+            cache.set(message.renderKey, { index, sources, siblings, message: row })
+            return row
+        })
+        processedRowCache = cache
+        processedRowContext = context
+        return rows
+    }
+
+    function hasToolResult(message: ChatMessage): boolean {
+        const content = message.message.content
+        return Array.isArray(content) && content.some((block) => block.type === 'tool_result')
+    }
+
+    function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+        return a.length === b.length && a.every((item, index) => item === b[index])
     }
 
     function isUserMessage(message: MessageParam) {
@@ -1401,7 +1715,7 @@
     }
 
     function recalcBottomPadding() {
-        if (!lastUserMessageRef || !chatContainerRef || !chatContentRef) return
+        if (!lastUserMessageRef || !chatContainerRef || !chatContentRef || !composerRef) return
         const containerHeight = chatContainerRef.clientHeight
         const userMsgTop = lastUserMessageRef.offsetTop - chatContainerRef.offsetTop - 24
         minChatBottomPadding ??= Number.parseFloat(getComputedStyle(chatContentRef).paddingBottom)
@@ -1409,10 +1723,38 @@
             throw new Error('Chat bottom padding is not a valid computed value')
         }
         const currentPadding = bottomPadding ?? minChatBottomPadding
-        const contentHeight = chatContainerRef.scrollHeight - currentPadding
+        // Measured from the elements, not scrollHeight: that never reports less
+        // than the viewport, so a short chat would get a padding that changes
+        // what it measures, and the next pass a different one.
+        const contentHeight =
+            chatContentRef.offsetTop -
+            chatContainerRef.offsetTop +
+            chatContentRef.offsetHeight -
+            currentPadding +
+            composerRef.offsetHeight
         // Pad so that max scroll aligns the last user message near the top of the viewport (with some breathing room).
         const requiredPadding = userMsgTop + containerHeight - contentHeight
         bottomPadding = requiredPadding > minChatBottomPadding ? requiredPadding : null
+    }
+
+    // Opens a chat at its latest message, as chat apps do, or at its "New" line
+    // when it has unread answers.
+    function jumpToLatest() {
+        requestAnimationFrame(() => {
+            recalcBottomPadding()
+            requestAnimationFrame(() => {
+                if (!chatContainerRef) return
+                if (newDividerRef) {
+                    chatContainerRef.scrollTop +=
+                        newDividerRef.getBoundingClientRect().top -
+                        chatContainerRef.getBoundingClientRect().top
+                } else {
+                    chatContainerRef.scrollTop = chatContainerRef.scrollHeight
+                    isAwayFromBottom = false
+                }
+                updateScrollState()
+            })
+        })
     }
 
     function updateScrollState() {
@@ -1436,14 +1778,16 @@
     onMount(() => {
         artifactPaneState.bind(
             () => ({
-                artifact: activeArtifact ?? lastOpenedArtifact,
+                content: paneContent(),
                 open: artifactPaneOpen,
             }),
             closeArtifactPane,
             closeArtifactPaneFinished,
         )
 
-        if ((page.state as any).stream || data.approvedOAuth) {
+        loadComposerFor(data.chat.id)
+
+        if ((page.state as { stream?: boolean }).stream || data.approvedOAuth) {
             streamResponse(data.chat.id)
         } else {
             void resumeActiveStreamIfNeeded()
@@ -1452,12 +1796,43 @@
         const handleScroll = () => updateScrollState()
         chatContainerRef?.addEventListener('scroll', handleScroll)
         updateScrollState()
+        jumpToLatest()
 
+        // The container too: it changes height when the on-screen keyboard
+        // opens or the phone rotates, and the padding depends on it.
         const resizeObserver = new ResizeObserver(() => {
             recalcBottomPadding()
             updateScrollState()
         })
         if (chatContentRef) resizeObserver.observe(chatContentRef)
+        if (chatContainerRef) resizeObserver.observe(chatContainerRef)
+
+        const unsubscribeRunFinished = chatActivity.onRunFinished((run) => {
+            if (run.chatId === data.chat.id) markReadIfVisible(run.chatId)
+        })
+
+        let seenBeforeHidden: Set<string> | null = null
+        const handleReadState = () => {
+            if (document.visibilityState === 'hidden') {
+                seenBeforeHidden = new Set(chatMessages.map((m) => m.id))
+                // A reply still being written has not been seen.
+                const writing = isStreaming
+                    ? chatMessages.findLast((m) => m.message.role === 'assistant')
+                    : undefined
+                if (writing) seenBeforeHidden.delete(writing.id)
+                void chatActivity.markRead(data.chat.id)
+                return
+            }
+            if (seenBeforeHidden) {
+                const seen = seenBeforeHidden
+                const arrived = chatMessages.filter(
+                    (m) => m.message.role === 'assistant' && !seen.has(m.id),
+                )
+                if (arrived.length > 0) newMessageIds = new Set(arrived.map((m) => m.id))
+            }
+            markReadIfVisible(data.chat.id)
+        }
+        document.addEventListener('visibilitychange', handleReadState)
 
         // When returning to a backgrounded/frozen tab, the SSE connection is
         // often dead without an 'error' event firing. If we're still streaming,
@@ -1469,7 +1844,7 @@
             // The socket is usually dead on return without ever firing 'error'
             // (it can even still report readyState OPEN). Reconnect if it isn't
             // open or no event/heartbeat arrived within the stall window.
-            const stalled = Date.now() - lastStreamEventAt > STREAM_STALL_MS
+            const stalled = Date.now() - lastStreamEventAt > STREAM_RESUME_STALL_MS
             const notOpen = !eventSource || eventSource.readyState !== EventSource.OPEN
             if (stalled || notOpen) reconnectStream?.()
         }
@@ -1490,11 +1865,13 @@
             chatContainerRef?.removeEventListener('scroll', handleScroll)
             resizeObserver.disconnect()
             document.removeEventListener('visibilitychange', handleVisibility)
+            document.removeEventListener('visibilitychange', handleReadState)
+            unsubscribeRunFinished()
             window.removeEventListener('keydown', handleKeyDown)
         }
     })
 
-    function streamResponse(chatId: string) {
+    function streamResponse(chatId: string, mode: StreamMode = 'start') {
         const streamRunId = ++streamRunCounter
         const isCurrentStream = () =>
             streamRunId === streamRunCounter && activeStreamChatId === chatId
@@ -1511,9 +1888,16 @@
             number,
             { id: string; name: string; inputJson: string }
         >()
+        const blockSlots: StreamedBlockSlots = new Map()
+        // Once a response opens, omni-ai has started or joined the run, so a
+        // reconnect must resume it instead of asking for a new answer.
+        let runAttached = mode === 'resume'
         let streamCompleted = false
         let messageEventsReceived = 0
         let pauseEventReceived = false
+        // An event that could not be applied leaves the shown answer incomplete;
+        // once the stream ends, the saved messages replace it.
+        let eventApplyFailed = false
         const pendingToolResults: Array<{
             block: ToolResultBlockParam
             targetMessageId: string | null
@@ -1527,14 +1911,10 @@
         }
 
         const collectStreamingResponse = (
-            block:
-                | ToolUseBlock
-                | TextBlockParam
-                | TextDelta
-                | InputJSONDelta
-                | ToolResultBlockParam
-                | CitationsDelta,
-            blockIdx?: number, // This should be defined for all block types above except ToolResultBlockParam (since this one doesn't come from the LLM)
+            block: StreamedAssistantBlock | ToolResultBlockParam,
+            // The provider's content-block index. Tool results don't come from
+            // the model and have none.
+            blockIdx?: number,
             targetMessageIdOverride?: string | null,
         ) => {
             const targetMessageId =
@@ -1580,109 +1960,7 @@
                 ]
             }
 
-            const existingBlocks = Array.isArray(lastMessage.message.content)
-                ? ([...lastMessage.message.content] as ContentBlockParam[])
-                : []
-            if (block.type === 'text') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for text block')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: block.text,
-                        citations: block.citations ? [...block.citations] : undefined,
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling text block, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        text: existingBlock.text + block.text,
-                        citations: block.citations
-                            ? [...(existingBlock.citations ?? []), ...block.citations]
-                            : existingBlock.citations,
-                    }
-                }
-            } else if (block.type === 'text_delta') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for text_delta')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: block.text,
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling text_delta, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        text: existingBlock.text + block.text,
-                    }
-                }
-            } else if (block.type === 'citations_delta') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for citations_delta')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'text',
-                        text: '',
-                        citations: [block.citation],
-                    })
-                } else {
-                    const existingBlock = existingBlocks[blockIdx]
-                    if (existingBlock.type !== 'text') {
-                        throw new Error(
-                            `Error handling citations_delta, existing block at index ${blockIdx} is not a text block`,
-                        )
-                    }
-                    existingBlocks[blockIdx] = {
-                        ...existingBlock,
-                        citations: [...(existingBlock.citations ?? []), block.citation],
-                    }
-                }
-            } else if (block.type === 'tool_use') {
-                if (blockIdx === undefined) {
-                    throw new Error('blockIdx is required for tool_use block')
-                }
-                if (blockIdx >= existingBlocks.length) {
-                    existingBlocks.push({
-                        type: 'tool_use',
-                        id: block.id,
-                        name: block.name,
-                        input: block.input,
-                    })
-                } else {
-                    const existingToolUseIdx = existingBlocks.findIndex(
-                        (b) => b.type === 'tool_use' && b.id === block.id,
-                    )
-
-                    if (existingToolUseIdx !== -1) {
-                        const existingToolUse = existingBlocks[existingToolUseIdx] as ToolUseBlock
-                        existingBlocks[existingToolUseIdx] = {
-                            ...existingToolUse,
-                            input: block.input,
-                        }
-                    } else {
-                        existingBlocks.push({
-                            type: 'tool_use',
-                            id: block.id,
-                            name: block.name,
-                            input: block.input,
-                        })
-                    }
-                }
-            } else if (block.type === 'tool_result') {
+            if (block.type === 'tool_result') {
                 if (lastMessage.message.role === 'user') {
                     const blocks = lastMessage.message.content
                     if (Array.isArray(blocks)) {
@@ -1690,7 +1968,7 @@
                             ...lastMessage,
                             message: {
                                 ...lastMessage.message,
-                                content: [...blocks, block],
+                                content: upsertToolResult(blocks, block),
                             },
                         })
                     }
@@ -1728,7 +2006,10 @@
                                 ...existingToolResult,
                                 message: {
                                     ...existingToolResult.message,
-                                    content: [...existingToolResult.message.content, block],
+                                    content: upsertToolResult(
+                                        existingToolResult.message.content,
+                                        block,
+                                    ),
                                 },
                             },
                             ...chatMessages.slice(existingToolResultIndex + 1),
@@ -1781,11 +2062,22 @@
                 return
             }
 
+            if (blockIdx === undefined) {
+                throw new Error(`A streamed ${block.type} block has no content-block index`)
+            }
+            const existingBlocks = Array.isArray(lastMessage.message.content)
+                ? (lastMessage.message.content as ContentBlockParam[])
+                : []
             replaceLastMessage({
                 ...lastMessage,
                 message: {
                     ...lastMessage.message,
-                    content: existingBlocks,
+                    content: applyStreamedAssistantBlock(
+                        existingBlocks,
+                        block,
+                        blockIdx,
+                        blockSlots,
+                    ),
                 },
             })
         }
@@ -1799,15 +2091,31 @@
                 eventSource.close()
                 eventSource = null
             }
-            const base = `/api/chat/${chatId}/stream`
+            // The app sends its folder for the chat with every connection; the workspace uses it
+            // only when this connection starts a run. A folder the app no longer shares is left
+            // out, so the chat still answers; the folder button shows the warning.
+            const query = new URLSearchParams()
+            const folder = chatFolders.folderOf(chatId)
+            if (folder && chatFolders.statusOf(folder) === 'ready') {
+                for (const [key, value] of Object.entries(folderStreamParams(folder))) {
+                    query.set(key, value)
+                }
+            }
+            if (resumeFromId) query.set('last_event_id', resumeFromId)
+            const search = query.toString()
             eventSource = new EventSource(
-                resumeFromId ? `${base}?last_event_id=${encodeURIComponent(resumeFromId)}` : base,
+                `/api/chat/${chatId}/stream${search ? `?${search}` : ''}`,
                 { withCredentials: true },
             )
 
             // Each (re)connect gets a fresh stall window so the watchdog below
             // doesn't fire while a new connection is still being established.
             lastStreamEventAt = Date.now()
+
+            eventSource.addEventListener('open', () => {
+                if (!isCurrentStream()) return
+                runAttached = true
+            })
 
             eventSource.addEventListener('message_id', (event) => {
                 if (!isCurrentStream()) return
@@ -1840,7 +2148,7 @@
                 eventSource = null
                 activeStreamChatId = null
                 clearReconnectState()
-                invalidateAll()
+                void reloadPersistedMessages(chatId)
                 subagents.refresh()
                 void resumePendingSteeringAfterTerminal(chatId)
             })
@@ -1883,6 +2191,7 @@
                     scrollUserMessageToTop()
                 } catch (err) {
                     console.error('Failed to reconcile queued steering message:', err)
+                    eventApplyFailed = true
                 }
             })
 
@@ -1893,6 +2202,8 @@
                 reconnectAttempts = 0
                 const { displayName } = modelSelectedEvent.parse(JSON.parse(event.data))
                 streamedModel = { chatId, displayName }
+                // The routed model decides whether follow-up images can be attached.
+                void invalidate(`app:chat:${chatId}`)
             })
 
             eventSource.addEventListener('title', () => {
@@ -1956,6 +2267,9 @@
                             missingStreamMessageId('message_start')
                             return
                         }
+                        // Content-block indexes restart with every message.
+                        blockSlots.clear()
+                        toolUseStateByIndex.clear()
                         // On a reload/reconnect replay, the assistant row was already
                         // persisted at the original message_start and loaded from the DB,
                         // so it is already in chatMessages. Re-appending it would derive
@@ -2042,8 +2356,8 @@
                                     },
                                     data.index,
                                 )
-                            } catch (err) {
-                                // Ignore JSON parse errors for partial input
+                            } catch {
+                                // Partial input JSON doesn't parse until the call is complete.
                             }
                         }
                     } else if (data.type == 'tool_result') {
@@ -2057,8 +2371,25 @@
                     updateScrollState()
                 } catch (err) {
                     console.error('Failed to parse SSE data:', event.data, err)
+                    eventApplyFailed = true
                 } finally {
                     messageEventsReceived += 1
+                }
+            })
+
+            eventSource.addEventListener('tool_approved', (event) => {
+                if (!isCurrentStream()) return
+                try {
+                    const approved: ToolApprovedEvent = JSON.parse(event.data)
+                    liveAutomaticApprovals = {
+                        ...liveAutomaticApprovals,
+                        [approved.tool_call_id]: {
+                            source: parseAutomaticApprovalSource(approved.approval_source),
+                            reason: approved.review_reason,
+                        },
+                    }
+                } catch (err) {
+                    console.error('Failed to parse tool_approved event:', err)
                 }
             })
 
@@ -2101,7 +2432,7 @@
                 }
             })
 
-            eventSource.addEventListener('end_of_stream', () => {
+            eventSource.addEventListener('end_of_stream', (event) => {
                 if (!isCurrentStream()) return
                 const wasStopping = stopInProgress
                 streamCompleted = true
@@ -2111,14 +2442,22 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 eventSource?.close()
                 eventSource = null
                 activeStreamChatId = null
                 clearReconnectState()
 
                 if (messageEventsReceived === 0 && !pauseEventReceived && !error && !wasStopping) {
-                    error = 'Failed to generate response. Please try again.'
+                    if (endOfStreamReason(event.data) === 'no_new_message') {
+                        // The run this stream was meant for had already
+                        // finished and saved its answer.
+                        void reloadPersistedMessages(chatId)
+                    } else {
+                        error = 'Failed to generate response. Please try again.'
+                    }
+                } else if (eventApplyFailed) {
+                    void reloadPersistedMessages(chatId)
                 }
                 void resumePendingSteeringAfterTerminal(chatId)
             })
@@ -2179,11 +2518,12 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 eventSource?.close()
                 eventSource = null
                 activeStreamChatId = null
                 clearReconnectState()
+                if (eventApplyFailed) void reloadPersistedMessages(chatId)
                 if (streamRunId === streamRunCounter && data.chat.id === chatId) {
                     void resumePendingSteeringAfterTerminal(chatId)
                 }
@@ -2223,7 +2563,7 @@
                 activeStreamingMessageId = null
                 stopThinkingText()
                 requestAnimationFrame(() => recalcBottomPadding())
-                userInputRef?.focus()
+                focusComposer()
                 activeStreamChatId = null
                 clearReconnectState()
                 void resumePendingSteeringAfterTerminal(chatId)
@@ -2235,8 +2575,11 @@
 
         streamLastEventId = null
         lastStreamEventAt = Date.now()
-        reconnectStream = () => openStream(streamLastEventId)
-        openStream(null)
+        // Without an event id yet, a reconnect replays the run from its start
+        // ("0"). Asking with no id at all would make omni-ai answer the chat
+        // again: start a new run, or report that nothing is left to answer.
+        reconnectStream = () => openStream(streamLastEventId ?? (runAttached ? '0' : null))
+        openStream(mode === 'resume' ? '0' : null)
 
         // Safety net for the case where the browser never fires an 'error' event
         // after a freeze or half-open connection: if the stream goes silent, force
@@ -2255,27 +2598,73 @@
         }, 5000)
     }
 
-    async function handleApproval(decision: 'approved' | 'denied') {
-        console.log('Tool approval decision requested', { decision, pendingApproval })
-        if (!pendingApproval) {
-            console.warn('Tool approval decision ignored because no pending approval is set', {
-                decision,
+    const questionPending = $derived(
+        (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).some(
+            (approval) => approval.tool_name === ASK_USER_TOOL_NAME,
+        ),
+    )
+
+    const deniedThisVisit = new SvelteMap<string, { toolCallId: string; approvalId: string }>()
+
+    function actionApprovals(): ApprovalRequiredItem[] {
+        return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
+            (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
+        )
+    }
+
+    function handleApproval(decision: ApprovalDecision) {
+        return submitApprovals(
+            actionApprovals(),
+            decision === 'denied' ? 'denied' : 'approved',
+            undefined,
+            decision === 'always_allowed',
+        )
+    }
+
+    let approvalMode = $derived<ApprovalMode>(data.chat.approvalMode)
+
+    async function changeApprovalMode(mode: ApprovalMode) {
+        const chatId = data.chat.id
+        const previous = approvalMode
+        approvalMode = mode
+        userPreferences.set('approvalMode', mode)
+        try {
+            const response = await fetch(`/api/chat/${chatId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ approvalMode: mode }),
             })
+            if (!response.ok) throw new Error(await apiErrorMessage(response))
+        } catch (err) {
+            console.error('Failed to change the approval mode', err)
+            if (data.chat.id === chatId) approvalMode = previous
+            toast.error("Couldn't change the approval mode. Try again.")
+        }
+    }
+
+    function handleQuestionAnswer(approval: ApprovalRequiredItem, answer: QuestionAnswer) {
+        return submitApprovals([approval], 'approved', answer)
+    }
+
+    function handleQuestionSkip(approval: ApprovalRequiredItem) {
+        return submitApprovals([approval], 'denied')
+    }
+
+    async function submitApprovals(
+        items: ApprovalRequiredItem[],
+        decision: 'approved' | 'denied',
+        answer?: QuestionAnswer,
+        alwaysAllow = false,
+    ) {
+        if (!pendingApproval || items.length === 0) {
+            console.warn('Tool approval decision ignored because nothing is pending', { decision })
             return
         }
 
-        const approvalIds = pendingApproval.approvals?.map((approval) => approval.approval_id) ?? [
-            pendingApproval.approval_id,
-        ]
+        const approvalIds = items.map((approval) => approval.approval_id)
         const approvalId = approvalIds[0]
 
         try {
-            console.log('Submitting tool approval decision', {
-                decision,
-                approvalId,
-                approvalIds,
-                chatId: data.chat.id,
-            })
             const response = await fetch(`/api/chat/${data.chat.id}/approve`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2283,35 +2672,35 @@
                     approvalId,
                     approvalIds,
                     decision,
+                    answer,
+                    alwaysAllow,
                 }),
-            })
-            console.log('Tool approval decision response received', {
-                decision,
-                approvalId,
-                approvalIds,
-                status: response.status,
-                ok: response.ok,
             })
 
             if (!response.ok) {
                 const responseText = await response.text().catch(() => null)
                 console.error('Failed to submit approval decision', {
                     decision,
-                    approvalId,
                     approvalIds,
                     status: response.status,
                     responseText,
                 })
+                toast.error("Couldn't send your decision. Try again.")
                 return
             }
 
             const responseBody = (await response.json()) as {
                 denialMessageId?: string | null
-                resume?: boolean
             }
-            const approvalItems = (pendingApproval.approvals ?? [pendingApproval]).filter(
-                (approval) => !approval.agent_run_id,
-            )
+            const approvalItems = items.filter((approval) => !approval.agent_run_id)
+            if (decision === 'denied') {
+                for (const approval of approvalItems) {
+                    deniedThisVisit.set(approval.tool_call_id, {
+                        toolCallId: approval.tool_call_id,
+                        approvalId: approval.approval_id,
+                    })
+                }
+            }
             if (decision === 'denied' && responseBody.denialMessageId) {
                 const firstToolCallId = approvalItems[0]?.tool_call_id
                 const parentMessage = chatMessages.find((message) => {
@@ -2330,7 +2719,10 @@
                         content: [
                             {
                                 type: 'text',
-                                text: 'The user denied approval for this tool call.',
+                                text:
+                                    approval.tool_name === ASK_USER_TOOL_NAME
+                                        ? 'The user skipped the question without answering.'
+                                        : 'The user denied approval for this tool call.',
                             },
                         ],
                         is_error: true,
@@ -2353,20 +2745,35 @@
                 }
             }
 
-            pendingApproval = null
-            console.log('Cleared pending tool approval', { decision, approvalId, approvalIds })
+            // Questions are answered one at a time, so others can still be waiting.
+            const resolved = new Set(approvalIds)
+            const remaining = (pendingApproval.approvals ?? [pendingApproval]).filter(
+                (approval) => !resolved.has(approval.approval_id),
+            )
+            pendingApproval =
+                remaining.length > 0 ? { ...remaining[0], approvals: remaining } : null
 
-            if (responseBody.resume) {
-                console.log('Resuming stream after approval', {
-                    approvalId,
-                    approvalIds,
-                    chatId: data.chat.id,
-                })
+            if (remaining.length === 0) {
                 // Re-trigger stream to resume execution
                 streamResponse(data.chat.id)
             }
         } catch (err) {
             console.error('Error submitting approval:', err, { decision, approvalId })
+            toast.error("Couldn't send your decision. Check your connection and try again.")
+        }
+    }
+
+    let retrying = $state(false)
+
+    async function retryLastUserMessage() {
+        const lastUser = processedMessages.findLast((m) => m.role === 'user')
+        const text = lastUser?.content.find((b): b is TextMessageContent => b.type === 'text')
+        if (!lastUser || !text || retrying) return
+        retrying = true
+        try {
+            await handleEdit(lastUser.origMessageId, text.text)
+        } finally {
+            retrying = false
         }
     }
 
@@ -2414,23 +2821,77 @@
         }
     }
 
-    async function handleSubmit(clientMessageId = ulid()) {
-        if (isSending) return
+    // A send whose response got lost may still have saved the message. Sending
+    // the same draft again reuses its id, which the server and omni-ai dedupe,
+    // so the retry cannot add the message twice.
+    let unconfirmedSend: { id: string; draft: string } | null = null
 
-        const userMsg = userMessage.trim()
-        const readyAttachments = pendingUploads.filter((u) => !u.uploading)
-        if (pendingUploads.some((u) => u.uploading)) {
-            return
+    function composerMessageId(draft: string): string {
+        if (unconfirmedSend?.draft !== draft) unconfirmedSend = { id: ulid(), draft }
+        return unconfirmedSend.id
+    }
+
+    /**
+     * Sends the composer's contents, or, given `widgetText`, a message from a
+     * widget (a follow-up button or form answers) that leaves the composer as is.
+     */
+    async function handleSubmit(
+        clientMessageId: string | null = null,
+        widgetText: string | null = null,
+    ): Promise<boolean> {
+        if (isSending) return false
+
+        const pendingQuestion = (
+            pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+        ).find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)
+        const typedAnswer = userMessage.trim()
+        if (widgetText === null && pendingQuestion && typedAnswer) {
+            const text = quote ? `${quote.replace(/^/gm, '> ')}\n\n${typedAnswer}` : typedAnswer
+            userMessage = ''
+            quote = null
+            await handleQuestionAnswer(pendingQuestion, { selected: [], text })
+            return true
         }
-        if (!userMsg && readyAttachments.length === 0 && mentionedDocs.length === 0) return
+
+        const fromComposer = widgetText === null
+        const userMsg = fromComposer ? userMessage.trim() : widgetText
+        const readyAttachments = fromComposer ? pendingUploads.filter((u) => !u.uploading) : []
+        if (fromComposer && pendingUploads.some((u) => u.uploading)) {
+            return false
+        }
+        if (
+            data.imageSupport === false &&
+            readyAttachments.some((u) => isModelImage(u.contentType))
+        ) {
+            toast.error("Can't send images to this model", {
+                description: chatImageHint(modelLabel),
+            })
+            return false
+        }
+        const submitMentionedDocs = fromComposer ? [...mentionedDocs] : []
+        const submitQuote = fromComposer ? quote : null
+        if (!userMsg && readyAttachments.length === 0 && submitMentionedDocs.length === 0) {
+            return false
+        }
 
         const displayPath = getDisplayPath(chatMessages)
         const parentId = displayPath.length > 0 ? displayPath[displayPath.length - 1].id : undefined
 
         const attachmentIds = readyAttachments.map((u) => u.id)
-        const submitMentionedDocs = [...mentionedDocs]
+        const requestMessageId =
+            clientMessageId ??
+            composerMessageId(
+                JSON.stringify([
+                    userMsg,
+                    attachmentIds,
+                    submitMentionedDocs.map((doc) => doc.document_id),
+                    submitQuote,
+                ]),
+            )
 
         isSending = true
+        offerNotifications()
+        newMessageIds = new Set()
 
         let response: Response
         try {
@@ -2445,13 +2906,15 @@
                     parentId,
                     attachmentIds,
                     mentionedDocuments: submitMentionedDocs,
-                    clientMessageId,
+                    quote: submitQuote ?? undefined,
+                    clientMessageId: requestMessageId,
                 }),
             })
         } catch (err) {
             isSending = false
             console.error('Failed to send message to chat session', err)
-            return
+            toast.error('Message not sent. Check your connection and try again.')
+            return false
         }
 
         if (!response.ok) {
@@ -2461,7 +2924,9 @@
                     retryAfterRun?: boolean
                 } | null
                 if (body?.retryAfterRun) {
-                    setTimeout(() => void handleSubmit(clientMessageId), 150)
+                    return new Promise((resolve) =>
+                        setTimeout(() => resolve(handleSubmit(requestMessageId, widgetText)), 150),
+                    )
                 } else {
                     void resumeActiveStreamIfNeeded()
                     toast.info(
@@ -2469,9 +2934,11 @@
                     )
                 }
             } else {
-                console.error('Failed to send message to chat session')
+                const message = await apiErrorMessage(response)
+                console.error('Failed to send message to chat session', message)
+                toast.error('Message not sent', { description: message })
             }
-            return
+            return false
         }
 
         // Success — build optimistic message and clear composer
@@ -2481,14 +2948,19 @@
             queued?: boolean
             persisted?: boolean
         }
+        if (fromComposer) unconfirmedSend = null
         if (responseBody.persisted) {
-            userMessage = ''
-            mentionedDocs = []
-            pendingUploads = []
+            if (fromComposer) {
+                userMessage = ''
+                quote = null
+                mentionedDocs = []
+                pendingUploads.forEach(revokePreview)
+                pendingUploads = []
+            }
             isSending = false
             await invalidate(`app:chat:${data.chat.id}`)
             void resumeActiveStreamIfNeeded()
-            return
+            return true
         }
         const { messageId } = responseBody
         const wasQueued = responseBody.queued === true
@@ -2504,20 +2976,25 @@
                 ...(doc.content_type ? { content_type: doc.content_type } : {}),
             },
         }))
-        const hasRichBlocks = mentionBlocks.length > 0 || attachmentIds.length > 0
+        const quoteBlocks: UserMessageBlock[] = submitQuote
+            ? [{ type: 'document', source: { type: 'omni_quote', text: submitQuote } }]
+            : []
+        const hasRichBlocks =
+            quoteBlocks.length > 0 || mentionBlocks.length > 0 || attachmentIds.length > 0
         if (hasRichBlocks) {
             for (const up of pendingUploads) {
                 uploadFilenames[up.id] = up.filename
+                uploadContentTypes[up.id] = up.contentType
             }
             const uploadBlocks: UserMessageBlock[] = attachmentIds.map((id) => {
                 const up = pendingUploads.find((u) => u.id === id)
-                const isImage = !!up?.contentType.startsWith('image/')
+                const isImage = isModelImage(up?.contentType)
                 return {
                     type: isImage ? 'image' : 'document',
                     source: { type: 'omni_upload', upload_id: id },
                 }
             })
-            const blocks: UserMessageBlock[] = [...mentionBlocks, ...uploadBlocks]
+            const blocks: UserMessageBlock[] = [...quoteBlocks, ...mentionBlocks, ...uploadBlocks]
             if (userMsg) blocks.push({ type: 'text', text: userMsg })
             messageContent = blocks
         } else {
@@ -2539,9 +3016,13 @@
         }
 
         // Clear composer state only on success. Failure leaves DOM intact.
-        userMessage = ''
-        mentionedDocs = []
-        pendingUploads = []
+        if (fromComposer) {
+            userMessage = ''
+            quote = null
+            mentionedDocs = []
+            pendingUploads.forEach(revokePreview)
+            pendingUploads = []
+        }
         isSending = false
         if (wasQueued) {
             const placeholder = { ...newUserMessage, parentId: null }
@@ -2553,7 +3034,10 @@
                 ]
             }
         } else {
-            chatMessages = [...chatMessages, newUserMessage]
+            // A resent draft that the first attempt had saved comes back with its id.
+            if (!chatMessages.some((message) => message.id === newUserMessage.id)) {
+                chatMessages = [...chatMessages, newUserMessage]
+            }
             selectBranch(newUserMessage.parentId, newUserMessage.id)
             // A new message moves the chat past any paused tool calls, and the
             // server expires their approvals, so their cards must go too.
@@ -2567,85 +3051,27 @@
         if (!wasQueued) {
             streamResponse(data.chat.id)
         }
-    }
-
-    const attachInlineCitations: Attachment = (container: Element) => {
-        const inlineCitations = container.querySelectorAll('.inline-citation')
-        let lastChild
-        for (const child of container.childNodes) {
-            if (child instanceof HTMLElement && !child.classList.contains('inline-citation')) {
-                lastChild = child
-            }
-        }
-
-        if (lastChild) {
-            // Add all citations to the last child
-            for (const inlineCitation of inlineCitations) {
-                container.removeChild(inlineCitation)
-                lastChild.appendChild(inlineCitation)
-            }
-        }
-
-        return () => {}
-    }
-
-    // Remove markdown annotations, reduce consecutive whitespace to a single space, truncate to 80 chars
-    function sanitizeCitedText(text: string) {
-        // Remove markdown formatting
-        let sanitized = text
-            // Remove bold/italic markers
-            .replace(/\*\*([^*]+)\*\*/g, '$1') // **bold**
-            .replace(/\*([^*]+)\*/g, '$1') // *italic*
-            .replace(/__([^_]+)__/g, '$1') // __bold__
-            .replace(/_([^_]+)_/g, '$1') // _italic_
-            // Remove links [text](url)
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-            // Remove inline code
-            .replace(/`([^`]+)`/g, '$1')
-            // Remove headers
-            .replace(/^#+\s+/gm, '')
-            // Replace multiple ellipses with single ellipsis
-            .replace(/\.{2,}/g, '... ')
-            // Reduce consecutive whitespace to single space
-            .replace(/\s+/g, ' ')
-            // Trim
-            .trim()
-
-        // Truncate to 80 chars with ellipsis
-        if (sanitized.length > 80) {
-            sanitized = sanitized.substring(0, 80) + '...'
-        }
-
-        return sanitized
+        return true
     }
 
     function formatMessageTimestamp(date: Date): string {
         return formatChatTimestamp(date, data.user.configuration)
     }
-
-    function extractDomain(url: string): string {
-        try {
-            const urlObj = new URL(url)
-            return urlObj.hostname
-        } catch {
-            return ''
-        }
-    }
 </script>
 
 <svelte:head>
-    <title>{data.chat.title} - Omni</title>
+    <title>{data.chat.title ? `${data.chat.title} - Omni` : 'Omni'}</title>
 </svelte:head>
 
 {#snippet branchNavigation(message: ProcessedMessage)}
     <div
         data-testid={`branch-nav-${message.origMessageId}`}
-        class="text-muted-foreground flex items-center gap-0.5 text-xs opacity-0 transition-opacity group-hover:opacity-100">
+        class="text-muted-foreground can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 flex items-center gap-0.5 text-xs transition-opacity">
         <Button
             data-testid="branch-prev"
             size="icon"
             variant="ghost"
-            class="h-6 w-6 cursor-pointer"
+            class="h-6 w-6 cursor-pointer pointer-coarse:size-8"
             disabled={message.siblingIndex === 0}
             onclick={() => switchBranch(message.parentMessageId ?? null, 'prev')}>
             <ChevronLeft class="h-3.5 w-3.5" />
@@ -2656,7 +3082,7 @@
             data-testid="branch-next"
             size="icon"
             variant="ghost"
-            class="h-6 w-6 cursor-pointer"
+            class="h-6 w-6 cursor-pointer pointer-coarse:size-8"
             disabled={message.siblingIndex === (message.siblingIds?.length ?? 1) - 1}
             onclick={() => switchBranch(message.parentMessageId ?? null, 'next')}>
             <ChevronRight class="h-3.5 w-3.5" />
@@ -2669,22 +3095,64 @@
         <span
             class={cn(
                 'text-muted-foreground text-xs',
-                !alwaysVisible && 'opacity-0 transition-opacity group-hover:opacity-100',
+                !alwaysVisible &&
+                    'can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 transition-opacity',
             )}>
             {formatMessageTimestamp(message.createdAt)}
         </span>
     {/if}
 {/snippet}
 
+{#snippet pendingApprovalCards(pending: ApprovalRequiredEvent)}
+    {@const all = pending.approvals ?? [pending]}
+    {@const actions = all.filter((approval) => approval.tool_name !== ASK_USER_TOOL_NAME)}
+    {@const asked = all.find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)}
+    {@const question = asked ? parseQuestion(asked.tool_input) : null}
+    {#if asked && question}
+        <QuestionCard
+            {question}
+            status="pending"
+            asker={asked.subagent_title}
+            onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
+            onSkip={() => handleQuestionSkip(asked)} />
+    {:else if actions.length > 0}
+        <ToolApprovalCard
+            approvals={actions}
+            canAlwaysAllow={data.skipApprovalsEnabled}
+            onDecide={handleApproval}
+            timezone={data.user.configuration.timezone ?? 'UTC'} />
+    {/if}
+{/snippet}
+
+{#snippet quoteText(text: string, className: string)}
+    <blockquote
+        data-testid="message-quote"
+        title={text}
+        class={cn(
+            'border-input text-muted-foreground line-clamp-4 border-l-2 pl-2.5 text-sm leading-5 break-words whitespace-pre-wrap',
+            className,
+        )}>
+        {text}
+    </blockquote>
+{/snippet}
+
 {#snippet userMessageContent(message: ProcessedMessage, queued = false)}
     {#if editingMessageId === message.origMessageId}
-        <div class="w-full max-w-[80%]">
+        {@const editedQuote = message.content.find(
+            (b): b is QuoteMessageContent => b.type === 'quote',
+        )}
+        <div class="w-full sm:max-w-[80%]">
+            {#if editedQuote}
+                {@render quoteText(editedQuote.text, 'mb-2')}
+            {/if}
+            <!-- 16px on phones: iOS zooms into smaller text fields. -->
             <textarea
-                class="border-border bg-card w-full resize-none rounded-2xl border px-6 py-4 text-sm focus:outline-none"
+                class="border-border bg-card w-full resize-none rounded-2xl border px-4 py-3 text-base focus:outline-none sm:px-6 sm:py-4 sm:text-sm"
                 rows={3}
                 bind:value={editingContent}
                 onkeydown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    // As in the composer: on-screen keyboards have no Shift+Enter.
+                    if (e.key === 'Enter' && !e.shiftKey && !coarsePointer.current) {
                         e.preventDefault()
                         handleEdit(message.origMessageId, editingContent)
                     }
@@ -2713,7 +3181,9 @@
         {@const mentions = message.content.filter(
             (b): b is MentionMessageContent => b.type === 'mention',
         )}
-        <div class="flex max-w-[80%] flex-col items-end gap-1">
+        {@const quoted = message.content.find((b): b is QuoteMessageContent => b.type === 'quote')}
+        {@const widgetResponse = firstText ? parseWidgetResponse(firstText.text) : null}
+        <div class="flex max-w-xl flex-col items-end gap-2">
             {#if mentions.length > 0}
                 <div class="mb-2 flex flex-wrap justify-end gap-1">
                     {#each mentions as m (m.id)}
@@ -2734,22 +3204,46 @@
                 </div>
             {/if}
             {#if uploads.length > 0}
-                <div class="mb-2 flex flex-wrap justify-end gap-1">
+                <div class="mb-2 flex flex-wrap items-center justify-end gap-2">
                     {#each uploads as up (up.uploadId)}
-                        <UploadChip filename={uploadFilenames[up.uploadId]} />
+                        {@const isImage = isModelImage(uploadContentTypes[up.uploadId])}
+                        <UploadChip
+                            filename={uploadFilenames[up.uploadId]}
+                            previewUrl={isImage
+                                ? `/api/uploads/${encodeURIComponent(up.uploadId)}/content`
+                                : undefined}
+                            expandable={isImage} />
                     {/each}
                 </div>
             {/if}
-            {#if firstText}
+            {#if widgetResponse}
+                <WidgetResponseBubble
+                    response={widgetResponse}
+                    form={widgetForms.get(
+                        widgetFormKey(widgetResponse.widgetId, widgetResponse.formId),
+                    ) ?? null}
+                    {queued} />
+            {:else if firstText || quoted}
+                <!-- Shown as typed: as markdown, single line breaks would vanish and
+                     a "#" or "_" in plain text would change its look. -->
                 <div
                     class={cn(
-                        queued ? 'bg-chat-queued-message/40' : 'bg-secondary',
-                        'text-secondary-foreground w-fit rounded-2xl px-6 py-4 text-sm md:text-base',
+                        queued ? 'bg-chat-queued-message/40' : 'bg-muted',
+                        'text-foreground w-fit max-w-full rounded-xl px-4 py-2.5 text-base leading-7 break-words',
                     )}>
-                    {@html marked.parse(firstText.text)}
+                    {#if quoted}
+                        {@render quoteText(quoted.text, firstText ? 'mt-0.5 mb-1.5' : 'my-0.5')}
+                    {/if}
+                    {#if firstText}
+                        <div class="whitespace-pre-wrap">{firstText.text}</div>
+                    {/if}
                 </div>
             {/if}
-            <div class="mx-0.5 mt-1 flex items-center justify-end gap-1">
+            <div
+                class={cn(
+                    'mx-0.5 mt-1 flex items-center justify-end gap-1',
+                    !queued && 'absolute top-full right-0',
+                )}>
                 {@render messageTimestamp(message, queued)}
                 {#if queued}
                     <span class="text-muted-foreground text-xs" aria-hidden="true">·</span>
@@ -2762,26 +3256,30 @@
                     <Button
                         size="icon"
                         variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                        class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
                         aria-label="Retry message"
                         data-testid={`retry-message-${message.origMessageId}`}
                         onclick={() => handleEdit(message.origMessageId, firstText?.text ?? '')}>
                         <RotateCcw class="h-3.5 w-3.5" />
                     </Button>
+                    {#if !widgetResponse}
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
+                            aria-label="Edit message"
+                            onclick={() => {
+                                editingMessageId = message.origMessageId
+                                editingContent = firstText?.text ?? ''
+                            }}>
+                            <Pencil class="h-3.5 w-3.5" />
+                        </Button>
+                    {/if}
                     <Button
                         size="icon"
                         variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
-                        onclick={() => {
-                            editingMessageId = message.origMessageId
-                            editingContent = firstText?.text ?? ''
-                        }}>
-                        <Pencil class="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                        size="icon"
-                        variant="ghost"
-                        class="h-7 w-7 cursor-pointer opacity-0 transition-opacity group-hover:opacity-100"
+                        class="can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 h-7 w-7 cursor-pointer transition-opacity pointer-coarse:size-9"
+                        aria-label="Copy message"
                         onclick={() => copyMessageToClipboard(message)}>
                         {#if copiedMessageId === message.id}
                             <Check class="h-3.5 w-3.5 text-green-600" />
@@ -2795,8 +3293,8 @@
     {/if}
 {/snippet}
 
-{#snippet messageControls(message: ProcessedMessage)}
-    <div class="flex items-center justify-start gap-0.5" data-role="message-controls">
+{#snippet messageControls(message: ProcessedMessage, isLast: boolean)}
+    <div class="flex items-center justify-start gap-1" data-role="message-controls">
         <!-- Copy message, feedback upvote/downvote -->
         <Tooltip.Provider delayDuration={300}>
             <Tooltip.Root>
@@ -2804,14 +3302,15 @@
                     {#snippet child({ props })}
                         <Button
                             {...props}
-                            class="cursor-pointer"
-                            size="icon"
+                            class="cursor-pointer pointer-coarse:size-10"
+                            size="icon-sm"
                             variant="ghost"
+                            aria-label="Copy message"
                             onclick={() => copyMessageToClipboard(message)}>
                             {#if copiedMessageId === message.id}
-                                <Check class="h-4 w-4 text-green-600" />
+                                <Check class="text-success-foreground size-4" />
                             {:else}
-                                <Copy class="h-4 w-4" />
+                                <Copy class="size-4" />
                             {/if}
                         </Button>
                     {/snippet}
@@ -2829,14 +3328,15 @@
                             <Button
                                 {...props}
                                 class={cn(
-                                    'cursor-pointer',
+                                    'cursor-pointer pointer-coarse:size-10',
                                     messageFeedback[message.origMessageId] === 'upvote' &&
-                                        'text-green-600',
+                                        'text-success-foreground',
                                 )}
-                                size="icon"
+                                size="icon-sm"
                                 variant="ghost"
+                                aria-label="Good response"
                                 onclick={() => handleFeedback(message.origMessageId, 'upvote')}>
-                                <ThumbsUp class="h-4 w-4" />
+                                <ThumbsUp class="size-4" />
                             </Button>
                         {/snippet}
                     </Tooltip.Trigger>
@@ -2854,14 +3354,15 @@
                             <Button
                                 {...props}
                                 class={cn(
-                                    'cursor-pointer',
+                                    'cursor-pointer pointer-coarse:size-10',
                                     messageFeedback[message.origMessageId] === 'downvote' &&
-                                        'text-red-600',
+                                        'text-danger-foreground',
                                 )}
-                                size="icon"
+                                size="icon-sm"
                                 variant="ghost"
+                                aria-label="Bad response"
                                 onclick={() => handleFeedback(message.origMessageId, 'downvote')}>
-                                <ThumbsDown class="h-4 w-4" />
+                                <ThumbsDown class="size-4" />
                             </Button>
                         {/snippet}
                     </Tooltip.Trigger>
@@ -2871,167 +3372,96 @@
                 </Tooltip.Root>
             </Tooltip.Provider>
         {/if}
-        <Tooltip.Provider delayDuration={300}>
-            <Tooltip.Root>
-                <Tooltip.Trigger>
-                    {#snippet child({ props })}
-                        <Button
-                            {...props}
-                            class="cursor-pointer"
-                            size="icon"
-                            variant="ghost"
-                            onclick={copyCurrentUrlToClipboard}>
-                            {#if copiedUrl}
-                                <Check class="h-4 w-4 text-green-600" />
-                            {:else}
-                                <Share class="h-4 w-4" />
-                            {/if}
-                        </Button>
-                    {/snippet}
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                    <p>Share</p>
-                </Tooltip.Content>
-            </Tooltip.Root>
-        </Tooltip.Provider>
-    </div>
-{/snippet}
-
-{#snippet citedSourceSummary(citation: NormalizedCitation)}
-    <div class="flex items-center gap-2">
-        {#if citation.isImap}
-            <Mail class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-        {:else if citation.iconHint && getIconFromSearchResult(citation.iconHint)}
-            <img
-                src={getIconFromSearchResult(citation.iconHint)}
-                alt=""
-                class="!m-0 h-4 w-4 flex-shrink-0" />
-        {:else if citation.sourceName === 'Web'}
-            <Globe class="text-muted-foreground h-4 w-4 flex-shrink-0" />
-        {:else}
-            <FileText class="text-muted-foreground h-4 w-4 flex-shrink-0" />
+        {#if isLast}
+            <Tooltip.Provider delayDuration={300}>
+                <Tooltip.Root>
+                    <Tooltip.Trigger>
+                        {#snippet child({ props })}
+                            <Button
+                                {...props}
+                                class="cursor-pointer pointer-coarse:size-10"
+                                size="icon-sm"
+                                variant="ghost"
+                                disabled={isSending || isStreaming || retrying}
+                                aria-label="Retry"
+                                onclick={retryLastUserMessage}>
+                                <RotateCcw class="size-4" />
+                            </Button>
+                        {/snippet}
+                    </Tooltip.Trigger>
+                    <Tooltip.Content>
+                        <p>Retry</p>
+                    </Tooltip.Content>
+                </Tooltip.Root>
+            </Tooltip.Provider>
         {/if}
-        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <p
-                data-testid="drawer-source-title"
-                class="text-muted-foreground text-sm font-semibold">
-                {citation.title}
-            </p>
-            <p class="text-muted-foreground/60 text-xs">
-                {citation.sourceName}
-            </p>
-            {#if citation.isImap}
-                <ImapCitationSource source={citation.iconHint ?? undefined} />
-            {:else if citation.locationLabel}
-                <p class="text-muted-foreground/70 text-xs">
-                    {citation.locationLabel}
-                </p>
-            {/if}
-        </div>
-        {#if citation.href}
-            <ExternalLink class="text-muted-foreground h-3 w-3 flex-shrink-0" />
+        {#if modelLabel}
+            <span data-testid="chat-model" class="text-faint-foreground ml-2 text-xs">
+                {modelLabel}
+            </span>
         {/if}
     </div>
 {/snippet}
 
-{#snippet sourcesDrawer(sources: CitedSource[], drawerKey: string)}
-    <Drawer.Root
-        open={drawerOpenByKey[drawerKey] ?? false}
-        direction="right"
-        autoFocus={true}
-        onOpenChange={(o) => {
-            drawerOpenByKey = { ...drawerOpenByKey, [drawerKey]: o }
-        }}>
-        <Drawer.Trigger>
-            {#snippet child({ props })}
+{#snippet errorAlert(
+    failure: ReturnType<typeof describeChatError>,
+    onRetry: (() => void) | null,
+    retryLabel: string,
+    extraDetail: string | null = null,
+    showProvidersLink = true,
+)}
+    <InlineAlert
+        tone="danger"
+        title={failure.title}
+        description={failure.description ?? undefined}
+        details={[failure.details, extraDetail].filter((part) => part).join('\n') || undefined}>
+        {#snippet action()}
+            {#if onRetry}
                 <Button
-                    {...props}
                     size="sm"
                     variant="outline"
-                    class="cursor-pointer gap-1.5 text-xs">
-                    <BookOpen class="h-3.5 w-3.5" />
-                    {sources.length} source{sources.length > 1 ? 's' : ''}
+                    class="cursor-pointer"
+                    disabled={isSending || retrying}
+                    onclick={onRetry}>
+                    {retryLabel}
                 </Button>
-            {/snippet}
-        </Drawer.Trigger>
-        <Drawer.Content
-            class="m-2 flex max-h-full flex-col overflow-hidden rounded-xl border shadow-lg">
-            <Drawer.Header class="relative px-5 py-3 text-left">
-                <Drawer.Title class="text-base font-semibold">Sources</Drawer.Title>
-                <Drawer.Description class="sr-only">
-                    Cited sources for this response
-                </Drawer.Description>
-                <Drawer.Close
-                    class="ring-offset-background focus-visible:ring-ring absolute top-3 right-4 cursor-pointer rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
-                    <X class="size-4" />
-                    <span class="sr-only">Close</span>
-                </Drawer.Close>
-            </Drawer.Header>
-            <div class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-5">
-                <div class="flex flex-col gap-2">
-                    {#each sources as source (source.normalized.sourceId)}
-                        {#if source.normalized.href}
-                            <!-- eslint-disable svelte/no-navigation-without-resolve -- external URL -->
-                            <a
-                                href={source.normalized.href}
-                                data-testid="drawer-source"
-                                class="hover:bg-muted/40 rounded-lg p-2 px-2.5 text-xs font-normal no-underline transition-colors"
-                                target="_blank"
-                                rel="noopener noreferrer">
-                                {@render citedSourceSummary(source.normalized)}
-                            </a>
-                            <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                        {:else}
-                            <button
-                                type="button"
-                                data-testid="drawer-source"
-                                class="hover:bg-muted/40 w-full cursor-pointer rounded-lg p-2 px-2.5 text-left text-xs font-normal transition-colors"
-                                onclick={() => {
-                                    // A modal drawer and dialog would compete for focus.
-                                    drawerOpenByKey = { ...drawerOpenByKey, [drawerKey]: false }
-                                    openCitationPreview(source.citation)
-                                }}>
-                                {@render citedSourceSummary(source.normalized)}
-                            </button>
-                        {/if}
-                    {/each}
-                </div>
-            </div>
-        </Drawer.Content>
-    </Drawer.Root>
+            {/if}
+        {/snippet}
+        {#snippet link()}
+            {#if data.user.role === 'admin' && showProvidersLink}
+                <a
+                    href="/admin/settings/llm"
+                    class="text-link cursor-pointer underline-offset-2 hover:underline">
+                    Open AI providers
+                </a>
+            {/if}
+        {/snippet}
+    </InlineAlert>
 {/snippet}
 
 <div class="flex h-full flex-col">
     <!-- Chat Container -->
-    <div class="relative flex min-h-0 flex-1 overflow-hidden">
+    <div bind:this={chatAreaRef} class="relative flex min-h-0 flex-1 overflow-hidden">
         <div
             class={cn(
                 'from-background pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b to-transparent transition-opacity duration-300',
                 showTopShadow ? 'opacity-100' : 'opacity-0',
             )}>
         </div>
+        <ChatSeekmap
+            messages={processedMessages}
+            area={chatAreaRef}
+            scroller={chatContainerRef}
+            content={chatContentRef}
+            cleanReply={(text) => stripThinkingContent(text, 'thinking')} />
         <div
             bind:this={chatContainerRef}
-            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto px-4 pt-6">
+            class="flex h-full w-full flex-col overflow-x-hidden overflow-y-auto overscroll-contain pt-6">
             <div
                 bind:this={chatContentRef}
                 data-testid="chat-content"
-                class="mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col gap-1 pb-20"
+                class="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-4 pb-8 sm:px-6"
                 style:padding-bottom={bottomPadding !== null ? `${bottomPadding}px` : undefined}>
-                {#if data.agent}
-                    <div
-                        class="bg-muted/50 mb-4 flex items-center justify-between rounded-lg border px-4 py-2">
-                        <div class="flex items-center gap-2 text-sm">
-                            <span class="text-muted-foreground">Chatting with agent:</span>
-                            <a
-                                href="/agents/{data.agent.id}"
-                                class="cursor-pointer font-medium hover:underline">
-                                {data.agent.name}
-                            </a>
-                        </div>
-                        <span class="text-muted-foreground text-xs">Read-only session</span>
-                    </div>
-                {/if}
                 {#if chatProject}
                     <div
                         class="bg-muted/50 mb-4 flex items-center justify-between rounded-lg border px-4 py-2">
@@ -3076,30 +3506,36 @@
                         </DropdownMenu.Root>
                     </div>
                 {/if}
-                {#if modelLabel}
-                    <div class="flex justify-center">
-                        <span
-                            data-testid="chat-model"
-                            class="text-muted-foreground rounded-full border px-3 py-0.5 text-xs">
-                            {modelLabel}
-                        </span>
-                    </div>
-                {/if}
                 <!-- Existing Messages -->
                 {#each processedMessages as message, i (message.renderKey)}
+                    {#if i === firstNewMessageIndex}
+                        <div
+                            bind:this={newDividerRef}
+                            transition:fade={{ duration: 150 }}
+                            role="separator"
+                            aria-label="New messages"
+                            data-testid="new-messages-divider"
+                            class="text-foreground mt-4 -mb-4 flex items-center gap-3 text-xs font-medium">
+                            <div class="bg-input h-px flex-1"></div>
+                            New
+                            <div class="bg-input h-px flex-1"></div>
+                        </div>
+                    {/if}
                     {#if message.role === 'user'}
                         <!-- User Message -->
                         {#if i === lastUserMessageIndex}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
-                                class="group mt-8 flex w-full min-w-0 flex-col items-end"
+                                data-seekmap-key={message.renderKey}
+                                class="group relative mt-8 flex w-full min-w-0 flex-col items-end"
                                 bind:this={lastUserMessageRef}>
                                 {@render userMessageContent(message)}
                             </div>
                         {:else}
                             <div
                                 data-testid={`chat-message-${message.origMessageId}`}
-                                class="group mt-8 flex w-full min-w-0 flex-col items-end">
+                                data-seekmap-key={message.renderKey}
+                                class="group relative mt-8 flex w-full min-w-0 flex-col items-end">
                                 {@render userMessageContent(message)}
                             </div>
                         {/if}
@@ -3107,9 +3543,9 @@
                         <!-- Assistant Message -->
                         <div
                             data-testid={`chat-message-${message.origMessageId}`}
-                            class="group mt-8 flex w-full min-w-0 flex-col gap-1">
+                            class="group mt-8 flex w-full min-w-0 flex-col gap-4">
                             <div
-                                class="prose prose-sm md:prose-base prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-primary dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
+                                class="prose prose-base prose-headings:font-semibold prose-h1:text-lg prose-h2:text-lg prose-h3:text-base prose-headings:mt-6 prose-headings:mb-2 prose-p:my-3 prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-code:before:content-none prose-code:after:content-none prose-a:text-link dark:prose-invert max-w-none min-w-0 overflow-visible [&_pre_code]:text-inherit">
                                 <ToolCallsGroup
                                     content={message.content}
                                     isStreaming={isStreaming && i === processedMessages.length - 1}
@@ -3130,71 +3566,69 @@
                                         ? panelArtifacts[panelArtifacts.length - 1].key
                                         : null}
                                     onOpenArtifact={toggleArtifactPane}
-                                    onCitationActivate={openCitationPreview}
+                                    {resolveCitation}
+                                    onPreviewCitation={previewCitation}
                                     subagentRuns={subagents.runs} />
                             </div>
                             {#if message.error}
-                                <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={message.error.message}>
-                                        <CircleAlert />
-                                        <Alert.Title>{message.error.message}</Alert.Title>
-                                        {#if streamErrorDetail(message.error)}
-                                            <Alert.Description
-                                                >{streamErrorDetail(
-                                                    message.error,
-                                                )}</Alert.Description>
-                                        {/if}
-                                    </Alert.Root>
-                                </div>
-                                {#if message.error.kind && i === processedMessages.length - 1 && !isStreaming}
-                                    <div class="mt-2 flex px-2">
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            class="cursor-pointer"
-                                            disabled={isSending}
-                                            onclick={() => continueTurn(message.origMessageId)}>
-                                            Continue
-                                        </Button>
-                                    </div>
-                                {/if}
+                                {@const failure = describeChatError(
+                                    message.error.message,
+                                    message.error,
+                                    { isAdmin: data.user.role === 'admin' },
+                                )}
+                                {@render errorAlert(
+                                    failure,
+                                    i !== processedMessages.length - 1 ||
+                                        isStreaming ||
+                                        message.error.usageDenied
+                                        ? null
+                                        : message.error.kind
+                                          ? () => continueTurn(message.origMessageId)
+                                          : retryLastUserMessage,
+                                    message.error.kind ? 'Continue' : 'Retry',
+                                    streamErrorDetail(message.error),
+                                    !message.error.kind &&
+                                        (!message.error.usageDenied ||
+                                            message.error.usageDenied.scope ===
+                                                TOKEN_ALLOWANCE_SCOPE),
+                                )}
                             {/if}
                             {#if error && i === processedMessages.length - 1}
-                                <div class="flex px-2">
-                                    <Alert.Root variant="destructive" title={error}>
-                                        <CircleAlert />
-                                        <Alert.Title>{error}</Alert.Title>
-                                        {#if errorDetail}
-                                            <Alert.Description>{errorDetail}</Alert.Description>
-                                        {/if}
-                                    </Alert.Root>
-                                </div>
+                                {@render errorAlert(
+                                    describeChatError(error, { statusCode: null }),
+                                    isStreaming ? null : retryLastUserMessage,
+                                    'Retry',
+                                    errorDetail,
+                                )}
                             {/if}
                             {#if pendingApproval && !oauthBlockerActive && i === processedMessages.length - 1}
-                                <ToolApprovalCard
-                                    approvals={pendingApproval.approvals ?? [pendingApproval]}
-                                    onDecide={handleApproval} />
+                                {@render pendingApprovalCards(pendingApproval)}
                             {/if}
                             {#if !isStreaming}
                                 {@const sources = collectSources(message)}
                                 {#if sources.length > 0}
-                                    <div class="flex items-center gap-2">
-                                        {@render sourcesDrawer(sources, message.renderKey)}
+                                    <div>
+                                        <SourcesSheet
+                                            {sources}
+                                            userConfiguration={data.user.configuration}
+                                            onPreviewCitation={previewCitation} />
                                     </div>
                                 {/if}
                             {/if}
                             <div
                                 class={cn(
-                                    'flex items-center gap-1',
+                                    '-mt-1 -ml-2 flex items-center gap-1',
                                     i !== processedMessages.length - 1 &&
-                                        'opacity-0 transition-opacity group-hover:opacity-100',
+                                        'can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 transition-opacity',
                                 )}>
                                 {#if message.siblingIds && message.siblingIds.length > 1}
                                     {@render branchNavigation(message)}
                                 {/if}
-                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1)}
-                                    {@render messageControls(message)}
+                                {#if !(isStreaming && i === processedMessages.length - 1) && !(error && i === processedMessages.length - 1) && !(message.error && !message.error.kind)}
+                                    {@render messageControls(
+                                        message,
+                                        i === processedMessages.length - 1,
+                                    )}
                                 {/if}
                             </div>
                         </div>
@@ -3210,27 +3644,41 @@
                 {/each}
 
                 {#if pendingApproval && !oauthBlockerActive && processedMessages[processedMessages.length - 1]?.role !== 'assistant'}
-                    <ToolApprovalCard
-                        approvals={pendingApproval.approvals ?? [pendingApproval]}
-                        onDecide={handleApproval} />
+                    {@render pendingApprovalCards(pendingApproval)}
                 {/if}
 
                 <!-- Streaming AI Response -->
                 {#if (isStreaming && !streamingContentVisible) || (error && processedMessages[processedMessages.length - 1]?.role !== 'assistant')}
-                    <div class="flex px-2">
+                    <div class="mt-8">
                         {#if error}
-                            <Alert.Root variant="destructive" title={error}>
-                                <CircleAlert />
-                                <Alert.Title>{error}</Alert.Title>
-                                {#if errorDetail}
-                                    <Alert.Description>{errorDetail}</Alert.Description>
-                                {/if}
-                            </Alert.Root>
+                            {@render errorAlert(
+                                describeChatError(error),
+                                isStreaming ? null : retryLastUserMessage,
+                                'Retry',
+                                errorDetail,
+                            )}
                         {:else if isStreaming}
-                            <span class="mt-2">
-                                <ThinkingIndicator text={thinkingText} />
-                            </span>
+                            <ThinkingIndicator text={thinkingText} />
                         {/if}
+                    </div>
+                {:else if awaitingResponse}
+                    <!-- The request that should start this reply was lost, e.g. the
+                    tab closed or the connection dropped right after sending. -->
+                    <div class="mt-8">
+                        <InlineAlert
+                            tone="info"
+                            title="No response yet"
+                            description="The last message has not been answered.">
+                            {#snippet action()}
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    class="cursor-pointer"
+                                    onclick={() => streamResponse(data.chat.id)}>
+                                    Get response
+                                </Button>
+                            {/snippet}
+                        </InlineAlert>
                     </div>
                 {/if}
 
@@ -3251,13 +3699,52 @@
                     }} />
             </div>
 
+            <QuoteSelection
+                content={chatContentRef}
+                scroller={chatContainerRef}
+                composer={composerRef}
+                onReply={(text) => {
+                    if (text.length > MAX_QUOTE_LENGTH) {
+                        toast.error('That selection is too long to quote', {
+                            description: 'Select a shorter part of the text.',
+                        })
+                        return
+                    }
+                    quote = text
+                    userInputRef?.focusAtEnd()
+                }} />
+
             {#snippet uploadChips()}
+                {#if quote}
+                    <div
+                        data-testid="composer-quote"
+                        class="bg-accent text-muted-foreground mb-1 flex items-start gap-2 rounded-lg py-1.5 pr-1.5 pl-3 text-sm leading-5">
+                        <Reply class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span class="sr-only">Replying to</span>
+                        <div class="line-clamp-2 min-w-0 flex-1 py-px break-words" title={quote}>
+                            {quote}
+                        </div>
+                        <!-- Enter on this button must not reach the composer, which would send. -->
+                        <button
+                            type="button"
+                            aria-label="Remove quote"
+                            class="hover:text-foreground focus-visible:ring-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-md outline-none focus-visible:ring-2 pointer-coarse:size-8"
+                            onkeydown={(e) => e.stopPropagation()}
+                            onclick={() => {
+                                quote = null
+                                userInputRef?.focus()
+                            }}>
+                            <X class="size-4" />
+                        </button>
+                    </div>
+                {/if}
                 {#if pendingUploads.length > 0}
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                         {#each pendingUploads as up (up.id)}
                             <UploadChip
                                 filename={up.filename}
                                 uploading={up.uploading}
+                                previewUrl={up.previewUrl}
                                 onRemove={() => removePendingUpload(up.id)} />
                         {/each}
                     </div>
@@ -3265,64 +3752,76 @@
             {/snippet}
 
             <!-- Input -->
-            <div class="bg-background sticky bottom-0 flex flex-col items-center pb-4">
-                {#if isAwayFromBottom}
-                    <div
-                        class="pointer-events-none absolute inset-x-0 -top-12 z-20 mx-auto flex w-full max-w-4xl justify-center px-4">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            class="bg-card pointer-events-auto h-9 w-9 cursor-pointer rounded-full shadow-md"
-                            aria-label="Scroll to bottom"
-                            title="Scroll to bottom"
-                            onclick={scrollToBottom}>
-                            <ArrowDown class="h-4 w-4" />
-                        </Button>
+            <!-- mt-auto keeps the composer at the bottom of a chat shorter than the screen, where sticky alone would not move it. -->
+            <div
+                bind:this={composerRef}
+                class="sticky bottom-0 isolate z-20 mt-auto flex flex-col items-center">
+                <div
+                    class="from-background pointer-events-none h-4 w-full bg-gradient-to-t to-transparent sm:h-6">
+                </div>
+                <div
+                    class="bg-background flex w-full flex-col items-center pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-4">
+                    {#if isAwayFromBottom}
+                        <div
+                            class="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-3 flex justify-center">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                class="bg-popover pointer-events-auto size-8 cursor-pointer rounded-full shadow-md pointer-coarse:size-10"
+                                aria-label="Scroll to bottom"
+                                title="Scroll to bottom"
+                                onclick={scrollToBottom}>
+                                <ArrowDown class="h-4 w-4" />
+                            </Button>
+                        </div>
+                    {/if}
+                    <div class="w-full max-w-3xl px-3 sm:px-6">
+                        <input
+                            bind:this={uploadInputEl}
+                            type="file"
+                            multiple
+                            class="hidden"
+                            onchange={(e) =>
+                                handleFilesSelected((e.target as HTMLInputElement).files)} />
+                        <UserInput
+                            bind:this={userInputRef}
+                            bind:value={userMessage}
+                            bind:mentionedDocs
+                            inputMode="chat"
+                            onSubmit={async () => {
+                                await handleSubmit()
+                            }}
+                            onInput={(v) => (userMessage = v)}
+                            onAttachClick={() => uploadInputEl?.click()}
+                            onFilesDropped={(files) => handleFilesSelected(files)}
+                            attachments={uploadChips}
+                            placeholders={{
+                                chat: questionPending ? 'Or reply directly…' : 'Reply...',
+                                search: 'Search for something else...',
+                            }}
+                            {isStreaming}
+                            allowSubmitWhileStreaming
+                            {stopInProgress}
+                            isLoading={isSending}
+                            canSubmit={!isSending &&
+                                !pendingUploads.some((u) => u.uploading) &&
+                                (userMessage.trim().length > 0 ||
+                                    mentionedDocs.length > 0 ||
+                                    pendingUploads.filter((u) => !u.uploading).length > 0)}
+                            onStop={handleStop}
+                            fixedModelLabel={modelLabel}
+                            maxWidth="max-w-none" />
+                        <div class="mt-1 flex justify-end">
+                            <ApprovalModeMenu
+                                mode={approvalMode}
+                                autoAllowed={data.skipApprovalsEnabled}
+                                hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
+                                onChange={changeApprovalMode} />
+                        </div>
                     </div>
-                {/if}
-                <div class="w-full max-w-4xl">
-                    <input
-                        bind:this={uploadInputEl}
-                        type="file"
-                        multiple
-                        class="hidden"
-                        onchange={(e) =>
-                            handleFilesSelected((e.target as HTMLInputElement).files)} />
-                    <UserInput
-                        bind:this={userInputRef}
-                        bind:value={userMessage}
-                        bind:mentionedDocs
-                        inputMode="chat"
-                        onSubmit={handleSubmit}
-                        onInput={(v) => (userMessage = v)}
-                        onAttachClick={() => uploadInputEl?.click()}
-                        onFilesDropped={(files) => handleFilesSelected(files)}
-                        attachments={uploadChips}
-                        modeSelectorEnabled={false}
-                        placeholders={{
-                            chat: 'Ask a follow-up...',
-                            search: 'Search for something else...',
-                        }}
-                        {isStreaming}
-                        allowSubmitWhileStreaming
-                        {stopInProgress}
-                        isLoading={isSending}
-                        canSubmit={!isSending &&
-                            !pendingUploads.some((u) => u.uploading) &&
-                            (userMessage.trim().length > 0 ||
-                                mentionedDocs.length > 0 ||
-                                pendingUploads.filter((u) => !u.uploading).length > 0)}
-                        onStop={handleStop}
-                        maxWidth="max-w-4xl" />
                 </div>
             </div>
         </div>
     </div>
 </div>
-
-<CitationDocumentDialog
-    bind:open={citationPreviewOpen}
-    citation={citationPreview?.citation ?? null}
-    documentId={citationPreview?.documentId ?? null}
-    userConfiguration={data.user.configuration} />
