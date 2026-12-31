@@ -20,8 +20,8 @@
     import {
         MessageCircle,
         MoreHorizontal,
-        Star,
-        StarOff,
+        Pin,
+        PinOff,
         Share,
         Check,
         Pencil,
@@ -561,7 +561,7 @@
 
         {#if data.starredChats.length > 0}
             <SidebarGroup class="p-0">
-                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Starred</SidebarGroupLabel>
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Pinned</SidebarGroupLabel>
                 <SidebarGroupContent>
                     <SidebarMenu>
                         {#each data.starredChats as chat (chat.id)}
@@ -692,13 +692,13 @@
                                         size="icon-sm"
                                         class="cursor-pointer pointer-coarse:size-10"
                                         aria-label={currentChat.isStarred
-                                            ? 'Unstar chat'
-                                            : 'Star chat'}
+                                            ? 'Unpin chat'
+                                            : 'Pin chat'}
                                         onclick={() => toggleStar(currentChat)}>
                                         {#if currentChat.isStarred}
-                                            <StarOff class="size-4" />
+                                            <PinOff class="size-4" />
                                         {:else}
-                                            <Star class="size-4" />
+                                            <Pin class="size-4" />
                                         {/if}
                                     </Button>
                                     <Button
@@ -826,11 +826,11 @@
             <DropdownMenu.Content side="right" align="start">
                 <DropdownMenu.Item onclick={() => toggleStar(chat)} class="cursor-pointer">
                     {#if chat.isStarred}
-                        <StarOff class="size-4" />
-                        <span>Unstar</span>
+                        <PinOff class="size-4" />
+                        <span>Unpin</span>
                     {:else}
-                        <Star class="size-4" />
-                        <span>Star</span>
+                        <Pin class="size-4" />
+                        <span>Pin</span>
                     {/if}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
