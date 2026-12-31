@@ -174,7 +174,7 @@
             aria-invalid={invalid}
             class={cn(
                 buttonVariants({ variant: 'outline' }),
-                'w-full cursor-pointer justify-between font-normal',
+                'w-full cursor-pointer justify-between px-3 font-normal',
                 !value && 'text-muted-foreground',
             )}>
             {value ? displayFieldValue(field, value) : 'Pick a date'}

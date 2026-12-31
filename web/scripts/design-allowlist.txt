@@ -31,7 +31,6 @@ src/lib/components/ui/calendar/calendar-year-select.svelte:native-select
 src/lib/components/ui/chart/chart-tooltip.svelte:dashed-border
 src/lib/components/user-input.svelte:button-cursor
 src/lib/components/web-connector-form.svelte:button-cursor
-src/lib/components/widgets/widget-elements.svelte:dark-variant
 src/lib/themes/dark.ts:dark-variant
 src/lib/themes/engine.ts:dark-variant
 src/lib/utils/sources.ts:dark-variant

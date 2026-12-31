@@ -19,8 +19,9 @@
 
 {#each elements as element, i (i)}
     {#if element.type === 'text'}
+        <!-- The widget sits inside `not-prose`, which switches off nested `prose` styles too. -->
         <div
-            class="prose prose-sm prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-link dark:prose-invert max-w-none [&_:first-child]:mt-0 [&_:last-child]:mb-0">
+            class="[&_a]:text-link text-sm leading-6 [&_:first-child]:mt-0 [&_:is(h1,h2,h3,h4)]:mt-4 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:last-child]:mb-0 [&_a]:hover:underline [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-5">
             <MarkdownMessage content={element.markdown} />
         </div>
     {:else if element.type === 'metrics'}

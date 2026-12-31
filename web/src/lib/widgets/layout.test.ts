@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasLongOption, metricsLayout } from './layout'
+import { categoryAxis, hasLongOption, metricsLayout } from './layout'
 
 const metrics = (count: number, value = '$1.2M') =>
     Array.from({ length: count }, (_, i) => ({ label: `Metric ${i}`, value }))
@@ -29,5 +29,34 @@ describe('hasLongOption', () => {
         const long = { value: 'all', label: 'Everything in the current view' }
         expect(hasLongOption([short])).toBe(false)
         expect(hasLongOption([short, long])).toBe(true)
+    })
+})
+
+describe('categoryAxis', () => {
+    const stages = ['Contract sent', 'Presentation scheduled', 'Decision maker bought in']
+
+    it('leaves labels that fit alone', () => {
+        const quarters = ['Q1', 'Q2', 'Q3', 'Q4']
+        expect(categoryAxis(quarters, 500)).toMatchObject({ ticks: quarters, lines: 1 })
+    })
+
+    it('wraps between words when there is room', () => {
+        const axis = categoryAxis(stages, 330)
+        expect(axis).toMatchObject({ ticks: stages, maxLength: null, lines: 2 })
+        expect(axis.wrapWidth).toBeCloseTo(102)
+    })
+
+    it('shortens labels when a word is too wide', () => {
+        expect(categoryAxis(stages, 180)).toMatchObject({ wrapWidth: null, maxLength: 8 })
+    })
+
+    it('skips labels when there are too many categories', () => {
+        const days = Array.from(
+            { length: 30 },
+            (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`,
+        )
+        const { ticks } = categoryAxis(days, 500)
+        expect(ticks[0]).toBe('2026-12-01')
+        expect(ticks.length * (10 * 6.5 + 8)).toBeLessThanOrEqual(500 + 73)
     })
 })
