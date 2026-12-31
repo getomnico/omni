@@ -208,10 +208,12 @@
             {@render children()}
 
             {#if data.hasWriteTools}
-                <SourceWriteToolsCard
-                    sourceId={data.source.id}
-                    allowWriteTools={(data.source.config as Record<string, unknown>).read_only ===
-                        false} />
+                <Section title="Actions">
+                    <SourceWriteToolsCard
+                        sourceId={data.source.id}
+                        allowWriteTools={(data.source.config as Record<string, unknown>)
+                            .read_only === false} />
+                </Section>
             {/if}
 
             {#if !isSyncDisabled}
