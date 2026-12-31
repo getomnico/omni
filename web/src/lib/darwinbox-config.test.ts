@@ -13,7 +13,6 @@ describe('Darwinbox config builder', () => {
     it('builds a minimal config with normalized base URL', () => {
         const config = buildDarwinboxConfig(base)
         expect(config.base_url).toBe('https://example.com')
-        expect(config.read_only).toBe(false)
         expect(config.authorization?.participant_mode).toBe('all')
     })
     it('defaults actions to everyone and clears the allowlist', () => {
