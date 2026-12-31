@@ -5,6 +5,7 @@
     import { Button } from '$lib/components/ui/button'
     import { cn } from '$lib/utils'
     import type { TableCell, TableElement } from '$lib/widgets/schema'
+    import { sortValues } from '$lib/widgets/sort'
 
     type Props = { element: TableElement }
     let { element }: Props = $props()
@@ -41,7 +42,8 @@
         if (!sort) return filtered
         const { key, direction } = sort
         const factor = direction === 'asc' ? 1 : -1
-        return [...filtered].sort((a, b) => factor * compareCells(a[key], b[key]))
+        const valueOf = sortValues(element.rows.map((row) => row[key]))
+        return [...filtered].sort((a, b) => factor * compareCells(valueOf(a[key]), valueOf(b[key])))
     })
     let pageCount = $derived(Math.max(1, Math.ceil(sorted.length / element.page_size)))
     let currentPage = $derived(Math.min(page, pageCount - 1))
