@@ -23,6 +23,12 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
         registrationPromise = Promise.resolve(null)
         return registrationPromise
     }
+    // The desktop app shows its own pages when the workspace can't be reached, and its webview
+    // would otherwise keep serving a cached workspace after an update.
+    if (window.omniDesktop) {
+        registrationPromise = unregisterAll().then(() => null)
+        return registrationPromise
+    }
 
     registrationPromise = navigator.serviceWorker
         .register('/service-worker.js')
@@ -72,4 +78,9 @@ function wireUpdateFlow(registration: ServiceWorkerRegistration): void {
             }
         })
     })
+}
+
+async function unregisterAll(): Promise<void> {
+    const registrations = await navigator.serviceWorker.getRegistrations().catch(() => [])
+    await Promise.all(registrations.map((registration) => registration.unregister()))
 }

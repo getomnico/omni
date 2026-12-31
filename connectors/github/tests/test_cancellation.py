@@ -17,9 +17,12 @@ async def test_cancel_running_sync(
     for i in range(1, 51):
         mock_github_api.add_issue("octocat", "Hello-World", i, title=f"Issue {i}")
 
+    # Keep the sync busy for about 5 seconds, so it is still running when we cancel.
+    mock_github_api.comments_delay_seconds = 0.1
+
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": source_id, "sync_type": "full"},
+        json={"source_id": source_id, "sync_mode": "full"},
     )
     assert resp.status_code == 200
     sync_run_id = resp.json()["sync_run_id"]

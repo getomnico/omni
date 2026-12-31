@@ -22,6 +22,14 @@ class _FakeRepo:
         return [_Record()]
 
 
+class _FakeProvider:
+    provider_type = "openai_compatible"
+
+
+async def _fake_saved(provider_id: str):
+    return _Record()
+
+
 class _Resolved:
     def __init__(self, supports_vision: bool):
         self.supports_vision = supports_vision
@@ -91,21 +99,18 @@ async def test_list_models_defaults_to_no_vision_when_unresolvable(monkeypatch):
 async def test_catalog_endpoint_lists_full_catalog_shortlist_stays_small(monkeypatch):
     from routers import model_providers as mp
 
-    async def fake_list(provider_type, provider, req, limit=3):
+    async def fake_list(provider_type, provider, limit=3):
         return [
             mp.AvailableModel(model_id=str(i), display_name=str(i))
             for i in range(limit)
         ]
 
     monkeypatch.setattr(mp, "_list_provider_models", fake_list)
-    monkeypatch.setattr(mp, "_build_provider", lambda provider_type, req: object())
+    monkeypatch.setattr(mp, "_saved_provider", _fake_saved)
+    monkeypatch.setattr(mp, "_build_provider", lambda record: _FakeProvider())
 
-    catalog = await mp.list_provider_model_catalog(
-        "openai_compatible", mp.TestModelRequest()
-    )
-    shortlist = await mp.list_provider_models(
-        "openai_compatible", mp.TestModelRequest()
-    )
+    catalog = await mp.list_provider_model_catalog("p1")
+    shortlist = await mp.list_provider_models("p1")
 
     assert len(catalog.models) == mp.DISCOVERY_CATALOG_LIMIT
     assert len(shortlist.models) == mp.DISCOVERED_MODELS_LIMIT
@@ -115,17 +120,14 @@ async def test_catalog_endpoint_lists_full_catalog_shortlist_stays_small(monkeyp
 async def test_list_endpoints_swallow_provider_errors(monkeypatch):
     from routers import model_providers as mp
 
-    def boom(provider_type, req):
+    def boom(record):
         raise RuntimeError("bad config")
 
+    monkeypatch.setattr(mp, "_saved_provider", _fake_saved)
     monkeypatch.setattr(mp, "_build_provider", boom)
 
-    catalog = await mp.list_provider_model_catalog(
-        "openai_compatible", mp.TestModelRequest()
-    )
-    shortlist = await mp.list_provider_models(
-        "openai_compatible", mp.TestModelRequest()
-    )
+    catalog = await mp.list_provider_model_catalog("p1")
+    shortlist = await mp.list_provider_models("p1")
 
     assert catalog.models == []
     assert shortlist.models == []

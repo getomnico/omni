@@ -1,4 +1,5 @@
 import type { Component } from 'svelte'
+import type { SetupStepProps } from '$lib/setup/types'
 
 export interface AdminNavItem {
     /** Unique within the nav. An item with a core item's id replaces it. */
@@ -30,9 +31,17 @@ export interface ChatSlotProps {
     submitFeedback: (messageId: string, type: ChatFeedbackType) => Promise<boolean>
 }
 
+/** Props for the `sidebar.footer` slot, rendered above the user menu in the sidebar. */
+export interface SidebarFooterSlotProps {
+    isAdmin: boolean
+    /** The value this extension's `layoutLoad` returned, or undefined if it has none or failed. */
+    extensionData: unknown
+}
+
 /** Props each named slot passes to the components that fill it. */
 export interface ExtensionSlotProps {
     'chat.afterMessages': ChatSlotProps
+    'sidebar.footer': SidebarFooterSlotProps
 }
 
 export type ExtensionSlotName = keyof ExtensionSlotProps
@@ -46,4 +55,6 @@ export interface OmniExtension {
     id: string
     adminNav?: AdminNavItem[]
     slots?: OmniExtensionSlots
+    /** Components for the setup steps this extension's server part defines, by step id. */
+    setupSteps?: Record<string, Component<SetupStepProps>>
 }

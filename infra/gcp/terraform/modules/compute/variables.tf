@@ -29,6 +29,11 @@ variable "custom_domain" {
   type        = string
 }
 
+variable "load_balancer_ip" {
+  description = "External IP of the load balancer in front of web"
+  type        = string
+}
+
 variable "vpc_connector_id" {
   description = "VPC Access Connector ID for Cloud Run"
   type        = string
@@ -75,7 +80,7 @@ variable "database_name" {
 }
 
 variable "database_username" {
-  description = "Database username"
+  description = "Admin username. The services use this name followed by _service."
   type        = string
 }
 
@@ -86,8 +91,8 @@ variable "redis_url" {
 }
 
 # Secrets (Secret Manager secret IDs)
-variable "database_password_secret_id" {
-  description = "Secret Manager secret ID for database password"
+variable "database_service_password_secret_id" {
+  description = "Secret Manager ID of the password of the services' database login"
   type        = string
 }
 
@@ -97,14 +102,24 @@ variable "encryption_key_secret_id" {
   type        = string
 }
 
-variable "encryption_salt_secret_id" {
-  description = "Secret Manager secret ID for encryption salt"
+variable "service_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each service, by service name"
+  type        = map(string)
+}
+
+variable "connector_secrets_key_id" {
+  description = "Secret Manager ID of the key that connector secrets are computed from"
   type        = string
 }
 
-variable "all_secret_ids" {
-  description = "List of all secret IDs for IAM binding"
-  type        = list(string)
+variable "connector_secret_ids" {
+  description = "Secret Manager IDs of the secrets that identify each connector, by connector name"
+  type        = map(string)
+}
+
+variable "encryption_salt_secret_id" {
+  description = "Secret Manager secret ID for encryption salt"
+  type        = string
 }
 
 # Storage
@@ -188,7 +203,7 @@ variable "embedding_batch_monitor_poll_interval" {
 variable "semantic_search_timeout_ms" {
   description = "Timeout in milliseconds for semantic search"
   type        = string
-  default     = "1000"
+  default     = "5000"
 }
 
 variable "rag_context_window" {
@@ -236,12 +251,6 @@ variable "slack_max_age_days" {
   default     = "730"
 }
 
-variable "webhook_renewal_check_interval_seconds" {
-  description = "Interval in seconds for webhook renewal checks"
-  type        = string
-  default     = "3600"
-}
-
 # Common Service Configuration
 variable "rust_log" {
   description = "Rust log level"
@@ -277,12 +286,6 @@ variable "ai_answer_enabled" {
   description = "Enable AI answer feature"
   type        = string
   default     = "true"
-}
-
-variable "agents_enabled" {
-  description = "Enable background/scheduled agents feature"
-  type        = string
-  default     = "false"
 }
 
 variable "enabled_connectors" {
@@ -337,4 +340,9 @@ variable "service_version" {
   description = "Service version for OpenTelemetry"
   type        = string
   default     = "0.1.0"
+}
+
+variable "project_number" {
+  description = "GCP project number, part of the service URLs"
+  type        = string
 }

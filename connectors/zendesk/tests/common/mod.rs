@@ -1,13 +1,16 @@
+use shared::test_utils::{TEST_CALLER_SECRET, test_callers};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
+use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
     sync_manager::SyncManager,
 };
 use omni_connector_sdk::{SdkClient, SyncContext};
 use serde_json::{Value as JsonValue, json};
+use shared::AIClient;
 use shared::db::repositories::SyncRunRepository;
 use shared::models::{SyncRun, SyncStatus, SyncType};
 use shared::storage::ObjectStorage;
@@ -38,6 +41,7 @@ impl Fixture {
             std::env::set_var("PORT", "0");
         }
         let test_env = TestEnvironment::new().await?;
+        let connector_secrets = ConnectorSecrets::new("test-connector-secrets-key");
         let config = ConnectorManagerConfig {
             database: DatabaseConfig {
                 database_url: "postgresql://test:test@localhost/test".to_string(),
@@ -49,6 +53,7 @@ impl Fixture {
                 redis_url: "redis://localhost".to_string(),
             },
             port: 0,
+            ai_service_url: test_env.mock_ai_server.base_url.clone(),
             max_concurrent_syncs: 10,
             max_concurrent_syncs_per_type: 3,
             scheduler_interval_seconds: 30,
@@ -58,6 +63,7 @@ impl Fixture {
             sync_backoff_base_seconds: 30,
             sync_backoff_max_seconds: 3600,
             sync_max_consecutive_failures: 10,
+            connector_demand_url: None,
         };
         let redis_client = redis::Client::open(config.redis.redis_url.clone())?;
         let sync_manager = Arc::new(SyncManager::new(
@@ -74,6 +80,12 @@ impl Fixture {
         let app = create_app(AppState {
             db_pool: test_env.db_pool.clone(),
             redis_client,
+            ai_client: AIClient::new(
+                test_env.mock_ai_server.base_url.clone(),
+                TEST_CALLER_SECRET.to_string(),
+            ),
+            callers: test_callers(),
+            connector_secrets: connector_secrets.clone(),
             extraction_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 config.extraction_concurrency,
             )),
@@ -89,7 +101,10 @@ impl Fixture {
         });
         Ok(Self {
             test_env,
-            sdk_client: SdkClient::new(&format!("http://{addr}")),
+            sdk_client: SdkClient::new(
+                &format!("http://{addr}"),
+                &connector_secrets.secret_for("zendesk")?,
+            )?,
             _server: server,
         })
     }

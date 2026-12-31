@@ -1,11 +1,18 @@
 """Provider catalog: lists pluggable providers and validates their configs for the settings UI."""
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from embeddings import EmbeddingProvider, embedding_providers
+from db import EmbeddingProvidersRepository
+from embeddings import (
+    EmbeddingProvider,
+    create_embedding_provider,
+    embedding_providers,
+)
+from outbound import connection_failure_message
 from provider_registry import (
     ConfigValue,
     FieldType,
@@ -15,13 +22,11 @@ from provider_registry import (
     ProviderSpec,
     ProviderTier,
 )
-from web_providers import WebFetchProvider, WebSearchProvider, WebSearchRequest
+from web_providers import WebFetchProvider, WebSearchProvider
 from web_providers.registry import web_fetch_providers, web_search_providers
 
 router = APIRouter(prefix="/provider-catalog", tags=["provider-catalog"])
 logger = logging.getLogger(__name__)
-
-AnyProvider = EmbeddingProvider | WebSearchProvider | WebFetchProvider
 
 _REGISTRIES: dict[
     ProviderKind,
@@ -65,13 +70,17 @@ class ProviderSpecOut(BaseModel):
 class ValidateConfigRequest(BaseModel):
     config: dict[str, ConfigValue]
     existing_config: dict[str, ConfigValue] | None = None
-    test_connection: bool = False
 
 
 class ValidateConfigResponse(BaseModel):
     ok: bool
     error: str | None = None
     config: dict[str, ConfigValue] | None = None
+
+
+class TestConnectionResponse(BaseModel):
+    ok: bool
+    error: str | None = None
 
 
 def _spec_out(spec: ProviderSpec) -> ProviderSpecOut:
@@ -82,7 +91,9 @@ def _spec_out(spec: ProviderSpec) -> ProviderSpecOut:
         tier=spec.tier,
         featured=spec.featured,
         maintainer=(
-            ProviderMaintainerOut(name=spec.maintainer.name, contact=spec.maintainer.contact)
+            ProviderMaintainerOut(
+                name=spec.maintainer.name, contact=spec.maintainer.contact
+            )
             if spec.maintainer
             else None
         ),
@@ -103,17 +114,6 @@ def _spec_out(spec: ProviderSpec) -> ProviderSpecOut:
     )
 
 
-async def _check_connection(provider: AnyProvider) -> None:
-    if isinstance(provider, EmbeddingProvider):
-        chunks = await provider.generate_embeddings("connection test", "query", None, "none")
-        if not chunks:
-            raise RuntimeError("Provider returned no embeddings")
-    elif isinstance(provider, WebSearchProvider):
-        await provider.search(WebSearchRequest(query="connection test", limit=1))
-    else:
-        await provider.fetch("https://example.com")
-
-
 @router.get("/{kind}", response_model=list[ProviderSpecOut])
 async def list_providers(kind: ProviderKind) -> list[ProviderSpecOut]:
     return [_spec_out(spec) for spec in _REGISTRIES[kind].specs()]
@@ -130,17 +130,36 @@ async def validate_config(
 
     try:
         config = spec.normalize_config(body.config, body.existing_config)
-        provider = spec.build(config)
+        spec.build(config)
     except ValueError as e:
         return ValidateConfigResponse(ok=False, error=str(e))
 
-    if body.test_connection:
-        try:
-            await _check_connection(provider)
-        except Exception as e:
-            logger.info(
-                "Connection test failed for %s provider '%s': %s", kind.value, provider_type, e
-            )
-            return ValidateConfigResponse(ok=False, error=f"Connection failed: {e}")
-
     return ValidateConfigResponse(ok=True, config=config)
+
+
+@router.post(
+    "/embedding/saved/{provider_id}/test", response_model=TestConnectionResponse
+)
+async def test_embedding_provider(provider_id: str) -> TestConnectionResponse:
+    """Embeds a few words with a saved provider. Callers never send an address.
+
+    This includes deleted rows: the web app saves a config as one to test it
+    before the provider is added or changed.
+    """
+    record = await EmbeddingProvidersRepository().get(provider_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    try:
+        provider = create_embedding_provider(record.provider_type, record.config)
+        chunks = await asyncio.wait_for(
+            provider.generate_embeddings("connection test", "query", None, "none"),
+            timeout=60,
+        )
+        if not chunks:
+            raise RuntimeError("Provider returned no embeddings")
+    except Exception as e:
+        logger.info(
+            "Connection test failed for embedding provider %s: %s", provider_id, e
+        )
+        return TestConnectionResponse(ok=False, error=connection_failure_message(e))
+    return TestConnectionResponse(ok=True)

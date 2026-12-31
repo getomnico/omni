@@ -7,6 +7,7 @@ import {
 } from '$lib/server/db/connector-configs'
 import { validateWindshiftServerUrl } from '$lib/server/windshift-server-config'
 import { revokeDynamicallyRegisteredClient } from '$lib/server/oauth/connectorOAuth'
+import { changedFields, configFields, emitAdminEvent } from '$lib/server/extensions/admin-events'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -21,7 +22,8 @@ export const GET: RequestHandler = async ({ locals }) => {
     return json(configs)
 }
 
-export const POST: RequestHandler = async ({ locals, request }) => {
+export const POST: RequestHandler = async (event) => {
+    const { locals, request } = event
     if (!locals.user || locals.user.role !== 'admin') {
         throw error(403, 'Admin access required')
     }
@@ -60,10 +62,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
             typeof existingConfig.oauth_registration_access_token === 'string')
     const hasSubmittedClientCredentials = Boolean(
         clientIdChanged &&
-            typeof submittedClientId === 'string' &&
-            typeof config.oauth_client_secret === 'string' &&
-            config.oauth_client_secret.trim() &&
-            config.oauth_client_secret !== '••••••••',
+        typeof submittedClientId === 'string' &&
+        typeof config.oauth_client_secret === 'string' &&
+        config.oauth_client_secret.trim() &&
+        config.oauth_client_secret !== '••••••••',
     )
     const replacesDynamicClient = clientIdChanged || dcrTokenReplaced
     if (replacesDynamicClient && hadDynamicClient) {
@@ -139,5 +141,16 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     }
 
     const result = await upsertConnectorConfig(provider, nextConfig, locals.user.id)
+    const changes = changedFields(
+        existing ? configFields(existing.config) : null,
+        configFields(nextConfig),
+    )
+    if (changes.length > 0) {
+        await emitAdminEvent(event, 'connectorConfig.changed', {
+            provider,
+            action: existing ? 'updated' : 'added',
+            changes,
+        })
+    }
     return json({ provider: result.provider, updatedAt: result.updatedAt })
 }

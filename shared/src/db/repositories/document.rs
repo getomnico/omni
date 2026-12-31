@@ -1,10 +1,10 @@
 use crate::{
+    db::document_read::{DocumentAccess, DocumentRead},
     db::error::DatabaseError,
-    models::{AttributeFilter, DateFilter, Document},
+    models::Document,
 };
 use serde_json::Value as JsonValue;
 use sqlx::{FromRow, PgPool};
-use std::collections::HashMap;
 use time::{self, OffsetDateTime};
 
 #[derive(FromRow)]
@@ -24,12 +24,6 @@ pub struct DocumentRepository {
 impl DocumentRepository {
     pub fn new(pool: &PgPool) -> Self {
         Self { pool: pool.clone() }
-    }
-
-    /// Generate SQL condition to check if user has permission to access document.
-    /// Checks: public access, direct user access, domain-wide access, and group membership.
-    fn generate_permission_filter(&self, user_email: &str, user_groups: &[String]) -> String {
-        generate_permission_filter(user_email, user_groups)
     }
 
     pub async fn find_by_id(&self, id: &str) -> Result<Option<Document>, DatabaseError> {
@@ -66,6 +60,36 @@ impl DocumentRepository {
         .bind(ids)
         .fetch_all(&self.pool)
         .await?;
+
+        Ok(documents)
+    }
+
+    /// Like [`Self::find_by_ids`], but leaves out documents that `access` doesn't allow.
+    pub async fn find_readable_by_ids(
+        &self,
+        ids: &[String],
+        access: DocumentAccess<'_>,
+    ) -> Result<Vec<Document>, DatabaseError> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+
+        let mut read = DocumentRead::begin(&self.pool, access).await?;
+        let documents = sqlx::query_as::<_, Document>(&format!(
+            r#"
+            SELECT id, source_id, external_id, title, content_id, content_type,
+                   file_size, file_extension, url,
+                   metadata, permissions, attributes, created_at, updated_at, last_indexed_at
+            FROM documents
+            WHERE id @@@ pdb.term_set($1::text[])
+              AND {}
+            "#,
+            read.filter()
+        ))
+        .bind(ids)
+        .fetch_all(read.connection())
+        .await?;
+        read.finish().await?;
 
         Ok(documents)
     }
@@ -168,46 +192,35 @@ impl DocumentRepository {
     }
 
     /// Given a list of candidate document IDs, return the subset that the user
-    /// is allowed to access according to the existing permission semantics
-    /// (public, direct-user, domain, group). The full list is needed because
-    /// the permission check is per-document and candidates may reference the
-    /// same document via multiple FST keys.
-    ///
-    /// Given a list of candidate document IDs, return the subset that the user
-    /// is allowed to access according to the existing permission semantics
-    /// (public, direct-user, domain, group).
+    /// is allowed to access.
     ///
     /// Returns the allowed document IDs preserving the order of `candidate_ids`.
     /// Returns empty vec when `candidate_ids` or `user_email` is empty.
-    ///
-    /// The generated filter already includes the ``permissions @@@`` expression,
-    /// so it is inserted directly (no extra wrapping).
     pub async fn filter_accessible_titles(
         &self,
         candidate_ids: &[String],
         user_email: &str,
-        user_groups: &[String],
     ) -> Result<Vec<String>, DatabaseError> {
         if candidate_ids.is_empty() || user_email.is_empty() {
             return Ok(Vec::new());
         }
 
-        let perm_filter = generate_permission_filter(user_email, user_groups);
-
+        let mut read = DocumentRead::begin(&self.pool, DocumentAccess::User(user_email)).await?;
         let rows = sqlx::query_scalar::<_, String>(&format!(
             r#"
                 SELECT d.id
                 FROM documents d
                 JOIN sources s ON d.source_id = s.id
-                WHERE d.id = ANY($1)
+                WHERE d.id @@@ pdb.term_set($1::text[])
                   AND NOT s.is_deleted
                   AND {}
                 "#,
-            perm_filter
+            read.filter()
         ))
         .bind(candidate_ids)
-        .fetch_all(&self.pool)
+        .fetch_all(read.connection())
         .await?;
+        read.finish().await?;
 
         let allowed: std::collections::HashSet<String> = rows.into_iter().collect();
         Ok(candidate_ids
@@ -220,12 +233,11 @@ impl DocumentRepository {
     pub async fn fetch_random_documents(
         &self,
         user_email: &str,
-        user_groups: &[String],
         count: usize,
         excluded_source_types: &[&str],
         excluded_document_ids: &[String],
     ) -> Result<Vec<Document>, DatabaseError> {
-        let permission_filter = &self.generate_permission_filter(user_email, user_groups);
+        let mut read = DocumentRead::begin(&self.pool, DocumentAccess::User(user_email)).await?;
 
         // `excluded_source_types` lets the caller drop whole source categories (e.g.
         // code repositories) that produce poor results. `excluded_document_ids` skips
@@ -254,7 +266,8 @@ impl DocumentRepository {
             ORDER BY RANDOM()
             LIMIT $1
         "#,
-            id_exclusion, permission_filter
+            id_exclusion,
+            read.filter()
         );
 
         let mut documents_query = sqlx::query_as::<_, Document>(&query)
@@ -263,7 +276,8 @@ impl DocumentRepository {
         if !excluded_document_ids.is_empty() {
             documents_query = documents_query.bind(excluded_document_ids);
         }
-        let documents = documents_query.fetch_all(&self.pool).await?;
+        let documents = documents_query.fetch_all(read.connection()).await?;
+        read.finish().await?;
 
         Ok(documents)
     }
@@ -319,103 +333,6 @@ impl DocumentRepository {
                 .await?;
 
         Ok(max_ts)
-    }
-
-    fn build_common_filters(
-        &self,
-        filters: &mut Vec<String>,
-        param_idx: &mut usize,
-        source_ids: &[String],
-        content_types: Option<&[String]>,
-        attribute_filters: Option<&HashMap<String, AttributeFilter>>,
-        user_email: Option<&str>,
-        user_groups: &[String],
-        date_filter: Option<&DateFilter>,
-    ) {
-        if !source_ids.is_empty() {
-            filters.push(format!("source_id = ANY(${})", param_idx));
-            *param_idx += 1;
-        }
-
-        let has_content_types = content_types.is_some_and(|ct| !ct.is_empty());
-        if has_content_types {
-            filters.push(format!("content_type = ANY(${})", param_idx));
-            *param_idx += 1;
-        }
-
-        if let Some(attr_filters) = attribute_filters {
-            for (key, filter) in attr_filters {
-                match filter {
-                    AttributeFilter::Exact(value) => {
-                        let term_value = json_value_to_term_string(value);
-                        filters.push(format!(
-                            "attributes @@@ '{}:{}'",
-                            key.replace('\'', "''"),
-                            term_value.replace('\'', "''")
-                        ));
-                    }
-                    AttributeFilter::AnyOf(values) => {
-                        let conditions: Vec<String> = values
-                            .iter()
-                            .map(|v| {
-                                let term_value = json_value_to_term_string(v);
-                                format!(
-                                    "attributes @@@ '{}:{}'",
-                                    key.replace('\'', "''"),
-                                    term_value.replace('\'', "''")
-                                )
-                            })
-                            .collect();
-                        if !conditions.is_empty() {
-                            filters.push(format!("({})", conditions.join(" OR ")));
-                        }
-                    }
-                    AttributeFilter::Range { gte, lte } => {
-                        if let Some(gte_val) = gte {
-                            let gte_str = json_value_to_term_string(gte_val);
-                            filters.push(format!(
-                                "attributes->>'{}' >= '{}'",
-                                key.replace('\'', "''"),
-                                gte_str.replace('\'', "''")
-                            ));
-                        }
-                        if let Some(lte_val) = lte {
-                            let lte_str = json_value_to_term_string(lte_val);
-                            filters.push(format!(
-                                "attributes->>'{}' <= '{}'",
-                                key.replace('\'', "''"),
-                                lte_str.replace('\'', "''")
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(df) = date_filter {
-            if let Some(after) = &df.after {
-                let iso = after
-                    .format(&time::format_description::well_known::Rfc3339)
-                    .unwrap_or_default();
-                filters.push(format!(
-                    "metadata->>'updated_at' >= '{}'",
-                    iso.replace('\'', "''")
-                ));
-            }
-            if let Some(before) = &df.before {
-                let iso = before
-                    .format(&time::format_description::well_known::Rfc3339)
-                    .unwrap_or_default();
-                filters.push(format!(
-                    "metadata->>'updated_at' <= '{}'",
-                    iso.replace('\'', "''")
-                ));
-            }
-        }
-
-        if let Some(email) = user_email {
-            filters.push(self.generate_permission_filter(email, user_groups));
-        }
     }
 
     pub async fn find_by_source(&self, source_id: &str) -> Result<Vec<Document>, DatabaseError> {
@@ -780,53 +697,5 @@ impl DocumentRepository {
         tx.commit().await?;
 
         Ok(result.rows_affected() as i64)
-    }
-}
-
-/// Generate SQL condition to check if user has permission to access document.
-/// Checks: public access, direct user access, domain-wide access, and group membership.
-///
-/// Uses ParadeDB fielded queries so permission checks are evaluated by the
-/// BM25 index instead of as JSONB heap filters. The permissions field must be
-/// indexed with the literal tokenizer; otherwise ACL values such as emails can
-/// be tokenized into partial matches.
-pub fn generate_permission_filter(user_email: &str, user_groups: &[String]) -> String {
-    let mut terms = vec![
-        "public:true".to_string(),
-        format!("users:{}", quote_permission_query_value(user_email)),
-    ];
-
-    if let Some(domain) = user_email.split('@').nth(1) {
-        if !domain.is_empty() {
-            terms.push(format!("groups:{}", quote_permission_query_value(domain)));
-        }
-    }
-
-    for group_email in user_groups {
-        terms.push(format!(
-            "groups:{}",
-            quote_permission_query_value(group_email)
-        ));
-    }
-
-    format!(
-        "permissions @@@ '{}'",
-        terms.join(" OR ").replace('\'', "''")
-    )
-}
-
-fn quote_permission_query_value(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Convert a JSON value to a string suitable for ParadeDB term queries
-fn json_value_to_term_string(value: &JsonValue) -> String {
-    match value {
-        JsonValue::String(s) => s.clone(),
-        JsonValue::Number(n) => n.to_string(),
-        JsonValue::Bool(b) => b.to_string(),
-        JsonValue::Null => "null".to_string(),
-        // For arrays and objects, serialize to JSON string
-        _ => value.to_string(),
     }
 }

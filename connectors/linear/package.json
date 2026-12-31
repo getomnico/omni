@@ -6,6 +6,7 @@
   "main": "./dist/main.js",
   "scripts": {
     "build": "tsc",
+    "test": "npm run build && NODE_ENV=production node --test dist/*.test.js",
     "start": "node dist/main.js",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",

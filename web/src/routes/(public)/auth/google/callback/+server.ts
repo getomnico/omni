@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit'
 import { GoogleOAuthService } from '$lib/server/oauth/google'
 import { AccountLinkingService } from '$lib/server/oauth/accountLinking'
-import { createSession, generateSessionToken, setSessionTokenCookie } from '$lib/server/auth'
+import { startSession } from '$lib/server/auth'
 import type { RequestHandler } from './$types'
 import { logger } from '$lib/server/logger'
 import {
@@ -28,13 +28,13 @@ function getErrorRedirect(error: unknown): string {
 }
 
 export const GET: RequestHandler = async (event) => {
-    const { url, cookies } = event
+    const { url } = event
     // Extract OAuth parameters from the callback URL
     const code = url.searchParams.get('code')
     const state = url.searchParams.get('state')
     const error = url.searchParams.get('error')
-    const emitFailure = (reason: LoginFailureReason) =>
-        emitEvent('auth.login', {
+    const emitFailure = async (reason: LoginFailureReason) =>
+        await emitEvent('auth.login', {
             ...requestContext(event, anonymousActor),
             method: 'google',
             success: false,
@@ -46,14 +46,14 @@ export const GET: RequestHandler = async (event) => {
     if (error) {
         const errorDescription = url.searchParams.get('error_description') || 'Unknown OAuth error'
         logger.error('OAuth callback error:', errorDescription)
-        emitFailure('provider_error')
+        await emitFailure('provider_error')
         redirect(302, '/login?error=oauth_error')
     }
 
     // Validate required parameters
     if (!code || !state) {
         logger.error('Missing required OAuth parameters')
-        emitFailure('provider_error')
+        await emitFailure('provider_error')
         redirect(302, '/login?error=invalid_oauth_response')
     }
 
@@ -78,15 +78,10 @@ export const GET: RequestHandler = async (event) => {
                 requestInfo(event),
             )
 
-        // Create session for the user
-        const token = generateSessionToken()
-        const session = await createSession(token, user.id)
-
-        // Set session cookie
-        setSessionTokenCookie(cookies, token, session.expiresAt)
+        await startSession(event, user.id, 'google', false)
 
         const actor = userActor(user)
-        emitEvent('auth.login', {
+        await emitEvent('auth.login', {
             ...requestContext(event, actor),
             method: 'google',
             success: true,
@@ -119,7 +114,7 @@ export const GET: RequestHandler = async (event) => {
         successUrl = redirectUrl.toString()
     } catch (error) {
         logger.error('OAuth callback error:', error)
-        emitFailure(
+        await emitFailure(
             error instanceof Error && error.message.includes('domain')
                 ? 'domain_not_approved'
                 : 'error',

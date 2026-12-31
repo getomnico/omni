@@ -1,4 +1,5 @@
 pub mod capabilities_repository;
+pub mod chat_search;
 pub mod handlers;
 pub mod models;
 pub mod operator_registry;
@@ -14,6 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use redis::Client as RedisClient;
+use shared::callers::Service;
 use shared::{
     AIClient, DatabasePool, ObjectStorage, SearcherConfig, StorageFactory,
     telemetry::{self, TelemetryConfig},
@@ -94,6 +96,7 @@ pub fn create_app(state: AppState) -> Router {
         .route("/health", get(handlers::health_check))
         .route("/search", post(handlers::search))
         .route("/search/ai-answer", post(handlers::ai_answer))
+        .route("/chats/search", post(handlers::chat_search))
         .route("/recent-searches", get(handlers::recent_searches))
         .route("/typeahead", get(handlers::typeahead))
         .route("/people/search", get(handlers::people_search))
@@ -105,6 +108,7 @@ pub fn create_app(state: AppState) -> Router {
         .layer(
             ServiceBuilder::new()
                 .layer(middleware::from_fn(telemetry::middleware::trace_layer))
+                .layer(middleware::from_fn(shared::net::refuse_outbound))
                 .layer(CorsLayer::permissive()),
         )
         .with_state(state)
@@ -127,7 +131,10 @@ pub async fn run_server() -> AnyhowResult<()> {
     let redis_client = RedisClient::open(config.redis.redis_url.clone())?;
     info!("Redis client initialized");
 
-    let ai_client = AIClient::new(config.ai_service_url.clone());
+    let ai_client = AIClient::new(
+        config.ai_service_url.clone(),
+        Service::Searcher.secret_from_env()?,
+    );
     info!("AI client initialized");
 
     let content_storage = StorageFactory::from_env(db_pool.pool().clone()).await?;

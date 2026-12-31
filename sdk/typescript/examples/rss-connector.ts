@@ -7,7 +7,7 @@
  *
  * Usage:
  *   npm install rss-parser
- *   CONNECTOR_MANAGER_URL=http://localhost:8080 npx tsx rss-connector.ts
+ *   CONNECTOR_MANAGER_URL=http://localhost:8080 CONNECTOR_SECRET=... npx tsx rss-connector.ts
  *
  * The connector expects source config with:
  *   {

@@ -179,7 +179,7 @@ variable "embedding_batch_monitor_poll_interval" {
 variable "semantic_search_timeout_ms" {
   description = "Timeout in milliseconds for semantic search"
   type        = string
-  default     = "1000"
+  default     = "5000"
 }
 
 variable "rag_context_window" {
@@ -227,12 +227,6 @@ variable "slack_max_age_days" {
   default     = "730"
 }
 
-variable "webhook_renewal_check_interval_seconds" {
-  description = "Interval in seconds for webhook renewal checks"
-  type        = string
-  default     = "3600"
-}
-
 # Common Service Configuration
 variable "rust_log" {
   description = "Rust log level"
@@ -268,12 +262,6 @@ variable "ai_answer_enabled" {
   description = "Enable AI answer feature"
   type        = string
   default     = "true"
-}
-
-variable "agents_enabled" {
-  description = "Enable background/scheduled agents feature"
-  type        = string
-  default     = "false"
 }
 
 variable "enabled_connectors" {

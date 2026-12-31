@@ -1,6 +1,28 @@
 import { SourceType } from '$lib/types'
 import { formatDateTime, type TimeZoneInput } from '$lib/utils/datetime'
 
+/** Source types with settings that decide what the first sync reads. */
+const SOURCE_TYPES_WITH_SYNC_CHOICES: string[] = [
+    SourceType.GOOGLE_DRIVE,
+    SourceType.GMAIL,
+    SourceType.GOOGLE_CHAT,
+    SourceType.ONE_DRIVE,
+    SourceType.OUTLOOK,
+    SourceType.OUTLOOK_CALENDAR,
+    SourceType.SHARE_POINT,
+    SourceType.MS_TEAMS,
+    SourceType.CONFLUENCE,
+    SourceType.JIRA,
+    SourceType.CLICKUP,
+    SourceType.IMAP,
+    SourceType.NEXTCLOUD,
+    SourceType.ZENDESK,
+]
+
+export function hasSyncChoices(sourceType: string): boolean {
+    return SOURCE_TYPES_WITH_SYNC_CHOICES.includes(sourceType)
+}
+
 export function isSyncDisabledConfig(config: unknown): boolean {
     return (
         typeof config === 'object' &&
@@ -68,10 +90,14 @@ export function getSourceNoun(sourceType: SourceType): string {
     return sourceNouns[sourceType] ?? 'documents'
 }
 
+export function pluralizeNoun(noun: string, count: number): string {
+    return count === 1 ? noun.replace(/s$/, '') : noun
+}
+
 export function getStatusColor(isActive: boolean) {
     return isActive
-        ? 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400'
-        : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300'
+        ? 'bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-300'
+        : 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
 }
 
 export function getSyncRunStatusColor(status: string) {

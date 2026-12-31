@@ -1,8 +1,5 @@
-data "google_project" "current" {}
-
 locals {
-  app_url        = "https://${var.custom_domain}"
-  project_number = data.google_project.current.number
+  app_url = "https://${var.custom_domain}"
 
   # Deterministic Cloud Run URL: https://{service-name}-{project-number}.{region}.run.app
   service_url = { for name in [
@@ -11,13 +8,13 @@ locals {
     "github-conn", "hubspot-conn", "google-ads-conn", "microsoft-conn", "notion-conn", "fireflies-conn",
     "imap-conn", "clickup-conn", "linear-conn", "filesystem-conn", "nextcloud-conn", "paperless-conn",
     "windshift-conn", "snowflake-conn",
-  ] : name => "https://omni-${var.customer_name}-${name}-${local.project_number}.${var.region}.run.app" }
+  ] : name => "https://omni-${var.customer_name}-${name}-${var.project_number}.${var.region}.run.app" }
 
   db_env = {
     DATABASE_HOST              = var.database_host
     DATABASE_PORT              = tostring(var.database_port)
     DATABASE_NAME              = var.database_name
-    DATABASE_USERNAME          = var.database_username
+    DATABASE_USERNAME          = "${var.database_username}_service"
     DATABASE_SSL               = "false"
     DB_MAX_CONNECTIONS         = var.db_max_connections
     DB_ACQUIRE_TIMEOUT_SECONDS = var.db_acquire_timeout_seconds
@@ -118,8 +115,11 @@ resource "google_cloud_run_v2_service" "web" {
           OMNI_DOMAIN           = var.custom_domain
           ORIGIN                = local.app_url
           APP_URL               = local.app_url
-          AI_ANSWER_ENABLED     = var.ai_answer_enabled
-          AGENTS_ENABLED        = var.agents_enabled
+          # Cloud Run's front end connects from a link-local address. Behind the load
+          # balancer the header ends "client, load balancer", hence two hops.
+          TRUSTED_PROXIES     = "169.254.0.0/16,${var.load_balancer_ip}"
+          TRUSTED_PROXY_COUNT = "2"
+          AI_ANSWER_ENABLED   = var.ai_answer_enabled
         })
         content {
           name  = env.key
@@ -127,11 +127,24 @@ resource "google_cloud_run_v2_service" "web" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["WEB"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -159,10 +172,6 @@ resource "google_cloud_run_v2_service" "web" {
 
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "web_public" {
@@ -221,21 +230,30 @@ resource "google_cloud_run_v2_service" "searcher" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["SEARCHER"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "searcher_invoker" {
@@ -296,7 +314,7 @@ resource "google_cloud_run_v2_service" "indexer" {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -323,10 +341,6 @@ resource "google_cloud_run_v2_service" "indexer" {
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "indexer_invoker" {
@@ -389,10 +403,10 @@ resource "google_cloud_run_v2_service" "ai" {
           EMBEDDING_BATCH_ACCUMULATION_TIMEOUT_SECONDS = var.embedding_batch_accumulation_timeout_seconds
           EMBEDDING_BATCH_ACCUMULATION_POLL_INTERVAL   = var.embedding_batch_accumulation_poll_interval
           EMBEDDING_BATCH_MONITOR_POLL_INTERVAL        = var.embedding_batch_monitor_poll_interval
+          APP_URL                                      = local.app_url
           AGENT_MAX_ITERATIONS                         = var.agent_max_iterations
           DEFAULT_MAX_TOKENS                           = var.default_max_tokens
           APPROVAL_TIMEOUT_SECONDS                     = var.approval_timeout_seconds
-          AGENTS_ENABLED                               = var.agents_enabled
         })
         content {
           name  = env.key
@@ -400,11 +414,24 @@ resource "google_cloud_run_v2_service" "ai" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["AI", "WEB", "SEARCHER", "CONNECTOR_MANAGER"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -433,10 +460,6 @@ resource "google_cloud_run_v2_service" "ai" {
 
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "ai_invoker" {
@@ -485,6 +508,7 @@ resource "google_cloud_run_v2_service" "connector_manager" {
       dynamic "env" {
         for_each = merge(local.common_env, local.storage_env, local.otel_env, {
           PORT                            = "3004"
+          AI_SERVICE_URL                  = local.service_url["ai"]
           MAX_CONCURRENT_SYNCS            = var.max_concurrent_syncs
           MAX_CONCURRENT_SYNCS_PER_TYPE   = var.max_concurrent_syncs_per_type
           SCHEDULER_POLL_INTERVAL_SECONDS = var.scheduler_poll_interval_seconds
@@ -496,11 +520,34 @@ resource "google_cloud_run_v2_service" "connector_manager" {
         }
       }
 
+      dynamic "env" {
+        for_each = toset(["CONNECTOR_MANAGER", "WEB", "AI"])
+        content {
+          name = "${env.value}_SERVICE_SECRET"
+          value_source {
+            secret_key_ref {
+              secret  = var.service_secret_ids[env.value]
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      env {
+        name = "CONNECTOR_SECRETS_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secrets_key_id
+            version = "latest"
+          }
+        }
+      }
+
       env {
         name = "DATABASE_PASSWORD"
         value_source {
           secret_key_ref {
-            secret  = var.database_password_secret_id
+            secret  = var.database_service_password_secret_id
             version = "latest"
           }
         }
@@ -527,10 +574,6 @@ resource "google_cloud_run_v2_service" "connector_manager" {
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "connector_manager_invoker" {
@@ -579,13 +622,12 @@ resource "google_cloud_run_v2_service" "google_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
-          PORT                                   = "4001"
-          CONNECTOR_HOST_NAME                    = "google-connector"
-          CONNECTOR_MANAGER_URL                  = local.service_url["connector-mgr"]
-          GOOGLE_MAX_AGE_DAYS                    = var.google_max_age_days
-          OMNI_DOMAIN                            = var.custom_domain
-          WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS = var.webhook_renewal_check_interval_seconds
+        for_each = merge(local.otel_env, {
+          PORT                  = "4001"
+          CONNECTOR_HOST_NAME   = "google-connector"
+          CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]
+          GOOGLE_MAX_AGE_DAYS   = var.google_max_age_days
+          OMNI_DOMAIN           = var.custom_domain
         })
         content {
           name  = env.key
@@ -594,30 +636,16 @@ resource "google_cloud_run_v2_service" "google_connector" {
       }
 
       env {
-        name = "ENCRYPTION_KEY"
+        name = "CONNECTOR_SECRET"
         value_source {
           secret_key_ref {
-            secret  = var.encryption_key_secret_id
-            version = "latest"
-          }
-        }
-      }
-
-      env {
-        name = "ENCRYPTION_SALT"
-        value_source {
-          secret_key_ref {
-            secret  = var.encryption_salt_secret_id
+            secret  = var.connector_secret_ids["google"]
             version = "latest"
           }
         }
       }
     }
   }
-
-  depends_on = [
-    google_secret_manager_secret_iam_member.cloud_run_secret_access,
-  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "google_connector_invoker" {
@@ -668,7 +696,7 @@ resource "google_cloud_run_v2_service" "atlassian_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
+        for_each = merge(local.otel_env, {
           PORT                  = "4003"
           CONNECTOR_HOST_NAME   = "atlassian-connector"
           CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]
@@ -676,6 +704,16 @@ resource "google_cloud_run_v2_service" "atlassian_connector" {
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids["atlassian"]
+            version = "latest"
+          }
         }
       }
     }
@@ -730,7 +768,7 @@ resource "google_cloud_run_v2_service" "web_connector" {
       }
 
       dynamic "env" {
-        for_each = merge(local.redis_env, local.otel_env, {
+        for_each = merge(local.otel_env, {
           PORT                  = "4004"
           CONNECTOR_HOST_NAME   = "web-connector"
           CONNECTOR_MANAGER_URL = local.service_url["connector-mgr"]
@@ -738,6 +776,16 @@ resource "google_cloud_run_v2_service" "web_connector" {
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids["web"]
+            version = "latest"
+          }
         }
       }
     }
@@ -800,6 +848,16 @@ resource "google_cloud_run_v2_service" "connectors" {
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      env {
+        name = "CONNECTOR_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = var.connector_secret_ids[each.key]
+            version = "latest"
+          }
         }
       }
     }

@@ -3,6 +3,7 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import { resourceFromAttributes } from '@opentelemetry/resources'
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node'
+import { SENSITIVE_QUERY_PARAMS } from './redact.js'
 import { ulid } from 'ulid'
 import {
     propagation,
@@ -42,6 +43,18 @@ export function initTelemetry() {
             getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': {
                     enabled: false,
+                },
+                // Replaces the library's default list, so its defaults are kept alongside ours.
+                '@opentelemetry/instrumentation-http': {
+                    redactedQueryParamsServer: [
+                        ...SENSITIVE_QUERY_PARAMS,
+                        'Signature',
+                        'AWSAccessKeyId',
+                        'X-Goog-Signature',
+                        'X-Amz-Signature',
+                        'X-Amz-Credential',
+                        'X-Amz-Security-Token',
+                    ],
                 },
             }),
         ],

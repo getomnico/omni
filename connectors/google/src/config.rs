@@ -20,7 +20,6 @@ fn parse_port(port_str: &str, var_name: &str) -> u16 {
 pub struct GoogleConnectorConfig {
     pub port: u16,
     pub webhook_url: Option<String>,
-    pub webhook_renewal_interval_seconds: u64,
     pub domain_wide_delegation: bool,
 }
 
@@ -31,17 +30,11 @@ impl GoogleConnectorConfig {
 
         let webhook_url = Self::derive_webhook_url();
 
-        let webhook_renewal_interval_seconds = env::var("WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS")
-            .unwrap_or_else(|_| "3600".to_string())
-            .parse::<u64>()
-            .unwrap_or(3600);
-
         let domain_wide_delegation = Self::parse_dwd_enabled();
 
         Self {
             port,
             webhook_url,
-            webhook_renewal_interval_seconds,
             domain_wide_delegation,
         }
     }

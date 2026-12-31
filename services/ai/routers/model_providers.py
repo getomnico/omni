@@ -1,13 +1,23 @@
 import asyncio
 import datetime
 import logging
-import re
 import time
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from google import genai
 from pydantic import BaseModel
 
+from config import AWS_REGION, USAGE_TIMEZONE
 from db import ModelsRepository
+from db.model_providers import ModelProviderRecord, ModelProvidersRepository
+from db.token_allowance import TokenAllowanceRepository
+from outbound import (
+    connection_failure_detail,
+    connection_failure_message,
+    error_status_code,
+    public_url,
+    redact,
+)
 from providers import LLMProvider, ProviderError, ProviderType, create_llm_provider
 from providers.anthropic import AnthropicProvider
 from providers.azure_foundry import AzureFoundryProvider
@@ -18,6 +28,7 @@ from providers.openai_compatible import OpenAICompatibleProvider
 from providers.vertex_ai import VertexAIProvider
 from routing import ModelTier, load_tier_list
 from services.providers import load_models
+from services.token_allowance import next_month_start, token_allowance_gate
 
 router = APIRouter(tags=["model-providers"])
 logger = logging.getLogger(__name__)
@@ -83,24 +94,15 @@ async def reload_providers(request: Request):
     just clears the cache to force a fresh fetch next time.
     """
     request.app.state.provider_cache.clear()
+    token_allowance_gate.clear()
     logger.info("Provider cache cleared via admin reload")
     return {"status": "ok"}
-
-
-class TestModelRequest(BaseModel):
-    api_key: str | None = None
-    model: str | None = None
-    region_name: str | None = None
-    model_id: str | None = None
-    region: str | None = None
-    project_id: str | None = None
-    endpoint_url: str | None = None
-    base_url: str | None = None
 
 
 class TestModelResponse(BaseModel):
     ok: bool
     error: str | None = None
+    detail: str | None = None
     provider: ProviderType | None = None
     status_code: int | None = None
     model: str | None = None
@@ -122,25 +124,55 @@ DISCOVERED_MODELS_LIMIT = 3
 DISCOVERY_CATALOG_LIMIT = 500
 
 
-def _build_provider(provider_type: ProviderType, req: TestModelRequest) -> LLMProvider:
-    kwargs = req.model_dump(exclude_none=True)
-    return create_llm_provider(provider_type, **kwargs)
+async def _saved_provider(provider_id: str) -> ModelProviderRecord:
+    """The provider to test. Callers name a saved one, and never send an address.
+
+    This includes deleted rows: the web app saves a config as one to test it
+    before the provider is added or changed.
+    """
+    record = await ModelProvidersRepository().get(provider_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return record
 
 
-def _error_status_code(e: BaseException) -> int | None:
-    status_code = getattr(e, "status_code", None)
-    if isinstance(status_code, int):
-        return status_code
+def _build_provider(record: ModelProviderRecord) -> LLMProvider:
+    config = record.config
+    kwargs = {
+        "api_key": config.get("apiKey"),
+        "base_url": config.get("apiUrl"),
+        "endpoint_url": config.get("apiUrl"),
+        "region_name": config.get("regionName"),
+        "region": config.get("regionName"),
+        "project_id": config.get("projectId"),
+    }
+    if record.provider_type == ProviderType.BEDROCK:
+        kwargs["region_name"] = kwargs["region_name"] or AWS_REGION
+    return create_llm_provider(
+        record.provider_type, **{k: v for k, v in kwargs.items() if v}
+    )
 
-    response = getattr(e, "response", None)
-    if isinstance(response, dict):
-        metadata = response.get("ResponseMetadata")
-        if isinstance(metadata, dict):
-            aws_status_code = metadata.get("HTTPStatusCode")
-            if isinstance(aws_status_code, int):
-                return aws_status_code
 
-    return None
+# These send requests to an address that an admin entered.
+_CUSTOM_ADDRESS_TYPES = (ProviderType.OPENAI_COMPATIBLE, ProviderType.AZURE_FOUNDRY)
+
+
+def _failure(record: ModelProviderRecord, e: Exception) -> TestModelResponse:
+    provider_type = ProviderType(record.provider_type)
+    secret = record.config.get("apiKey")
+    # ProviderError messages are written for the admin, and are about a known service.
+    custom = provider_type in _CUSTOM_ADDRESS_TYPES
+    if isinstance(e, ProviderError) and not custom:
+        message = e.message
+    else:
+        message = connection_failure_message(e, record.config.get("apiUrl"))
+    return TestModelResponse(
+        ok=False,
+        error=redact(message, secret),
+        detail=connection_failure_detail(e, secret=secret, include_reply=not custom),
+        provider=provider_type,
+        status_code=error_status_code(e),
+    )
 
 
 def _display_name(model_id: str, candidate: object = None) -> str:
@@ -248,13 +280,33 @@ async def _list_gemini_models(
     ]
 
 
+async def _check_google_credentials(provider: LLMProvider) -> None:
+    """Calls Google, because the Gemini and Vertex AI model lists are built in."""
+    if isinstance(provider, GeminiProvider):
+        await provider.client.aio.models.list(config={"page_size": 1})
+    elif isinstance(provider, VertexAIProvider):
+        # Its own client, as a Claude model's client can't list anything. The project's
+        # own models, so that the answer depends on the project and region.
+        client = genai.Client(
+            vertexai=True, project=provider.project_id, location=provider.region
+        )
+        await client.aio.models.list(config={"page_size": 1, "query_base": False})
+
+
+async def _test_connection(
+    provider_type: ProviderType, provider: LLMProvider
+) -> list[AvailableModel]:
+    await _check_google_credentials(provider)
+    return await _list_provider_models(provider_type, provider, limit=1)
+
+
 async def _list_bedrock_models(
-    req: TestModelRequest,
+    region_name: str | None,
     limit: int = DISCOVERED_MODELS_LIMIT,
 ) -> list[AvailableModel]:
     import boto3
 
-    client = boto3.client("bedrock", region_name=req.region_name)
+    client = boto3.client("bedrock", region_name=region_name)
     response = await asyncio.to_thread(client.list_foundation_models)
     summaries = response.get("modelSummaries", [])
     entries: list[tuple[AvailableModel, object]] = []
@@ -284,7 +336,6 @@ async def _list_bedrock_models(
 async def _list_provider_models(
     provider_type: ProviderType,
     provider: LLMProvider,
-    req: TestModelRequest,
     limit: int = DISCOVERED_MODELS_LIMIT,
 ) -> list[AvailableModel]:
     if provider_type == ProviderType.ANTHROPIC and isinstance(
@@ -301,8 +352,8 @@ async def _list_provider_models(
         provider, OpenAICompatibleProvider
     ):
         return await _list_openai_sdk_models(provider.client, limit=limit)
-    if provider_type == ProviderType.BEDROCK:
-        return await _list_bedrock_models(req, limit)
+    if provider_type == ProviderType.BEDROCK and isinstance(provider, BedrockProvider):
+        return await _list_bedrock_models(provider.region_name, limit)
     if provider_type == ProviderType.AZURE_FOUNDRY and isinstance(
         provider, AzureFoundryProvider
     ):
@@ -314,115 +365,102 @@ async def _list_provider_models(
     return []
 
 
-async def _first_provider_model(
-    provider_type: ProviderType,
-    provider: LLMProvider,
-    req: TestModelRequest,
-) -> str | None:
-    models = await _list_provider_models(provider_type, provider, req, limit=1)
-    return models[0].model_id if models else None
-
-
-async def _list_models_response(
-    provider_type: ProviderType,
-    req: TestModelRequest,
-    limit: int,
-    timeout: float,
-) -> ListProviderModelsResponse:
+async def _discover_models(provider_id: str) -> list[AvailableModel]:
+    record = await _saved_provider(provider_id)
     try:
-        provider = _build_provider(provider_type, req)
-        models = await asyncio.wait_for(
-            _list_provider_models(provider_type, provider, req, limit=limit),
-            timeout=timeout,
+        provider = _build_provider(record)
+        return await asyncio.wait_for(
+            _list_provider_models(
+                provider.provider_type, provider, limit=DISCOVERY_CATALOG_LIMIT
+            ),
+            timeout=30,
         )
-        return ListProviderModelsResponse(models=models)
     except Exception as e:
-        logger.warning(f"List models: failed for {provider_type}: {e}")
-        return ListProviderModelsResponse(models=[])
+        logger.warning(f"List models: failed for {record.provider_type}: {e}")
+        return []
 
 
 @router.post(
-    "/admin/provider/{provider_type}/models", response_model=ListProviderModelsResponse
+    "/admin/providers/{provider_id}/models", response_model=ListProviderModelsResponse
 )
-async def list_provider_models(
-    provider_type: ProviderType,
-    req: TestModelRequest,
-) -> ListProviderModelsResponse:
+async def list_provider_models(provider_id: str) -> ListProviderModelsResponse:
     """The few models to set up when a provider is added."""
-    catalog = await _list_models_response(
-        provider_type, req, DISCOVERY_CATALOG_LIMIT, timeout=30
-    )
+    models = await _discover_models(provider_id)
     picked = load_tier_list().pick_starter_models(
-        [(m.model_id, m.display_name) for m in catalog.models]
+        [(m.model_id, m.display_name) for m in models]
     )
-    return ListProviderModelsResponse(models=[catalog.models[i] for i in picked])
+    return ListProviderModelsResponse(models=[models[i] for i in picked])
 
 
 @router.post(
-    "/admin/provider/{provider_type}/models/catalog",
+    "/admin/providers/{provider_id}/models/catalog",
     response_model=ListProviderModelsResponse,
 )
-async def list_provider_model_catalog(
-    provider_type: ProviderType,
-    req: TestModelRequest,
-) -> ListProviderModelsResponse:
+async def list_provider_model_catalog(provider_id: str) -> ListProviderModelsResponse:
     """Full model catalog for the admin model picker."""
-    return await _list_models_response(
-        provider_type, req, DISCOVERY_CATALOG_LIMIT, timeout=30
-    )
+    return ListProviderModelsResponse(models=await _discover_models(provider_id))
 
 
-@router.post("/admin/provider/{provider_type}/test", response_model=TestModelResponse)
-async def test_model_provider(
-    provider_type: ProviderType,
-    req: TestModelRequest,
-) -> TestModelResponse:
-    """List provider models to validate a not-necessarily-saved provider config.
-    Used by the admin Test Connection button."""
+@router.post("/admin/providers/{provider_id}/test", response_model=TestModelResponse)
+async def test_model_provider(provider_id: str) -> TestModelResponse:
+    """Ask the provider for its models, to check its saved config."""
+    record = await _saved_provider(provider_id)
     try:
-        provider = _build_provider(provider_type, req)
+        provider_type = ProviderType(record.provider_type)
+        provider = _build_provider(record)
     except Exception as e:
-        logger.warning(f"Test connection: failed to instantiate {provider_type}: {e}")
+        logger.warning(
+            f"Test connection: failed to instantiate {record.provider_type}: {e}"
+        )
         return TestModelResponse(
             ok=False,
-            error=f"Configuration error: {e}",
-            provider=provider_type,
+            error=redact(f"Configuration error: {e}", record.config.get("apiKey")),
         )
 
     start = time.monotonic()
     try:
         models = await asyncio.wait_for(
-            _list_provider_models(provider_type, provider, req, limit=1),
+            _test_connection(provider_type, provider),
             timeout=15,
         )
         latency = int((time.monotonic() - start) * 1000)
         return TestModelResponse(
             ok=True,
-            provider=provider.provider_type,
+            provider=provider_type,
             model=models[0].model_id if models else None,
             latency_ms=latency,
         )
-    except ProviderError as e:
-        return TestModelResponse(
-            ok=False,
-            error=e.message,
-            provider=e.provider_type,
-            status_code=e.status_code,
-            model=None,
-        )
     except TimeoutError:
+        url = record.config.get("apiUrl")
+        address = (public_url(url) if url else None) or "The provider"
         return TestModelResponse(
             ok=False,
-            error="Test timed out after 15s",
-            provider=provider.provider_type,
-            model=provider.model_name,
+            error=f"{address} didn't answer within 15 seconds. Check the address, and that no firewall blocks it",
+            detail="TimeoutError: no response within 15s",
+            provider=provider_type,
         )
     except Exception as e:
-        logger.warning(f"Test connection: unexpected error for {provider_type}: {e}")
-        return TestModelResponse(
-            ok=False,
-            error=str(e),
-            provider=provider.provider_type,
-            status_code=_error_status_code(e),
-            model=None,
+        logger.warning(f"Test connection: {provider_type} failed: {e}")
+        return _failure(record, e)
+
+
+class TokenAllowanceUsage(BaseModel):
+    providerId: str
+    allowance: int
+    used: int
+    resetsAt: datetime.datetime
+
+
+@router.get("/admin/token-allowances", response_model=list[TokenAllowanceUsage])
+async def list_token_allowances() -> list[TokenAllowanceUsage]:
+    """This month's token usage of every provider that has a monthly allowance."""
+    resets_at = next_month_start(datetime.datetime.now(datetime.UTC), USAGE_TIMEZONE)
+    return [
+        TokenAllowanceUsage(
+            providerId=a.provider_id,
+            allowance=a.allowance,
+            used=a.used,
+            resetsAt=resets_at,
         )
+        for a in await TokenAllowanceRepository().list_limited(USAGE_TIMEZONE)
+    ]

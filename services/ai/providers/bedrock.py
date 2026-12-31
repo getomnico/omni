@@ -44,6 +44,7 @@ from anthropic.types.raw_message_delta_event import Delta
 from botocore.exceptions import ClientError
 
 from config import DEFAULT_MAX_TOKENS
+from outbound import checked_region
 from . import LLMProvider, TokenUsage
 from .anthropic_message_adapter import (
     build_messages_for_anthropic_api,
@@ -151,7 +152,7 @@ class BedrockProvider(LLMProvider):
         self.model_id = model_id
         self.model_name = model_id
         self.model_family = self._determine_model_family(model_id)
-        self.region_name = region_name
+        self.region_name = checked_region(region_name) if region_name else None
 
         if self.model_family == "anthropic":
             self.client = (
@@ -384,13 +385,13 @@ class BedrockProvider(LLMProvider):
                                     )
                             else:
                                 limited_tool_result_content.append(content_block)
-                        if limited_tool_result_content:
-                            tool_result["content"] = limited_tool_result_content
-                            limited_content.append(block)
-                    else:
-                        limited_content.append(block)
+                        # The toolResult must stay even when all its documents go:
+                        # Bedrock rejects a toolUse that has no matching toolResult.
+                        tool_result["content"] = limited_tool_result_content or [
+                            {"text": "<Documents removed to meet API limits>"}
+                        ]
+                    limited_content.append(block)
 
-                # If after limiting, the message has no content blocks left, we should leave a text placeholder block
                 if not limited_content:
                     limited_content = [
                         {"text": "<Documents removed to meet API limits>"}

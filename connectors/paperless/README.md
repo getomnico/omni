@@ -13,6 +13,10 @@ Each paperless-ngx document is ingested with:
 - **Notes** — user annotations with author and timestamp
 - **Dates** — created, added, and modified timestamps
 
+## Search
+
+Use `in:paperless doctype:Invoice` to filter by the document type assigned in Paperless. Omni's `type:` operator filters by content type across connectors.
+
 ## Sync Modes
 
 | Mode | Behaviour |

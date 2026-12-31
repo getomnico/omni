@@ -1,5 +1,5 @@
 from .chats import ChatsRepository
-from .compactions import AgentRunCompaction, ChatCompaction, CompactionsRepository
+from .compactions import ChatCompaction, CompactionsRepository
 from .configuration import ConfigurationRepository
 from .connection import close_db_pool, get_db_pool
 from .documents import ContentBlob, Document, DocumentsRepository
@@ -15,11 +15,15 @@ from .embedding_queue import (
 )
 from .embeddings import Embedding, EmbeddingsRepository
 from .messages import MessagesRepository
-from .model_providers import ModelProviderRecord, ModelProvidersRepository, ModelsRepository
+from .model_providers import (
+    ModelProviderRecord,
+    ModelProvidersRepository,
+    ModelsRepository,
+)
 from .models import (
     Chat,
+    ChatListItem,
     ChatMessage,
-    ChatSearchHit,
     ModelRecord,
     Project,
     ProjectAttachment,
@@ -56,7 +60,7 @@ __all__ = [
     "User",
     "Chat",
     "ChatMessage",
-    "ChatSearchHit",
+    "ChatListItem",
     "UsersRepository",
     "ChatsRepository",
     "MessagesRepository",
@@ -87,7 +91,6 @@ __all__ = [
     "ConfigurationRepository",
     "CompactionsRepository",
     "ChatCompaction",
-    "AgentRunCompaction",
     "WebSearchProvidersRepository",
     "WebSearchProviderRecord",
     "WebFetchProvidersRepository",

@@ -26,7 +26,7 @@
 			variant: ctx.variant || variant,
 			size: ctx.size || size,
 		}),
-		"min-w-0 flex-1 shrink-0 rounded-none shadow-none first:rounded-l-md last:rounded-r-md focus:z-10 focus-visible:z-10 data-[variant=outline]:border-l-0 data-[variant=outline]:first:border-l",
+		"h-full min-w-0 flex-1 shrink-0 rounded-sm border-0 px-3 focus:z-10 focus-visible:z-10 hover:bg-transparent data-[state=on]:hover:bg-accent",
 		className
 	)}
 	{value}

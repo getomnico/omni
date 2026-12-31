@@ -4,6 +4,7 @@ import {
     systemActor,
     userActor,
     type AuthLoginEvent,
+    type OmniEvents,
 } from '$lib/server/extensions/events'
 import type { ChatPageLoadContext, OmniServerExtension } from '$lib/server/extensions/types'
 import {
@@ -15,6 +16,8 @@ import {
 import {
     createPushSource,
     deletePushSource,
+    revokePushSource,
+    completeOpenRuns,
     pushPersonEvents,
     PushSourceNotFoundError,
     type PersonSyncRecord,
@@ -105,8 +108,13 @@ const handle: Handle = async ({ event, resolve }) => {
         try {
             await pushPersonEvents(source.id, { upserts: [person] })
             await pushPersonEvents(source.id, { deletedEmails: [person.email] })
+            await completeOpenRuns()
+            await revokePushSource(source.id, {
+                actor: userActor(user),
+                request: requestInfo(event),
+            })
         } finally {
-            await deletePushSource(source.id).catch((err: unknown) => {
+            await deletePushSource(source.id, { actor: userActor(user) }).catch((err: unknown) => {
                 if (!(err instanceof PushSourceNotFoundError)) throw err
             })
         }
@@ -129,6 +137,22 @@ function onLogin(event: AuthLoginEvent) {
     }
 }
 
+async function onSettingsChanged(event: OmniEvents['settings.changed']) {
+    console.info('Contract extension saw a settings change', {
+        setting: `${event.area}.${event.setting}`,
+        fields: event.changes.map((change) => change.field),
+        apiKeyId: event.actor.apiKeyId,
+    })
+}
+
+async function onProviderChanged(event: OmniEvents['provider.changed']) {
+    console.info('Contract extension saw a provider change', {
+        category: event.category,
+        action: event.action,
+        name: event.name,
+    })
+}
+
 async function chatPageLoad(ctx: ChatPageLoadContext): Promise<ContractChatData> {
     return { messageCount: ctx.messageIds.length }
 }
@@ -137,6 +161,10 @@ const extension: OmniServerExtension = {
     id: 'contract',
     handle,
     on: { 'auth.login': onLogin },
+    onAwaited: {
+        'settings.changed': onSettingsChanged,
+        'provider.changed': onProviderChanged,
+    },
     chatPageLoad,
 }
 

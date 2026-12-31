@@ -6,9 +6,11 @@ import logging
 from urllib.parse import unquote
 
 import httpx
-from anthropic.types import ToolParam
+from callers import caller_headers
+from anthropic.types import CitationsConfigParam, PlainTextSourceParam, ToolParam
 
 from db.documents import Document, DocumentsRepository
+from providers.anthropic_message_adapter import OmniDocumentBlockParam
 from storage import ContentStorage, PostgresContentStorage
 from tools.registry import ToolContext, ToolResult
 from tools.sandbox import write_binary_to_sandbox, write_text_to_sandbox
@@ -184,7 +186,7 @@ class DocumentToolHandler:
                 is_error=True,
             )
 
-        if not context.skip_permission_check and context.user_email is None:
+        if context.user_email is None:
             return ToolResult(
                 content=[
                     {"type": "text", "text": f"Document not found: {document_id}"}
@@ -193,14 +195,13 @@ class DocumentToolHandler:
             )
 
         try:
-            user_email = None if context.skip_permission_check else context.user_email
-            user_groups = context.user_groups
+            user_email = context.user_email
             doc = await self._documents_repo.get_by_id(
-                document_id, user_email=user_email, user_groups=user_groups
+                document_id, user_email=user_email
             )
             if doc is None:
                 doc = await self._documents_repo.get_by_external_id(
-                    document_id, user_email=user_email, user_groups=user_groups
+                    document_id, user_email=user_email
                 )
             if doc is None:
                 return ToolResult(
@@ -285,6 +286,7 @@ class DocumentToolHandler:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
                 f"{self._connector_manager_url}/action",
+                headers=caller_headers(),
                 json={
                     "source_id": doc.source_id,
                     "user_id": context.user_id,
@@ -366,20 +368,26 @@ class DocumentToolHandler:
             content = "\n".join(lines[start:end])
 
         if len(content) <= DIRECT_RETURN_THRESHOLD:
-            return ToolResult(
-                content=[
-                    {
-                        "type": "document",
-                        "source": {
-                            "type": "text",
-                            "media_type": "text/plain",
-                            "data": content,
-                        },
-                        "title": doc.title or document_name,
-                        "citations": {"enabled": True},
-                    }
-                ],
+            document_block = OmniDocumentBlockParam(
+                type="document",
+                source=PlainTextSourceParam(
+                    type="text", media_type="text/plain", data=content
+                ),
+                title=doc.title or document_name,
+                citations=CitationsConfigParam(enabled=True),
+                document_id=doc.id,
             )
+            # Lets citations of a fully read document link to the original, like
+            # citations of its search highlights do.
+            if doc.url:
+                document_block["url"] = doc.url
+            if doc.source_type:
+                document_block["source_type"] = doc.source_type
+            if doc.content_date:
+                document_block["date"] = doc.content_date.isoformat()
+            if doc.content_type:
+                document_block["content_type"] = doc.content_type
+            return ToolResult(content=[document_block])
 
         if self._sandbox_url:
             filepath = _workspace_path(doc, document_name, start_line, end_line)

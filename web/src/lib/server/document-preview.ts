@@ -25,13 +25,11 @@ const searcherResponseSchema = z.object({
     results: z.array(searcherResultSchema),
 })
 
-// Email-like documents (e.g. IMAP threads) expose their headers as attributes.
+// Email documents expose their headers as attributes, whichever mail source they come from.
 const emailAttributesSchema = z.object({
     from: z.string(),
     to: z.array(z.string()).optional(),
     cc: z.array(z.string()).optional(),
-    folder: z.string().optional(),
-    source_name: z.string().optional(),
     message_count: z.number().int().nonnegative().optional(),
 })
 
@@ -50,8 +48,6 @@ function emailFields(attributes: Record<string, unknown> | null | undefined) {
         from: parsed.data.from,
         to: parsed.data.to ?? [],
         cc: parsed.data.cc ?? [],
-        account: parsed.data.source_name ?? null,
-        folder: parsed.data.folder ?? null,
         messageCount: parsed.data.message_count ?? null,
     }
     return fields
@@ -62,6 +58,18 @@ function stripLineNumbers(text: string): string {
         .split('\n')
         .map((line) => line.replace(LINE_NUMBER_PREFIX, ''))
         .join('\n')
+}
+
+const documentSourceSchema = z.object({
+    results: z
+        .tuple([z.object({ document: z.object({ source_id: z.string() }) })])
+        .rest(z.unknown()),
+})
+
+/** The source of the document in a read-by-document-id response, if it names one. */
+export function documentSourceId(payload: unknown): string | null {
+    const parsed = documentSourceSchema.safeParse(payload)
+    return parsed.success ? parsed.data.results[0].document.source_id : null
 }
 
 /**

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card/index.js'
     import { Loader2, Sparkles, Search, ChevronDown, ChevronUp } from '@lucide/svelte'
-    import { marked } from 'marked'
+    import { createMarkdownParser } from '$lib/markdown/marked'
 
     interface Props {
         query: string
@@ -94,9 +94,10 @@
         }
     }
 
-    // Format answer with markdown
+    const markdown = createMarkdownParser()
+
     async function formatAnswerWithMarkdown(text: string): Promise<string> {
-        return await marked.parse(text)
+        return await markdown.parse(text)
     }
 
     let formattedAnswer = $state('')

@@ -1,17 +1,32 @@
 import type { TextCitationParam } from '@anthropic-ai/sdk/resources'
 import { SourceType } from '$lib/types'
-import { inferSourceFromUrl, getSourceDisplayName, parseUrlMetadata } from '$lib/utils/icons'
+import {
+    inferSourceFromUrl,
+    getIconFromSearchResult,
+    getSourceDisplayName,
+    getSourceIconPath,
+    parseUrlMetadata,
+} from '$lib/utils/icons'
+import type { CitedDocument } from '$lib/utils/citation-documents'
 
 export type NormalizedCitation = {
     citationId: string
+    /** Distinct per cited document, for listing each source once. */
     sourceId: string
+    /** The indexed document the citation resolved to, when the chat history tells. */
+    documentId: string | null
     title: string
     citedText: string
     href: string | null
+    /** Raw source string (URL or IMAP label) the icon and email location are read from. */
     iconHint: string | null
-    isImap: boolean
+    iconSrc: string | null
+    /** The cited document is an email or a mail thread, whichever app it came from. */
+    isEmail: boolean
     sourceName: string
     locationLabel: string | null
+    /** ISO-8601 time the cited document last changed, when known. */
+    date: string | null
 }
 
 function exhaustiveCheck(citation: never): never {
@@ -212,36 +227,67 @@ function navigableHref(citation: TextCitationParam): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// IMAP check
+// Email check
 // ---------------------------------------------------------------------------
 
-function isImapFromCitation(citation: TextCitationParam): boolean {
-    switch (citation.type) {
-        case 'search_result_location':
-            return citation.source?.startsWith('imap:') === true
-        case 'web_search_result_location':
-        case 'char_location':
-        case 'page_location':
-        case 'content_block_location':
-            return false
-    }
-    return exhaustiveCheck(citation)
+// The content types connectors index mail under; the searcher's `type:email`
+// filter matches the same two.
+const EMAIL_CONTENT_TYPES: ReadonlySet<string> = new Set(['email', 'email_thread'])
+
+function isEmailContentType(contentType: string | null): boolean {
+    return contentType !== null && EMAIL_CONTENT_TYPES.has(contentType)
 }
 
 // ---------------------------------------------------------------------------
 // Public normalizer
 // ---------------------------------------------------------------------------
 
-export function normalizeCitation(citation: TextCitationParam): NormalizedCitation {
+function navigableDocumentUrl(document: CitedDocument | null): string | null {
+    const url = document?.url
+    if (url && (url.startsWith('http://') || url.startsWith('https://'))) return url
+    return null
+}
+
+function iconSrcFor(iconHint: string | null, sourceType: string | null): string | null {
+    const fromHint = iconHint ? getIconFromSearchResult(iconHint) : null
+    if (fromHint) return fromHint
+    return sourceType ? getSourceIconPath(sourceType) : null
+}
+
+/**
+ * Normalizes a citation for display. `document` is what the chat history says
+ * about the cited document; it supplies the link, app and date that citations of
+ * fully read documents do not carry themselves.
+ */
+export function normalizeCitation(
+    citation: TextCitationParam,
+    document: CitedDocument | null = null,
+): NormalizedCitation {
+    const sourceType = document?.sourceType ?? null
+    const sourceTypeName = sourceType ? getSourceDisplayName(sourceType as SourceType) : undefined
+    const iconHint = iconHintFromCitation(citation) ?? document?.source ?? document?.url ?? null
     return {
         citationId: citationIdFromCitation(citation),
-        sourceId: sourceIdentityFromCitation(citation),
+        sourceId: document?.documentId
+            ? JSON.stringify(['indexed_document', document.documentId])
+            : sourceIdentityFromCitation(citation),
+        documentId: document?.documentId ?? null,
         title: fallbackTitle(citation),
         citedText: citation.cited_text,
-        sourceName: sourceDisplayName(citation),
-        href: navigableHref(citation),
-        iconHint: iconHintFromCitation(citation),
-        isImap: isImapFromCitation(citation),
+        sourceName: sourceTypeName ?? sourceDisplayName(citation),
+        href: navigableHref(citation) ?? navigableDocumentUrl(document),
+        iconHint,
+        iconSrc: iconSrcFor(iconHint, sourceType),
+        isEmail: isEmailContentType(document?.contentType ?? null),
         locationLabel: locationLabel(citation),
+        date: document?.date ?? null,
     }
+}
+
+/**
+ * An email without a link (e.g. from an IMAP account without a webmail URL template) has
+ * no original to open, so the chat shows the copy Omni indexed instead.
+ */
+export function opensStoredPreview(citation: NormalizedCitation): boolean {
+    return citation.href === null && citation.isEmail
 }

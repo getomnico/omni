@@ -4,27 +4,6 @@
 //! These tests verify that expired OAuth tokens are refreshed correctly
 //! (HTTP call outside any DB transaction, updated fields persisted) and that
 //! non-refreshable credentials pass through unchanged.
-//!
-//! # Test Postgres
-//! Uses a long-lived container (`test-pg-test`). Create it with:
-//! ```text
-//! docker run -d --name test-pg-test \
-//!   -e POSTGRES_DB=omni_test \
-//!   -e POSTGRES_USER=omni \
-//!   -e POSTGRES_PASSWORD=omni_password \
-//!   paradedb/paradedb:0.24.0-pg17
-//! ```
-//! Run migrations once:
-//! ```text
-//! docker run --rm --network host \
-//!   -e DATABASE_HOST=$(docker inspect test-pg-test --format '{{.NetworkSettings.IPAddress}}') \
-//!   -e DATABASE_PORT=5432 \
-//!   -e DATABASE_USERNAME=omni \
-//!   -e DATABASE_PASSWORD=omni_password \
-//!   -e DATABASE_NAME=omni_test \
-//!   -e DATABASE_SSL=false \
-//!   omni-migrator:test
-//! ```
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -38,6 +17,7 @@ use omni_connector_manager::credential_service::CredentialService;
 use shared::ServiceCredentialsRepo;
 use shared::db::pool::DatabasePool;
 use shared::models::*;
+use shared::test_environment::TestEnvironment;
 use time::OffsetDateTime;
 use tokio::sync::Mutex as TokioMutex;
 
@@ -59,30 +39,9 @@ fn init_env() {
     });
 }
 
-fn db_url() -> String {
-    let host = std::env::var("TEST_PG_HOST").unwrap_or_else(|_| "172.17.0.7".into());
-    let port = std::env::var("TEST_PG_PORT").unwrap_or_else(|_| "5432".into());
-    format!("postgresql://omni:omni_password@{host}:{port}/omni_test")
-}
-
 async fn fresh_pool() -> DatabasePool {
     init_env();
-    let pool = DatabasePool::new_with_options(&db_url(), 5, 30)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM service_credentials")
-        .execute(pool.pool())
-        .await
-        .ok();
-    sqlx::query("DELETE FROM sources")
-        .execute(pool.pool())
-        .await
-        .ok();
-    sqlx::query("DELETE FROM users")
-        .execute(pool.pool())
-        .await
-        .ok();
-    pool
+    TestEnvironment::new().await.unwrap().db_pool
 }
 
 fn uid() -> &'static str {

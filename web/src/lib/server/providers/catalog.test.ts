@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('$env/dynamic/private', () => ({ env: { AI_SERVICE_URL: 'http://ai.test' } }))
+vi.mock('$lib/server/db/embedding-providers', () => ({ withDraftProvider: vi.fn() }))
 
 import { toConfiguredProviders } from './catalog'
 import type { ProviderSpec } from '$lib/types/provider-catalog'

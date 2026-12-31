@@ -25,11 +25,13 @@ resource "aws_iam_role" "ecs_task_execution" {
         Action = [
           "secretsmanager:GetSecretValue"
         ]
-        Resource = [
+        Resource = concat([
           var.database_password_arn,
+          var.database_service_password_arn,
           var.encryption_key_arn,
-          var.encryption_salt_arn
-        ]
+          var.encryption_salt_arn,
+          var.connector_secrets_arn
+        ], values(var.service_secret_arns))
       }]
     })
   }

@@ -119,11 +119,6 @@ def _manifest() -> dict:
     }
 
 
-@pytest.fixture(autouse=True)
-def _clear_publish_cache():
-    McpCapabilityHandler._published_capability_keys.clear()
-
-
 @pytest.mark.asyncio
 @respx.mock
 async def test_publishes_resource_and_prompt_capabilities() -> None:
@@ -283,21 +278,31 @@ async def test_source_group_keeps_nonconflicting_legacy_resources_and_prompts() 
         for cap in request.capabilities
         if cap.capability_type == "prompt"
     ]
-    assert resources == ["docs://guide", "docs://source-only", "docs://tickets/{ticket_id}"]
+    assert resources == [
+        "docs://guide",
+        "docs://source-only",
+        "docs://tickets/{ticket_id}",
+    ]
     assert prompts == ["debug_error", "source-only"]
-    assert next(
-        cap.data["name"]
-        for request in searcher.upserts
-        for cap in request.capabilities
-        if cap.capability_type == "resource"
-        and cap.data["uri_template"] == "docs://guide"
-    ) == "Source guide"
-    assert next(
-        cap.data["description"]
-        for request in searcher.upserts
-        for cap in request.capabilities
-        if cap.capability_type == "prompt" and cap.data["name"] == "debug_error"
-    ) == "Source debug"
+    assert (
+        next(
+            cap.data["name"]
+            for request in searcher.upserts
+            for cap in request.capabilities
+            if cap.capability_type == "resource"
+            and cap.data["uri_template"] == "docs://guide"
+        )
+        == "Source guide"
+    )
+    assert (
+        next(
+            cap.data["description"]
+            for request in searcher.upserts
+            for cap in request.capabilities
+            if cap.capability_type == "prompt" and cap.data["name"] == "debug_error"
+        )
+        == "Source debug"
+    )
 
 
 @pytest.mark.asyncio
@@ -603,28 +608,6 @@ async def test_load_prompt_returns_structured_template_tool_result() -> None:
         "assistant",
     ]
     assert data["messages"][0]["content"]["text"] == "I'm seeing this error:"
-
-
-@pytest.mark.asyncio
-@respx.mock
-async def test_source_filter_limits_records_to_readable_sources() -> None:
-    respx.get("http://cm.test/connectors").mock(
-        return_value=Response(
-            200,
-            json=[{"source_type": "docs", "healthy": True, "manifest": _manifest()}],
-        )
-    )
-    handler = McpCapabilityHandler(
-        "http://cm.test",
-        prefetched_sources=[_source("src-read"), _source("src-write")],
-        source_filter={"src-read": ["read"], "src-write": ["write"]},
-    )
-
-    await handler.refresh()
-
-    assert handler.has_capabilities()
-    assert {record.source_id for record in handler._resources.values()} == {"src-read"}
-    assert {record.source_id for record in handler._prompts.values()} == {"src-read"}
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,6 @@ async def test_connector_listed_in_connectors(
     assert (
         len(github_entries) == 1
     ), f"Expected 1 github connector, got {len(github_entries)}: {connectors}"
-    assert github_entries[0]["healthy"] is True
 
 
 async def test_connector_manifest(

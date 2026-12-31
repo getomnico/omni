@@ -7,13 +7,18 @@
 //! versioning is best-effort around the primary operation.
 
 use std::collections::HashMap;
+use std::io::Seek;
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::process::Command;
+use tokio::fs::File;
 use tokio::sync::{Mutex, Semaphore};
 use tracing::debug;
+
+use crate::executor::{bounded_output, sandboxed_command, write_new_file};
+use crate::{SandboxConfig, SandboxError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GIT_AUTHOR_NAME: &str = "omni-sandbox";
@@ -47,29 +52,34 @@ impl GitLocks {
 // Held across the critical section purely for its Drop guard effect.
 struct OwnedPermit(#[allow(dead_code)] tokio::sync::OwnedSemaphorePermit);
 
-fn git_command(chat_dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(chat_dir)
-        .arg("-c")
-        .arg(format!("user.name={GIT_AUTHOR_NAME}"))
-        .arg("-c")
-        .arg(format!("user.email={GIT_AUTHOR_EMAIL}"))
-        .arg("-c")
-        .arg("commit.gpgsign=false")
-        .arg("-c")
-        .arg("core.autocrlf=false")
-        .env("HOME", chat_dir)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    cmd
-}
+async fn run_git(
+    config: &SandboxConfig,
+    chat_dir: &Path,
+    args: &[&str],
+    stdout: Stdio,
+) -> Result<Vec<u8>, String> {
+    let author_name = format!("user.name={GIT_AUTHOR_NAME}");
+    let author_email = format!("user.email={GIT_AUTHOR_EMAIL}");
+    let mut command = vec![
+        "git",
+        "-c",
+        &author_name,
+        "-c",
+        &author_email,
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.autocrlf=false",
+    ];
+    command.extend_from_slice(args);
 
-async fn run_git(chat_dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = tokio::time::timeout(GIT_TIMEOUT, async {
-        git_command(chat_dir)
-            .args(args)
-            .output()
+        let mut git = sandboxed_command(config, chat_dir, &command);
+        git.env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdout(stdout);
+        bounded_output(git)
             .await
             .map_err(|e| format!("git spawn failed: {e}"))
     })
@@ -89,31 +99,46 @@ async fn run_git(chat_dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// Ensure the chat directory is an initialized git repo with a .gitignore for
 /// internal files. Does not create the directory.
-pub async fn ensure_repo(chat_dir: &Path) {
+pub async fn ensure_repo(config: &SandboxConfig, chat_dir: &Path) {
     if !chat_dir.exists() || chat_dir.join(".git").exists() {
         return;
     }
 
-    if let Err(e) = run_git(chat_dir, &["init", "-q"]).await {
+    if let Err(e) = run_git(config, chat_dir, &["init", "-q"], Stdio::piped()).await {
         debug!(error = %e, "git init failed for chat dir");
         return;
     }
-    let _ = tokio::fs::write(chat_dir.join(".gitignore"), GIT_IGNORE).await;
+    let _ = write_new_file(&chat_dir.join(".gitignore"), GIT_IGNORE.as_bytes()).await;
 }
 
 /// Commit all changes in the chat directory. No-op when nothing changed.
-pub async fn commit(chat_dir: &Path, chat_id: &str, locks: &GitLocks, message: &str) {
-    ensure_repo(chat_dir).await;
+pub async fn commit(
+    config: &SandboxConfig,
+    chat_dir: &Path,
+    chat_id: &str,
+    locks: &GitLocks,
+    message: &str,
+) {
+    ensure_repo(config, chat_dir).await;
     let _guard = locks.lock(chat_id).await;
 
-    if let Err(e) = run_git(chat_dir, &["add", "-A", "--", "."]).await {
+    // One commit runs at a time, so a lock here was left by a git that got killed.
+    let _ = tokio::fs::remove_file(chat_dir.join(".git/index.lock")).await;
+
+    if let Err(e) = run_git(config, chat_dir, &["add", "-A", "--", "."], Stdio::piped()).await {
         debug!(error = %e, "git add failed for chat dir");
         return;
     }
 
     // Exit code 1 with "nothing to commit" is expected and surfaces here as an
     // error string — treat it as success.
-    if let Err(e) = run_git(chat_dir, &["commit", "-q", "-m", message, "--allow-empty"]).await
+    if let Err(e) = run_git(
+        config,
+        chat_dir,
+        &["commit", "-q", "-m", message, "--allow-empty"],
+        Stdio::piped(),
+    )
+    .await
         && !e.contains("nothing to commit")
     {
         debug!(error = %e, "git commit failed for chat dir");
@@ -122,8 +147,13 @@ pub async fn commit(chat_dir: &Path, chat_id: &str, locks: &GitLocks, message: &
 
 /// SHA of the latest commit that touched `rel_path`, or None when the file has
 /// no committed version yet.
-pub async fn head_version(chat_dir: &Path, rel_path: &str) -> Option<String> {
+pub async fn head_version(
+    config: &SandboxConfig,
+    chat_dir: &Path,
+    rel_path: &str,
+) -> Option<String> {
     let output = run_git(
+        config,
         chat_dir,
         &[
             "log",
@@ -132,6 +162,7 @@ pub async fn head_version(chat_dir: &Path, rel_path: &str) -> Option<String> {
             "--",
             &sanitize_git_path(rel_path),
         ],
+        Stdio::piped(),
     )
     .await
     .ok()?;
@@ -145,16 +176,23 @@ pub struct FileVersion {
     pub message: String,
 }
 
-/// Commit history for one file, newest first.
-pub async fn list_versions(chat_dir: &Path, rel_path: &str) -> Result<Vec<FileVersion>, String> {
+/// The latest 500 commits of one file, newest first.
+pub async fn list_versions(
+    config: &SandboxConfig,
+    chat_dir: &Path,
+    rel_path: &str,
+) -> Result<Vec<FileVersion>, String> {
     let output = run_git(
+        config,
         chat_dir,
         &[
             "log",
+            "--max-count=500",
             "--format=%H%x1f%aI%x1f%s",
             "--",
             &sanitize_git_path(rel_path),
         ],
+        Stdio::piped(),
     )
     .await?;
 
@@ -175,15 +213,29 @@ pub async fn list_versions(chat_dir: &Path, rel_path: &str) -> Result<Vec<FileVe
 
 /// File content at a specific commit. Empty history means git itself erred or
 /// the repo is missing — callers turn that into a 404/502 upstream.
-pub async fn read_version(chat_dir: &Path, sha: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+pub async fn read_version(
+    config: &SandboxConfig,
+    chat_dir: &Path,
+    sha: &str,
+    rel_path: &str,
+) -> Result<File, SandboxError> {
     if !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid version ref".into());
+        return Err(SandboxError::NotFound("Invalid version ref".into()));
     }
+    let failed =
+        |e: std::io::Error| SandboxError::Internal(format!("Cannot store the file version: {e}"));
+    // The file has no name, so user code can't reach it and it's gone once it's closed.
+    let mut content = tempfile::tempfile_in(&config.scratch_dir).map_err(failed)?;
     run_git(
+        config,
         chat_dir,
         &["show", &format!("{sha}:{}", sanitize_git_path(rel_path))],
+        content.try_clone().map_err(failed)?.into(),
     )
     .await
+    .map_err(SandboxError::NotFound)?;
+    content.rewind().map_err(failed)?;
+    Ok(File::from_std(content))
 }
 
 /// Refuse paths git would interpret as options; callers already validated the

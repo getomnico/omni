@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { json } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
@@ -32,7 +33,7 @@ export const POST: RequestHandler = async ({ params, locals }) => {
     }
 
     try {
-        const response = await fetch(`${env.AI_SERVICE_URL}/chat/${chatId}/cancel`, {
+        const response = await serviceFetch(`${env.AI_SERVICE_URL}/chat/${chatId}/cancel`, {
             method: 'POST',
         })
         if (!response.ok) {

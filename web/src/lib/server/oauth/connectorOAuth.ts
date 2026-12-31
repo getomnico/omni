@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { createHash, randomBytes } from 'crypto'
 import { sql } from 'drizzle-orm'
 import { app, getConfig } from '../config'
@@ -21,6 +22,7 @@ import type { RemoteMcpIpPolicy } from '../mcp/client'
 import { OAuthStateManager } from './state'
 import type { OAuthError, OAuthTokens } from './types'
 import { IntegrationType } from '$lib/types'
+import { fetchConnectorCatalog, type ConnectorCatalogEntry } from '../connector-catalog'
 
 export type OAuthTokenEndpointAuthMethod = 'client_secret_post' | 'client_secret_basic' | 'none'
 
@@ -87,17 +89,20 @@ export async function requestOAuthCredentialValidation(args: {
     flow: 'org_source' | 'connect_source' | 'user_read' | 'user_write'
     metadata?: Record<string, unknown>
 }): Promise<OAuthSourceBinding | null> {
-    const response = await fetch(`${getConfig().services.connectorManagerUrl}/oauth/validate`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-            source_id: args.sourceId,
-            provider: args.provider,
-            credentials: args.credentials,
-            flow: args.flow,
-            metadata: args.metadata ?? {},
-        }),
-    })
+    const response = await serviceFetch(
+        `${getConfig().services.connectorManagerUrl}/oauth/validate`,
+        {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                source_id: args.sourceId,
+                provider: args.provider,
+                credentials: args.credentials,
+                flow: args.flow,
+                metadata: args.metadata ?? {},
+            }),
+        },
+    )
     const body = (await response.json().catch(() => null)) as unknown
     if (!response.ok) {
         const message =
@@ -261,22 +266,44 @@ export function oauthServiceBaseUrl(authEndpoint: string): string {
     }
 }
 
-/// Fetch a connector manifest from connector-manager by source_type. Returns
-/// the manifest's oauth block, or null if the connector either isn't
-/// registered or doesn't declare an OAuth config.
+/// The OAuth block of the connector that owns a source type. Connectors
+/// come from the connector catalog, so the block is there whether or not the
+/// connector runs; remote MCP servers come from their live registration.
+/// Null when the source type is unknown or declares no OAuth config.
 export async function getOAuthManifestForSourceType(
     sourceType: string,
 ): Promise<OAuthManifestConfig | null> {
-    const cfg = getConfig()
-    const resp = await fetch(`${cfg.services.connectorManagerUrl}/connectors`)
-    if (!resp.ok) return null
-    const body: unknown = await resp.json().catch(() => null)
-    if (!Array.isArray(body)) return null
-    const entry = body.find(
-        (value): value is Record<string, unknown> =>
-            isRecord(value) && value.source_type === sourceType,
+    const entries = await oauthManifestEntries()
+    return oauthManifestFromResponse(
+        entries.find((entry) => isRecord(entry) && entry.source_type === sourceType),
     )
-    return oauthManifestFromResponse(entry)
+}
+
+async function oauthManifestEntries(): Promise<unknown[]> {
+    const [catalog, live] = await Promise.all([catalogEntriesOrEmpty(), liveRemoteMcpEntries()])
+    return [...catalog, ...live]
+}
+
+async function catalogEntriesOrEmpty(): Promise<ConnectorCatalogEntry[]> {
+    try {
+        return await fetchConnectorCatalog()
+    } catch (err) {
+        logger.warn('Failed to fetch the connector catalog', err)
+        return []
+    }
+}
+
+async function liveRemoteMcpEntries(): Promise<Record<string, unknown>[]> {
+    const resp = await serviceFetch(`${getConfig().services.connectorManagerUrl}/connectors`)
+    if (!resp.ok) return []
+    const body: unknown = await resp.json().catch(() => null)
+    if (!Array.isArray(body)) return []
+    return body.filter(
+        (value): value is Record<string, unknown> =>
+            isRecord(value) &&
+            isRecord(value.manifest) &&
+            value.manifest.integration_type === IntegrationType.REMOTE_MCP,
+    )
 }
 
 function normalizeOAuthUrl(value: unknown): URL | null {
@@ -975,11 +1002,17 @@ export function scopesForExistingSourceUserFlow(
     return [...new Set([...readScopes, ...requestedWriteScopes])]
 }
 
+export interface OAuthAuthorization {
+    url: string
+    requiredScopes: string[]
+    stateToken: string
+}
+
 /// Build the authorization URL for a given flow.
 export async function generateAuthUrl(args: {
     flow: Extract<OAuthFlow, { type: 'connect_source' }>
     userId: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const { flow, userId } = args
     const sourceType = flow.sourceTypes[0]
 
@@ -1016,6 +1049,7 @@ export async function generateAuthUrl(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, requiredScopes, stateToken, pkce?.challenge),
         requiredScopes,
+        stateToken,
     }
 }
 
@@ -1027,7 +1061,7 @@ export async function generateAuthUrlForOrgSource(args: {
     source?: Pick<Source, 'sourceType' | 'integrationType' | 'config'>
     userId: string
     returnTo?: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const manifestConfig = args.source
         ? await getOAuthConfigForSource(args.source)
         : await getOAuthManifestForSourceType(args.sourceType)
@@ -1066,6 +1100,7 @@ export async function generateAuthUrlForOrgSource(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, requiredScopes, stateToken, pkce?.challenge),
         requiredScopes,
+        stateToken,
     }
 }
 
@@ -1079,7 +1114,7 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
     approvalChatId?: string
     mode: 'read' | 'write'
     requiredScopes?: string[]
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     const manifestConfig = args.source
         ? await getOAuthConfigForSource(args.source)
         : await getOAuthManifestForSourceType(args.sourceType)
@@ -1135,6 +1170,7 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
     return {
         url: buildAuthUrl(manifestConfig, creds, sentScopes, stateToken, pkce?.challenge),
         requiredScopes: actionScopes,
+        stateToken,
     }
 }
 
@@ -1146,7 +1182,7 @@ export async function generateAuthUrlForUserRead(args: {
     source?: Pick<Source, 'sourceType' | 'integrationType' | 'config'>
     userId: string
     returnTo?: string
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     return generateAuthUrlForExistingSourceUserFlow({ ...args, mode: 'read' })
 }
 
@@ -1161,7 +1197,7 @@ export async function generateAuthUrlForUserWrite(args: {
     approvalId?: string
     approvalChatId?: string
     requiredScopes?: string[]
-}): Promise<{ url: string; requiredScopes: string[] }> {
+}): Promise<OAuthAuthorization> {
     return generateAuthUrlForExistingSourceUserFlow({ ...args, mode: 'write' })
 }
 
@@ -1440,12 +1476,7 @@ async function manifestForFlow(
 }
 
 async function getOAuthManifestForProvider(provider: string): Promise<OAuthManifestConfig | null> {
-    const cfg = getConfig()
-    const resp = await fetch(`${cfg.services.connectorManagerUrl}/connectors`)
-    if (!resp.ok) return null
-    const body: unknown = await resp.json().catch(() => null)
-    if (!Array.isArray(body)) return null
-    for (const entry of body) {
+    for (const entry of await oauthManifestEntries()) {
         const oauth = oauthManifestFromResponse(entry)
         if (oauth?.provider === provider) return oauth
     }

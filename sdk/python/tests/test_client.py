@@ -18,6 +18,7 @@ def test_sdk_config_can_be_shared_without_environment(monkeypatch):
     monkeypatch.delenv("CONNECTOR_MANAGER_URL", raising=False)
     config = SdkConfig(
         connector_manager_url="http://manager:9000/",
+        connector_secret="test.connector-secret-0123456789abcdef",
         connector_host_name="connector",
         port=8123,
         request_timeout=12.5,
@@ -361,3 +362,33 @@ def test_client_strips_trailing_slash(monkeypatch):
     client = SdkClient.from_env()
 
     assert client.base_url == "http://localhost:9000"
+
+
+async def test_requests_carry_the_connector_secret(sdk_client, mock_connector_manager):
+    await sdk_client.heartbeat("sync-1")
+
+    request = mock_connector_manager.calls.last.request
+    assert (
+        request.headers["omni-caller-secret"]
+        == "test.connector-secret-0123456789abcdef"
+    )
+
+
+def test_secret_comes_from_a_file_when_the_variable_is_unset(monkeypatch, tmp_path):
+    from omni_connector import SdkClient
+
+    monkeypatch.setenv("CONNECTOR_MANAGER_URL", "http://localhost:9000")
+    monkeypatch.delenv("CONNECTOR_SECRET")
+    monkeypatch.delenv("SERVICE_SECRETS_DIR", raising=False)
+    with pytest.raises(ValueError, match="CONNECTOR_SECRET"):
+        SdkClient.from_env()
+
+    monkeypatch.setenv("SERVICE_SECRETS_DIR", str(tmp_path))
+    (tmp_path / "CONNECTOR_SECRET").write_text("short")
+    with pytest.raises(ValueError, match="at least 32"):
+        SdkClient.from_env()
+
+    (tmp_path / "CONNECTOR_SECRET").write_text("slack." + "0" * 64 + "\n")
+    client = SdkClient.from_env()
+    assert client.config.connector_secret == "slack." + "0" * 64
+    assert "0000" not in repr(client.config)

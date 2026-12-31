@@ -4,8 +4,6 @@ export const emailPreviewFieldsSchema = z.object({
     from: z.string(),
     to: z.array(z.string()),
     cc: z.array(z.string()),
-    account: z.string().nullable(),
-    folder: z.string().nullable(),
     messageCount: z.number().int().nullable(),
 })
 

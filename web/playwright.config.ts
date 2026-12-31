@@ -16,6 +16,8 @@ export default defineConfig({
             INDEXER_URL: process.env.INDEXER_URL ?? 'http://localhost:1',
             AI_SERVICE_URL: process.env.AI_SERVICE_URL ?? 'http://localhost:1',
             CONNECTOR_MANAGER_URL: process.env.CONNECTOR_MANAGER_URL ?? 'http://localhost:1',
+            WEB_SERVICE_SECRET:
+                process.env.WEB_SERVICE_SECRET ?? 'test-web-secret-0123456789abcdef0123',
             APP_URL: process.env.APP_URL ?? 'http://localhost:4173',
             OMNI_TEST_CHAT_STREAM_REPLAY_PATH:
                 process.env.OMNI_TEST_CHAT_STREAM_REPLAY_PATH ??
@@ -25,6 +27,9 @@ export default defineConfig({
         },
     },
     testDir: 'e2e',
+    // Chromium drops its connections when a Docker container starts or stops on
+    // the same machine (ERR_NETWORK_CHANGED).
+    retries: 2,
     use: process.env.PLAYWRIGHT_EXECUTABLE_PATH
         ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } }
         : undefined,

@@ -224,10 +224,7 @@ impl Connector for AtlassianConnector {
     }
 
     fn description(&self) -> Option<String> {
-        Some(
-            "Sync Confluence and Jira with an API token. Users connect their own Atlassian account to create and edit issues and pages."
-                .to_string(),
-        )
+        Some("Search Confluence pages and Jira issues".to_string())
     }
 
     fn source_types(&self) -> Vec<String> {

@@ -1,3 +1,4 @@
+import type { AutomaticApproval } from './approvals'
 import type { TextCitationParam } from '@anthropic-ai/sdk/resources/messages'
 
 // Custom source variant embedded in Anthropic document/image blocks. Resolved to real
@@ -18,6 +19,14 @@ export type OmniMentionBlock = {
     type: 'document'
     source: { type: 'omni_mention' } & MentionedDocument
 }
+
+// The text the user selected in the chat and is replying to.
+export type OmniQuoteBlock = {
+    type: 'document'
+    source: { type: 'omni_quote'; text: string }
+}
+
+export const MAX_QUOTE_LENGTH = 10_000
 
 export type TextMessageContent = {
     id: number
@@ -85,6 +94,8 @@ export type ToolMessageContent = {
     actionResult?: ToolActionResult
     // Approval state for write actions
     approval?: ToolApproval
+    // Set when the call ran without asking the user.
+    automaticApproval?: AutomaticApproval
     // OAuth-required state when a connector tool surfaces needs_user_auth
     oauthRequired?: OAuthRequired
 }
@@ -99,6 +110,9 @@ export type ApprovalRequiredItem = {
     // Set when a sub-agent asked; tool_call_id is then its `delegate` call.
     agent_run_id?: string | null
     subagent_title?: string | null
+    // Why Omni asks although this chat can skip some approvals.
+    review_reason: string | null
+    can_always_allow: boolean
 }
 
 export type ApprovalRequiredEvent = ApprovalRequiredItem & {
@@ -141,8 +155,18 @@ export type MentionMessageContent = {
     contentType?: string
 }
 
+export type QuoteMessageContent = {
+    id: number
+    type: 'quote'
+    text: string
+}
+
 export type MessageContent = Array<
-    TextMessageContent | ToolMessageContent | UploadMessageContent | MentionMessageContent
+    | TextMessageContent
+    | ToolMessageContent
+    | UploadMessageContent
+    | MentionMessageContent
+    | QuoteMessageContent
 >
 
 // Error payload persisted on the `chat_messages.error` column / delivered as

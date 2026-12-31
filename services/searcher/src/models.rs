@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use shared::db::DocumentAccess;
 use shared::models::{AttributeFilter, DateFilter, Document, Facet, UserConfiguration};
 use std::collections::HashMap;
 
@@ -52,11 +53,15 @@ pub struct SearchRequest {
     pub date_filter: Option<DateFilter>,
     #[serde(skip)]
     pub person_filters: Option<Vec<String>>,
+    #[serde(skip)]
+    pub boosted_source_types: Vec<String>,
+    #[serde(skip)]
+    pub person_boosts: Vec<String>,
 }
 
 impl SearchRequest {
     pub fn limit(&self) -> i64 {
-        self.limit.unwrap_or(20).min(100)
+        self.limit.unwrap_or(20).clamp(0, 100)
     }
 
     pub fn offset(&self) -> i64 {
@@ -73,6 +78,15 @@ impl SearchRequest {
 
     pub fn user_email(&self) -> Option<&String> {
         self.user_email.as_ref()
+    }
+
+    /// Only valid once the request's identity was checked, because a request without a user
+    /// is unrestricted.
+    pub fn document_access(&self) -> DocumentAccess<'_> {
+        match &self.user_email {
+            Some(email) => DocumentAccess::User(email),
+            None => DocumentAccess::Unrestricted,
+        }
     }
 }
 
@@ -334,6 +348,11 @@ mod tests {
 
         assert_eq!(request.limit(), 100); // Should be capped at 100
         assert_eq!(request.offset(), 0); // Negative offset should become 0
+        let negative = SearchRequest {
+            limit: Some(-1),
+            ..request
+        };
+        assert_eq!(negative.limit(), 0);
     }
 
     #[test]

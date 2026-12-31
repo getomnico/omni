@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import type { RequestHandler } from './$types'
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
@@ -13,6 +14,8 @@ import {
     validateRemoteMcpSlug,
     type RemoteMcpConfig,
 } from '$lib/server/mcp/client'
+import { refreshRemoteMcpCatalog } from '$lib/server/mcp/refreshCatalog'
+import { emitCredentialsSaved, emitSourceEvent } from '$lib/server/extensions/admin-events'
 
 type RemoteMcpSourceResponse = {
     id: string
@@ -153,10 +156,14 @@ export const GET: RequestHandler = async ({ locals }) => {
     )
 }
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals } = event
     if (!locals.user) throw error(401, 'Unauthorized')
     const user = locals.user
     if (user.role !== 'admin') throw error(403, 'Admin access required')
+
+    const limited = await enforceLimit(LIMITS.sourcesPerHour, user.id)
+    if (limited) return limited
 
     const body = await request.json()
     const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -222,6 +229,24 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
         return inserted
     })
+
+    await emitSourceEvent(event, 'source.created', created)
+    if (config.auth_type === AuthType.BEARER_TOKEN && bearerToken) {
+        await emitCredentialsSaved(event, {
+            sourceId: created.id,
+            provider: ServiceProvider.REMOTE_MCP,
+            ownerUserId: null,
+            before: null,
+            principalEmail: null,
+            config: {},
+            secretReplaced: true,
+        })
+    }
+
+    // OAuth servers stay inactive until authorized, which refreshes the catalog itself.
+    if (created.isActive) {
+        await refreshRemoteMcpCatalog(created.id)
+    }
 
     return json(
         { ...sanitizeRemoteMcpSource(created, config.auth_type === AuthType.BEARER_TOKEN), probe },

@@ -3,6 +3,7 @@
     import type { ArtifactData } from '$lib/utils/artifacts'
     import { escapeHtml, MAX_XLSX_PREVIEW_BYTES } from '$lib/utils/artifacts'
     import { srcdocDocument } from '../srcdoc'
+    import { themeStore } from '$lib/themes/store.svelte'
     import ArtifactViewerFeedback from '../artifact-viewer-feedback.svelte'
 
     type CellValue = string | number | boolean | Date | null | undefined
@@ -22,7 +23,10 @@
 
     let { artifact }: Props = $props()
 
-    let doc = $state<string | null>(null)
+    let bodyHtml = $state<string | null>(null)
+    let doc = $derived(
+        bodyHtml === null ? null : srcdocDocument(bodyHtml, themeStore.current.colorScheme),
+    )
     let error = $state<string | null>(null)
 
     function cellText(value: CellValue): string {
@@ -83,7 +87,7 @@
             const arrayBuffer = await response.arrayBuffer()
             const readXlsxFile = (await import('read-excel-file/browser')).default
             const sheets = (await readXlsxFile(arrayBuffer)) as XlsxSheet[]
-            doc = srcdocDocument(buildPreviewHtml(sheets.slice(0, MAX_PREVIEW_SHEETS)))
+            bodyHtml = buildPreviewHtml(sheets.slice(0, MAX_PREVIEW_SHEETS))
         } catch (err) {
             error = err instanceof Error ? err.message : 'Could not parse the spreadsheet.'
         }
@@ -91,8 +95,11 @@
 </script>
 
 {#if doc}
-    <iframe title={artifact.title} sandbox="" srcdoc={doc} class="h-full w-full border-0 bg-white"
-    ></iframe>
+    <iframe
+        title={artifact.title}
+        sandbox=""
+        srcdoc={doc}
+        class="bg-background h-full w-full border-0"></iframe>
 {:else}
     <ArtifactViewerFeedback
         state={error ? 'error' : 'loading'}

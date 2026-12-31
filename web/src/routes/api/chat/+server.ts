@@ -3,15 +3,20 @@ import { z } from 'zod'
 import type { RequestHandler } from './$types.js'
 import { fetchAIModels, isAutoAvailable } from '$lib/server/ai-models'
 import { chatRepository } from '$lib/server/db/chats'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
 import { ProjectRepository } from '$lib/server/db/projects.js'
+import { emitRequestEvent } from '$lib/server/extensions/events'
+import { APPROVAL_MODES } from '$lib/types/approvals'
 
 const createChatSchema = z.object({
     modelId: z.string().nullish(),
     projectId: z.string().nullish(),
     modelSelection: z.enum(['manual', 'auto']).default('manual'),
+    approvalMode: z.enum(APPROVAL_MODES).default('ask'),
 })
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async (event) => {
+    const { request, locals } = event
     const logger = locals.logger.child('chat')
 
     if (!locals.user?.id) {
@@ -40,7 +45,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             return json({ error: 'An Auto chat picks its own model' }, { status: 400 })
         }
         if (!isAutoAvailable(await fetchAIModels())) {
-            return json({ error: 'Auto needs models from at least two tiers' }, { status: 400 })
+            return json({ error: 'Auto needs at least one rated model' }, { status: 400 })
         }
     }
 
@@ -55,11 +60,24 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     try {
         // An Auto chat is stored without a model; omni-ai picks one on its first message.
-        const chat = await chatRepository.create(userId, undefined, modelId, undefined, projectId)
+        const approvalMode = (await skipApprovalsEnabled()) ? parsed.data.approvalMode : 'ask'
+        const chat = await chatRepository.create(
+            userId,
+            undefined,
+            modelId,
+            projectId,
+            approvalMode,
+        )
 
         logger.info('Chat created successfully', {
             userId,
             chatId: chat.id,
+        })
+
+        await emitRequestEvent(event, 'chat.created', {
+            chatId: chat.id,
+            projectId: chat.projectId,
+            agentId: null,
         })
 
         return json({ chatId: chat.id }, { status: 200 })

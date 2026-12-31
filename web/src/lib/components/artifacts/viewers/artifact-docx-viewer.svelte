@@ -3,6 +3,7 @@
     import type { ArtifactData } from '$lib/utils/artifacts'
     import { MAX_DOCX_PREVIEW_BYTES } from '$lib/utils/artifacts'
     import { srcdocDocument } from '../srcdoc'
+    import { themeStore } from '$lib/themes/store.svelte'
     import ArtifactViewerFeedback from '../artifact-viewer-feedback.svelte'
 
     type Props = {
@@ -11,7 +12,10 @@
 
     let { artifact }: Props = $props()
 
-    let doc = $state<string | null>(null)
+    let bodyHtml = $state<string | null>(null)
+    let doc = $derived(
+        bodyHtml === null ? null : srcdocDocument(bodyHtml, themeStore.current.colorScheme),
+    )
     let error = $state<string | null>(null)
 
     onMount(async () => {
@@ -28,7 +32,7 @@
             const mammoth = await import('mammoth/mammoth.browser.min.js')
             const convertToHtml = mammoth.convertToHtml ?? mammoth.default.convertToHtml
             const result = await convertToHtml({ arrayBuffer })
-            doc = srcdocDocument(result.value)
+            bodyHtml = result.value
         } catch (err) {
             error = err instanceof Error ? err.message : 'Could not convert the document.'
         }
@@ -36,8 +40,11 @@
 </script>
 
 {#if doc}
-    <iframe title={artifact.title} sandbox="" srcdoc={doc} class="h-full w-full border-0 bg-white"
-    ></iframe>
+    <iframe
+        title={artifact.title}
+        sandbox=""
+        srcdoc={doc}
+        class="bg-background h-full w-full border-0"></iframe>
 {:else}
     <ArtifactViewerFeedback
         state={error ? 'error' : 'loading'}

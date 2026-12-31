@@ -18,9 +18,8 @@ config:
   sessionCookieName: auth-session
   sessionDurationDays: 7
   aiAnswerEnabled: false
-  agentsEnabled: false
-  memoryEnabled: false
-  memoryProvider: mem0
+  # Tell admins when a newer Omni release is out. web asks GitHub for the list of releases.
+  updateCheckEnabled: true
   # Set to true to show the Document Conversion settings when you run Docling
   # outside this chart (set config.docling.url too). It is turned on for you
   # when docling.enabled is true.
@@ -28,7 +27,7 @@ config:
   docling:
     # Leave empty to use the chart's docling Service name.
     url: ""
-  semanticSearchTimeoutMs: 1000
+  semanticSearchTimeoutMs: 5000
   database:
     maxConnections: 10
     acquireTimeoutSeconds: 3
@@ -45,6 +44,13 @@ config:
     deploymentEnvironment: production
     # Defaults to the chart's appVersion.
     serviceVersion: ""
+
+# The secrets that Omni's services use to prove who they are to each other. The chart creates
+# them and keeps them across upgrades. If you render the chart with `helm template` or Argo CD,
+# it can't see the existing ones, so create a Secret yourself and name it here. The chart's
+# README has the commands.
+serviceSecrets:
+  existingSecret: ""
 
 # Used to encrypt connector credentials. Change both values before storing
 # real data, and keep them: losing them makes stored credentials unreadable.
@@ -108,6 +114,22 @@ externalDatabase:
   existingSecret: ""
   passwordKey: password
   password: ""
+
+# The database login that Omni's services use. It can read and write Omni's data, but it can't
+# change the schema or run commands on the database server. The migrator creates it with the login
+# above, which only the migrator then uses.
+databaseServiceLogin:
+  # Leave empty to turn it on for the bundled Postgres and off for an external one. For an
+  # external one, the login above needs CREATEROLE, or create this login yourself first.
+  # With serviceSecrets.existingSecret it is off too. Add DATABASE_SERVICE_PASSWORD to that Secret,
+  # then set this to true.
+  enabled: null
+  # Defaults to the username above followed by _service.
+  username: ""
+  # The password is created with the service secrets unless you name a Secret here. Use letters
+  # and digits only.
+  existingSecret: ""
+  passwordKey: password
 
 redis:
   enabled: true
@@ -177,6 +199,16 @@ web:
   replicas: 1
   port: 3000
   bodySizeLimit: 50M
+  # How web finds the client's address behind a proxy. It only reads the header
+  # on connections from a trusted proxy.
+  clientIp:
+    # Comma-separated IPs, CIDR ranges, hostnames or "private" (every private
+    # range). "auto" means private when ingress.enabled is true, otherwise none.
+    # Set to "" to trust none.
+    trustedProxies: auto
+    # How many proxies in a row append to the header.
+    proxyCount: 1
+    header: x-forwarded-for
   resources:
     requests:
       cpu: 100m
@@ -231,6 +263,20 @@ ai:
   # Later releases report healthy without one, so switch the default to http
   # once appVersion moves past 0.1.30. tcp only checks that the port is open.
   probeType: tcp
+  # Processes that extract the text of synced documents, per worker (so
+  # workers times this in all).
+  extractionWorkers: 1
+  # OCR during the text extraction of synced documents, for PDF pages without a
+  # text layer. Docling, when enabled, converts those files instead.
+  ocr:
+    enabled: true
+    # Tesseract languages, e.g. "deu+eng". The published image ships English
+    # only; other languages need an image built with OCR_LANGUAGE_PACKS.
+    languages: eng
+    # Also OCR image files (scans). Photos and small images yield no text.
+    images: false
+    maxPages: 20
+    timeoutSeconds: 600
   # Volume for downloaded models, mounted at modelPath.
   persistence:
     enabled: true
@@ -242,7 +288,7 @@ ai:
       memory: 512Mi
     limits:
       cpu: 750m
-      memory: 1Gi
+      memory: 3Gi
   env: {}
   extraEnv: []
   podAnnotations: {}
@@ -252,6 +298,7 @@ connectorManager:
   port: 3004
   maxConcurrentSyncs: 10
   maxConcurrentSyncsPerType: 3
+  # Extraction requests passed on to the AI service at once.
   extractionConcurrency: 2
   extractionRetryAfterSeconds: 30
   maxExtractInputBytes: 52428800
@@ -265,7 +312,7 @@ connectorManager:
       memory: 512Mi
     limits:
       cpu: 500m
-      memory: 3Gi
+      memory: 1Gi
   env: {}
   extraEnv: []
   podAnnotations: {}
@@ -355,9 +402,12 @@ embeddings:
 #   enabled   deploy it
 #   port      port the connector listens on (also the Service port)
 #   image     repository under image.registry; defaults to omni-<name>-connector
+#   imageOverride  full image reference, used as given instead of image,
+#             image.registry and image.tag
 #   redis     pass REDIS_URL
 #   encryption pass ENCRYPTION_KEY and ENCRYPTION_SALT
 #   database  pass the DATABASE_* and DB_* settings
+#             No built-in connector needs these three. Leave them off.
 #   domain    pass OMNI_DOMAIN, taken from config.appUrl (used for webhooks)
 #   volumes, volumeMounts  raw Kubernetes entries added to the pod
 #   env       extra environment variables, as a map
@@ -366,12 +416,12 @@ connectors:
   web:
     enabled: true
     port: 4004
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -380,13 +430,13 @@ connectors:
   google:
     enabled: false
     port: 4001
-    redis: true
-    encryption: true
+    redis: false
+    encryption: false
     domain: true
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -396,7 +446,6 @@ connectors:
       GOOGLE_SHEETS_MAX_INDEXED_ROWS: "1000"
       GOOGLE_DRIVE_PARALLEL_USERS: "3"
       GOOGLE_WEBHOOK_DEBOUNCE_SECONDS: "14400"
-      WEBHOOK_RENEWAL_CHECK_INTERVAL_SECONDS: "3600"
     extraEnv: []
   slack:
     enabled: false
@@ -406,7 +455,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -416,12 +465,12 @@ connectors:
   atlassian:
     enabled: false
     port: 4003
-    redis: true
+    redis: false
     encryption: false
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -435,7 +484,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -449,7 +498,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -463,7 +512,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -478,7 +527,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -492,7 +541,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -506,7 +555,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -520,7 +569,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -534,7 +583,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -548,7 +597,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -562,7 +611,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -576,7 +625,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -592,7 +641,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 1Gi
@@ -606,7 +655,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 512Mi
@@ -620,7 +669,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -634,7 +683,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -648,7 +697,7 @@ connectors:
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 96Mi
       limits:
         cpu: 200m
         memory: 384Mi
@@ -659,11 +708,11 @@ connectors:
     port: 4013
     redis: false
     encryption: false
-    database: true
+    database: false
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 32Mi
       limits:
         cpu: 200m
         memory: 384Mi

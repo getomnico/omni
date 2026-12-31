@@ -58,7 +58,9 @@ class PaperlessClient:
                     wait = float(resp.headers.get("Retry-After", backoff))
                 except (ValueError, TypeError):
                     wait = backoff
-                logger.warning("Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1)
+                logger.warning(
+                    "Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1
+                )
                 await asyncio.sleep(wait)
                 backoff *= 2
                 continue
@@ -181,7 +183,9 @@ class PaperlessClient:
         for cf in raw.get("custom_fields", []):
             field_id = cf.get("field")
             value = cf.get("value")
-            field_name = custom_field_defs.get(field_id, str(field_id)) if field_id else ""
+            field_name = (
+                custom_field_defs.get(field_id, str(field_id)) if field_id else ""
+            )
             custom_fields.append(
                 PaperlessCustomField(
                     name=field_name,
@@ -218,9 +222,15 @@ class PaperlessClient:
             original_file_name=raw.get("original_file_name"),
             custom_fields=custom_fields,
             notes=notes,
-            correspondent_name=correspondents_map.get(correspondent_id) if correspondent_id else None,
-            document_type_name=doc_types_map.get(document_type_id) if document_type_id else None,
-            storage_path_name=storage_paths_map.get(storage_path_id) if storage_path_id else None,
+            correspondent_name=(
+                correspondents_map.get(correspondent_id) if correspondent_id else None
+            ),
+            document_type_name=(
+                doc_types_map.get(document_type_id) if document_type_id else None
+            ),
+            storage_path_name=(
+                storage_paths_map.get(storage_path_id) if storage_path_id else None
+            ),
             archive_serial_number=raw.get("archive_serial_number"),
             tag_names=[tags_map[t] for t in tag_ids if t in tags_map],
         )
@@ -232,10 +242,15 @@ class PaperlessClient:
 
     async def validate(self) -> None:
         """Validate connectivity and credentials. Raises AuthenticationError on failure."""
-        await self._request("GET", "/api/")
+        # paperless-ngx redirects /api/ to its schema viewer without checking the token,
+        # so probe an endpoint that requires authentication instead.
+        await self._request(
+            "GET", "/api/documents/", params={"page_size": 1, "fields": "id"}
+        )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
+
 
 def _parse_dt(value: str | None) -> datetime | None:
     if not value:

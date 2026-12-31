@@ -11,7 +11,7 @@ mod tests {
         let repo = DocumentRepository::new(env.db_pool.pool());
 
         let all = repo
-            .fetch_random_documents("user1", &[], ids.len(), &[], &[])
+            .fetch_random_documents("user1", ids.len(), &[], &[])
             .await
             .unwrap();
         assert!(
@@ -21,7 +21,7 @@ mod tests {
 
         let excluded = vec![all[0].id.clone()];
         let rest = repo
-            .fetch_random_documents("user1", &[], ids.len(), &[], &excluded)
+            .fetch_random_documents("user1", ids.len(), &[], &excluded)
             .await
             .unwrap();
         assert_eq!(rest.len(), all.len() - 1);

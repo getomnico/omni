@@ -58,7 +58,32 @@ helm install omni ./infra/helm/omni \
   --set postgresql.auth.existingSecret=omni-db
 ```
 
-When every credential comes from an existing Secret, the chart renders no credentials at all.
+If you also set `serviceSecrets.existingSecret` (see below), the chart renders no credentials at all.
+
+### If you render the chart with `helm template` or Argo CD
+
+Omni's services use secrets to prove who they are to each other. The chart creates them on install and keeps them on every `helm upgrade`. When you only render the chart, it can't see the ones already in your cluster, so it would make new ones each time. Create them yourself instead, and set `serviceSecrets.existingSecret=omni-service-secrets` and `databaseServiceLogin.enabled=true`:
+
+```bash
+key="$(openssl rand -hex 32)"
+hash() { printf '%s' "$key:$1" | sha256sum | cut -d ' ' -f 1; }
+connector_secrets=()
+# List the connectors you use. Two have other names here: google_ads and paperless_ngx.
+for id in web google slack; do
+  connector_secrets+=("--from-literal=CONNECTOR_SECRET_$id=$id.$(hash "$(hash "$id")")")
+done
+
+kubectl create secret generic omni-service-secrets \
+  --from-literal=WEB_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=AI_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=SEARCHER_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=CONNECTOR_MANAGER_SERVICE_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=DATABASE_SERVICE_PASSWORD="$(openssl rand -hex 32)" \
+  --from-literal=CONNECTOR_SECRETS_KEY="$key" \
+  "${connector_secrets[@]}"
+```
+
+Each connector's secret is computed from `CONNECTOR_SECRETS_KEY`. If you turn on another connector later, read that key from the Secret, compute the new value the same way and add it.
 
 ## External Postgres
 
@@ -71,6 +96,12 @@ helm install omni ./infra/helm/omni \
   --set externalDatabase.ssl=true \
   --set externalDatabase.existingSecret=omni-db \
   --set encryption.existingSecret=omni-encryption
+```
+
+The services connect with the login in `omni-db` too. To give them one that can't change the schema or run commands on the database server, set `databaseServiceLogin.enabled=true`. The migrator creates it if your login has `CREATEROLE`. If it doesn't, create the login yourself, and put its password in a Secret that `databaseServiceLogin.existingSecret` names:
+
+```sql
+CREATE ROLE omni_service LOGIN PASSWORD '...';
 ```
 
 For an external Redis, set `redis.enabled=false` and either `externalRedis.url` or `externalRedis.existingSecret` (with `externalRedis.urlKey`).
@@ -106,6 +137,7 @@ The `ci/` folder holds value files that CI lints and renders against Kubernetes 
 - **Rollbacks.** `helm rollback` to an older revision runs that version's migrator against the newer schema, so the Job may fail. Rolling back across migrations needs a database restore.
 - **Sandbox.** The sandbox gets only `PORT`, `SCRATCH_DIR`, `EXECUTION_TIMEOUT` and `SANDBOX_ENABLED`. It runs with a read-only root filesystem, no privilege escalation, and writable volumes at `/tmp` and `/scratch`.
 - **Ingress.** The chart doesn't ship a reverse proxy. Enable `ingress` to expose the web service, or use your own.
+- **Client addresses.** Rate limits and sign-in records use the client's address. With `ingress.enabled`, web trusts the forwarded header from any private address, which covers an in-cluster ingress controller. If you expose web through your own proxy, set `web.clientIp.trustedProxies`. If your controller sits behind another load balancer, configure the controller to keep the client's address.
 - **Image tags.** All images use the chart's `appVersion` unless you set `image.tag`.
 - **Connectors.** Each entry in `connectors` becomes a Deployment and Service. Every connector in `docker/docker-compose.yml` has an entry. All of them except web are off by default. See [Connectors, Docling and local embeddings](#connectors-docling-and-local-embeddings).
 - **Embedding settings.** Compose sets no AI service variables for local embeddings, and neither does the chart. You choose the embedding provider in the admin UI.
@@ -175,6 +207,7 @@ helm install omni ./infra/helm/omni \
 | `networkPolicy.dns` | Where the cluster DNS runs. Pods may only send DNS queries there. Change it if you use a node-local DNS cache. |
 | `networkPolicy.internetEgress.except` | Private, link-local and metadata ranges that pods with internet access can't reach. Remove an entry to allow it, such as a private LLM endpoint. If your pod or Service network uses public addresses, add it here. |
 | `networkPolicy.externalEgress.database` / `.redis` | Egress rules for a database or Redis outside the release. Added only to the pods that connect to it. |
+| `ai.env.ALLOW_PRIVATE_ADDRESSES` / `connectors.web.env.ALLOW_PRIVATE_ADDRESSES` | Set both to `"false"` if the people who are admins in Omni mustn't reach your private network. AI providers and web sources then only use public addresses. This also blocks the bundled embedding server. |
 | `podSecurity.restricted` | Runs every pod to the Kubernetes restricted standard: non-root, no privilege escalation, all capabilities dropped, default seccomp profile, and a read-only root filesystem where the image allows it. |
 | `podSecurity.runAsUser` | User and group for the Omni images, which don't set one. Default `10001`. |
 | `podSecurity.postgresql` / `.redis` | User and `fsGroup` for those images. Default `999`. |
@@ -192,10 +225,10 @@ The rules follow the `*_URL` settings in `docker/docker-compose.yml`. Every pod 
 | `web` | `networkPolicy.ingressNamespaceSelector`, or anywhere if unset | searcher, indexer, AI, connector manager, docling, Postgres, Redis, public addresses |
 | `searcher` | web, AI | AI, Postgres, Redis |
 | `indexer` | web | AI, Postgres, Redis |
-| `ai` | web, searcher, indexer | searcher, connector manager, sandbox, embeddings, Postgres, Redis, public addresses |
-| `connector-manager` | web, AI, every connector | every connector, docling, Postgres, Redis, public addresses |
+| `ai` | web, searcher, indexer, connector manager | searcher, connector manager, sandbox, embeddings, docling, Postgres, Redis, public addresses |
+| `connector-manager` | web, AI, every connector | every connector, AI, Postgres, Redis, public addresses |
 | `<name>-connector` | connector manager | connector manager, Postgres (if `database: true`), Redis (if `redis: true`), public addresses |
-| `docling` | web, connector manager | public addresses, to download models |
+| `docling` | web, AI | public addresses, to download models |
 | `embeddings` | AI | public addresses, to download models |
 | `sandbox` | AI | nothing |
 | `migrator` | nothing | Postgres |
@@ -215,7 +248,7 @@ Some notes:
 With `podSecurity.restricted`, all pods run non-root with no added privileges. The root filesystem is read-only for the searcher, indexer, connector manager, connectors, migrator, sandbox and Redis, with an `emptyDir` at `/tmp`. These keep a writable root filesystem:
 
 - `web` and `ai`, which write cache and temporary files outside `/tmp`.
-- The AI pod also gets `HOME=/tmp` and an `emptyDir` at `/tmp`, because the non-root user's default home is `/`, which it can't write, and mem0 creates `~/.mem0` at startup.
+- The AI pod also gets `HOME=/tmp` and an `emptyDir` at `/tmp`, because the non-root user's default home is `/`, which it can't write, and downloaded tokenizers are cached under it.
 - `docling` and `embeddings`, which write model caches. Their model volumes are owned through `fsGroup`, and Docling keeps its models under `HOME=/cache` because the non-root user can't enter `/root`.
 - `postgresql`, the bundled ParadeDB image, which writes to `/var/run/postgresql` and `/tmp`. It runs as the `postgres` user (999) with its data volume owned through `fsGroup`.
 
@@ -234,12 +267,10 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `config.sessionCookieName` | `auth-session` | `SESSION_COOKIE_NAME` |
 | `config.sessionDurationDays` | `7` | `SESSION_DURATION_DAYS` |
 | `config.aiAnswerEnabled` | `false` | `AI_ANSWER_ENABLED` |
-| `config.agentsEnabled` | `false` | `AGENTS_ENABLED` |
-| `config.memoryEnabled` | `false` | `MEMORY_ENABLED` |
-| `config.memoryProvider` | `mem0` | `MEMORY_PROVIDER` |
+| `config.updateCheckEnabled` | `true` | `UPDATE_CHECK_ENABLED`: tell admins about newer releases |
 | `config.doclingEnabled` | `false` | `DOCLING_ENABLED`, for a Docling you run yourself. Always on when `docling.enabled` is true |
 | `config.docling.url` | `""` | `DOCLING_URL`. Defaults to the chart's docling Service name |
-| `config.semanticSearchTimeoutMs` | `1000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
+| `config.semanticSearchTimeoutMs` | `5000` | `SEMANTIC_SEARCH_TIMEOUT_MS` |
 | `config.database.maxConnections` | `10` | `DB_MAX_CONNECTIONS` |
 | `config.database.acquireTimeoutSeconds` | `3` | `DB_ACQUIRE_TIMEOUT_SECONDS` |
 | `config.storage.backend` | `postgres` | `STORAGE_BACKEND`, `postgres` or `s3` |
@@ -267,6 +298,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `externalDatabase.ssl` | `false` | Require TLS |
 | `externalDatabase.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding the password |
 | `externalDatabase.password` | `""` | Password, when no existing Secret is set |
+| `databaseServiceLogin.enabled` | on for the bundled Postgres, off with `serviceSecrets.existingSecret` | Give the services their own database login, without admin rights |
+| `databaseServiceLogin.username` | `<username>_service` | Name of that login |
+| `databaseServiceLogin.existingSecret` / `.passwordKey` | `""` / `password` | Secret and key holding its password |
 | `redis.enabled` | `true` | Run the bundled Redis StatefulSet |
 | `redis.persistence.enabled` / `.size` | `true` / `1Gi` | Redis data volume |
 | `redis.resources` | 0.2 CPU, 256Mi limit | Requests and limits |
@@ -279,16 +313,21 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `migrator.resources` | 0.25 CPU, 256Mi limit | Requests and limits |
 | `web.port` | `3000` | Service and container port |
 | `web.bodySizeLimit` | `50M` | `BODY_SIZE_LIMIT` |
+| `web.clientIp.trustedProxies` | `auto` | Proxies that may report the client's address: IPs, CIDRs, hostnames or `private`. `auto` is `private` with `ingress.enabled`, otherwise none (`TRUSTED_PROXIES`) |
+| `web.clientIp.proxyCount` | `1` | Proxies in a row that append to the header (`TRUSTED_PROXY_COUNT`) |
+| `web.clientIp.header` | `x-forwarded-for` | Header the proxy sets (`CLIENT_IP_HEADER`) |
 | `searcher.port` | `3001` | Service and container port |
 | `indexer.port` | `3002` | Service and container port |
 | `ai.port` | `3003` | Service and container port |
 | `ai.workers` | `2` | `AI_WORKERS` |
+| `ai.extractionWorkers` | `1` | `AI_EXTRACTION_WORKERS`, text extraction processes per worker |
 | `ai.modelPath` | `/models` | `MODEL_PATH`, where the models volume is mounted |
 | `ai.cudaVisibleDevices` | `0` | `CUDA_VISIBLE_DEVICES` |
 | `ai.awsRegion` | `""` | `AWS_REGION` |
 | `ai.agentMaxIterations` | `50` | `AGENT_MAX_ITERATIONS` |
 | `ai.defaultMaxTokens` | `32768` | `DEFAULT_MAX_TOKENS` |
 | `ai.approvalTimeoutSeconds` | `600` | `APPROVAL_TIMEOUT_SECONDS` |
+| `ai.ocr.*` | see `values.yaml` | OCR of scanned PDFs, and of images if `images` is on, when the AI service extracts document text (`OCR_*`) |
 | `ai.persistence.enabled` / `.size` | `true` / `10Gi` | Models volume. Uses an `emptyDir` when disabled |
 | `connectorManager.port` | `3004` | Service and container port |
 | `connectorManager.*` | see `values.yaml` | Sync, extraction and scheduler limits |
@@ -303,9 +342,9 @@ Install into a namespace labeled `pod-security.kubernetes.io/enforce=restricted`
 | `connectors.<name>.enabled` | `true` for `web` only | Deploy the connector |
 | `connectors.<name>.port` | `4001` to `4021` | Connector port, as in Compose |
 | `connectors.<name>.image` | `omni-<name>-connector` | Image repository under `image.registry` |
-| `connectors.<name>.redis` | as in Compose | Pass `REDIS_URL` |
-| `connectors.<name>.encryption` | `true` for `google` | Pass the encryption key and salt |
-| `connectors.<name>.database` | `true` for `filesystem` | Pass the database settings |
+| `connectors.<name>.redis` | `false` | Pass `REDIS_URL`. No built-in connector needs it |
+| `connectors.<name>.encryption` | `false` | Pass the encryption key and salt. No built-in connector needs them |
+| `connectors.<name>.database` | `false` | Pass the database settings. No built-in connector needs them |
 | `connectors.<name>.domain` | `true` for `google` | Pass `OMNI_DOMAIN`, the host of `config.appUrl` |
 | `connectors.<name>.volumes` / `.volumeMounts` | unset | Raw Kubernetes volumes and mounts for the pod |
 | `docling.enabled` | `false` | Deploy Docling |

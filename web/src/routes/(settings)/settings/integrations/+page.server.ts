@@ -1,3 +1,4 @@
+import { serviceFetch } from '$lib/server/service-secret'
 import { redirect, fail } from '@sveltejs/kit'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
 import { db } from '$lib/server/db'
@@ -12,7 +13,23 @@ import {
 import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
+import { orgSourceCoversUser } from '$lib/connector-setup'
+import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
+import {
+    fetchConnectorDeployment,
+    fetchConnectorRunState,
+    type ConnectorRunState,
+} from '$lib/server/connector-catalog'
+import type { ConnectorDeployment } from '$lib/connector-enablement'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
+import {
+    listAlwaysAllowedActions,
+    removeAlwaysAllowedAction,
+} from '$lib/server/db/always-allowed-actions'
+import type { AlwaysAllowedActionView } from '$lib/types/approvals'
+import { connectorActionTitle, exampleText } from '$lib/utils/approval-display'
 import type { PageServerLoad, Actions } from './$types'
+import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 type GoogleIndexScope = 'all' | 'selected' | 'pending'
 
@@ -26,8 +43,6 @@ export const load: PageServerLoad = async ({ locals }) => {
     if (!locals.user) {
         throw redirect(302, '/login')
     }
-
-    const googleConnectorConfig = await getConnectorConfigPublic('google')
 
     // The Windshift server URL is an admin setting stored in connector_configs.
     // Fall back to the connector manifest (env-var based deployments) until the
@@ -70,14 +85,56 @@ export const load: PageServerLoad = async ({ locals }) => {
         }
     }
 
+    const email = locals.user.email
+    const { orgSources, availableToConnect, providedByOrg, connectorNameBySourceType } =
+        await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
+    const connectorRunState = await fetchConnectorRunState().catch(
+        (error): ConnectorRunState | null => {
+            // The page still works without it; sources just show no waiting state.
+            locals.logger.warn('Failed to check which connectors are running', error)
+            return null
+        },
+    )
+
+    // An admin can widen the org filter after someone connected their own
+    // account. Nothing is removed for them; they are asked to disconnect.
+    const duplicateSourceIds = userSources
+        .filter((source) =>
+            orgSources.some(
+                (orgSource) =>
+                    orgSource.sourceType === source.sourceType &&
+                    orgSourceCoversUser(orgSource, email),
+            ),
+        )
+        .map((source) => source.id)
+
+    const connectorDeployment = await fetchConnectorDeployment().catch(
+        (error): ConnectorDeployment | null => {
+            locals.logger.warn('Failed to read how connectors are deployed', error)
+            return null
+        },
+    )
+
     return {
-        googleOAuthConfigured: !!(
-            googleConnectorConfig && googleConnectorConfig.config.oauth_client_id
-        ),
+        connectorDeployment,
         windshiftBaseUrl,
         userSources,
         latestSyncRuns,
         documentCounts,
+        connectorRunState,
+        availableToConnect,
+        providedByOrg,
+        duplicateSourceIds,
+        skipApprovalsEnabled: await skipApprovalsEnabled(),
+        alwaysAllowedActions: (await listAlwaysAllowedActions(locals.user.id)).map(
+            (action): AlwaysAllowedActionView => ({
+                id: action.id,
+                sourceType: action.source_type,
+                title: connectorActionTitle(`${action.source_type}__${action.action_name}`),
+                example: exampleText(action.example),
+            }),
+        ),
+        connectorNameBySourceType: Object.fromEntries(connectorNameBySourceType),
     }
 }
 
@@ -152,7 +209,20 @@ function parsePersonalDriveScope(formData: FormData): {
 }
 
 export const actions: Actions = {
-    disable: async ({ request, locals }) => {
+    removeAlwaysAllowed: async ({ request, locals }) => {
+        if (!locals.user) {
+            throw redirect(302, '/login')
+        }
+        const id = (await request.formData()).get('id')
+        if (typeof id !== 'string' || !id) {
+            return fail(400, { error: 'Action ID is required' })
+        }
+        await removeAlwaysAllowedAction(locals.user.id, id)
+        return { success: true }
+    },
+
+    disable: async (event) => {
+        const { request, locals } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -178,9 +248,11 @@ export const actions: Actions = {
         }
 
         await updateSourceById(sourceId, { isActive: false })
+        await emitSourceUpdated(event, source)
     },
 
-    enable: async ({ request, locals }) => {
+    enable: async (event) => {
+        const { request, locals } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -214,9 +286,11 @@ export const actions: Actions = {
         }
 
         await updateSourceById(sourceId, { isActive: true })
+        await emitSourceUpdated(event, source)
     },
 
-    configureDrive: async ({ request, locals, fetch }) => {
+    configureDrive: async (event) => {
+        const { request, locals, fetch } = event
         if (!locals.user) {
             throw redirect(302, '/login')
         }
@@ -254,13 +328,17 @@ export const actions: Actions = {
         }
 
         await updateSourceById(source.id, { isActive: true, config: nextConfig })
+        await emitSourceUpdated(event, source)
 
         try {
-            const response = await fetch(`${getConfig().services.connectorManagerUrl}/sync`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ source_id: source.id, sync_mode: 'full' }),
-            })
+            const response = await serviceFetch(
+                `${getConfig().services.connectorManagerUrl}/sync`,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ source_id: source.id, sync_mode: 'full' }),
+                },
+            )
             if (!response.ok && response.status !== 409) {
                 return fail(502, {
                     error: 'Drive scope saved, but the full sync could not start',

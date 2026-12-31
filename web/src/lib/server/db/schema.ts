@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
     pgTable,
+    pgView,
     text,
     timestamp,
     boolean,
@@ -9,9 +10,12 @@ import {
     bigint,
     integer,
     index,
+    type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages.js'
+import type { ApprovalMode } from '$lib/types/approvals.js'
 import type { ChatStreamError } from '$lib/types/message.js'
+import type { EmailWhen, RunStatus, TaskStatus } from '$lib/types/scheduled-task.js'
 
 export const user = pgTable('users', {
     id: text('id').primaryKey(),
@@ -42,6 +46,7 @@ export const configuration = pgTable('configuration', {
 export const connectors = pgTable('connectors', {
     id: text('id').primaryKey(),
     displayName: text('display_name').notNull(),
+    description: text('description'),
     origin: text('origin').notNull(),
     deliveryMode: text('delivery_mode').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -186,11 +191,48 @@ export const magicLinks = pgTable('magic_links', {
     userId: text('user_id').references(() => user.id),
 })
 
+export const userTotp = pgTable('user_totp', {
+    userId: text('user_id')
+        .primaryKey()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    secret: jsonb('secret').notNull(),
+    lastUsedStep: bigint('last_used_step', { mode: 'number' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+export const userRecoveryCodes = pgTable('user_recovery_codes', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+export const userPasskeys = pgTable('user_passkeys', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    publicKey: text('public_key').notNull(),
+    counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+    transports: text('transports')
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true, mode: 'date' }),
+})
+
 export const modelProviders = pgTable('model_providers', {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     providerType: text('provider_type').notNull(),
     config: jsonb('config').notNull().default({}),
+    managed: boolean('managed').notNull().default(false),
+    monthlyTokenAllowance: bigint('monthly_token_allowance', { mode: 'number' }),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -225,7 +267,29 @@ export const projects = pgTable('projects', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
-export const chats = pgTable('chats', {
+// Written by omni-ai.
+export const scheduledTasks = pgTable('scheduled_tasks', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    instructions: text('instructions').notNull(),
+    cron: text('cron'),
+    runAt: timestamp('run_at', { withTimezone: true, mode: 'date' }),
+    timezone: text('timezone').notNull(),
+    modelId: text('model_id').references(() => models.id, { onDelete: 'set null' }),
+    status: text('status').$type<TaskStatus>().notNull().default('active'),
+    emailWhen: text('email_when').$type<EmailWhen>().notNull().default('attention'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true, mode: 'date' }),
+    consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+    isDeleted: boolean('is_deleted').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+})
+
+const chatColumns = {
     id: text('id').primaryKey(),
     userId: text('user_id')
         .notNull()
@@ -237,9 +301,39 @@ export const chats = pgTable('chats', {
     }),
     agentId: text('agent_id').references(() => agents.id, { onDelete: 'set null' }),
     projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** The run of a scheduled task that started this chat. */
+    scheduledRunId: text('scheduled_run_id').references((): AnyPgColumn => scheduledTaskRuns.id, {
+        onDelete: 'set null',
+    }),
+    /** Set on the chat of a sub-agent: the chat that started it. */
+    parentChatId: text('parent_chat_id').references((): AnyPgColumn => chats.id, {
+        onDelete: 'cascade',
+    }),
     isDeleted: boolean('is_deleted').notNull().default(false),
+    approvalMode: text('approval_mode').$type<ApprovalMode>().notNull().default('ask'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}
+
+export const chats = pgTable('chats', chatColumns)
+
+/** The chats that may be listed, searched or opened: not deleted, and not a sub-agent's. */
+export const listedChats = pgView('listed_chats', chatColumns).existing()
+
+// Written by omni-ai.
+export const scheduledTaskRuns = pgTable('scheduled_task_runs', {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+        .notNull()
+        .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+    chatId: text('chat_id').references(() => chats.id, { onDelete: 'set null' }),
+    trigger: text('trigger').$type<'schedule' | 'manual'>().notNull(),
+    status: text('status').$type<RunStatus>().notNull(),
+    scheduledFor: timestamp('scheduled_for', { withTimezone: true, mode: 'date' }).notNull(),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+    finishedAt: timestamp('finished_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
 // Standing context attachments for a project. `uploadId` has a DB-level FK to
@@ -315,6 +409,13 @@ export const toolApprovals = pgTable('tool_approvals', {
     oauthStartUrl: text('oauth_start_url'),
     // Set when a sub-agent asked for the approval.
     agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
+    // The user's reply to an `ask_user_question` call.
+    answer: jsonb('answer'),
+    // Null when only a person may approve the call.
+    actionName: text('action_name'),
+    approvalSource: text('approval_source'),
+    // Why the call was approved without asking, or why the user was asked.
+    reviewReason: text('review_reason'),
     status: text('status').notNull().default('pending'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'date' }),
@@ -327,6 +428,7 @@ export const embeddingProviders = pgTable('embedding_providers', {
     providerType: text('provider_type').notNull(),
     config: jsonb('config').notNull().default({}),
     isCurrent: boolean('is_current').notNull().default(false),
+    managed: boolean('managed').notNull().default(false),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
@@ -365,6 +467,7 @@ export const webFetchProviders = pgTable('web_fetch_providers', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+// Not used any more. This table goes in a later release, with agent_run_logs.
 export const agents = pgTable('agents', {
     id: text('id').primaryKey(),
     userId: text('user_id')
@@ -400,7 +503,14 @@ export const agentRuns = pgTable('agent_runs', {
     errorMessage: text('error_message'),
     // Sub-agent runs: the chat and the `delegate` tool call that started them.
     chatId: text('chat_id').references(() => chats.id, { onDelete: 'cascade' }),
+    // The chat that holds the sub-agent's own messages.
+    transcriptChatId: text('transcript_chat_id').references(() => chats.id, {
+        onDelete: 'set null',
+    }),
     toolCallId: text('tool_call_id'),
+    // The sub-agent `wait` call that ended the chat run while this run
+    // waited for the user.
+    waitingToolCallId: text('waiting_tool_call_id'),
     taskIndex: integer('task_index'),
     title: text('title'),
     modelId: text('model_id'),
@@ -484,7 +594,23 @@ export const apiKeys = pgTable('api_keys', {
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 })
 
+export const devices = pgTable('devices', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    platform: text('platform').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true, mode: 'date' })
+        .notNull()
+        .defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+})
+
 export type User = typeof user.$inferSelect
+export type UserPasskey = typeof userPasskeys.$inferSelect
 export type Source = typeof sources.$inferSelect
 export type Document = typeof documents.$inferSelect
 export type Embedding = typeof embeddings.$inferSelect
@@ -496,6 +622,8 @@ export type MagicLink = typeof magicLinks.$inferSelect
 export type ModelProvider = typeof modelProviders.$inferSelect
 export type Model = typeof models.$inferSelect
 export type Chat = typeof chats.$inferSelect
+export type ScheduledTaskRecord = typeof scheduledTasks.$inferSelect
+export type ScheduledTaskRunRecord = typeof scheduledTaskRuns.$inferSelect
 export type ChatMessage = typeof chatMessages.$inferSelect
 export type Project = typeof projects.$inferSelect
 export type ProjectAttachment = typeof projectAttachments.$inferSelect
@@ -508,9 +636,7 @@ export type ToolApproval = typeof toolApprovals.$inferSelect
 export type EmailProvider = typeof emailProviders.$inferSelect
 export type WebSearchProvider = typeof webSearchProviders.$inferSelect
 export type WebFetchProvider = typeof webFetchProviders.$inferSelect
-export type Agent = typeof agents.$inferSelect
-export type AgentRun = typeof agentRuns.$inferSelect
-export type AgentRunLog = typeof agentRunLogs.$inferSelect
 export type Skill = typeof skills.$inferSelect
 
 export type ApiKey = typeof apiKeys.$inferSelect
+export type Device = typeof devices.$inferSelect

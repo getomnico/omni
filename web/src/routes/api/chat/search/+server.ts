@@ -1,8 +1,9 @@
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
-import { chatRepository } from '$lib/server/db/chats'
+import { searchChats } from '$lib/server/chat-search'
+import { getConfig } from '$lib/server/config'
 
-export const GET: RequestHandler = async ({ url, locals }) => {
+export const GET: RequestHandler = async ({ url, locals, fetch }) => {
     const logger = locals.logger.child('chat-search')
 
     if (!locals.user) {
@@ -15,7 +16,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
     }
 
     try {
-        const results = await chatRepository.search(locals.user.id, query)
+        const results = await searchChats(locals.user.id, query, {
+            searcherUrl: getConfig().services.searcherUrl,
+            fetch,
+        })
         return json(results)
     } catch (error) {
         logger.error('Error searching chats', error)

@@ -9,7 +9,7 @@ const { extensions, log } = vi.hoisted(() => ({
 vi.mock('./registry', () => ({ serverExtensions: extensions }))
 vi.mock('$lib/server/logger', () => ({ createLogger: () => log }))
 
-const { emitEvent, userActor } = await import('./events')
+const { AWAITED_LISTENER_TIMEOUT_MS, emitEvent, userActor } = await import('./events')
 type LogoutEvent = import('./events').AuthLogoutEvent
 
 const payload: LogoutEvent = {
@@ -77,5 +77,62 @@ describe('emitEvent', () => {
             extensionId: 'rejects',
         })
         expect(healthy).toHaveBeenCalledWith(payload)
+    })
+
+    it('waits for awaited listeners', async () => {
+        let finish = () => {}
+        const listener = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+        extensions.push({ id: 'ext', onAwaited: { 'auth.logout': listener } })
+        let returned = false
+
+        const emitting = emitEvent('auth.logout', payload).then(() => (returned = true))
+        await vi.waitFor(() => expect(listener).toHaveBeenCalledWith(payload))
+        expect(returned).toBe(false)
+
+        finish()
+        await emitting
+        expect(returned).toBe(true)
+        expect(log.info).not.toHaveBeenCalled()
+    })
+
+    it('gives up on an awaited listener that hangs, and logs one that throws', async () => {
+        vi.useFakeTimers()
+        const failure = new Error('listener broke')
+        const healthy = vi.fn()
+        extensions.push(
+            { id: 'hangs', onAwaited: { 'auth.logout': () => new Promise<void>(() => {}) } },
+            {
+                id: 'throws',
+                onAwaited: {
+                    'auth.logout': () => {
+                        throw failure
+                    },
+                },
+            },
+            { id: 'healthy', onAwaited: { 'auth.logout': healthy } },
+        )
+
+        const emitting = emitEvent('auth.logout', payload)
+        await vi.advanceTimersByTimeAsync(AWAITED_LISTENER_TIMEOUT_MS)
+        await expect(emitting).resolves.toBeUndefined()
+        vi.useRealTimers()
+
+        expect(healthy).toHaveBeenCalledWith(payload)
+        expect(log.error).toHaveBeenCalledTimes(2)
+        expect(log.error).toHaveBeenCalledWith('Event listener failed', failure, {
+            event: 'auth.logout',
+            extensionId: 'throws',
+        })
+    })
+
+    it('names the API key on the actor only when one was used', () => {
+        const user = { id: 'user-1', email: 'user@example.com' }
+
+        expect(userActor(user)).not.toHaveProperty('apiKeyId')
+        expect(userActor({ ...user, apiKeyId: 'key-1' })).toMatchObject({
+            type: 'user',
+            id: 'user-1',
+            apiKeyId: 'key-1',
+        })
     })
 })

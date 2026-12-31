@@ -131,7 +131,7 @@ For operators to work, emit matching keys in each document's `attributes`. Attri
 Store content through connector-manager. Do not write directly to storage tables.
 
 1. **`save(content, content_type)`** — text/HTML/Markdown, returns `content_id`.
-2. **`extract_and_store_content(data, mime_type, filename)`** — binary files; connector-manager extracts text via Docling when enabled or built-in extractors, stores the extracted text, returns `content_id`.
+2. **`extract_and_store_content(data, mime_type, filename)`** — binary files; connector-manager has omni-ai extract the text (with Docling when enabled, else its built-in readers), stores the extracted text, returns `content_id`.
 3. **`extract_text(data, mime_type, filename)`** — same extraction but returns text without storing; use when you need to combine/post-process text before saving.
 4. **`save_binary(content, content_type)`** — raw binary as base64, returns `content_id` (Python/TS helper; Rust can store text/extracted content directly).
 
@@ -261,8 +261,8 @@ Actions are how connectors expose provider capabilities to Omni agents and setup
 
 Connector-manager behavior:
 
-- `/actions` excludes hidden actions and write actions blocked by connector/source `read_only`.
 - `execute_action` blocks write actions for read-only connectors or sources.
+- Only the AI service may run write actions. The web app can only run actions with `mode` set to read, so setup actions that a settings page calls must be marked read.
 - User-scoped agent calls require an acting user. If the manifest supports user OAuth, the caller's credential is mandatory; when missing, connector-manager returns `412 needs_user_auth` with an OAuth start URL. It must not fall back to the org credential.
 - `admin_only` and explicit org-scoped actions use the source org credential. A non-`actor_scoped` write on an org-credential-only provider is admin-only at dispatch.
 - Source config is merged into action params, with caller params taking precedence; connectors must still use the trusted `Source` object for security-sensitive routing and bindings.
@@ -381,6 +381,8 @@ A setup dialog alone is not enough: existing sources need a working Settings pag
 # Docker Compose and ENABLED_CONNECTORS
 
 Add connector service to `docker/docker-compose.yml` and dev overrides to `docker/docker-compose.dev.yml`. Follow existing connectors.
+
+The connector proves who it is with its own secret. Add a `<name>_connector_secret` volume, mount it at `/secrets/connectors/<connector id>` in the `service-secrets` service and read-only at `/run/omni-secrets` in the connector. The Helm chart and Terraform create the secret themselves. If the name there differs from the connector id, add it to `omni.connector.id` in the chart's `_helpers.tpl` and to `connector_ids` in Terraform.
 
 Add a port variable to `.env.example` and update the `ENABLED_CONNECTORS` comment.
 

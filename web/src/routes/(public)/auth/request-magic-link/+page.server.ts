@@ -1,4 +1,4 @@
-import { fail, redirect } from '@sveltejs/kit'
+import { fail, isRedirect, redirect } from '@sveltejs/kit'
 import { MagicLinkService } from '$lib/server/magicLinks'
 import { DomainService } from '$lib/server/domains'
 import { EmailService } from '$lib/server/email'
@@ -57,7 +57,7 @@ export const actions: Actions = {
 
             if (!canAccessSystem) {
                 return fail(403, {
-                    error: 'Your email domain is not approved for this Omni instance, or magic link authentication is not enabled for your account.',
+                    error: 'Your email domain is not approved for this Omni instance, or sign-in links are not enabled for your account.',
                     email: validEmail,
                 })
             }
@@ -70,7 +70,7 @@ export const actions: Actions = {
 
             if (!magicLinkResult.success) {
                 return fail(500, {
-                    error: 'Failed to create magic link. Please try again.',
+                    error: 'Failed to create the sign-in link. Please try again.',
                     email: validEmail,
                 })
             }
@@ -89,7 +89,7 @@ export const actions: Actions = {
 
             if (!emailResult.success) {
                 return fail(500, {
-                    error: 'Failed to send magic link email. Please try again.',
+                    error: 'Failed to send the sign-in email. Please try again.',
                     email: validEmail,
                 })
             }
@@ -97,6 +97,7 @@ export const actions: Actions = {
             // Success - redirect to confirmation page
             throw redirect(302, `/auth/magic-link-sent?email=${encodeURIComponent(validEmail)}`)
         } catch (error) {
+            if (isRedirect(error)) throw error
             console.error('Error processing magic link request:', error)
             return fail(500, {
                 error: 'An unexpected error occurred. Please try again.',

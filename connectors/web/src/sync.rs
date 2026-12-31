@@ -1,79 +1,34 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use omni_connector_sdk::{SdkClient, SyncContext};
-use spider::client::StatusCode;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::{Mutex, mpsc};
 use tracing::{debug, info};
 
 use crate::config::WebSourceConfig;
+use crate::crawl::SpiderPageSource;
 use crate::models::{PageSyncState, WebConnectorState, WebPage};
 
 /// Result of a crawl operation
 pub struct CrawlResult {
     pub pages_crawled: usize,
+    /// Pages that may still exist but weren't read, for example because of a server error or the
+    /// page limit.
+    pub unread_urls: Vec<String>,
 }
 
 /// Trait for abstracting web page crawling
 #[async_trait]
 pub trait PageSource: Send + Sync {
+    /// Sends every page it reads to `tx`. An `Ok` result means that a page in `known_urls` that
+    /// was neither sent nor in `unread_urls` is no longer part of the site.
     async fn crawl(
         &self,
         config: &WebSourceConfig,
+        known_urls: &[String],
         tx: mpsc::Sender<WebPage>,
     ) -> Result<CrawlResult>;
-}
-
-/// Real implementation using spider library
-pub struct SpiderPageSource;
-
-#[async_trait]
-impl PageSource for SpiderPageSource {
-    async fn crawl(
-        &self,
-        config: &WebSourceConfig,
-        tx: mpsc::Sender<WebPage>,
-    ) -> Result<CrawlResult> {
-        let mut website = config.build_spider_website()?;
-
-        let mut rx = website.subscribe(32);
-
-        let processor_handle = tokio::spawn(async move {
-            while let Ok(page) = rx.recv().await {
-                if page.status_code != StatusCode::OK {
-                    continue;
-                }
-
-                if let Ok(web_page) = WebPage::from_spider_page(&page) {
-                    if tx.send(web_page).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        });
-
-        info!("Starting crawl of {}", config.root_url);
-        let crawl_start = Instant::now();
-        website.crawl().await;
-
-        let crawl_duration = crawl_start.elapsed();
-        website.unsubscribe();
-        processor_handle.await?;
-
-        let links = website.get_links();
-        info!(
-            "Crawled {} pages from {} in {:?}",
-            links.len(),
-            config.root_url,
-            crawl_duration
-        );
-
-        Ok(CrawlResult {
-            pages_crawled: links.len(),
-        })
-    }
 }
 
 pub struct SyncManager {
@@ -83,7 +38,7 @@ pub struct SyncManager {
 
 impl SyncManager {
     pub fn new(sdk_client: SdkClient) -> Self {
-        Self::with_page_source(sdk_client, Arc::new(SpiderPageSource))
+        Self::with_page_source(sdk_client, Arc::new(SpiderPageSource::default()))
     }
 
     pub fn with_page_source(sdk_client: SdkClient, page_source: Arc<dyn PageSource>) -> Self {
@@ -109,6 +64,11 @@ impl SyncManager {
         // Hydrate prior state (empty on first sync).
         let prior = prior_state.unwrap_or_default();
         let previous_doc_ids: HashSet<String> = prior.pages.keys().cloned().collect();
+        let mut known_urls = previous_doc_ids
+            .iter()
+            .map(|doc_id| WebPage::document_id_to_url(doc_id))
+            .collect::<Result<Vec<String>>>()?;
+        known_urls.sort_unstable();
 
         // In-memory state accumulated during this sync run. On completion it
         // replaces `prior` and is persisted via `ctx.save_checkpoint`.
@@ -159,7 +119,7 @@ impl SyncManager {
         };
 
         info!("Setting up crawl for url {}", config.root_url);
-        let crawl_result = self.page_source.crawl(&config, tx).await;
+        let crawl_result = self.page_source.crawl(&config, &known_urls, tx).await;
 
         processor_handle
             .await
@@ -169,16 +129,33 @@ impl SyncManager {
             return Ok(());
         }
 
-        crawl_result?;
+        let crawl_result = crawl_result?;
 
         let final_processed = *pages_processed.lock().await;
         let final_updated = *pages_updated.lock().await;
 
         // Deletion detection — any doc_id present in prior state but not seen
-        // in the current crawl is treated as deleted. Emit the event and drop
-        // it from the state so the next sync doesn't re-emit.
+        // in the current crawl is treated as deleted, unless it may
+        // still exist. Emit the event and drop it from the state so the
+        // next sync doesn't re-emit.
         let current = current_doc_ids.lock().await.clone();
-        let deleted_doc_ids: Vec<String> = previous_doc_ids.difference(&current).cloned().collect();
+        if current.is_empty() && !previous_doc_ids.is_empty() {
+            // More likely an unreachable website than one with every page removed.
+            anyhow::bail!(
+                "No pages could be read from {}. The pages from earlier syncs were kept",
+                config.root_url
+            );
+        }
+        let unread: HashSet<String> = crawl_result
+            .unread_urls
+            .iter()
+            .map(|url| WebPage::url_to_document_id(&WebPage::normalize_url(url)))
+            .collect();
+        let deleted_doc_ids: Vec<String> = previous_doc_ids
+            .iter()
+            .filter(|doc_id| !current.contains(*doc_id) && !unread.contains(*doc_id))
+            .cloned()
+            .collect();
         info!(
             "Detected {} deleted pages for source {}",
             deleted_doc_ids.len(),

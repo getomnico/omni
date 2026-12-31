@@ -31,6 +31,7 @@ describe('POST /api/v1/search admin API-key authorization', () => {
         expect(JSON.parse(String(init.body))).toMatchObject({
             admin_access: true,
             source_types: ['google_drive'],
+            include_facets: false,
         })
         expect(JSON.parse(String(init.body))).not.toHaveProperty('user_email')
     })

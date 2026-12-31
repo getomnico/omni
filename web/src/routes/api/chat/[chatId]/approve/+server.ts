@@ -1,8 +1,13 @@
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
+import { enforceLimit, LIMITS } from '$lib/server/limits.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
 import type { MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources/messages.js'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals.js'
+import { skipApprovalsEnabled } from '$lib/server/db/configuration'
+import { addAlwaysAllowedActions, allowedActionFrom } from '$lib/server/db/always-allowed-actions'
+import { emitRequestEvent } from '$lib/server/extensions/events'
+import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
 
 type ActiveToolCallContext = {
     toolCallIds: Set<string>
@@ -26,7 +31,8 @@ async function activeToolCallContext(chatId: string): Promise<ActiveToolCallCont
     return { toolCallIds, parentMessageIdsByToolCallId }
 }
 
-export const POST: RequestHandler = async ({ params, locals, request }) => {
+export const POST: RequestHandler = async (event) => {
+    const { params, locals, request } = event
     const logger = locals.logger.child('chat-approve')
 
     const chatId = params.chatId
@@ -44,12 +50,17 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
         return json({ error: 'Forbidden' }, { status: 403 })
     }
 
+    const limited = await enforceLimit(LIMITS.chatPerMinute, locals.user.id)
+    if (limited) return limited
+
     try {
         const body = await request.json()
-        const { approvalId, approvalIds, decision } = body as {
+        const { approvalId, approvalIds, decision, answer, alwaysAllow } = body as {
             approvalId?: string
             approvalIds?: string[]
             decision: 'approved' | 'denied'
+            answer?: unknown
+            alwaysAllow?: boolean
         }
         const ids = approvalIds ?? (approvalId ? [approvalId] : [])
 
@@ -76,6 +87,27 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             approvals.push(approval)
         }
 
+        const isQuestion = approvals.every((approval) => approval.toolName === ASK_USER_TOOL_NAME)
+        const questionAnswer = parseQuestionAnswer(answer)
+        if (decision === 'approved' && approvals.some((a) => a.toolName === ASK_USER_TOOL_NAME)) {
+            if (approvals.length !== 1 || !isQuestion || !questionAnswer) {
+                return json(
+                    { error: 'A question is answered on its own, with a non-empty answer' },
+                    { status: 400 },
+                )
+            }
+        }
+
+        const allowedActions = alwaysAllow === true ? approvals.map(allowedActionFrom) : []
+        if (alwaysAllow === true) {
+            if (decision !== 'approved' || allowedActions.includes(null)) {
+                return json({ error: 'This action always needs your approval' }, { status: 400 })
+            }
+            if (!(await skipApprovalsEnabled())) {
+                return json({ error: 'Your admin has turned off always allow' }, { status: 403 })
+            }
+        }
+
         const { toolCallIds, parentMessageIdsByToolCallId } = await activeToolCallContext(chatId)
         const staleApproval = approvals.find(
             (approval) =>
@@ -92,7 +124,6 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
         // `delegate` call runs again, so only the chat's own calls get a
         // denial result here.
         const chatApprovals = approvals.filter((approval) => approval.agentRunId === null)
-        const hasSubagentApprovals = chatApprovals.length < approvals.length
 
         let denialMessageId: string | null = null
         if (decision === 'denied' && chatApprovals.length > 0) {
@@ -117,7 +148,10 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
                 content: [
                     {
                         type: 'text',
-                        text: 'The user denied approval for this tool call.',
+                        text:
+                            approval.toolName === ASK_USER_TOOL_NAME
+                                ? 'The user skipped the question without answering.'
+                                : 'The user denied approval for this tool call.',
                     },
                 ],
                 is_error: true,
@@ -138,23 +172,56 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
             ids,
             decision,
             locals.user.id,
+            decision === 'approved' && questionAnswer ? questionAnswer : undefined,
         )
+
+        if (alwaysAllow === true) {
+            await addAlwaysAllowedActions(
+                locals.user.id,
+                allowedActions.filter((action) => action !== null),
+            )
+        }
 
         logger.info('Tool approval resolved', {
             chatId,
             approvalIds: ids,
             decision,
+            alwaysAllow: alwaysAllow === true,
             toolNames: approvals.map((approval) => approval.toolName),
             denialMessageId,
         })
+
+        // Only where the stored decision changed, so a resubmitted request emits nothing.
+        const resolvedIds = new Set(resolvedApprovals.map((approval) => approval.id))
+        const decided = new Map(
+            approvals
+                .filter(
+                    (approval) =>
+                        resolvedIds.has(approval.id) &&
+                        approval.status !== decision &&
+                        approval.approvalType === 'approval' &&
+                        approval.toolName !== ASK_USER_TOOL_NAME,
+                )
+                .map((approval) => [approval.id, approval]),
+        )
+        await Promise.all(
+            [...decided.values()].map((approval) =>
+                emitRequestEvent(event, 'toolApproval.decided', {
+                    chatId,
+                    approvalId: approval.id,
+                    toolName: approval.toolName,
+                    decision,
+                    subagentRunId: approval.agentRunId,
+                    alwaysAllow: alwaysAllow === true,
+                }),
+            ),
+        )
 
         return json({
             status: decision,
             approvalId: ids[0],
             approvalIds: resolvedApprovals.map((approval) => approval.id),
             denialMessageId,
-            // Sub-agents continue after a denial too, so the chat resumes.
-            resume: decision === 'approved' || hasSubagentApprovals,
         })
     } catch (error) {
         logger.error('Error processing tool approval', error, { chatId })

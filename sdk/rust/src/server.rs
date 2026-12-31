@@ -193,6 +193,7 @@ where
         .layer(
             ServiceBuilder::new()
                 .layer(middleware::from_fn(telemetry::middleware::trace_layer))
+                .layer(middleware::from_fn(shared::net::refuse_outbound))
                 .layer(CorsLayer::permissive()),
         )
         .with_state(state)
@@ -247,7 +248,8 @@ where
     ));
     start_registration_loop(Arc::clone(&state));
 
-    let app = create_router_with_state(state).merge(extra_routes);
+    let app = create_router_with_state(state)
+        .merge(extra_routes.layer(middleware::from_fn(shared::net::refuse_outbound)));
     axum::serve(listener, app).await?;
     Ok(())
 }

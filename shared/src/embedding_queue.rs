@@ -4,7 +4,7 @@
 //! owns provider gating and the current-model eligibility query, while lease,
 //! retry, fencing, and deduplication remain generic task-queue behavior.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use time::Duration;
@@ -92,22 +92,18 @@ impl EmbeddingQueue {
         &self,
         document_ids: Vec<String>,
     ) -> Result<Vec<String>> {
-        if document_ids.is_empty() || !self.provider_repo.has_active_provider().await? {
+        if document_ids.is_empty() {
             return Ok(Vec::new());
         }
+        let Some(model_name) = self.provider_repo.current_model_name().await? else {
+            return Ok(Vec::new());
+        };
 
         let candidates: Vec<String> = sqlx::query_scalar(
             r#"
-            WITH active_provider AS (
-                SELECT config->>'model' AS model_name
-                FROM embedding_providers
-                WHERE is_current = TRUE AND is_deleted = FALSE
-                LIMIT 1
-            )
             SELECT DISTINCT d.id
             FROM UNNEST($1::text[]) AS input(document_id)
             JOIN documents d ON d.id = input.document_id
-            CROSS JOIN active_provider provider
             WHERE NOT EXISTS (
                 SELECT 1 FROM tasks q
                 WHERE q.task_type = $2
@@ -117,13 +113,14 @@ impl EmbeddingQueue {
             AND NOT EXISTS (
                 SELECT 1 FROM embeddings e
                 WHERE e.document_id = d.id
-                  AND e.model_name = provider.model_name
+                  AND e.model_name = $3
             )
             ORDER BY d.id
             "#,
         )
         .bind(&document_ids)
         .bind(DOCUMENT_EMBEDDING_TASK_TYPE)
+        .bind(&model_name)
         .fetch_all(&self.pool)
         .await?;
 

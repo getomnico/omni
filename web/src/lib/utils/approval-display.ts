@@ -1,8 +1,12 @@
+import type { SourceType } from '$lib/types'
 import type { ApprovalRequiredItem } from '$lib/types/message'
+import { getSourceDisplayName } from '$lib/utils/icons'
 
 export type ApprovalInputDisplayField = {
     label: string
     value: string
+    /** Can't be folded away, whatever its length. */
+    alwaysOpen?: boolean
 }
 
 const CONTENT_KEYS = new Set(['body', 'comment', 'content', 'description', 'message', 'text'])
@@ -20,6 +24,15 @@ export function humanizeApprovalToken(value: string): string {
 export function approvalActionLabel(toolName: string): string {
     const actionName = toolName.split('__').slice(1).join('__') || toolName
     return humanizeApprovalToken(actionName).toLowerCase()
+}
+
+/** A connector tool as a sentence, e.g. "Add or edit jira issue comment in Jira". */
+export function connectorActionTitle(toolName: string): string {
+    const label = approvalActionLabel(toolName)
+    const title = label.charAt(0).toUpperCase() + label.slice(1)
+    if (!toolName.includes('__')) return title
+    const connector = toolName.split('__')[0]
+    return `${title} in ${getSourceDisplayName(connector as SourceType) || connector}`
 }
 
 function isApprovalRecord(value: unknown): value is Record<string, unknown> {
@@ -55,13 +68,13 @@ function formatApprovalDisplayValue(value: unknown): string {
 }
 
 export type CompactApproval = {
-    // Short inputs, shown on the same line as the action.
+    // Short inputs, shown together on one line under the action.
     inline: ApprovalInputDisplayField[]
-    // Long text and nested values, shown in full in a block underneath.
-    block: string | null
+    // Long text and nested values, each shown as a preview that opens in place.
+    long: ApprovalInputDisplayField[]
 }
 
-// Every input has to be visible in one of the two places: the user is approving all of it.
+// Every input has to be reachable from the card: the user is approving all of it.
 export function compactApproval(input: ApprovalRequiredItem['tool_input']): CompactApproval {
     const inline: ApprovalInputDisplayField[] = []
     const long: ApprovalInputDisplayField[] = []
@@ -77,11 +90,27 @@ export function compactApproval(input: ApprovalRequiredItem['tool_input']): Comp
             text.length > MAX_INLINE_LENGTH
         ;(isLong ? long : inline).push({ label, value: text })
     }
+    return { inline, long }
+}
 
-    if (long.length === 0) return { inline, block: null }
-    const block =
-        long.length === 1
-            ? `"${long[0].value}"`
-            : long.map((field) => `${field.label}:\n${field.value}`).join('\n\n')
-    return { inline, block }
+/** One line that tells an always-allowed action's example apart from others of the same tool. */
+export function exampleText(input: Record<string, unknown>): string {
+    const { inline, long } = compactApproval(input)
+    return [...inline, ...long]
+        .map((field) => `${field.label}: ${field.value.replace(/\s+/g, ' ')}`)
+        .join(' · ')
+}
+
+const SHORT_TEXT_MAX_LINES = 4
+const SHORT_TEXT_MAX_CHARS = 320
+
+// Short text starts open, so it can be read without a click before approving.
+export function startsOpen(text: string): boolean {
+    return text.split('\n').length <= SHORT_TEXT_MAX_LINES && text.length <= SHORT_TEXT_MAX_CHARS
+}
+
+/** The connector a tool belongs to, from `source_type` or its `connector__action` name. */
+export function approvalSourceType(approval: ApprovalRequiredItem): string | null {
+    if (approval.source_type) return approval.source_type
+    return approval.tool_name.includes('__') ? approval.tool_name.split('__')[0] : null
 }

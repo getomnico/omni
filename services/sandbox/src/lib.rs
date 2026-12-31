@@ -7,10 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tower_http::trace::TraceLayer;
 
 #[derive(Debug, Clone)]
@@ -49,6 +51,24 @@ impl SandboxConfig {
 pub struct AppState {
     pub config: SandboxConfig,
     pub git_locks: versioning::GitLocks,
+    text_files: Semaphore,
+}
+
+impl AppState {
+    pub fn new(config: SandboxConfig) -> Self {
+        Self {
+            config,
+            git_locks: versioning::GitLocks::new(),
+            text_files: Semaphore::new(2),
+        }
+    }
+
+    /// Hold this while a text file is in memory. Each one may be large, and all chats share the
+    /// memory.
+    pub async fn text_file_permit(&self) -> SemaphorePermit<'_> {
+        // Unwrap is safe: the semaphore is never closed.
+        self.text_files.acquire().await.unwrap()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -98,8 +118,18 @@ pub fn create_app(state: Arc<AppState>) -> Router {
         .route("/files/versions", post(handlers::file_versions))
         .route("/files/stat", post(handlers::file_stat))
         .route("/files/download", get(handlers::download_file))
+        .route("/files/preview-pdf", get(handlers::preview_pdf))
+        .layer(middleware::from_fn(refuse_outbound))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// The same as `refuse_outbound` in shared/src/net.rs, which this service doesn't depend on.
+async fn refuse_outbound(request: Request, next: Next) -> Response {
+    if request.headers().contains_key("omni-outbound") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
 }
 
 async fn landlock_smoke_test(config: &SandboxConfig) -> anyhow::Result<()> {
@@ -158,16 +188,19 @@ pub async fn run_server() -> anyhow::Result<()> {
     // Ensure scratch directory exists
     tokio::fs::create_dir_all(&config.scratch_dir).await?;
 
+    // User code runs as the same user. This stops it from attaching to the server with ptrace.
+    #[cfg(target_os = "linux")]
+    if unsafe { nix::libc::prctl(nix::libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        anyhow::bail!("prctl(PR_SET_DUMPABLE) failed");
+    }
+
     if config.sandbox_enabled {
         landlock_smoke_test(&config).await?;
     } else {
-        tracing::info!("Sandbox isolation is disabled");
+        tracing::warn!("Sandbox isolation is disabled: user code can reach the network");
     }
 
-    let state = Arc::new(AppState {
-        config: config.clone(),
-        git_locks: versioning::GitLocks::new(),
-    });
+    let state = Arc::new(AppState::new(config.clone()));
     let app = create_app(state);
 
     let addr = format!("0.0.0.0:{}", config.port);

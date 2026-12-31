@@ -157,6 +157,24 @@ async def test_keenable_search_success():
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_keenable_search_sends_objective_only_when_set():
+    route = respx.post("https://api.keenable.ai/v1/search").mock(
+        return_value=Response(200, json={"results": []})
+    )
+    provider = KeenableSearchProvider(api_key="key")
+
+    await provider.search(WebSearchRequest(query="q", limit=2, objective="Find X."))
+    assert json.loads(route.calls.last.request.content)["objective"] == "Find X."
+
+    await provider.search(WebSearchRequest(query="q", limit=2, objective="y" * 1500))
+    assert len(json.loads(route.calls.last.request.content)["objective"]) == 1000
+
+    await provider.search(WebSearchRequest(query="q", limit=2))
+    assert "objective" not in json.loads(route.calls.last.request.content)
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_keenable_search_http_error():
     respx.post("https://api.keenable.ai/v1/search").mock(
         return_value=Response(401, json={"error": "bad key"})

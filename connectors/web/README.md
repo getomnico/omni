@@ -8,7 +8,8 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 
 - Depth-limited crawl with subdomain and robots.txt controls
 - Blacklist patterns to skip sections of a site
-- Content-hash change detection and automatic deletion detection
+- Content-hash change detection
+- Pages that are gone from the site are removed from the index. Pages that fail to load, or that a crawl doesn't reach because of `max_pages`, stay
 - Optional [Spider Cloud](https://spider.cloud) crawling for sites behind bot protection
 
 ## Source Configuration
@@ -22,6 +23,7 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 | `user_agent` | — | Custom user agent |
 | `blacklist_patterns` | `[]` | URL patterns to skip |
 | `include_subdomains` | `false` | Follow links to subdomains |
+| `private_network` | `false` | Allow the site to have a private address. Only the source's own host is allowed, and its subdomains if those are included |
 
 ## Environment Variables
 
@@ -29,6 +31,7 @@ Enabled with the `web` Docker Compose profile. Configuration is managed through 
 |---|---|---|
 | `WEB_CONNECTOR_PORT` | `4004` | Port exposed by the connector |
 | `WEB_SYNC_INTERVAL_SECONDS` | `86400` | Recrawl interval |
+| `ALLOW_PRIVATE_ADDRESSES` | `true` | Set to `false` if Omni admins mustn't reach the server's private network. `private_network` then has no effect |
 | `RUST_LOG` | — | Log level (e.g. `debug`, `info`) |
 
 ## Spider Cloud (optional)

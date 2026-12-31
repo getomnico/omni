@@ -11,9 +11,14 @@ from omni_connector import Document, SyncContext, SyncMode
 
 from .client import SnowflakeClient, default_session_factory
 from .config import SnowflakeConfig, SnowflakeCredentials
-from .mappers import SnowflakeDocumentDraft, database_document, schema_document, table_document
+from .mappers import (
+    SnowflakeDocumentDraft,
+    database_document,
+    schema_document,
+    table_document,
+)
 from .models import SnowflakeCheckpoint
-from .permissions import SnowflakePermissions
+from .permissions import SnowflakePermissions, role_group
 
 FULL_REPAIR_INTERVAL = timedelta(days=7)
 
@@ -39,8 +44,12 @@ class SnowflakeSync:
         if not config.sync_enabled:
             await ctx.complete(checkpoint=checkpoint_data or {})
             return
-        parsed_credentials = SnowflakeCredentials.model_validate(_credential_payload(credentials))
-        session = await asyncio.to_thread(self._session_factory, config, parsed_credentials)
+        parsed_credentials = SnowflakeCredentials.model_validate(
+            _credential_payload(credentials)
+        )
+        session = await asyncio.to_thread(
+            self._session_factory, config, parsed_credentials
+        )
         client = SnowflakeClient(session)
         try:
             await asyncio.to_thread(client.verify_identity)
@@ -66,7 +75,9 @@ class SnowflakeSync:
             or old_checkpoint.source_fingerprint != source_fingerprint
         )
         if ctx.sync_mode not in (SyncMode.FULL, SyncMode.INCREMENTAL):
-            raise ValueError(f"Snowflake does not support sync mode {ctx.sync_mode.value}")
+            raise ValueError(
+                f"Snowflake does not support sync mode {ctx.sync_mode.value}"
+            )
         cutoff = now - timedelta(hours=3)
         # Keep operations on the Snowflake connection serialized. The driver
         # exposes synchronous cursors and does not guarantee concurrent use of
@@ -75,8 +86,10 @@ class SnowflakeSync:
         grants = await asyncio.to_thread(client.grants)
         edges = await asyncio.to_thread(client.role_edges)
         user_roles = await asyncio.to_thread(client.user_roles)
-        permissions = SnowflakePermissions(users, grants, edges, user_roles)
-        group_members = permissions.group_members()
+        permissions = SnowflakePermissions(
+            ctx.source_id, users, grants, edges, user_roles
+        )
+        role_members = permissions.role_members()
         acl_fingerprint = _fingerprint(
             {
                 "users": [user.model_dump(mode="json") for user in users],
@@ -86,7 +99,8 @@ class SnowflakeSync:
             }
         )
         permission_repair = (
-            old_checkpoint is not None and old_checkpoint.acl_fingerprint != acl_fingerprint
+            old_checkpoint is not None
+            and old_checkpoint.acl_fingerprint != acl_fingerprint
         )
         periodic_repair = (
             old_checkpoint is not None
@@ -99,45 +113,59 @@ class SnowflakeSync:
             if full_reconciliation
             else _overlap_start(
                 old_checkpoint
-                or SnowflakeCheckpoint(mode="incremental", source_fingerprint=source_fingerprint),
+                or SnowflakeCheckpoint(
+                    mode="incremental", source_fingerprint=source_fingerprint
+                ),
                 cutoff,
             )
         )
         prior_inventory = _inventory(ctx.connector_state)
         seen_inventory: set[str] = set()
 
-        for group, members in group_members.items():
+        for role, members in role_members.items():
             if ctx.is_cancelled():
                 await ctx.fail("Cancelled by user")
                 return
-            await ctx.emit_group_membership(group, members, group.removeprefix("snowflake:role:"))
+            await ctx.emit_group_membership(
+                role_group(ctx.source_id, role), members, role
+            )
 
         if full_reconciliation:
             for database_row in await asyncio.to_thread(
                 client.databases, config, changed_since=None
             ):
-                users_for_document, groups_for_document = permissions.permissions_for_database(
-                    database_row.database_name
+                users_for_document, groups_for_document = (
+                    permissions.permissions_for_database(database_row.database_name)
                 )
                 if await self._emit_document(
-                    database_document(database_row, users_for_document, groups_for_document),
+                    database_document(
+                        database_row, users_for_document, groups_for_document
+                    ),
                     ctx,
                 ):
                     await ctx.increment_scanned()
                 seen_inventory.add(f"database:{database_row.database_id}")
-            for schema_row in await asyncio.to_thread(client.schemas, config, changed_since=None):
-                users_for_document, groups_for_document = permissions.permissions_for_schema(
-                    schema_row.database_name, schema_row.schema_name
+            for schema_row in await asyncio.to_thread(
+                client.schemas, config, changed_since=None
+            ):
+                users_for_document, groups_for_document = (
+                    permissions.permissions_for_schema(
+                        schema_row.database_name, schema_row.schema_name
+                    )
                 )
                 if await self._emit_document(
-                    schema_document(schema_row, users_for_document, groups_for_document),
+                    schema_document(
+                        schema_row, users_for_document, groups_for_document
+                    ),
                     ctx,
                 ):
                     await ctx.increment_scanned()
                 seen_inventory.add(f"schema:{schema_row.schema_id}")
 
         databases = (
-            await asyncio.to_thread(client.databases, config, changed_since=changed_since)
+            await asyncio.to_thread(
+                client.databases, config, changed_since=changed_since
+            )
             if not full_reconciliation
             else []
         )
@@ -147,25 +175,33 @@ class SnowflakeSync:
             else []
         )
         for database_row in databases:
-            users_for_document, groups_for_document = permissions.permissions_for_database(
-                database_row.database_name
+            users_for_document, groups_for_document = (
+                permissions.permissions_for_database(database_row.database_name)
             )
             if await self._emit_document(
-                database_document(database_row, users_for_document, groups_for_document), ctx
+                database_document(
+                    database_row, users_for_document, groups_for_document
+                ),
+                ctx,
             ):
                 await ctx.increment_scanned()
             seen_inventory.add(f"database:{database_row.database_id}")
         for schema_row in schemas:
-            users_for_document, groups_for_document = permissions.permissions_for_schema(
-                schema_row.database_name, schema_row.schema_name
+            users_for_document, groups_for_document = (
+                permissions.permissions_for_schema(
+                    schema_row.database_name, schema_row.schema_name
+                )
             )
             if await self._emit_document(
-                schema_document(schema_row, users_for_document, groups_for_document), ctx
+                schema_document(schema_row, users_for_document, groups_for_document),
+                ctx,
             ):
                 await ctx.increment_scanned()
             seen_inventory.add(f"schema:{schema_row.schema_id}")
 
-        tables = await asyncio.to_thread(client.tables, config, changed_since=changed_since)
+        tables = await asyncio.to_thread(
+            client.tables, config, changed_since=changed_since
+        )
         for table in tables:
             if (
                 ctx.is_resume
@@ -183,7 +219,9 @@ class SnowflakeSync:
                 return
             columns = await asyncio.to_thread(client.columns, table)
             users_for_document, groups_for_document = permissions.permissions_for(table)
-            draft = table_document(table, columns, users_for_document, groups_for_document)
+            draft = table_document(
+                table, columns, users_for_document, groups_for_document
+            )
             if await self._emit_document(draft, ctx):
                 await ctx.increment_scanned()
             seen_inventory.add(draft.external_id)
@@ -191,11 +229,15 @@ class SnowflakeSync:
             checkpoint = SnowflakeCheckpoint(
                 mode=ctx.sync_mode.value,
                 visibility_cutoff=cutoff,
-                last_full_reconciliation_at=now
-                if full_reconciliation
-                else old_checkpoint.last_full_reconciliation_at
-                if old_checkpoint
-                else None,
+                last_full_reconciliation_at=(
+                    now
+                    if full_reconciliation
+                    else (
+                        old_checkpoint.last_full_reconciliation_at
+                        if old_checkpoint
+                        else None
+                    )
+                ),
                 source_fingerprint=source_fingerprint,
                 acl_fingerprint=acl_fingerprint,
                 run_started_at=now,
@@ -209,7 +251,9 @@ class SnowflakeSync:
             prior_inventory - seen_inventory
             if full_reconciliation
             else prior_inventory.intersection(
-                await asyncio.to_thread(client.deleted_external_ids, config, changed_since)
+                await asyncio.to_thread(
+                    client.deleted_external_ids, config, changed_since
+                )
             )
         )
         for external_id in sorted(deleted_ids):
@@ -226,18 +270,24 @@ class SnowflakeSync:
         final = SnowflakeCheckpoint(
             mode=ctx.sync_mode.value,
             visibility_cutoff=cutoff,
-            last_full_reconciliation_at=now
-            if full_reconciliation
-            else old_checkpoint.last_full_reconciliation_at
-            if old_checkpoint
-            else None,
+            last_full_reconciliation_at=(
+                now
+                if full_reconciliation
+                else (
+                    old_checkpoint.last_full_reconciliation_at
+                    if old_checkpoint
+                    else None
+                )
+            ),
             source_fingerprint=source_fingerprint,
             acl_fingerprint=acl_fingerprint,
             committed_watermark=cutoff,
         )
         await ctx.complete(checkpoint=final.model_dump(mode="json"))
 
-    async def _emit_document(self, draft: SnowflakeDocumentDraft, ctx: SyncContext) -> bool:
+    async def _emit_document(
+        self, draft: SnowflakeDocumentDraft, ctx: SyncContext
+    ) -> bool:
         content_id = await ctx.content_storage.save(draft.content)
         document = Document(
             external_id=draft.external_id,
@@ -292,5 +342,7 @@ def _overlap_start(checkpoint: SnowflakeCheckpoint, cutoff: datetime) -> str:
 
 
 def _fingerprint(value: object) -> str:
-    encoded = json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()
+    encoded = json.dumps(
+        value, sort_keys=True, default=str, separators=(",", ":")
+    ).encode()
     return hashlib.sha256(encoded).hexdigest()

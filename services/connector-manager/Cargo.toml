@@ -36,6 +36,7 @@ async-trait = { workspace = true }
 async-stream = "0.3"
 time = { workspace = true }
 dashmap = { workspace = true }
+sha2 = "0.10"
 shared = { path = "../../shared" }
 
 [dev-dependencies]

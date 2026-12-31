@@ -17,7 +17,7 @@ async def test_bad_token_fails_sync(
     try:
         resp = await cm_client.post(
             "/sync",
-            json={"source_id": source_id, "sync_type": "full"},
+            json={"source_id": source_id, "sync_mode": "full"},
         )
         assert resp.status_code == 200, resp.text
         sync_run_id = resp.json()["sync_run_id"]
@@ -46,7 +46,7 @@ async def test_missing_token_fails_sync(
 
     resp = await cm_client.post(
         "/sync",
-        json={"source_id": sid, "sync_type": "full"},
+        json={"source_id": sid, "sync_mode": "full"},
     )
     assert resp.status_code == 200, resp.text
     sync_run_id = resp.json()["sync_run_id"]
