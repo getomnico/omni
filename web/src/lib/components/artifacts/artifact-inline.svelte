@@ -15,7 +15,7 @@
 </script>
 
 {#if kind === 'html'}
-    <div class="border-muted-foreground/30 w-full overflow-hidden rounded-lg border border-dashed">
+    <div class="bg-card w-full overflow-hidden rounded-xl border">
         <div class="flex h-10 items-center justify-end p-1">
             <Button
                 href={artifact.url}

@@ -25,7 +25,7 @@
         <Button
             variant="outline"
             size="sm"
-            class="h-auto min-h-8 cursor-pointer rounded-full py-1.5 whitespace-normal"
+            class="h-auto min-h-8 cursor-pointer py-1.5 text-left whitespace-normal"
             disabled={!host || sending}
             onclick={() => send(button.prompt)}>
             {button.label}

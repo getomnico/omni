@@ -14,7 +14,8 @@
     import { Label } from '$lib/components/ui/label'
     import { buttonVariants } from '$lib/components/ui/button'
     import { cn } from '$lib/utils'
-    import type { FormField } from '$lib/widgets/schema'
+    import type { FieldOption, FormField } from '$lib/widgets/schema'
+    import { hasLongOption } from '$lib/widgets/layout'
     import { displayFieldValue, type FieldValue } from '$lib/widgets/response'
 
     type Props = {
@@ -39,6 +40,10 @@
 
     const asString = () => (typeof value === 'string' ? value : '')
     const asList = () => (Array.isArray(value) ? value : [])
+
+    // Short options read as one line of choices; longer ones need a line each.
+    const optionListClass = (options: FieldOption[]) =>
+        hasLongOption(options) ? 'flex flex-col gap-3' : 'flex flex-wrap gap-x-6 gap-y-3'
 
     function toggleOption(option: string, checked: boolean) {
         const current = asList()
@@ -79,15 +84,16 @@
         bind:value={asString, (v) => (value = v)}
         {disabled}
         aria-invalid={invalid}
-        class="flex flex-wrap gap-x-5 gap-y-2">
+        class={optionListClass(field.options)}>
         {#each field.options as option (option.value)}
-            <div class="flex items-center gap-2">
+            <div class="flex items-start gap-2">
                 <RadioGroup.Item
                     value={option.value}
                     id={`${controlId}-${option.value}`}
-                    class="cursor-pointer" />
-                <Label for={`${controlId}-${option.value}`} class="cursor-pointer font-normal"
-                    >{option.label}</Label>
+                    class="mt-0.5 cursor-pointer" />
+                <Label
+                    for={`${controlId}-${option.value}`}
+                    class="cursor-pointer leading-5 font-normal">{option.label}</Label>
             </div>
         {/each}
     </RadioGroup.Root>
@@ -110,39 +116,40 @@
         {/each}
     </ToggleGroup.Root>
 {:else if field.type === 'checkboxes'}
-    <div class="flex flex-wrap gap-x-5 gap-y-2">
+    <div class={optionListClass(field.options)}>
         {#each field.options as option (option.value)}
-            <div class="flex items-center gap-2">
+            <div class="flex items-start gap-2">
                 <Checkbox
                     id={`${controlId}-${option.value}`}
                     checked={asList().includes(option.value)}
                     onCheckedChange={(checked) => toggleOption(option.value, checked)}
                     {disabled}
-                    class="cursor-pointer" />
-                <Label for={`${controlId}-${option.value}`} class="cursor-pointer font-normal"
-                    >{option.label}</Label>
+                    class="mt-0.5 cursor-pointer" />
+                <Label
+                    for={`${controlId}-${option.value}`}
+                    class="cursor-pointer leading-5 font-normal">{option.label}</Label>
             </div>
         {/each}
     </div>
 {:else if field.type === 'checkbox'}
-    <div class="flex items-center gap-2">
+    <div class="flex items-start gap-2">
         <Checkbox
             id={controlId}
             checked={value === true}
             onCheckedChange={(checked) => (value = checked)}
             {disabled}
-            class="cursor-pointer" />
-        <Label for={controlId} class="cursor-pointer font-normal">{field.label}</Label>
+            class="mt-0.5 cursor-pointer" />
+        <Label for={controlId} class="cursor-pointer leading-5 font-normal">{field.label}</Label>
     </div>
 {:else if field.type === 'switch'}
-    <div class="flex items-center gap-2">
+    <div class="flex items-start gap-2">
         <Switch
             id={controlId}
             checked={value === true}
             onCheckedChange={(checked) => (value = checked)}
             {disabled}
             class="cursor-pointer" />
-        <Label for={controlId} class="cursor-pointer font-normal">{field.label}</Label>
+        <Label for={controlId} class="cursor-pointer leading-5 font-normal">{field.label}</Label>
     </div>
 {:else if field.type === 'slider'}
     <div class="flex items-center gap-3">

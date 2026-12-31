@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { FileText } from '@lucide/svelte'
+    import { ExternalLink, FileText } from '@lucide/svelte'
     import type { FilesElement } from '$lib/widgets/schema'
 
     type Props = { element: FilesElement }
@@ -17,37 +17,37 @@
     }
 </script>
 
-{#snippet card(file: FilesElement['items'][number])}
-    <div class="bg-muted flex size-9 shrink-0 items-center justify-center rounded-md">
-        <FileText class="text-muted-foreground size-4" />
-    </div>
-    <div class="min-w-0">
-        <div class="truncate text-sm font-medium">{file.title}</div>
+{#snippet row(file: FilesElement['items'][number])}
+    <FileText class="text-muted-foreground size-5 shrink-0" />
+    <div class="min-w-0 flex-1">
+        <div class="truncate text-sm font-medium" title={file.title}>{file.title}</div>
         {#if file.source || file.subtitle}
-            <div class="text-muted-foreground truncate text-xs">
+            <div class="text-muted-foreground truncate text-sm">
                 {[file.source, file.subtitle].filter(Boolean).join(' · ')}
             </div>
         {/if}
     </div>
 {/snippet}
 
-<div class="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2">
+<ul class="-my-3 flex flex-col divide-y">
     {#each element.items as file, i (i)}
         {@const href = safeUrl(file.url)}
-        {#if href}
-            <!-- eslint-disable svelte/no-navigation-without-resolve -- document links point outside the app -->
-            <a
-                {href}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="bg-background/40 hover:bg-accent flex items-center gap-3 rounded-lg border p-3 no-underline transition-colors">
-                {@render card(file)}
-            </a>
-            <!-- eslint-enable svelte/no-navigation-without-resolve -->
-        {:else}
-            <div class="bg-background/40 flex items-center gap-3 rounded-lg border p-3">
-                {@render card(file)}
-            </div>
-        {/if}
+        <li>
+            {#if href}
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- document links point outside the app -->
+                <a
+                    {href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="group/file focus-visible:ring-ring flex items-center gap-3 rounded-md py-3 no-underline outline-none focus-visible:ring-2">
+                    {@render row(file)}
+                    <ExternalLink
+                        class="text-muted-foreground group-hover/file:text-foreground size-4 shrink-0 transition-colors duration-150" />
+                </a>
+                <!-- eslint-enable svelte/no-navigation-without-resolve -->
+            {:else}
+                <div class="flex items-center gap-3 py-3">{@render row(file)}</div>
+            {/if}
+        </li>
     {/each}
-</div>
+</ul>

@@ -38,7 +38,13 @@ _ELEMENTS_DESCRIPTION = """Built-in elements, drawn top to bottom. Each is an ob
 - section: {title, open?, elements: [...]}. Expandable section holding text, metrics, chart, table, progress, files or buttons.
 - form: {id, title?, description?, fields: [...], submit_label?}. Field types, each {id, label, description?, required?, ...}:
   text {placeholder?, default?, multiline?}; select / radio / segmented {options: [{value, label}], default?}; checkboxes {options, default?: [values]}; checkbox / switch {default?: bool}; slider {min, max, step?, default?, value_suffix?}; date {default?, min?, max?} as YYYY-MM-DD.
-Ids are lowercase snake_case."""
+Ids are lowercase snake_case.
+
+Layout:
+- Keep labels short. Put the number in a metric's value and detail in a caption of a few words.
+- Give a table only the columns that answer the question, ideally 6 or fewer, with the row's name first. Write codes from source systems as words ("Contract sent", not "contractsent").
+- Group related checkbox options under one field and name the group in its label, instead of repeating it in every option. Split a very long checklist into stages and show the current one.
+- Don't add numbering or symbols such as check marks to labels."""
 
 RENDER_WIDGET_TOOL: ToolParam = {
     "name": RENDER_WIDGET_TOOL_NAME,

@@ -3,13 +3,14 @@
     import { Button } from '$lib/components/ui/button'
     import { Label } from '$lib/components/ui/label'
     import { getWidgetHost } from '$lib/widgets/context'
-    import type { FormElement } from '$lib/widgets/schema'
+    import type { FormElement, FormField } from '$lib/widgets/schema'
     import {
         formatWidgetResponse,
         initialFieldValue,
         isFieldEmpty,
         type FormValues,
     } from '$lib/widgets/response'
+    import { hasLongOption } from '$lib/widgets/layout'
     import WidgetField from './widget-field.svelte'
 
     type Props = { element: FormElement; widgetId: string }
@@ -18,6 +19,15 @@
     const host = getWidgetHost()
     // These controls carry their label beside the box.
     const SELF_LABELLED: ReadonlySet<string> = new Set(['checkbox', 'switch'])
+
+    // Side by side, two lists of different lengths leave a hole under the shorter one.
+    function spansRow(field: FormField): boolean {
+        if (field.type === 'text') return field.multiline
+        if (field.type === 'radio' || field.type === 'checkboxes') {
+            return hasLongOption(field.options)
+        }
+        return field.type === 'segmented' && field.options.length > 3
+    }
 
     // Seeded once from the spec; the user's edits live here until submit.
     // svelte-ignore state_referenced_locally
@@ -64,22 +74,25 @@
         {element.title ?? 'Form'} submitted
     </div>
 {:else}
-    <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
+    <form class="flex flex-col gap-6" onsubmit={submit} novalidate>
         {#if element.title || element.description}
             <div>
-                {#if element.title}<div class="font-semibold">{element.title}</div>{/if}
+                {#if element.title}<div class="text-base font-semibold">{element.title}</div>{/if}
                 {#if element.description}
-                    <div class="text-muted-foreground text-sm">{element.description}</div>
+                    <div class="text-muted-foreground mt-1 text-sm">{element.description}</div>
                 {/if}
             </div>
         {/if}
-        <div class="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-x-5 gap-y-4">
+        <div class="grid gap-6 @lg:grid-cols-2">
             {#each element.fields as field (field.id)}
                 {@const controlId = `${widgetId}-${element.id}-${field.id}`}
                 {@const invalid = showErrors && missing.has(field.id)}
-                <div class={field.type === 'text' && field.multiline ? 'col-span-full' : undefined}>
+                <div class={spansRow(field) ? 'col-span-full' : 'min-w-0'}>
                     {#if !SELF_LABELLED.has(field.type)}
-                        <Label for={controlId} id={`${controlId}-label`} class="mb-1.5 block">
+                        <Label
+                            for={controlId}
+                            id={`${controlId}-label`}
+                            class="mb-2 block leading-5">
                             {field.label}{#if field.required}<span
                                     class="text-muted-foreground"
                                     aria-hidden="true">
@@ -94,14 +107,14 @@
                         disabled={!host || sending}
                         {invalid} />
                     {#if invalid}
-                        <div class="text-destructive mt-1 text-xs">Required</div>
+                        <div class="text-danger-foreground mt-1.5 text-sm">Required</div>
                     {:else if field.description}
-                        <div class="text-muted-foreground mt-1 text-xs">{field.description}</div>
+                        <div class="text-muted-foreground mt-1.5 text-sm">{field.description}</div>
                     {/if}
                 </div>
             {/each}
         </div>
-        <div class="flex justify-end border-t pt-4">
+        <div class="flex justify-end">
             <Button type="submit" class="cursor-pointer" disabled={!host || sending}>
                 {element.submit_label}
             </Button>

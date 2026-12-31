@@ -1,6 +1,7 @@
 <script lang="ts">
     import { ChevronDown } from '@lucide/svelte'
     import * as Collapsible from '$lib/components/ui/collapsible'
+    import { cn } from '$lib/utils'
     import MarkdownMessage from '$lib/components/markdown-message.svelte'
     import type { SectionChild, WidgetElement } from '$lib/widgets/schema'
     import WidgetElements from './widget-elements.svelte'
@@ -18,7 +19,8 @@
 
 {#each elements as element, i (i)}
     {#if element.type === 'text'}
-        <div class="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1">
+        <div
+            class="prose prose-sm prose-headings:text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-a:text-link dark:prose-invert max-w-none [&_:first-child]:mt-0 [&_:last-child]:mb-0">
             <MarkdownMessage content={element.markdown} />
         </div>
     {:else if element.type === 'metrics'}
@@ -34,14 +36,22 @@
     {:else if element.type === 'buttons'}
         <WidgetButtons {element} />
     {:else if element.type === 'section'}
-        <Collapsible.Root open={element.open} class="group/section rounded-lg border">
+        <Collapsible.Root
+            open={element.open}
+            class={cn(
+                'group/section',
+                i > 0 && 'border-t',
+                i > 0 && elements[i - 1].type === 'section' && '-mt-6 @lg:-mt-8',
+                i === 0 && '-mt-3',
+                i === elements.length - 1 && '-mb-3',
+            )}>
             <Collapsible.Trigger
-                class="hover:bg-accent/50 flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium">
+                class="focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-3 rounded-md py-3 text-left text-sm font-medium outline-none focus-visible:ring-2">
                 {element.title}
                 <ChevronDown
-                    class="text-muted-foreground size-4 transition-transform group-data-[state=open]/section:rotate-180" />
+                    class="text-muted-foreground size-4 shrink-0 transition-transform group-data-[state=open]/section:rotate-180" />
             </Collapsible.Trigger>
-            <Collapsible.Content class="flex flex-col gap-4 px-3.5 pt-1 pb-3.5">
+            <Collapsible.Content class="flex flex-col gap-6 pt-2 pb-6">
                 <WidgetElements elements={element.elements} {widgetId} />
             </Collapsible.Content>
         </Collapsible.Root>

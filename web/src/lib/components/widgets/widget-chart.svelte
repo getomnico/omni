@@ -80,15 +80,15 @@
     item: { color?: string }
 })}
     <div class="flex w-full items-center gap-2">
-        <span class="h-2.5 w-2.5 shrink-0 rounded-[2px]" style:background={item.color}></span>
+        <span class="size-2.5 shrink-0 rounded-xs" style:background={item.color}></span>
         <span class="text-muted-foreground flex-1">{name}</span>
         <span class="text-foreground font-mono font-medium tabular-nums">{formatValue(value)}</span>
     </div>
 {/snippet}
 
-<figure class="m-0 flex flex-col gap-2">
+<figure class="m-0 flex flex-col gap-4">
     {#if element.title}
-        <figcaption class="text-sm font-medium">{element.title}</figcaption>
+        <figcaption class="text-base font-semibold">{element.title}</figcaption>
     {/if}
     {#if element.kind === 'pie'}
         <Chart.Container config={pieConfig} class="mx-auto aspect-square h-64">
@@ -106,11 +106,11 @@
                 {/snippet}
             </PieChart>
         </Chart.Container>
-        <ul class="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">
-            {#each element.data as row, i}
+        <ul class="text-muted-foreground flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm">
+            {#each element.data as row, i (i)}
                 <li class="flex items-center gap-1.5">
                     <span
-                        class="size-2.5 shrink-0 rounded-[2px]"
+                        class="size-2.5 shrink-0 rounded-xs"
                         style:background={PALETTE[i % PALETTE.length]}></span>
                     <span>{row[element.x_key]}</span>
                 </li>
