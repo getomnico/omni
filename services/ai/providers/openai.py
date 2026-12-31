@@ -84,17 +84,32 @@ def _lowest_reasoning_effort(model: str) -> str:
     return "low"
 
 
+def _allows_extra_fields(schema: Any) -> bool:
+    if isinstance(schema, dict):
+        return bool(schema.get("additionalProperties")) or any(
+            _allows_extra_fields(value) for value in schema.values()
+        )
+    if isinstance(schema, list):
+        return any(_allows_extra_fields(item) for item in schema)
+    return False
+
+
 def _convert_tools_to_openai(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Convert Anthropic tool schema to OpenAI Responses API function-calling format (flat)."""
-    return [
-        {
+    converted: list[dict[str, Any]] = []
+    for tool in tools:
+        function = {
             "type": "function",
             "name": tool["name"],
             "description": tool.get("description", ""),
             "parameters": tool["input_schema"],
         }
-        for tool in tools
-    ]
+        # The Responses API turns on strict mode when it can, and strict mode
+        # doesn't allow fields that the schema leaves out.
+        if _allows_extra_fields(tool["input_schema"]):
+            function["strict"] = False
+        converted.append(function)
+    return converted
 
 
 def _split_input_tokens(resp_usage: ResponseUsage) -> tuple[int, int | None]:

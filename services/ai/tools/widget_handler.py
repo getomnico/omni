@@ -89,6 +89,8 @@ RENDER_WIDGET_TOOL: ToolParam = {
                         }
                     },
                     "required": ["type"],
+                    # Some models send only the fields named here unless told otherwise.
+                    "additionalProperties": True,
                 },
             },
             "component_path": {
