@@ -46,7 +46,7 @@ async function seedHistory(): Promise<SeededHistory> {
 
         for (let index = 0; index < chatIds.length; index++) {
             const updatedAt = new Date(now.getTime() - index * 24 * 60 * 60 * 1000)
-            const title = index === 1 ? 'Starred Spotlightstar Chat' : `History Chat ${index + 1}`
+            const title = index === 1 ? 'Pinned Spotlightstar Chat' : `History Chat ${index + 1}`
             await tx`
                 INSERT INTO chats (id, user_id, title, is_starred, is_deleted, created_at, updated_at)
                 VALUES (
@@ -105,7 +105,7 @@ async function cleanupHistory(seeded: SeededHistory | null): Promise<void> {
     await sql.end()
 }
 
-test('sidebar loads older recent chats and search finds starred chats', async ({ page }) => {
+test('sidebar loads older recent chats and search finds pinned chats', async ({ page }) => {
     let seeded: SeededHistory | null = null
 
     try {
@@ -127,11 +127,11 @@ test('sidebar loads older recent chats and search finds starred chats', async ({
         await expect(palette.getByRole('option', { name: /^History Chat 1\b/ })).toBeVisible()
 
         await searchBox.fill('spotlightstar')
-        const starredChat = palette.getByRole('option', { name: /Starred Spotlightstar Chat/ })
-        await expect(starredChat).toBeVisible()
+        const pinnedChat = palette.getByRole('option', { name: /Pinned Spotlightstar Chat/ })
+        await expect(pinnedChat).toBeVisible()
         await expect(palette.getByRole('option', { name: /History Chat/ })).toHaveCount(0)
 
-        await starredChat.click()
+        await pinnedChat.click()
         await expect(page).toHaveURL(`/chat/${seeded.chatIds[1]}`)
     } finally {
         await cleanupHistory(seeded)
