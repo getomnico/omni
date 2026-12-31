@@ -542,6 +542,10 @@ async fn stdio_adapter_fills_arguments_the_connector_owns() {
             .is_none_or(|required| required.iter().all(|name| name != "name"))
     );
 
+    // Only tools that have a filled argument need the connector's lookup.
+    assert!(adapter.fills_arguments("greet").await);
+    assert!(!adapter.fills_arguments("add").await);
+
     let values = HashMap::from([("name".to_string(), serde_json::json!("Omni"))]);
     let params = adapter
         .fill_arguments("greet", serde_json::json!({ "name": "Guess" }), &values)

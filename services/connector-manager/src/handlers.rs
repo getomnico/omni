@@ -709,6 +709,7 @@ pub async fn execute_action(
         credential_settings = org_credential_settings(
             &cred_service,
             &source_id,
+            &creds,
             &manifest.action_credential_settings,
         )
         .await?;
@@ -1036,22 +1037,31 @@ fn merge_org_and_user_credentials(
 async fn org_credential_settings(
     cred_service: &CredentialService,
     source_id: &str,
+    resolved: &shared::models::ServiceCredential,
     keys: &[String],
 ) -> Result<HashMap<String, Value>, ApiError> {
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    let Some(credential) = cred_service
-        .raw_org_credential(source_id)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to load the source's credential: {e}")))?
-    else {
-        return Ok(HashMap::new());
+    let loaded;
+    let org_credential = if resolved.user_id.is_none() {
+        resolved
+    } else {
+        loaded = cred_service
+            .raw_org_credential(source_id)
+            .await
+            .map_err(|e| {
+                ApiError::Internal(format!("Failed to load the source's credential: {e}"))
+            })?;
+        match loaded.as_ref() {
+            Some(credential) => credential,
+            None => return Ok(HashMap::new()),
+        }
     };
     Ok(keys
         .iter()
         .filter_map(|key| {
-            credential
+            org_credential
                 .config
                 .get(key)
                 .map(|value| (key.clone(), value.clone()))

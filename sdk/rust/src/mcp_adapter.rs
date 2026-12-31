@@ -215,6 +215,15 @@ impl McpAdapter {
         self.merge_cached_actions(fetched.actions).await;
     }
 
+    /// Whether the tool's schema has any argument the connector fills.
+    pub async fn fills_arguments(&self, name: &str) -> bool {
+        self.filled_by_tool
+            .read()
+            .await
+            .get(name)
+            .is_some_and(|filled| !filled.is_empty())
+    }
+
     /// Sets each filled argument the tool's schema has, replacing any value
     /// the caller passed.
     pub async fn fill_arguments(

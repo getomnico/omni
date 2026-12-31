@@ -160,12 +160,14 @@ impl AtlassianConnector {
 
     /// The site the admin's API token belongs to. Rovo accepts a site's
     /// hostname as its cloud ID.
-    fn admin_site(request: &ActionRequest) -> Option<String> {
-        request
-            .credential_settings
-            .get(Self::SITE_DOMAIN_SETTING)
-            .and_then(JsonValue::as_str)
-            .map(str::to_string)
+    fn admin_site(request: &ActionRequest) -> Result<Option<String>> {
+        match request.credential_settings.get(Self::SITE_DOMAIN_SETTING) {
+            None => Ok(None),
+            Some(JsonValue::String(domain)) => Ok(Some(domain.clone())),
+            Some(other) => Err(anyhow!(
+                "The source's Atlassian site should be text, got {other}"
+            )),
+        }
     }
 
     /// The one site a user's own login reaches, from Rovo's site list.
@@ -183,24 +185,25 @@ impl AtlassianConnector {
     }
 
     async fn rovo_cloud_id(request: &ActionRequest, mcp: &McpSession<'_>) -> Result<String> {
-        if let Some(site) = Self::admin_site(request) {
+        if let Some(site) = Self::admin_site(request)? {
             return Ok(site);
         }
         let response = mcp.call_tool(Self::ROVO_SITES_TOOL, json!({})).await;
-        let content = match (response.status.as_str(), response.result) {
-            ("success", Some(result)) => result
-                .get("content")
-                .and_then(JsonValue::as_str)
-                .map(str::to_string)
-                .ok_or_else(|| anyhow!("Rovo's site list had no text content"))?,
-            _ => {
-                return Err(anyhow!(
-                    "Couldn't list your Atlassian sites: {}",
-                    response.error.as_deref().unwrap_or("no error message")
-                ));
+        match (response.status.as_str(), response.result, response.error) {
+            ("success", Some(result), _) => {
+                let content = result
+                    .get("content")
+                    .and_then(JsonValue::as_str)
+                    .ok_or_else(|| anyhow!("Rovo's site list had no text content"))?;
+                Self::only_site(content)
             }
-        };
-        Self::only_site(&content)
+            // Passed through as is, so the SDK can tell a rejected login
+            // apart and ask the user to reconnect.
+            (_, _, Some(error)) => Err(anyhow!(error)),
+            (status, _, None) => Err(anyhow!(
+                "Rovo's site list came back {status} with no result and no error"
+            )),
+        }
     }
 
     fn rovo_oauth_config() -> OAuthManifestConfig {
@@ -673,10 +676,15 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            AtlassianConnector::admin_site(&request(json!({"domain": "acme.atlassian.net"}))),
+            AtlassianConnector::admin_site(&request(json!({"domain": "acme.atlassian.net"})))
+                .unwrap(),
             Some("acme.atlassian.net".to_string())
         );
-        assert_eq!(AtlassianConnector::admin_site(&request(json!({}))), None);
+        assert_eq!(
+            AtlassianConnector::admin_site(&request(json!({}))).unwrap(),
+            None
+        );
+        assert!(AtlassianConnector::admin_site(&request(json!({"domain": 7}))).is_err());
     }
 
     #[test]

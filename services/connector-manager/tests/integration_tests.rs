@@ -1,7 +1,7 @@
 mod common;
 
 use axum::http::{HeaderName, HeaderValue, StatusCode};
-use axum_test::{TestServer, TestServerConfig};
+use axum_test::{TestResponse, TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
 use omni_connector_manager::create_app;
 use omni_connector_manager::scheduler::Scheduler;
@@ -20,6 +20,7 @@ use shared::models::{
 };
 use shared::queue::EventQueue;
 use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
+use std::collections::HashMap;
 use time::OffsetDateTime;
 
 struct DummyConnectorEmitter<'a> {
@@ -1988,19 +1989,12 @@ async fn test_action_org_only_connector_uses_org_credential_with_user_id() {
     );
 }
 
-/// A connector can't read a source's login during an action, so it names the
-/// admin credential settings it needs and connector-manager sends just those.
-/// The tokens stay with the connector: the AI service never sees them.
-#[tokio::test]
-async fn test_action_sends_only_the_named_credential_settings() {
-    let fixture = common::setup_test_fixture().await.unwrap();
-    let server = test_server(&fixture);
-    let pool = fixture.state.db_pool.pool();
+async fn register_manifest_wanting_domain(fixture: &common::TestFixture) {
     register_action_manifest(
-        &fixture,
+        fixture,
         "atlassian",
         "jira",
-        None,
+        Some(json!({"provider": "atlassian"})),
         ActionCredentialScope::User,
         false,
         ActionMode::Read,
@@ -2021,19 +2015,27 @@ async fn test_action_sends_only_the_named_credential_settings() {
         .set_ex(key, serde_json::to_string(&manifest).unwrap(), 600)
         .await
         .unwrap();
+}
 
-    let source_id = seed_source(pool, "jira", true).await;
+async fn seed_atlassian_credential(
+    pool: &sqlx::PgPool,
+    source_id: &str,
+    user_id: Option<&str>,
+    auth_type: AuthType,
+    credentials: serde_json::Value,
+    config: serde_json::Value,
+) {
     ServiceCredentialsRepo::new(pool.clone())
         .unwrap()
         .create(ServiceCredential {
             id: shared::utils::generate_ulid(),
-            source_id: source_id.clone(),
-            user_id: None,
+            source_id: source_id.to_string(),
+            user_id: user_id.map(str::to_string),
             provider: "atlassian".to_string(),
-            auth_type: AuthType::ApiKey,
-            principal_email: Some("org@example.com".to_string()),
-            credentials: json!({"api_token": "org-secret-token"}),
-            config: json!({"domain": "acme.atlassian.net", "other": "not asked for"}),
+            auth_type,
+            principal_email: Some("someone@example.com".to_string()),
+            credentials,
+            config,
             expires_at: None,
             last_validated_at: None,
             created_at: OffsetDateTime::now_utc(),
@@ -2041,16 +2043,51 @@ async fn test_action_sends_only_the_named_credential_settings() {
         })
         .await
         .unwrap();
+}
 
-    let resp = server
+async fn run_test_action(server: &TestServer, source_id: &str) -> TestResponse {
+    server
         .post("/action")
         .json(&json!({
             "source_id": source_id,
-            "user_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N6",
+            "user_id": ACTING_USER_ID,
             "action": "test_action",
             "params": {},
         }))
-        .await;
+        .await
+}
+
+/// A connector can't read a source's login during an action, so it names the
+/// admin credential settings it needs and connector-manager sends just those,
+/// next to the user's own login. The admin's token goes nowhere, and nothing
+/// from either credential is added to what the AI service gets back.
+#[tokio::test]
+async fn test_action_sends_only_the_named_admin_credential_settings() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_manifest_wanting_domain(&fixture).await;
+    let source_id = seed_source(pool, "jira", true).await;
+    seed_atlassian_credential(
+        pool,
+        &source_id,
+        None,
+        AuthType::ApiKey,
+        json!({"api_token": "admin-secret-token"}),
+        json!({"domain": "acme.atlassian.net", "other": "not asked for"}),
+    )
+    .await;
+    seed_atlassian_credential(
+        pool,
+        &source_id,
+        Some(ACTING_USER_ID),
+        AuthType::OAuth,
+        json!({"access_token": "user-oauth-token"}),
+        json!({"granted_scopes": ["read:jira-work"]}),
+    )
+    .await;
+
+    let resp = run_test_action(&server, &source_id).await;
     resp.assert_status(StatusCode::OK);
 
     let recorded = fixture.mock_connector.get_action_requests();
@@ -2059,16 +2096,47 @@ async fn test_action_sends_only_the_named_credential_settings() {
     };
     assert_eq!(
         request.credential_settings,
-        json!({"domain": "acme.atlassian.net"})
+        HashMap::from([("domain".to_string(), json!("acme.atlassian.net"))])
     );
+    let sent = serde_json::to_string(request.credentials.as_ref().unwrap()).unwrap();
+    assert!(sent.contains("user-oauth-token"));
+    assert!(!sent.contains("admin-secret-token"));
 
-    let connectors = server.get("/connectors").await;
-    for seen_by_ai in [resp.text(), connectors.text()] {
-        assert!(
-            !seen_by_ai.contains("org-secret-token") && !seen_by_ai.contains("api_token"),
-            "a credential reached the AI service: {seen_by_ai}"
-        );
-    }
+    // What the AI service sees: the connector's own reply, unchanged, and a
+    // manifest that holds setting names only.
+    assert_eq!(resp.json::<serde_json::Value>(), json!({"ok": true}));
+    let connectors = server.get("/connectors").await.text();
+    assert!(!connectors.contains("admin-secret-token"));
+    assert!(!connectors.contains("user-oauth-token"));
+    assert!(!connectors.contains("acme.atlassian.net"));
+}
+
+#[tokio::test]
+async fn test_action_without_an_admin_credential_sends_no_settings() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_manifest_wanting_domain(&fixture).await;
+    let source_id = seed_source(pool, "jira", true).await;
+    seed_atlassian_credential(
+        pool,
+        &source_id,
+        Some(ACTING_USER_ID),
+        AuthType::OAuth,
+        json!({"access_token": "user-oauth-token"}),
+        json!({}),
+    )
+    .await;
+
+    run_test_action(&server, &source_id)
+        .await
+        .assert_status(StatusCode::OK);
+
+    let recorded = fixture.mock_connector.get_action_requests();
+    let [request] = recorded.as_slice() else {
+        panic!("expected one action request, got {}", recorded.len());
+    };
+    assert!(request.credential_settings.is_empty());
 }
 
 /// OAuth connectors keep the current behavior: a user invoking an action

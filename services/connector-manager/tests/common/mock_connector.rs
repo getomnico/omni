@@ -7,7 +7,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -44,7 +44,7 @@ pub struct RecordedActionRequest {
     #[serde(default)]
     pub actor_email: Option<String>,
     #[serde(default)]
-    pub credential_settings: JsonValue,
+    pub credential_settings: HashMap<String, JsonValue>,
 }
 
 #[derive(Clone)]

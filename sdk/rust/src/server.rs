@@ -361,12 +361,7 @@ async fn fill_mcp_arguments<C: Connector>(
     env: Option<HashMap<String, String>>,
     headers: Option<HashMap<String, String>>,
 ) -> Result<serde_json::Value> {
-    if state
-        .connector
-        .mcp_tool_policy()
-        .filled_arguments
-        .is_empty()
-    {
+    if !adapter.fills_arguments(&request.action).await {
         return Ok(request.params.clone());
     }
     let session = McpSession::new(adapter, env, headers);
@@ -381,7 +376,6 @@ async fn fill_mcp_arguments<C: Connector>(
 
 /// Whether an MCP failure message is a terminal authentication rejection
 /// that requires the acting user's OAuth reconnection.
-
 fn mcp_auth_required<C: Connector>(connector: &C, message: &str) -> bool {
     message == MCP_AUTH_REQUIRED_MESSAGE || connector.mcp_authentication_error(message)
 }
@@ -836,7 +830,15 @@ where
                     {
                         Ok(params) => params,
                         Err(error) => {
-                            return Ok(ActionResponse::failure(format!("{error:#}"))
+                            let message = format!("{error:#}");
+                            // A lookup made to fill the arguments can hit the
+                            // same OAuth rejection as the tool call itself.
+                            if let Some(auth_response) =
+                                mcp_auth_required_action_response(&state, &request, &message)
+                            {
+                                return Ok(auth_response);
+                            }
+                            return Ok(ActionResponse::failure(message)
                                 .into_response_with_status(StatusCode::BAD_REQUEST));
                         }
                     };
