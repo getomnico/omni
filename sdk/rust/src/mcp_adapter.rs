@@ -809,6 +809,34 @@ async fn fetch_prompts(client: &RmcpClient) -> Result<Vec<McpPromptDefinition>> 
     Ok(definitions)
 }
 
+/// Runs tools on a connector's MCP server with the caller's own login, so a
+/// connector can look something up before it fills a tool's arguments.
+pub struct McpSession<'a> {
+    adapter: &'a McpAdapter,
+    env: Option<HashMap<String, String>>,
+    headers: Option<HashMap<String, String>>,
+}
+
+impl<'a> McpSession<'a> {
+    pub fn new(
+        adapter: &'a McpAdapter,
+        env: Option<HashMap<String, String>>,
+        headers: Option<HashMap<String, String>>,
+    ) -> Self {
+        Self {
+            adapter,
+            env,
+            headers,
+        }
+    }
+
+    pub async fn call_tool(&self, name: &str, arguments: JsonValue) -> ActionResponse {
+        self.adapter
+            .execute_tool(name, arguments, self.env.clone(), self.headers.clone())
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -43,6 +43,8 @@ pub struct RecordedActionRequest {
     pub credentials: Option<JsonValue>,
     #[serde(default)]
     pub actor_email: Option<String>,
+    #[serde(default)]
+    pub credential_settings: JsonValue,
 }
 
 #[derive(Clone)]

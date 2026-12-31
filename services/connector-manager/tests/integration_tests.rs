@@ -1871,6 +1871,7 @@ async fn register_action_manifest(
         resources: vec![],
         oauth,
         access_modes: vec![],
+        action_credential_settings: vec![],
     };
     let manifest_json = serde_json::to_string(&manifest).unwrap();
     let _: () = redis_conn
@@ -1985,6 +1986,89 @@ async fn test_action_org_only_connector_uses_org_credential_with_user_id() {
         Some("test@example.com"),
         "actor email must still resolve from the caller-supplied user_id"
     );
+}
+
+/// A connector can't read a source's login during an action, so it names the
+/// admin credential settings it needs and connector-manager sends just those.
+/// The tokens stay with the connector: the AI service never sees them.
+#[tokio::test]
+async fn test_action_sends_only_the_named_credential_settings() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_action_manifest(
+        &fixture,
+        "atlassian",
+        "jira",
+        None,
+        ActionCredentialScope::User,
+        false,
+        ActionMode::Read,
+        false,
+    )
+    .await;
+    let mut redis_conn = fixture
+        .state
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let key = "connector:manifest:atlassian";
+    let stored: String = redis_conn.get(key).await.unwrap();
+    let mut manifest: ConnectorManifest = serde_json::from_str(&stored).unwrap();
+    manifest.action_credential_settings = vec!["domain".to_string()];
+    let _: () = redis_conn
+        .set_ex(key, serde_json::to_string(&manifest).unwrap(), 600)
+        .await
+        .unwrap();
+
+    let source_id = seed_source(pool, "jira", true).await;
+    ServiceCredentialsRepo::new(pool.clone())
+        .unwrap()
+        .create(ServiceCredential {
+            id: shared::utils::generate_ulid(),
+            source_id: source_id.clone(),
+            user_id: None,
+            provider: "atlassian".to_string(),
+            auth_type: AuthType::ApiKey,
+            principal_email: Some("org@example.com".to_string()),
+            credentials: json!({"api_token": "org-secret-token"}),
+            config: json!({"domain": "acme.atlassian.net", "other": "not asked for"}),
+            expires_at: None,
+            last_validated_at: None,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+
+    let resp = server
+        .post("/action")
+        .json(&json!({
+            "source_id": source_id,
+            "user_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N6",
+            "action": "test_action",
+            "params": {},
+        }))
+        .await;
+    resp.assert_status(StatusCode::OK);
+
+    let recorded = fixture.mock_connector.get_action_requests();
+    let [request] = recorded.as_slice() else {
+        panic!("expected one action request, got {}", recorded.len());
+    };
+    assert_eq!(
+        request.credential_settings,
+        json!({"domain": "acme.atlassian.net"})
+    );
+
+    let connectors = server.get("/connectors").await;
+    for seen_by_ai in [resp.text(), connectors.text()] {
+        assert!(
+            !seen_by_ai.contains("org-secret-token") && !seen_by_ai.contains("api_token"),
+            "a credential reached the AI service: {seen_by_ai}"
+        );
+    }
 }
 
 /// OAuth connectors keep the current behavior: a user invoking an action
@@ -2387,6 +2471,7 @@ async fn register_oauth_mcp_manifest(fixture: &common::TestFixture) {
         resources: vec![],
         oauth: Some(json!({"provider": "google"})),
         access_modes: vec![],
+        action_credential_settings: vec![],
     };
     let _: () = redis_conn
         .set_ex(
@@ -2544,6 +2629,7 @@ async fn concurrent_manifest_registrations_cannot_claim_the_same_source_type() {
         resources: vec![],
         oauth: None,
         access_modes: vec![],
+        action_credential_settings: vec![],
     };
     let native = make_manifest("registry-test-native", IntegrationType::Connector);
     let remote = make_manifest(
@@ -2611,6 +2697,7 @@ async fn a_lapsed_connector_keeps_its_source_types() {
         resources: vec![],
         oauth: None,
         access_modes: vec![],
+        action_credential_settings: vec![],
     };
     let owner = manifest("owner-connector");
     omni_connector_manager::manifest_registry::publish_manifest(

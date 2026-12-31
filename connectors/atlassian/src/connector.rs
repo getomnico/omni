@@ -6,11 +6,12 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionCredentialScope, ActionDefinition, ActionMode, ActionResponse, Connector,
-    ConnectorSkillDefinition, HttpMcpServer, McpCredentials, McpServer, McpToolPolicy,
+    ActionCredentialScope, ActionDefinition, ActionMode, ActionRequest, ActionResponse, Connector,
+    ConnectorSkillDefinition, HttpMcpServer, McpCredentials, McpServer, McpSession, McpToolPolicy,
     OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod, SearchOperator,
     ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
 };
+use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use tracing::info;
 
@@ -21,6 +22,11 @@ use crate::sync::SyncManager;
 
 pub struct AtlassianConnector {
     pub sync_manager: Arc<SyncManager>,
+}
+
+#[derive(Deserialize)]
+struct AccessibleSite {
+    id: String,
 }
 
 impl AtlassianConnector {
@@ -147,15 +153,54 @@ impl AtlassianConnector {
         }
     }
 
-    /// Rovo accepts the site's hostname as its cloud ID. The hostname comes
-    /// from the source's API-token credential, which the admin set up.
-    fn rovo_cloud_id(credential: &ServiceCredential) -> Result<JsonValue> {
-        credential
-            .config
-            .get("domain")
+    /// The admin's API-token credential keeps the site's hostname here.
+    const SITE_DOMAIN_SETTING: &'static str = "domain";
+    /// Rovo's tool that lists the sites a login can reach.
+    const ROVO_SITES_TOOL: &'static str = "getAccessibleAtlassianResources";
+
+    /// The site the admin's API token belongs to. Rovo accepts a site's
+    /// hostname as its cloud ID.
+    fn admin_site(request: &ActionRequest) -> Option<String> {
+        request
+            .credential_settings
+            .get(Self::SITE_DOMAIN_SETTING)
             .and_then(JsonValue::as_str)
-            .map(|domain| JsonValue::String(domain.to_string()))
-            .ok_or_else(|| anyhow!("The Atlassian source has no site domain configured"))
+            .map(str::to_string)
+    }
+
+    /// The one site a user's own login reaches, from Rovo's site list.
+    fn only_site(sites: &str) -> Result<String> {
+        let sites: Vec<AccessibleSite> = serde_json::from_str(sites)
+            .map_err(|error| anyhow!("Rovo returned an unreadable site list: {error}"))?;
+        let ids: HashSet<String> = sites.into_iter().map(|site| site.id).collect();
+        match ids.len() {
+            1 => Ok(ids.into_iter().next().expect("one site")),
+            0 => Err(anyhow!("Your Atlassian login doesn't reach any site")),
+            count => Err(anyhow!(
+                "Your Atlassian login reaches {count} sites, so Omni can't tell which one this source is for. Ask an admin to add the site's API token to the source."
+            )),
+        }
+    }
+
+    async fn rovo_cloud_id(request: &ActionRequest, mcp: &McpSession<'_>) -> Result<String> {
+        if let Some(site) = Self::admin_site(request) {
+            return Ok(site);
+        }
+        let response = mcp.call_tool(Self::ROVO_SITES_TOOL, json!({})).await;
+        let content = match (response.status.as_str(), response.result) {
+            ("success", Some(result)) => result
+                .get("content")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| anyhow!("Rovo's site list had no text content"))?,
+            _ => {
+                return Err(anyhow!(
+                    "Couldn't list your Atlassian sites: {}",
+                    response.error.as_deref().unwrap_or("no error message")
+                ));
+            }
+        };
+        Self::only_site(&content)
     }
 
     fn rovo_oauth_config() -> OAuthManifestConfig {
@@ -261,19 +306,18 @@ impl Connector for AtlassianConnector {
         Self::rovo_tool_policy()
     }
 
+    fn action_credential_settings(&self) -> Vec<String> {
+        vec![Self::SITE_DOMAIN_SETTING.to_string()]
+    }
+
     async fn mcp_filled_arguments(
         &self,
-        source: Option<&Source>,
+        request: &ActionRequest,
+        mcp: &McpSession<'_>,
     ) -> Result<HashMap<String, JsonValue>> {
-        let source = source.ok_or_else(|| anyhow!("Atlassian tools need a source"))?;
-        let credential = self
-            .sync_manager
-            .sdk_client
-            .get_credentials(&source.id)
-            .await?;
         Ok(HashMap::from([(
             Self::ROVO_CLOUD_ID_ARGUMENT.to_string(),
-            Self::rovo_cloud_id(&credential)?,
+            JsonValue::String(Self::rovo_cloud_id(request, mcp).await?),
         )]))
     }
 
@@ -615,35 +659,39 @@ mod tests {
     }
 
     #[test]
-    fn rovo_cloud_id_is_the_site_domain_from_the_source_credential() {
+    fn rovo_cloud_id_comes_from_the_admin_credential_site() {
         assert!(
             AtlassianConnector::rovo_tool_policy()
                 .filled_arguments
                 .contains("cloudId")
         );
-        let credential = |config: JsonValue| -> ServiceCredential {
+        let request = |settings: JsonValue| -> ActionRequest {
             serde_json::from_value(json!({
-                "id": "cred",
-                "source_id": "src",
-                "user_id": null,
-                "provider": "atlassian",
-                "auth_type": "api_key",
-                "principal_email": null,
-                "credentials": {},
-                "config": config,
-                "expires_at": null,
-                "last_validated_at": null,
-                "created_at": "2026-12-12T00:00:00Z",
-                "updated_at": "2026-12-12T00:00:00Z"
+                "action": "getJiraIssue",
+                "credential_settings": settings,
             }))
             .unwrap()
         };
         assert_eq!(
-            AtlassianConnector::rovo_cloud_id(&credential(json!({"domain": "acme.atlassian.net"})))
-                .unwrap(),
-            json!("acme.atlassian.net")
+            AtlassianConnector::admin_site(&request(json!({"domain": "acme.atlassian.net"}))),
+            Some("acme.atlassian.net".to_string())
         );
-        assert!(AtlassianConnector::rovo_cloud_id(&credential(json!({}))).is_err());
+        assert_eq!(AtlassianConnector::admin_site(&request(json!({}))), None);
+    }
+
+    #[test]
+    fn a_user_login_without_an_admin_site_uses_its_only_site() {
+        let site =
+            |id: &str| json!({"id": id, "url": format!("https://{id}.atlassian.net"), "name": id});
+        assert_eq!(
+            AtlassianConnector::only_site(&json!([site("one"), site("one")]).to_string()).unwrap(),
+            "one"
+        );
+        assert!(
+            AtlassianConnector::only_site(&json!([site("one"), site("two")]).to_string()).is_err()
+        );
+        assert!(AtlassianConnector::only_site("[]").is_err());
+        assert!(AtlassianConnector::only_site("not json").is_err());
     }
 
     #[test]

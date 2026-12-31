@@ -384,6 +384,7 @@ pub async fn execute_action(
     let mut transient_actor_email = None;
     let mut is_mcp_action = false;
     let mut write_needs_admin = false;
+    let mut credential_settings = HashMap::new();
     let manifests = get_registered_manifests(&state.redis_client).await;
 
     let (connector_url, action_admin_only) = if is_transient {
@@ -705,6 +706,13 @@ pub async fn execute_action(
             }
         };
 
+        credential_settings = org_credential_settings(
+            &cred_service,
+            &source_id,
+            &manifest.action_credential_settings,
+        )
+        .await?;
+
         // Resolve Omni document ID -> source external_id (persisted mode only).
         let doc_id = params
             .get("document_id")
@@ -821,6 +829,7 @@ pub async fn execute_action(
         source,
         actor_email,
         actor_user_id: request.user_id.clone(),
+        credential_settings,
     };
 
     // Proxy the connector's full HTTP response (status, headers, body) verbatim.
@@ -1020,6 +1029,34 @@ fn merge_org_and_user_credentials(
     user_cred.credentials = merge_json_objects(&org_setup, &user_cred.credentials);
     user_cred.config = merge_json_objects(&org_cred.config, &user_cred.config);
     user_cred
+}
+
+/// The settings a connector asked for from the source's admin credential.
+/// Only the credential's `config` is read; its secrets never leave here.
+async fn org_credential_settings(
+    cred_service: &CredentialService,
+    source_id: &str,
+    keys: &[String],
+) -> Result<HashMap<String, Value>, ApiError> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let Some(credential) = cred_service
+        .raw_org_credential(source_id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to load the source's credential: {e}")))?
+    else {
+        return Ok(HashMap::new());
+    };
+    Ok(keys
+        .iter()
+        .filter_map(|key| {
+            credential
+                .config
+                .get(key)
+                .map(|value| (key.clone(), value.clone()))
+        })
+        .collect())
 }
 
 async fn resolve_credentials_with_policy(
@@ -4278,6 +4315,7 @@ mod tests {
             source_capabilities: Vec::new(),
             oauth: None,
             access_modes: vec![],
+            action_credential_settings: vec![],
         }
     }
 

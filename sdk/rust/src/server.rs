@@ -1,7 +1,7 @@
 use crate::client::{SdkClient, SdkError, build_connector_url};
 use crate::connector::{Connector, SyncRequestValidationError};
 use crate::context::SyncContext;
-use crate::mcp_adapter::{MCP_AUTH_REQUIRED_MESSAGE, McpAdapter, McpServer};
+use crate::mcp_adapter::{MCP_AUTH_REQUIRED_MESSAGE, McpAdapter, McpServer, McpSession};
 use crate::models::{
     ActionRequest, ActionResponse, CancelRequest, CancelResponse, McpCredentials,
     OAuthCredentialReadyRequest, PromptRequest, ResourceRequest, SkillRequest, SkillResponse,
@@ -354,12 +354,12 @@ where
     manifest
 }
 
-/// Whether an MCP failure message is a terminal authentication rejection
-/// that requires the acting user's OAuth reconnection.
 async fn fill_mcp_arguments<C: Connector>(
     state: &ServerState<C>,
     adapter: &McpAdapter,
     request: &ActionRequest,
+    env: Option<HashMap<String, String>>,
+    headers: Option<HashMap<String, String>>,
 ) -> Result<serde_json::Value> {
     if state
         .connector
@@ -369,14 +369,18 @@ async fn fill_mcp_arguments<C: Connector>(
     {
         return Ok(request.params.clone());
     }
+    let session = McpSession::new(adapter, env, headers);
     let values = state
         .connector
-        .mcp_filled_arguments(request.source.as_ref())
+        .mcp_filled_arguments(request, &session)
         .await?;
     adapter
         .fill_arguments(&request.action, request.params.clone(), &values)
         .await
 }
+
+/// Whether an MCP failure message is a terminal authentication rejection
+/// that requires the acting user's OAuth reconnection.
 
 fn mcp_auth_required<C: Connector>(connector: &C, message: &str) -> bool {
     message == MCP_AUTH_REQUIRED_MESSAGE || connector.mcp_authentication_error(message)
@@ -821,7 +825,15 @@ where
                         return Ok(ActionResponse::failure(format!("{error:#}"))
                             .into_response_with_status(StatusCode::BAD_REQUEST));
                     }
-                    let params = match fill_mcp_arguments(&state, adapter, &request).await {
+                    let params = match fill_mcp_arguments(
+                        &state,
+                        adapter,
+                        &request,
+                        env.clone(),
+                        headers.clone(),
+                    )
+                    .await
+                    {
                         Ok(params) => params,
                         Err(error) => {
                             return Ok(ActionResponse::failure(format!("{error:#}"))
