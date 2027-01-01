@@ -319,6 +319,7 @@
                 addMenuItems={canUseFolders ? folderMenuItems : undefined}
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
+                {toolbar}
                 placeholders={{
                     search: 'Search for anything',
                     chat: 'Ask anything',
@@ -348,21 +349,20 @@
                     onChoose={(folder) => (pendingFolder = folder)}
                     {close} />
             {/snippet}
-            {#if inputMode === 'chat'}
-                <div class="mt-1 flex items-center gap-2">
-                    {#if canUseFolders && pendingFolder}
-                        <ChatFolderMenu
-                            class="min-w-0"
-                            folder={pendingFolder}
-                            emptyLabel="Work in a folder"
-                            onChoose={(folder) => (pendingFolder = folder)} />
-                    {/if}
-                    <ApprovalModeMenu
-                        class="ml-auto"
-                        mode={userPreferences.get('approvalMode')}
-                        autoAllowed={data.skipApprovalsEnabled}
-                        hasLocalFolder={pendingFolder !== null}
-                        onChange={(mode) => userPreferences.set('approvalMode', mode)} />
+            {#snippet toolbar()}
+                <ApprovalModeMenu
+                    mode={userPreferences.get('approvalMode')}
+                    autoAllowed={data.skipApprovalsEnabled}
+                    hasLocalFolder={pendingFolder !== null}
+                    onChange={(mode) => userPreferences.set('approvalMode', mode)} />
+            {/snippet}
+            {#if inputMode === 'chat' && canUseFolders && pendingFolder}
+                <div class="mt-1 flex">
+                    <ChatFolderMenu
+                        class="min-w-0"
+                        folder={pendingFolder}
+                        emptyLabel="Work in a folder"
+                        onChoose={(folder) => (pendingFolder = folder)} />
                 </div>
             {/if}
         </div>

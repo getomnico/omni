@@ -3811,14 +3811,15 @@
                                     pendingUploads.filter((u) => !u.uploading).length > 0)}
                             onStop={handleStop}
                             fixedModelLabel={modelLabel}
-                            maxWidth="max-w-none" />
-                        <div class="mt-1 flex justify-end">
-                            <ApprovalModeMenu
-                                mode={approvalMode}
-                                autoAllowed={data.skipApprovalsEnabled}
-                                hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
-                                onChange={changeApprovalMode} />
-                        </div>
+                            maxWidth="max-w-none">
+                            {#snippet toolbar()}
+                                <ApprovalModeMenu
+                                    mode={approvalMode}
+                                    autoAllowed={data.skipApprovalsEnabled}
+                                    hasLocalFolder={chatFolders.folderOf(data.chat.id) !== null}
+                                    onChange={changeApprovalMode} />
+                            {/snippet}
+                        </UserInput>
                     </div>
                 </div>
             </div>

@@ -66,6 +66,8 @@
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
         attachments?: Snippet
+        /** Controls for the bottom row, after the attach button. */
+        toolbar?: Snippet
         /** More items for the + menu. Without them, + opens the file picker. */
         addMenuItems?: Snippet<[{ close: () => void }]>
         mentionedDocs?: MentionedDocument[]
@@ -106,6 +108,7 @@
         onFilesDropped,
         attachments,
         addMenuItems,
+        toolbar,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
         ariaLabel = undefined,
@@ -846,7 +849,16 @@
                     </Tooltip.Root>
                 </Tooltip.Provider>
             {/if}
-            <div class="ml-auto flex items-center gap-1">
+            {#if toolbar}
+                <!-- Enter on these buttons must not reach the composer, which would send. -->
+                <div
+                    class="flex shrink-0"
+                    role="presentation"
+                    onkeydown={(e) => e.stopPropagation()}>
+                    {@render toolbar()}
+                </div>
+            {/if}
+            <div class="ml-auto flex min-w-0 items-center gap-1">
                 {#if fixedModelLabel}
                     <span
                         class="text-muted-foreground max-w-60 truncate px-2 text-sm"
@@ -873,15 +885,10 @@
                         <Select.Content class="max-h-96 w-3xs" align="end">
                             {#if autoAvailable}
                                 <Select.Item
-                                    class="h-auto cursor-pointer py-1.5"
+                                    class="cursor-pointer"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
-                                    <div class="flex flex-col gap-0.5">
-                                        <span>Auto</span>
-                                        <span class="text-muted-foreground text-xs">
-                                            Picks a model for each chat
-                                        </span>
-                                    </div>
+                                    Auto
                                 </Select.Item>
                                 <Select.Separator />
                             {/if}
