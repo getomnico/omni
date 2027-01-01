@@ -9,6 +9,7 @@
         StatTile,
         type DataTableColumn,
     } from '$lib/components/app'
+    import { formatCompactNumber, formatNumber } from '$lib/utils/number-format'
     import { formatProviderName } from '$lib/utils/providers.js'
     import { USAGE_RANGES, totalTokens, type UsageSummary, type UsageTotals } from '$lib/usage'
 
@@ -19,11 +20,6 @@
 
     let { summary, days }: Props = $props()
 
-    const full = new Intl.NumberFormat()
-    const compact = new Intl.NumberFormat(undefined, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-    })
     const percent = new Intl.NumberFormat(undefined, {
         style: 'percent',
         minimumFractionDigits: 1,
@@ -92,15 +88,15 @@
     function modelCell(row: ModelRow, key: string): string {
         switch (key) {
             case 'calls':
-                return full.format(row.usage.request_count)
+                return formatNumber(row.usage.request_count)
             case 'input':
-                return full.format(row.usage.input_tokens)
+                return formatNumber(row.usage.input_tokens)
             case 'output':
-                return full.format(row.usage.output_tokens)
+                return formatNumber(row.usage.output_tokens)
             case 'cacheReads':
-                return full.format(row.usage.cache_read_tokens)
+                return formatNumber(row.usage.cache_read_tokens)
             case 'cacheWrites':
-                return full.format(row.usage.cache_creation_tokens)
+                return formatNumber(row.usage.cache_creation_tokens)
             case 'hitRate':
                 return hitRate(row.usage)
             default:
@@ -148,8 +144,8 @@
             </ToggleGroup.Root>
         </div>
         <div class="mt-4 grid gap-4 sm:grid-cols-3">
-            <StatTile label="Tokens" value={compact.format(total)} />
-            <StatTile label="Model calls" value={full.format(summary.totals.request_count)} />
+            <StatTile label="Tokens" value={formatCompactNumber(total)} />
+            <StatTile label="Model calls" value={formatNumber(summary.totals.request_count)} />
             <StatTile label="Cache hit rate" value={hitRate(summary.totals)} />
         </div>
     </section>
@@ -160,7 +156,7 @@
                 <span>
                     {stat.label}
                     <span class="text-foreground font-medium tabular-nums">
-                        {full.format(stat.value)}
+                        {formatNumber(stat.value)}
                     </span>
                 </span>
             {/each}
@@ -173,12 +169,12 @@
         {:else}
             <figure
                 class="mt-6 flex gap-3"
-                aria-label="Tokens per day, peak {compact.format(peak)} tokens">
+                aria-label="Tokens per day, peak {formatCompactNumber(peak)} tokens">
                 <div
                     class="text-faint-foreground flex h-40 flex-col justify-between text-right text-xs tabular-nums"
                     aria-hidden="true">
                     {#each axisTicks as tick (tick)}
-                        <span class="leading-none">{compact.format(tick)}</span>
+                        <span class="leading-none">{formatCompactNumber(tick)}</span>
                     {/each}
                 </div>
                 <div class="min-w-0 flex-1">
@@ -194,9 +190,9 @@
                             {@const tokens = totalTokens(entry.usage)}
                             <div
                                 class="relative flex h-full flex-1 items-end"
-                                title="{longDate.format(day(entry.day))}: {full.format(
+                                title="{longDate.format(day(entry.day))}: {formatNumber(
                                     tokens,
-                                )} tokens, {full.format(entry.usage.request_count)} calls">
+                                )} tokens, {formatNumber(entry.usage.request_count)} calls">
                                 <div
                                     class="bg-chart-1 w-full rounded-t-sm"
                                     style="height: {barHeight(tokens)}%">
@@ -208,7 +204,7 @@
                         class="text-faint-foreground mt-2 flex justify-between text-xs tabular-nums">
                         <span>{shortDate.format(day(summary.start))}</span>
                         <span>
-                            Peak {compact.format(peak)}{peakDay
+                            Peak {formatCompactNumber(peak)}{peakDay
                                 ? ` on ${shortDate.format(day(peakDay))}`
                                 : ''}
                         </span>

@@ -23,6 +23,7 @@
     import * as Pagination from '$lib/components/ui/pagination/index.js'
     import type { SourceType } from '$lib/types'
     import { getSourceDisplayName, getSourceIconPath } from '$lib/utils/icons'
+    import { formatNumber } from '$lib/utils/number-format'
     import { Clock, FileText, SearchX } from '@lucide/svelte'
     import type { PageData } from './$types.js'
 
@@ -122,8 +123,8 @@
     let resultCount = $derived(
         data.searchResults
             ? data.searchResults.total_count >= MAX_COUNTED_RESULTS
-                ? `${MAX_COUNTED_RESULTS.toLocaleString()}+`
-                : data.searchResults.total_count.toLocaleString()
+                ? `${formatNumber(MAX_COUNTED_RESULTS)}+`
+                : formatNumber(data.searchResults.total_count)
             : '0',
     )
 </script>

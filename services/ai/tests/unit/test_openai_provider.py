@@ -13,8 +13,9 @@ from openai.types.responses.response_usage import (
 from db.usage_events import UsageEventsRepository
 from providers import ProviderError
 from providers.azure_foundry import AzureFoundryProvider
-from providers.openai import OpenAIProvider
+from providers.openai import OpenAIProvider, _convert_tools_to_openai
 from services.usage import UsageContext, UsagePurpose, UsageTracker
+from tools.widget_handler import RENDER_WIDGET_TOOL
 
 pytestmark = pytest.mark.unit
 
@@ -318,3 +319,19 @@ async def test_azure_foundry_gpt_usage_counts_cached_tokens_once():
     )
 
     assert await _tracked_usage(provider) == (64, 7936)
+
+
+def test_convert_tools_turns_strict_mode_off_only_for_open_schemas():
+    closed = {
+        "name": "search",
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    }
+
+    search, widget = _convert_tools_to_openai([closed, RENDER_WIDGET_TOOL])
+
+    assert "strict" not in search
+    assert widget["strict"] is False

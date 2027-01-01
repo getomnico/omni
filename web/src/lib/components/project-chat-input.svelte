@@ -7,7 +7,7 @@
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
-    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderStrip from '$lib/components/chat-folder-strip.svelte'
     import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import {
@@ -229,6 +229,8 @@
         addMenuItems={canUseFolders ? folderMenuItems : undefined}
         onFilesDropped={attachFiles}
         {attachments}
+        {toolbar}
+        header={canUseFolders && pendingFolder ? folderStrip : undefined}
         {models}
         {autoAvailable}
         {selectedModelId}
@@ -244,21 +246,18 @@
     {#snippet folderMenuItems({ close }: { close: () => void })}
         <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
     {/snippet}
-    <div class="mt-1 flex items-center gap-2">
-        {#if canUseFolders && pendingFolder}
-            <ChatFolderMenu
-                class="min-w-0"
-                folder={pendingFolder}
-                emptyLabel="Work in a folder"
-                onChoose={chooseFolder} />
+    {#snippet folderStrip()}
+        {#if pendingFolder}
+            <ChatFolderStrip folder={pendingFolder} onChoose={chooseFolder} />
         {/if}
+    {/snippet}
+    {#snippet toolbar()}
         <ApprovalModeMenu
-            class="ml-auto"
             mode={userPreferences.get('approvalMode')}
             autoAllowed={skipApprovalsEnabled}
             hasLocalFolder={pendingFolder !== null}
             onChange={(mode) => userPreferences.set('approvalMode', mode)} />
-    </div>
+    {/snippet}
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"

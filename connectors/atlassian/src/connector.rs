@@ -6,11 +6,12 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionCredentialScope, ActionDefinition, ActionMode, ActionResponse, Connector,
-    ConnectorSkillDefinition, HttpMcpServer, McpCredentials, McpServer, McpToolPolicy,
+    ActionCredentialScope, ActionDefinition, ActionMode, ActionRequest, ActionResponse, Connector,
+    ConnectorSkillDefinition, HttpMcpServer, McpCredentials, McpServer, McpSession, McpToolPolicy,
     OAuthManifestConfig, OAuthScopeSet, OAuthTokenEndpointAuthMethod, SearchOperator,
     ServiceCredential, Source, SourceTypeAliases, SyncContext, SyncType,
 };
+use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use tracing::info;
 
@@ -23,6 +24,11 @@ pub struct AtlassianConnector {
     pub sync_manager: Arc<SyncManager>,
 }
 
+#[derive(Deserialize)]
+struct AccessibleSite {
+    id: String,
+}
+
 impl AtlassianConnector {
     /// Without `tools=all`, v2 lists only a few tools and hides the rest
     /// behind its discover/execute meta-tools, which Omni can't curate.
@@ -30,6 +36,9 @@ impl AtlassianConnector {
     /// The OAuth resource v2 advertises in its protected-resource metadata.
     /// Tokens issued for v1 (`https://mcp.atlassian.com/v1/mcp`) don't work here.
     pub const ROVO_RESOURCE: &'static str = "https://mcp.atlassian.com/v2/mcp";
+    /// Every Rovo tool that works on a site takes the site as `cloudId`.
+    /// Models guess it wrong, so the connector fills it in.
+    const ROVO_CLOUD_ID_ARGUMENT: &'static str = "cloudId";
     pub const ROVO_AUTH_URL: &'static str = "https://auth.atlassian.com/authorize";
     pub const ROVO_TOKEN_URL: &'static str = "https://auth.atlassian.com/oauth/token";
     pub const ROVO_REGISTER_URL: &'static str =
@@ -120,10 +129,80 @@ impl AtlassianConnector {
             .chain(write)
             .map(|(name, mode)| (name.to_string(), mode))
             .collect();
+        // Rovo serves Jira and Confluence from one tool list, but each
+        // source's credential only carries its own product's scopes.
+        let tool_source_types = mode_overrides
+            .keys()
+            .filter_map(|name| {
+                let product = if name.contains("Jira") {
+                    "jira"
+                } else if name.contains("Confluence") {
+                    "confluence"
+                } else {
+                    return None;
+                };
+                Some((name.clone(), vec![product.to_string()]))
+            })
+            .collect();
         McpToolPolicy {
             allowed_tools: Some(mode_overrides.keys().cloned().collect::<HashSet<_>>()),
             mode_overrides,
+            tool_source_types,
+            filled_arguments: HashSet::from([Self::ROVO_CLOUD_ID_ARGUMENT.to_string()]),
             ..Default::default()
+        }
+    }
+
+    /// The admin's API-token credential keeps the site's hostname here.
+    const SITE_DOMAIN_SETTING: &'static str = "domain";
+    /// Rovo's tool that lists the sites a login can reach.
+    const ROVO_SITES_TOOL: &'static str = "getAccessibleAtlassianResources";
+
+    /// The site the admin's API token belongs to. Rovo accepts a site's
+    /// hostname as its cloud ID.
+    fn admin_site(request: &ActionRequest) -> Result<Option<String>> {
+        match request.credential_settings.get(Self::SITE_DOMAIN_SETTING) {
+            None => Ok(None),
+            Some(JsonValue::String(domain)) => Ok(Some(domain.clone())),
+            Some(other) => Err(anyhow!(
+                "The source's Atlassian site should be text, got {other}"
+            )),
+        }
+    }
+
+    /// The one site a user's own login reaches, from Rovo's site list.
+    fn only_site(sites: &str) -> Result<String> {
+        let sites: Vec<AccessibleSite> = serde_json::from_str(sites)
+            .map_err(|error| anyhow!("Rovo returned an unreadable site list: {error}"))?;
+        let ids: HashSet<String> = sites.into_iter().map(|site| site.id).collect();
+        match ids.len() {
+            1 => Ok(ids.into_iter().next().expect("one site")),
+            0 => Err(anyhow!("Your Atlassian login doesn't reach any site")),
+            count => Err(anyhow!(
+                "Your Atlassian login reaches {count} sites, so Omni can't tell which one this source is for. Ask an admin to add the site's API token to the source."
+            )),
+        }
+    }
+
+    async fn rovo_cloud_id(request: &ActionRequest, mcp: &McpSession<'_>) -> Result<String> {
+        if let Some(site) = Self::admin_site(request)? {
+            return Ok(site);
+        }
+        let response = mcp.call_tool(Self::ROVO_SITES_TOOL, json!({})).await;
+        match (response.status.as_str(), response.result, response.error) {
+            ("success", Some(result), _) => {
+                let content = result
+                    .get("content")
+                    .and_then(JsonValue::as_str)
+                    .ok_or_else(|| anyhow!("Rovo's site list had no text content"))?;
+                Self::only_site(content)
+            }
+            // Passed through as is, so the SDK can tell a rejected login
+            // apart and ask the user to reconnect.
+            (_, _, Some(error)) => Err(anyhow!(error)),
+            (status, _, None) => Err(anyhow!(
+                "Rovo's site list came back {status} with no result and no error"
+            )),
         }
     }
 
@@ -228,6 +307,21 @@ impl Connector for AtlassianConnector {
 
     fn mcp_tool_policy(&self) -> McpToolPolicy {
         Self::rovo_tool_policy()
+    }
+
+    fn action_credential_settings(&self) -> Vec<String> {
+        vec![Self::SITE_DOMAIN_SETTING.to_string()]
+    }
+
+    async fn mcp_filled_arguments(
+        &self,
+        request: &ActionRequest,
+        mcp: &McpSession<'_>,
+    ) -> Result<HashMap<String, JsonValue>> {
+        Ok(HashMap::from([(
+            Self::ROVO_CLOUD_ID_ARGUMENT.to_string(),
+            JsonValue::String(Self::rovo_cloud_id(request, mcp).await?),
+        )]))
     }
 
     fn skills(&self) -> Vec<ConnectorSkillDefinition> {
@@ -565,5 +659,58 @@ mod tests {
             .to_string()
             .contains("per-user OAuth access_token")
         );
+    }
+
+    #[test]
+    fn rovo_cloud_id_comes_from_the_admin_credential_site() {
+        assert!(
+            AtlassianConnector::rovo_tool_policy()
+                .filled_arguments
+                .contains("cloudId")
+        );
+        let request = |settings: JsonValue| -> ActionRequest {
+            serde_json::from_value(json!({
+                "action": "getJiraIssue",
+                "credential_settings": settings,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            AtlassianConnector::admin_site(&request(json!({"domain": "acme.atlassian.net"})))
+                .unwrap(),
+            Some("acme.atlassian.net".to_string())
+        );
+        assert_eq!(
+            AtlassianConnector::admin_site(&request(json!({}))).unwrap(),
+            None
+        );
+        assert!(AtlassianConnector::admin_site(&request(json!({"domain": 7}))).is_err());
+    }
+
+    #[test]
+    fn a_user_login_without_an_admin_site_uses_its_only_site() {
+        let site =
+            |id: &str| json!({"id": id, "url": format!("https://{id}.atlassian.net"), "name": id});
+        assert_eq!(
+            AtlassianConnector::only_site(&json!([site("one"), site("one")]).to_string()).unwrap(),
+            "one"
+        );
+        assert!(
+            AtlassianConnector::only_site(&json!([site("one"), site("two")]).to_string()).is_err()
+        );
+        assert!(AtlassianConnector::only_site("[]").is_err());
+        assert!(AtlassianConnector::only_site("not json").is_err());
+    }
+
+    #[test]
+    fn rovo_tools_belong_to_their_own_product() {
+        let policy = AtlassianConnector::rovo_tool_policy();
+        let product = |tool: &str| policy.tool_source_types.get(tool).cloned();
+        assert_eq!(product("createJiraIssue"), Some(vec!["jira".to_string()]));
+        assert_eq!(
+            product("createConfluenceContent"),
+            Some(vec!["confluence".to_string()])
+        );
+        assert_eq!(product("atlassianUserInfo"), None);
     }
 }

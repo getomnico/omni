@@ -112,6 +112,7 @@ pub async fn setup_test_fixture() -> Result<TestFixture> {
             resources: vec![],
             oauth: None,
             access_modes: vec![],
+            action_credential_settings: vec![],
         };
         let manifest_json = serde_json::to_string(&manifest)?;
         let _: () = redis_conn

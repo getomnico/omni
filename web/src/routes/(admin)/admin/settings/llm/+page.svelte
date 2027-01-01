@@ -40,6 +40,7 @@
     } from '$lib/components/app'
     import { MODEL_TIERS, MODEL_TIER_LABELS, type ModelTier } from '$lib/model-selection'
     import { postFormAction } from '$lib/utils/form-action'
+    import { formatCompactNumber } from '$lib/utils/number-format'
     import type { PageData } from './$types'
     import deepseekIcon from '$lib/images/icons/deepseek.svg'
     import LlmProviderDialog from '$lib/components/providers/llm-provider-dialog.svelte'
@@ -263,10 +264,6 @@
                 return providerMeta[provider.providerType as ProviderType].description
         }
     }
-    const tokenCount = new Intl.NumberFormat(undefined, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-    })
     function allowanceSummary(provider: Provider): string | null {
         const usage = provider.tokenAllowance
         if (!usage) return null
@@ -275,8 +272,8 @@
             day: 'numeric',
         })
         if (usage.used >= usage.allowance)
-            return `Monthly allowance of ${tokenCount.format(usage.allowance)} tokens used. Resets ${resets}.`
-        return `${tokenCount.format(usage.used)} of ${tokenCount.format(usage.allowance)} tokens used this month. Resets ${resets}.`
+            return `Monthly allowance of ${formatCompactNumber(usage.allowance)} tokens used. Resets ${resets}.`
+        return `${formatCompactNumber(usage.used)} of ${formatCompactNumber(usage.allowance)} tokens used this month. Resets ${resets}.`
     }
     function cardDescription(provider: Provider): string {
         const type = provider.providerType as ProviderType

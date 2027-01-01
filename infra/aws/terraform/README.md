@@ -415,16 +415,15 @@ db_multi_az = true
 
 ### Updating Services
 
-Update container images:
+Download the new release's `omni-terraform-aws.tar.gz`, keep your state and `terraform.tfvars`, and apply it:
 
 ```bash
-# Services automatically pull :latest on deployment
-# Force new deployment to pull updated images
-aws ecs update-service \
-  --cluster $(terraform output -raw ecs_cluster_name) \
-  --service omni-customer-web \
-  --force-new-deployment
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
+
+Each release's package runs that version's images, so this runs the database migrations and moves every service and connector to the new version. Don't upgrade with `aws ecs update-service --force-new-deployment`, because it doesn't run the migrations.
 
 ### Database Backups
 

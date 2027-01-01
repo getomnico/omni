@@ -7,7 +7,6 @@ src/lib/components/ai-response.svelte:button-cursor
 src/lib/components/ai-response.svelte:palette-class
 src/lib/components/ai-response.svelte:transition-all
 src/lib/components/artifacts/artifact-chip.svelte:arbitrary-value
-src/lib/components/artifacts/artifact-inline.svelte:dashed-border
 src/lib/components/artifacts/artifact-kind-icon.svelte:palette-class
 src/lib/components/artifacts/artifact-pane.svelte:arbitrary-value
 src/lib/components/artifacts/pdf/pdf-page.svelte:black-white
@@ -32,11 +31,6 @@ src/lib/components/ui/calendar/calendar-year-select.svelte:native-select
 src/lib/components/ui/chart/chart-tooltip.svelte:dashed-border
 src/lib/components/user-input.svelte:button-cursor
 src/lib/components/web-connector-form.svelte:button-cursor
-src/lib/components/widgets/widget-chart.svelte:arbitrary-value
-src/lib/components/widgets/widget-elements.svelte:dark-variant
-src/lib/components/widgets/widget-files.svelte:arbitrary-value
-src/lib/components/widgets/widget-form.svelte:arbitrary-value
-src/lib/components/widgets/widget-metrics.svelte:arbitrary-value
 src/lib/themes/dark.ts:dark-variant
 src/lib/themes/engine.ts:dark-variant
 src/lib/utils/sources.ts:dark-variant

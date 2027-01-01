@@ -1,0 +1,14 @@
+[project]
+name = "omni-upgrade-tests"
+version = "0.1.0"
+description = "Upgrades a seeded Omni install from one release to the next and checks that nothing is lost"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.35",
+    "moto[server]>=5.0",
+    "pyyaml>=6.0",
+    "requests>=2.32",
+]
+
+[tool.uv]
+package = false

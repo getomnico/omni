@@ -4,7 +4,9 @@
     import { Input } from '$lib/components/ui/input'
     import { Button } from '$lib/components/ui/button'
     import { cn } from '$lib/utils'
+    import { formatNumber } from '$lib/utils/number-format'
     import type { TableCell, TableElement } from '$lib/widgets/schema'
+    import { sortValues } from '$lib/widgets/sort'
 
     type Props = { element: TableElement }
     let { element }: Props = $props()
@@ -41,13 +43,47 @@
         if (!sort) return filtered
         const { key, direction } = sort
         const factor = direction === 'asc' ? 1 : -1
-        return [...filtered].sort((a, b) => factor * compareCells(a[key], b[key]))
+        const valueOf = sortValues(element.rows.map((row) => row[key]))
+        return [...filtered].sort((a, b) => factor * compareCells(valueOf(a[key]), valueOf(b[key])))
     })
     let pageCount = $derived(Math.max(1, Math.ceil(sorted.length / element.page_size)))
     let currentPage = $derived(Math.min(page, pageCount - 1))
     let visibleRows = $derived(
         sorted.slice(currentPage * element.page_size, (currentPage + 1) * element.page_size),
     )
+
+    // Only text this long may wrap. Dates, amounts and codes stay on one line and the
+    // table scrolls instead.
+    const WRAP_LENGTH = 28
+    let wrappingColumns = $derived(
+        new Set(
+            element.columns
+                .filter((column) =>
+                    element.rows.some((row) => formatCell(row[column.key]).length > WRAP_LENGTH),
+                )
+                .map((column) => column.key),
+        ),
+    )
+
+    let scroller = $state<HTMLDivElement | null>(null)
+    let hasMore = $state(false)
+
+    function updateHasMore() {
+        if (!scroller) return
+        hasMore = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1
+    }
+
+    $effect(() => {
+        if (!scroller) return
+        const observer = new ResizeObserver(updateHasMore)
+        observer.observe(scroller)
+        for (const child of scroller.children) observer.observe(child)
+        return () => observer.disconnect()
+    })
+
+    // The table runs to the card's edges, so its outer cells carry the card's padding.
+    const EDGE_CELL = 'first:pl-4 last:pr-4 @lg:first:pl-6 @lg:last:pr-6'
+    const FIRST_CELL = '@lg:bg-card @lg:sticky @lg:left-0 @lg:z-10'
 
     function compareCells(a: TableCell | undefined, b: TableCell | undefined): number {
         if (a === b) return 0
@@ -59,7 +95,7 @@
 
     function formatCell(value: TableCell | undefined): string {
         if (value === null || value === undefined) return ''
-        if (typeof value === 'number') return value.toLocaleString()
+        if (typeof value === 'number') return formatNumber(value)
         if (typeof value === 'boolean') return value ? 'Yes' : 'No'
         return value
     }
@@ -75,10 +111,10 @@
     }
 </script>
 
-<div class="flex flex-col gap-2">
+<div class="flex flex-col gap-3">
     {#if element.title || filterable}
         <div class="flex flex-wrap items-center justify-between gap-2">
-            {#if element.title}<div class="text-sm font-medium">{element.title}</div>{/if}
+            {#if element.title}<div class="text-base font-semibold">{element.title}</div>{/if}
             {#if filterable}
                 <Input
                     bind:value={filter}
@@ -89,13 +125,26 @@
             {/if}
         </div>
     {/if}
-    <div class="overflow-x-auto">
-        <Table.Root>
+    <div
+        bind:this={scroller}
+        onscroll={updateHasMore}
+        class={cn('-mx-4 overflow-x-auto last:-mb-3 @lg:-mx-6', hasMore && 'mask-r-from-90%')}>
+        <table class="w-full text-sm">
             <Table.Header>
-                <Table.Row>
-                    {#each element.columns as column (column.key)}
+                <Table.Row class="hover:bg-transparent">
+                    {#each element.columns as column, c (column.key)}
                         {@const align = alignOf(column.key, column.align)}
-                        <Table.Head class={cn(align === 'right' && 'text-right')}>
+                        <Table.Head
+                            class={cn(
+                                EDGE_CELL,
+                                c === 0 && FIRST_CELL,
+                                align === 'right' && 'text-right',
+                            )}
+                            aria-sort={sort?.key === column.key
+                                ? sort.direction === 'asc'
+                                    ? 'ascending'
+                                    : 'descending'
+                                : undefined}>
                             <button
                                 type="button"
                                 class={cn(
@@ -106,9 +155,9 @@
                                 {column.label}
                                 {#if sort?.key === column.key}
                                     {#if sort.direction === 'asc'}
-                                        <ArrowUp class="size-3.5" />
+                                        <ArrowUp class="size-3" />
                                     {:else}
-                                        <ArrowDown class="size-3.5" />
+                                        <ArrowDown class="size-3" />
                                     {/if}
                                 {/if}
                             </button>
@@ -118,25 +167,28 @@
             </Table.Header>
             <Table.Body>
                 {#each visibleRows as row, i (i)}
-                    <Table.Row>
-                        {#each element.columns as column (column.key)}
+                    <Table.Row class="hover:bg-transparent">
+                        {#each element.columns as column, c (column.key)}
                             <Table.Cell
                                 class={cn(
-                                    'whitespace-normal',
+                                    'py-3',
+                                    EDGE_CELL,
+                                    c === 0 && ['font-medium', FIRST_CELL],
+                                    wrappingColumns.has(column.key) && 'min-w-56 whitespace-normal',
                                     alignOf(column.key, column.align) === 'right' &&
                                         'text-right tabular-nums',
                                 )}>{formatCell(row[column.key])}</Table.Cell>
                         {/each}
                     </Table.Row>
                 {:else}
-                    <Table.Row>
+                    <Table.Row class="hover:bg-transparent">
                         <Table.Cell
                             colspan={element.columns.length}
                             class="text-muted-foreground text-center">No rows</Table.Cell>
                     </Table.Row>
                 {/each}
             </Table.Body>
-        </Table.Root>
+        </table>
     </div>
     {#if pageCount > 1}
         <div class="text-muted-foreground flex items-center justify-between gap-2 text-sm">

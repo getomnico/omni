@@ -20,8 +20,8 @@
     import {
         MessageCircle,
         MoreHorizontal,
-        Star,
-        StarOff,
+        Pin,
+        PinOff,
         Share,
         Check,
         Pencil,
@@ -57,7 +57,6 @@
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
     import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
     import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
-    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import { folderBridge } from '$lib/desktop/folders'
     import {
@@ -130,11 +129,8 @@
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
     let paletteOpen = $state(false)
-    // Only the desktop app shares folders. Known after hydration, so the server render matches.
-    let canUseFolders = $state(false)
     onMount(() => {
-        canUseFolders = folderBridge() !== undefined
-        if (canUseFolders) void chatFolders.refresh()
+        if (folderBridge() !== undefined) void chatFolders.refresh()
     })
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
@@ -561,7 +557,7 @@
 
         {#if data.starredChats.length > 0}
             <SidebarGroup class="p-0">
-                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Starred</SidebarGroupLabel>
+                <SidebarGroupLabel class="mt-4 mb-1 h-auto py-0">Pinned</SidebarGroupLabel>
                 <SidebarGroupContent>
                     <SidebarMenu>
                         {#each data.starredChats as chat (chat.id)}
@@ -670,18 +666,6 @@
                                                 {headerLabel}
                                             </button>
                                         {/if}
-                                        {#if currentChat && canUseFolders}
-                                            {@const chatId = currentChat.id}
-                                            <span
-                                                class="bg-border mx-1 h-4 w-px shrink-0"
-                                                aria-hidden="true"></span>
-                                            <ChatFolderMenu
-                                                class="max-w-64 shrink"
-                                                folder={chatFolders.folderOf(chatId)}
-                                                emptyLabel="Add folder"
-                                                onChoose={(folder) =>
-                                                    chatFolders.setFolder(chatId, folder)} />
-                                        {/if}
                                     {/if}
                                 </div>
                             </div>
@@ -692,13 +676,13 @@
                                         size="icon-sm"
                                         class="cursor-pointer pointer-coarse:size-10"
                                         aria-label={currentChat.isStarred
-                                            ? 'Unstar chat'
-                                            : 'Star chat'}
+                                            ? 'Unpin chat'
+                                            : 'Pin chat'}
                                         onclick={() => toggleStar(currentChat)}>
                                         {#if currentChat.isStarred}
-                                            <StarOff class="size-4" />
+                                            <PinOff class="size-4" />
                                         {:else}
-                                            <Star class="size-4" />
+                                            <Pin class="size-4" />
                                         {/if}
                                     </Button>
                                     <Button
@@ -826,11 +810,11 @@
             <DropdownMenu.Content side="right" align="start">
                 <DropdownMenu.Item onclick={() => toggleStar(chat)} class="cursor-pointer">
                     {#if chat.isStarred}
-                        <StarOff class="size-4" />
-                        <span>Unstar</span>
+                        <PinOff class="size-4" />
+                        <span>Unpin</span>
                     {:else}
-                        <Star class="size-4" />
-                        <span>Star</span>
+                        <Pin class="size-4" />
+                        <span>Pin</span>
                     {/if}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item

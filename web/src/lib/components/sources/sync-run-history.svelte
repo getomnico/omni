@@ -2,6 +2,7 @@
     import { page } from '$app/state'
     import { DataTable, EmptyState, StatusBadge, type DataTableColumn } from '$lib/components/app'
     import { formatSyncRunDate, formatSyncRunDuration } from '$lib/utils/sources'
+    import { formatNumber } from '$lib/utils/number-format'
     import { formatRelativeTime } from '$lib/utils/source-status'
     import type { StatusTone } from '$lib/components/app'
     import type { SyncRun } from '$lib/server/db/schema'
@@ -62,9 +63,7 @@
         {:else if run.status.toLowerCase() === 'failed'}
             <span class="text-muted-foreground">-</span>
         {:else}
-            {(run.documentsScanned ?? 0).toLocaleString()} / {(
-                run.documentsUpdated ?? 0
-            ).toLocaleString()}
+            {formatNumber(run.documentsScanned ?? 0)} / {formatNumber(run.documentsUpdated ?? 0)}
         {/if}
     {/snippet}
     {#snippet empty()}

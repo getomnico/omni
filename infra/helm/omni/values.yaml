@@ -304,7 +304,7 @@ connectorManager:
   maxExtractInputBytes: 52428800
   maxExtractedTextBytes: 5242880
   spreadsheetMaxIndexedRows: 1000
-  schedulerPollIntervalSeconds: 60
+  schedulerPollIntervalSeconds: 30
   staleSyncTimeoutMinutes: 60
   resources:
     requests:

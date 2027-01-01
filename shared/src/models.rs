@@ -898,6 +898,13 @@ pub struct ConnectorManifest {
     /// connector doesn't restrict them.
     #[serde(default)]
     pub access_modes: Vec<AccessMode>,
+    /// Keys of the source's admin credential settings (its non-secret
+    /// `config`) that connector-manager sends with each action, in
+    /// `ActionRequest::credential_settings`. A connector may only read the
+    /// credential itself while a sync runs, so this is how an action learns
+    /// a setting such as the site an API token belongs to.
+    #[serde(default)]
+    pub action_credential_settings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1482,6 +1489,10 @@ pub struct ActionRequest {
     /// Authenticated actor ID, resolved by connector-manager.
     #[serde(default)]
     pub actor_user_id: Option<String>,
+    /// The settings the manifest asked for in `action_credential_settings`,
+    /// copied from the source's admin credential. Never holds its secrets.
+    #[serde(default)]
+    pub credential_settings: HashMap<String, JsonValue>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ApprovedDomain {

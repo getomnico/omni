@@ -44,6 +44,7 @@ async fn registered_custom_provider_credentials_reach_sync_config_and_dispatch()
         resources: vec![],
         oauth: None,
         access_modes: vec![],
+        action_credential_settings: vec![],
     };
     connector.set_manifest(serde_json::to_value(&manifest).unwrap());
     server

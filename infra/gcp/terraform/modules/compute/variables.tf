@@ -24,6 +24,11 @@ variable "github_org" {
   type        = string
 }
 
+variable "omni_version" {
+  description = "Tag of the Omni images"
+  type        = string
+}
+
 variable "custom_domain" {
   description = "Custom domain for the application"
   type        = string
@@ -228,7 +233,7 @@ variable "max_concurrent_syncs_per_type" {
 variable "scheduler_poll_interval_seconds" {
   description = "Scheduler poll interval in seconds"
   type        = string
-  default     = "60"
+  default     = "30"
 }
 
 variable "stale_sync_timeout_minutes" {

@@ -427,6 +427,7 @@ pub async fn execute_action(
     let mut transient_actor_email = None;
     let mut is_mcp_action = false;
     let mut write_needs_admin = false;
+    let mut credential_settings = HashMap::new();
     let manifests = get_registered_manifests(&state.redis_client).await;
 
     let (connector_url, action_admin_only) = if is_transient {
@@ -740,6 +741,14 @@ pub async fn execute_action(
             }
         };
 
+        credential_settings = org_credential_settings(
+            &cred_service,
+            &source_id,
+            &creds,
+            &manifest.action_credential_settings,
+        )
+        .await?;
+
         // Resolve Omni document ID -> source external_id (persisted mode only).
         let doc_id = params
             .get("document_id")
@@ -856,6 +865,7 @@ pub async fn execute_action(
         source,
         actor_email,
         actor_user_id: request.user_id.clone(),
+        credential_settings,
     };
 
     // Proxy the connector's full HTTP response (status, headers, body) verbatim.
@@ -1055,6 +1065,43 @@ fn merge_org_and_user_credentials(
     user_cred.credentials = merge_json_objects(&org_setup, &user_cred.credentials);
     user_cred.config = merge_json_objects(&org_cred.config, &user_cred.config);
     user_cred
+}
+
+/// The settings a connector asked for from the source's admin credential.
+/// Only the credential's `config` is read; its secrets never leave here.
+async fn org_credential_settings(
+    cred_service: &CredentialService,
+    source_id: &str,
+    resolved: &shared::models::ServiceCredential,
+    keys: &[String],
+) -> Result<HashMap<String, Value>, ApiError> {
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let loaded;
+    let org_credential = if resolved.user_id.is_none() {
+        resolved
+    } else {
+        loaded = cred_service
+            .raw_org_credential(source_id)
+            .await
+            .map_err(|e| {
+                ApiError::Internal(format!("Failed to load the source's credential: {e}"))
+            })?;
+        match loaded.as_ref() {
+            Some(credential) => credential,
+            None => return Ok(HashMap::new()),
+        }
+    };
+    Ok(keys
+        .iter()
+        .filter_map(|key| {
+            org_credential
+                .config
+                .get(key)
+                .map(|value| (key.clone(), value.clone()))
+        })
+        .collect())
 }
 
 async fn resolve_credentials_with_policy(
@@ -2912,86 +2959,90 @@ async fn recover_native_mcp_catalog(
             return;
         }
     };
-    let Some((source_id, user_id)) = credentials_repo
-        .find_any_user_oauth_for_provider(&manifest.source_types, &provider)
+    // Each source type needs its own credential: a server like Rovo lists
+    // only the products the token covers, and the adapter merges them.
+    for source_type in &manifest.source_types {
+        let Some((source_id, user_id)) = credentials_repo
+            .find_any_user_oauth_for_provider(std::slice::from_ref(source_type), &provider)
+            .await
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        let credential_service = CredentialService::new(state.db_pool.clone());
+        let credentials = match resolve_credentials_with_policy(
+            &credential_service,
+            &source_id,
+            Some(&user_id),
+            false,
+            true,
+            true,
+            Some(provider_enum),
+        )
         .await
-        .ok()
-        .flatten()
-    else {
-        return;
-    };
-    let credential_service = CredentialService::new(state.db_pool.clone());
-    let credentials = match resolve_credentials_with_policy(
-        &credential_service,
-        &source_id,
-        Some(&user_id),
-        false,
-        true,
-        true,
-        Some(provider_enum),
-    )
-    .await
-    {
-        Ok(CredentialResolution::Resolved(credentials)) => credentials,
-        Ok(_) => return,
-        Err(error) => {
-            warn!(source_id = %source_id, error = %error, "MCP catalog recovery credential resolution failed");
-            return;
+        {
+            Ok(CredentialResolution::Resolved(credentials)) => credentials,
+            Ok(_) => continue,
+            Err(error) => {
+                warn!(source_id = %source_id, error = %error, "MCP catalog recovery credential resolution failed");
+                continue;
+            }
+        };
+        let credentials = match serde_json::to_value(McpCredentials::from_service_credential(
+            &credentials,
+        )) {
+            Ok(credentials) => credentials,
+            Err(error) => {
+                warn!(source_id = %source_id, error = %error, "MCP catalog recovery credential serialization failed");
+                continue;
+            }
+        };
+        let request = OAuthCredentialReadyRequest {
+            source_id,
+            user_id: Some(user_id),
+            provider: provider.clone(),
+            flow: "user_read".to_string(),
+            credentials,
+        };
+        let refreshed = match client
+            .oauth_credential_ready(&manifest.connector_url, &request)
+            .await
+        {
+            Ok(Some(refreshed)) => refreshed,
+            Ok(None) => continue,
+            Err(error) => {
+                warn!(error = %error, "MCP catalog recovery credential-ready delivery failed");
+                continue;
+            }
+        };
+        if let Err(error) = validate_connector_manifest(&refreshed) {
+            warn!(error = %error, "MCP catalog recovery returned invalid manifest");
+            continue;
         }
-    };
-    let credentials = match serde_json::to_value(McpCredentials::from_service_credential(
-        &credentials,
-    )) {
-        Ok(credentials) => credentials,
-        Err(error) => {
-            warn!(source_id = %source_id, error = %error, "MCP catalog recovery credential serialization failed");
-            return;
+        let manifest_json = match serde_json::to_string(&refreshed) {
+            Ok(manifest_json) => manifest_json,
+            Err(error) => {
+                warn!(error = %error, "MCP catalog recovery manifest serialization failed");
+                continue;
+            }
+        };
+        let key = format!("connector:manifest:{}", refreshed.connector_id);
+        let mut connection = match state.redis_client.get_multiplexed_async_connection().await {
+            Ok(connection) => connection,
+            Err(error) => {
+                warn!(error = %error, "MCP catalog recovery Redis connection failed");
+                continue;
+            }
+        };
+        if let Err(error) = connection
+            .set_ex::<_, _, ()>(&key, manifest_json, REGISTRATION_TTL_SECONDS)
+            .await
+        {
+            warn!(error = %error, "MCP catalog recovery manifest storage failed");
+        } else {
+            info!(connector_id = %refreshed.connector_id, "MCP catalog recovery updated connector manifest");
         }
-    };
-    let request = OAuthCredentialReadyRequest {
-        source_id,
-        user_id: Some(user_id),
-        provider,
-        flow: "user_read".to_string(),
-        credentials,
-    };
-    let refreshed = match client
-        .oauth_credential_ready(&manifest.connector_url, &request)
-        .await
-    {
-        Ok(Some(refreshed)) => refreshed,
-        Ok(None) => return,
-        Err(error) => {
-            warn!(error = %error, "MCP catalog recovery credential-ready delivery failed");
-            return;
-        }
-    };
-    if let Err(error) = validate_connector_manifest(&refreshed) {
-        warn!(error = %error, "MCP catalog recovery returned invalid manifest");
-        return;
-    }
-    let manifest_json = match serde_json::to_string(&refreshed) {
-        Ok(manifest_json) => manifest_json,
-        Err(error) => {
-            warn!(error = %error, "MCP catalog recovery manifest serialization failed");
-            return;
-        }
-    };
-    let key = format!("connector:manifest:{}", refreshed.connector_id);
-    let mut connection = match state.redis_client.get_multiplexed_async_connection().await {
-        Ok(connection) => connection,
-        Err(error) => {
-            warn!(error = %error, "MCP catalog recovery Redis connection failed");
-            return;
-        }
-    };
-    if let Err(error) = connection
-        .set_ex::<_, _, ()>(&key, manifest_json, REGISTRATION_TTL_SECONDS)
-        .await
-    {
-        warn!(error = %error, "MCP catalog recovery manifest storage failed");
-    } else {
-        info!(connector_id = %refreshed.connector_id, "MCP catalog recovery updated connector manifest");
     }
 }
 
@@ -4308,6 +4359,7 @@ mod tests {
             source_capabilities: Vec::new(),
             oauth: None,
             access_modes: vec![],
+            action_credential_settings: vec![],
         }
     }
 

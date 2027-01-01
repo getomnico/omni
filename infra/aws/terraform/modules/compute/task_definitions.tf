@@ -55,7 +55,7 @@ resource "aws_ecs_task_definition" "migrator" {
 
   container_definitions = jsonencode([{
     name      = "omni-migrator"
-    image     = "ghcr.io/${var.github_org}/omni/omni-migrator:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-migrator:${var.omni_version}"
     essential = true
 
     logConfiguration = {
@@ -95,7 +95,7 @@ resource "aws_ecs_task_definition" "web" {
 
   container_definitions = jsonencode([{
     name      = "omni-web"
-    image     = "ghcr.io/${var.github_org}/omni/omni-web:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-web:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -150,7 +150,7 @@ resource "aws_ecs_task_definition" "searcher" {
 
   container_definitions = jsonencode([{
     name      = "omni-searcher"
-    image     = "ghcr.io/${var.github_org}/omni/omni-searcher:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-searcher:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -200,7 +200,7 @@ resource "aws_ecs_task_definition" "indexer" {
 
   container_definitions = jsonencode([{
     name      = "omni-indexer"
-    image     = "ghcr.io/${var.github_org}/omni/omni-indexer:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-indexer:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -249,7 +249,7 @@ resource "aws_ecs_task_definition" "ai" {
 
   container_definitions = jsonencode([{
     name      = "omni-ai"
-    image     = "ghcr.io/${var.github_org}/omni/omni-ai:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-ai:${var.omni_version}"
     essential = true
 
     command = ["sh", "-c", "python -m uvicorn main:app --host 0.0.0.0 --port $${PORT} --workers $${AI_WORKERS:-1}"]
@@ -322,7 +322,7 @@ resource "aws_ecs_task_definition" "connector_manager" {
 
   container_definitions = jsonencode([{
     name      = "omni-connector-manager"
-    image     = "ghcr.io/${var.github_org}/omni/omni-connector-manager:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-connector-manager:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -381,7 +381,7 @@ resource "aws_ecs_task_definition" "google_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-google-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-google-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-google-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -427,7 +427,7 @@ resource "aws_ecs_task_definition" "atlassian_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-atlassian-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-atlassian-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-atlassian-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -471,7 +471,7 @@ resource "aws_ecs_task_definition" "web_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-web-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-web-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-web-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -515,7 +515,7 @@ resource "aws_ecs_task_definition" "slack_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-slack-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-slack-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-slack-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -560,7 +560,7 @@ resource "aws_ecs_task_definition" "github_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-github-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-github-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-github-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -604,7 +604,7 @@ resource "aws_ecs_task_definition" "hubspot_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-hubspot-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-hubspot-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-hubspot-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -648,7 +648,7 @@ resource "aws_ecs_task_definition" "google_ads_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-google_ads-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-google_ads-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-google_ads-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -692,7 +692,7 @@ resource "aws_ecs_task_definition" "microsoft_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-microsoft-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-microsoft-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-microsoft-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -736,7 +736,7 @@ resource "aws_ecs_task_definition" "notion_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-notion-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-notion-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-notion-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -780,7 +780,7 @@ resource "aws_ecs_task_definition" "darwinbox_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-darwinbox-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-darwinbox-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-darwinbox-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -823,7 +823,7 @@ resource "aws_ecs_task_definition" "zendesk_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-zendesk-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-zendesk-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-zendesk-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -866,7 +866,7 @@ resource "aws_ecs_task_definition" "fireflies_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-fireflies-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-fireflies-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-fireflies-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -910,7 +910,7 @@ resource "aws_ecs_task_definition" "imap_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-imap-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-imap-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-imap-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -954,7 +954,7 @@ resource "aws_ecs_task_definition" "linear_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-linear-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-linear-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-linear-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -998,7 +998,7 @@ resource "aws_ecs_task_definition" "windshift_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-windshift-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-windshift-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-windshift-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -1044,7 +1044,7 @@ resource "aws_ecs_task_definition" "clickup_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-clickup-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-clickup-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-clickup-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -1088,7 +1088,7 @@ resource "aws_ecs_task_definition" "filesystem_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-filesystem-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-filesystem-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-filesystem-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -1132,7 +1132,7 @@ resource "aws_ecs_task_definition" "nextcloud_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-nextcloud-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-nextcloud-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-nextcloud-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -1176,7 +1176,7 @@ resource "aws_ecs_task_definition" "snowflake_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-snowflake-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-snowflake-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-snowflake-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{
@@ -1220,7 +1220,7 @@ resource "aws_ecs_task_definition" "paperless_connector" {
 
   container_definitions = jsonencode([{
     name      = "omni-paperless-connector"
-    image     = "ghcr.io/${var.github_org}/omni/omni-paperless-connector:latest"
+    image     = "ghcr.io/${var.github_org}/omni/omni-paperless-connector:${var.omni_version}"
     essential = true
 
     portMappings = [{

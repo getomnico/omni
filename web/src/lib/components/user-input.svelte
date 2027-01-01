@@ -65,7 +65,11 @@
         onModelChange?: (modelId: string) => void
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
+        /** Shown in a strip tucked behind the top edge of the box. */
+        header?: Snippet
         attachments?: Snippet
+        /** Controls for the bottom row, after the attach button. */
+        toolbar?: Snippet
         /** More items for the + menu. Without them, + opens the file picker. */
         addMenuItems?: Snippet<[{ close: () => void }]>
         mentionedDocs?: MentionedDocument[]
@@ -106,6 +110,8 @@
         onFilesDropped,
         attachments,
         addMenuItems,
+        toolbar,
+        header,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
         ariaLabel = undefined,
@@ -723,6 +729,16 @@
     ondragover={handleDragOver}
     ondragleave={handleDragLeave}
     ondrop={handleDrop}>
+    {#if header}
+        <!-- Hidden rather than removed in search mode, so the box stays put. -->
+        <div
+            class={cn(
+                'bg-muted mx-3.5 -mb-4 flex rounded-t-2xl px-2 pt-1 pb-5',
+                inputMode === 'search' && 'invisible',
+            )}>
+            {@render header()}
+        </div>
+    {/if}
     <div
         bind:this={shellRef}
         data-mode={inputMode}
@@ -846,7 +862,16 @@
                     </Tooltip.Root>
                 </Tooltip.Provider>
             {/if}
-            <div class="ml-auto flex items-center gap-1">
+            {#if toolbar}
+                <!-- Enter on these buttons must not reach the composer, which would send. -->
+                <div
+                    class="flex shrink-0"
+                    role="presentation"
+                    onkeydown={(e) => e.stopPropagation()}>
+                    {@render toolbar()}
+                </div>
+            {/if}
+            <div class="ml-auto flex min-w-0 items-center gap-1">
                 {#if fixedModelLabel}
                     <span
                         class="text-muted-foreground max-w-60 truncate px-2 text-sm"
@@ -873,15 +898,10 @@
                         <Select.Content class="max-h-96 w-3xs" align="end">
                             {#if autoAvailable}
                                 <Select.Item
-                                    class="h-auto cursor-pointer py-1.5"
+                                    class="cursor-pointer"
                                     value={AUTO_MODEL_ID}
                                     label="Auto">
-                                    <div class="flex flex-col gap-0.5">
-                                        <span>Auto</span>
-                                        <span class="text-muted-foreground text-xs">
-                                            Picks a model for each chat
-                                        </span>
-                                    </div>
+                                    Auto
                                 </Select.Item>
                                 <Select.Separator />
                             {/if}
