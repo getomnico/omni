@@ -31,7 +31,7 @@ custom_domain  = "omni.acme-corp.com"
 # Optional: Connector Manager Configuration
 # max_concurrent_syncs            = "10"
 # max_concurrent_syncs_per_type   = "3"
-# scheduler_poll_interval_seconds = "60"
+# scheduler_poll_interval_seconds = "30"
 # stale_sync_timeout_minutes      = "10"
 
 # Optional: Google Connector Configuration
