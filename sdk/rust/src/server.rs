@@ -1,7 +1,7 @@
 use crate::client::{SdkClient, SdkError, build_connector_url};
 use crate::connector::{Connector, SyncRequestValidationError};
 use crate::context::SyncContext;
-use crate::mcp_adapter::{MCP_AUTH_REQUIRED_MESSAGE, McpAdapter, McpServer};
+use crate::mcp_adapter::{MCP_AUTH_REQUIRED_MESSAGE, McpAdapter, McpServer, McpSession};
 use crate::models::{
     ActionRequest, ActionResponse, CancelRequest, CancelResponse, McpCredentials,
     OAuthCredentialReadyRequest, PromptRequest, ResourceRequest, SkillRequest, SkillResponse,
@@ -352,6 +352,26 @@ where
     }
 
     manifest
+}
+
+async fn fill_mcp_arguments<C: Connector>(
+    state: &ServerState<C>,
+    adapter: &McpAdapter,
+    request: &ActionRequest,
+    env: Option<HashMap<String, String>>,
+    headers: Option<HashMap<String, String>>,
+) -> Result<serde_json::Value> {
+    if !adapter.fills_arguments(&request.action).await {
+        return Ok(request.params.clone());
+    }
+    let session = McpSession::new(adapter, env, headers);
+    let values = state
+        .connector
+        .mcp_filled_arguments(request, &session)
+        .await?;
+    adapter
+        .fill_arguments(&request.action, request.params.clone(), &values)
+        .await
 }
 
 /// Whether an MCP failure message is a terminal authentication rejection
@@ -799,8 +819,31 @@ where
                         return Ok(ActionResponse::failure(format!("{error:#}"))
                             .into_response_with_status(StatusCode::BAD_REQUEST));
                     }
+                    let params = match fill_mcp_arguments(
+                        &state,
+                        adapter,
+                        &request,
+                        env.clone(),
+                        headers.clone(),
+                    )
+                    .await
+                    {
+                        Ok(params) => params,
+                        Err(error) => {
+                            let message = format!("{error:#}");
+                            // A lookup made to fill the arguments can hit the
+                            // same OAuth rejection as the tool call itself.
+                            if let Some(auth_response) =
+                                mcp_auth_required_action_response(&state, &request, &message)
+                            {
+                                return Ok(auth_response);
+                            }
+                            return Ok(ActionResponse::failure(message)
+                                .into_response_with_status(StatusCode::BAD_REQUEST));
+                        }
+                    };
                     let response = adapter
-                        .execute_tool(&request.action, request.params.clone(), env, headers)
+                        .execute_tool(&request.action, params, env, headers)
                         .await;
                     if response.status != "success" {
                         if let Some(error) = response.error.as_deref() {

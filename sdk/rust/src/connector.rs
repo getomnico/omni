@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::result::Result as StdResult;
 
 use crate::context::SyncContext;
-use crate::mcp_adapter::{McpServer, McpToolPolicy};
+use crate::mcp_adapter::{McpServer, McpSession, McpToolPolicy};
 use crate::models::OAuthManifestConfig;
-use crate::models::{ActionResponse, McpCredentials};
+use crate::models::{ActionRequest, ActionResponse, McpCredentials};
 use anyhow::Result;
 use async_trait::async_trait;
 use axum::http::StatusCode;
@@ -114,6 +114,19 @@ pub trait Connector: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Values for the arguments named in `McpToolPolicy::filled_arguments`,
+    /// for one tool call. Each one is set on every call to a tool whose
+    /// schema has it, replacing any value the model passed. `mcp` runs a
+    /// lookup tool with the caller's own login when the request alone
+    /// doesn't say.
+    async fn mcp_filled_arguments(
+        &self,
+        _request: &ActionRequest,
+        _mcp: &McpSession<'_>,
+    ) -> Result<HashMap<String, JsonValue>> {
+        Ok(HashMap::new())
+    }
+
     /// Return env vars for a stdio MCP subprocess. Used only when
     /// `mcp_server()` returns `Some(McpServer::Stdio(_))`. The `credentials`
     /// argument is the wire-format wrapper forwarded by the connector-manager
@@ -146,6 +159,13 @@ pub trait Connector: Send + Sync + 'static {
     /// Ways this deployment lets users grant access to data. Override on
     /// connectors that let operators restrict them; empty means unrestricted.
     fn access_modes(&self) -> Vec<AccessMode> {
+        vec![]
+    }
+
+    /// Keys of the source's admin credential settings to receive with each
+    /// action, in `ActionRequest::credential_settings`. Only the credential's
+    /// non-secret `config` is read, never its secrets.
+    fn action_credential_settings(&self) -> Vec<String> {
         vec![]
     }
 
@@ -244,6 +264,7 @@ pub trait Connector: Send + Sync + 'static {
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
             access_modes: self.access_modes(),
+            action_credential_settings: self.action_credential_settings(),
         }
     }
 }
