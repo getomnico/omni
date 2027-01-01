@@ -3,6 +3,7 @@
     import { scalePoint } from 'd3-scale'
     import * as Chart from '$lib/components/ui/chart'
     import type { ChartElement } from '$lib/widgets/schema'
+    import { categoryAxis } from '$lib/widgets/layout'
 
     type Props = { element: ChartElement }
     let { element }: Props = $props()
@@ -56,17 +57,49 @@
 
     // layerchart leaves 20px for the y axis labels, so longer ones spill out of the card. Size
     // the gutter from the widest label the data can produce, at ~7px per character.
-    let chartPadding = $derived.by(() => {
+    let yAxisWidth = $derived.by(() => {
         const values = element.data.flatMap((row) =>
             series.map((s) => row[s.key]).filter((v): v is number => typeof v === 'number'),
         )
-        const widest = Math.max(0, ...values.map((v) => formatAxis(v).length)) + 1
-        return { top: 8, right: 8, bottom: showLegend ? 56 : 24, left: widest * 7 + 8 }
+        return (Math.max(0, ...values.map((v) => formatAxis(v).length)) + 1) * 7 + 8
     })
+
+    const PADDING_RIGHT = 8
+    const LABEL_LINE_HEIGHT = 12
+    let width = $state(0)
+    let categories = $derived(
+        categoryAxis(
+            element.data.map((row) => String(row[element.x_key])),
+            width - yAxisWidth - PADDING_RIGHT,
+        ),
+    )
+    let chartPadding = $derived({
+        top: 8,
+        right: PADDING_RIGHT,
+        bottom: (showLegend ? 56 : 24) + (categories.lines - 1) * LABEL_LINE_HEIGHT,
+        left: yAxisWidth,
+    })
+
+    function formatCategory(value: unknown): string {
+        const label = String(value)
+        const { maxLength } = categories
+        if (maxLength === null || label.length <= maxLength) return label
+        return `${label.slice(0, maxLength - 1).trimEnd()}…`
+    }
 
     let axisProps = $derived({
         yAxis: { format: formatAxis },
-        xAxis: { format: (v: unknown) => String(v) },
+        xAxis: {
+            format: formatCategory,
+            ticks: element.data
+                .map((row) => row[element.x_key])
+                .filter((value) => categories.ticks.includes(String(value))),
+            // With a width, layerchart shortens a label to one line unless told not to.
+            tickLabelProps:
+                categories.wrapWidth === null
+                    ? undefined
+                    : { width: categories.wrapWidth, truncate: false },
+        },
     })
 </script>
 
@@ -80,15 +113,15 @@
     item: { color?: string }
 })}
     <div class="flex w-full items-center gap-2">
-        <span class="h-2.5 w-2.5 shrink-0 rounded-[2px]" style:background={item.color}></span>
+        <span class="size-2.5 shrink-0 rounded-xs" style:background={item.color}></span>
         <span class="text-muted-foreground flex-1">{name}</span>
         <span class="text-foreground font-mono font-medium tabular-nums">{formatValue(value)}</span>
     </div>
 {/snippet}
 
-<figure class="m-0 flex flex-col gap-2">
+<figure class="m-0 flex flex-col gap-4" bind:clientWidth={width}>
     {#if element.title}
-        <figcaption class="text-sm font-medium">{element.title}</figcaption>
+        <figcaption class="text-base font-semibold">{element.title}</figcaption>
     {/if}
     {#if element.kind === 'pie'}
         <Chart.Container config={pieConfig} class="mx-auto aspect-square h-64">
@@ -106,11 +139,11 @@
                 {/snippet}
             </PieChart>
         </Chart.Container>
-        <ul class="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">
-            {#each element.data as row, i}
+        <ul class="text-muted-foreground flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm">
+            {#each element.data as row, i (i)}
                 <li class="flex items-center gap-1.5">
                     <span
-                        class="size-2.5 shrink-0 rounded-[2px]"
+                        class="size-2.5 shrink-0 rounded-xs"
                         style:background={PALETTE[i % PALETTE.length]}></span>
                     <span>{row[element.x_key]}</span>
                 </li>

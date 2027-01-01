@@ -134,3 +134,28 @@ export function displayFieldValue(field: FormField | undefined, value: FieldValu
     }
     return Array.isArray(value) ? value.join(', ') : String(value)
 }
+
+export type AnsweredField = { label: string; values: string[] }
+
+/** What the user filled in, and how many fields they left blank. */
+export function summarizeResponse(
+    response: WidgetResponse,
+    form: FormElement | null,
+): { answered: AnsweredField[]; blankCount: number } {
+    const entries: { label: string; field?: FormField; value: FieldValue }[] = form
+        ? form.fields.map((field) => ({
+              label: field.label,
+              field,
+              value: response.values[field.id] ?? null,
+          }))
+        : Object.entries(response.values).map(([key, value]) => ({ label: key, value }))
+    const answered = entries
+        .filter(({ value }) => !isFieldEmpty(value))
+        .map(({ label, field, value }) => ({
+            label,
+            values: Array.isArray(value)
+                ? value.map((item) => displayFieldValue(field, [item]))
+                : [displayFieldValue(field, value)],
+        }))
+    return { answered, blankCount: entries.length - answered.length }
+}

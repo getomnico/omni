@@ -6,6 +6,7 @@ import {
     displayFieldValue,
     formatWidgetResponse,
     parseWidgetResponse,
+    summarizeResponse,
     widgetFormKey,
 } from './response'
 import { parseWidgetSpec, type FormField } from './schema'
@@ -111,5 +112,49 @@ describe('widget responses', () => {
         expect(displayFieldValue(undefined, ['a', 'b'])).toBe('a, b')
         expect(displayFieldValue(undefined, true)).toBe('Yes')
         expect(displayFieldValue(undefined, null)).toBe('—')
+    })
+})
+
+describe('summarizeResponse', () => {
+    const form = parseWidgetSpec({
+        elements: [
+            {
+                type: 'form',
+                id: 'trip',
+                fields: [
+                    {
+                        id: 'packing',
+                        label: 'Packing',
+                        type: 'checkboxes',
+                        options: [
+                            { value: 'bag', label: 'Day backpack' },
+                            { value: 'hat', label: 'Sun hat' },
+                        ],
+                    },
+                    { id: 'flights', label: 'Flights', type: 'text' },
+                    { id: 'notify', label: 'Notify me', type: 'switch' },
+                ],
+            },
+        ],
+    })?.elements[0]
+    if (form?.type !== 'form') throw new Error('expected a form')
+
+    it('lists answers by option label and counts the blanks', () => {
+        const values = { packing: ['bag', 'hat'], flights: ' ', notify: false }
+        expect(summarizeResponse({ widgetId: 'w', formId: 'trip', values }, form)).toEqual({
+            answered: [
+                { label: 'Packing', values: ['Day backpack', 'Sun hat'] },
+                { label: 'Notify me', values: ['No'] },
+            ],
+            blankCount: 1,
+        })
+    })
+
+    it('falls back to field ids when the form is gone', () => {
+        const values = { packing: ['bag'], flights: null }
+        expect(summarizeResponse({ widgetId: 'w', formId: 'trip', values }, null)).toEqual({
+            answered: [{ label: 'packing', values: ['bag'] }],
+            blankCount: 1,
+        })
     })
 })

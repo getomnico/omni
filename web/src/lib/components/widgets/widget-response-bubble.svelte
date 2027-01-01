@@ -1,7 +1,7 @@
 <script lang="ts">
     import { cn } from '$lib/utils'
     import type { FormElement } from '$lib/widgets/schema'
-    import { displayFieldValue, type WidgetResponse } from '$lib/widgets/response'
+    import { summarizeResponse, type WidgetResponse } from '$lib/widgets/response'
 
     type Props = {
         response: WidgetResponse
@@ -11,31 +11,44 @@
     }
     let { response, form, queued }: Props = $props()
 
-    let rows = $derived(
-        form
-            ? form.fields.map((field) => ({
-                  label: field.label,
-                  value: displayFieldValue(field, response.values[field.id] ?? null),
-              }))
-            : Object.entries(response.values).map(([key, value]) => ({
-                  label: key,
-                  value: displayFieldValue(undefined, value),
-              })),
-    )
+    const VISIBLE_VALUES = 6
+
+    let summary = $derived(summarizeResponse(response, form))
+    let expanded = $state(false)
 </script>
 
 <div
     class={cn(
-        queued ? 'bg-chat-queued-message/40' : 'bg-secondary',
-        'text-secondary-foreground flex w-fit min-w-56 flex-col gap-2 rounded-2xl px-5 py-3.5 text-sm',
+        queued ? 'bg-chat-queued-message/40' : 'bg-muted',
+        'text-foreground flex w-fit max-w-full min-w-56 flex-col gap-3 rounded-xl px-4 py-3 text-sm break-words',
     )}>
-    <div class="text-muted-foreground text-xs font-medium">
-        {form?.title ?? 'Form answers'}
-    </div>
-    <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        {#each rows as row, i (i)}
-            <dt class="text-muted-foreground">{row.label}</dt>
-            <dd class="m-0 whitespace-pre-wrap">{row.value}</dd>
-        {/each}
-    </dl>
+    <div class="font-medium">{form?.title ?? 'Form answers'}</div>
+    {#if summary.answered.length > 0}
+        <dl class="flex flex-col gap-3">
+            {#each summary.answered as row, i (i)}
+                {@const visible = expanded ? row.values : row.values.slice(0, VISIBLE_VALUES)}
+                <div>
+                    <dt class="text-muted-foreground">{row.label}</dt>
+                    {#each visible as value, v (v)}
+                        <dd class="mt-0.5 whitespace-pre-wrap">{value}</dd>
+                    {/each}
+                    {#if visible.length < row.values.length}
+                        <dd class="mt-0.5">
+                            <button
+                                type="button"
+                                class="text-link cursor-pointer hover:underline"
+                                onclick={() => (expanded = true)}>
+                                Show {row.values.length - visible.length} more
+                            </button>
+                        </dd>
+                    {/if}
+                </div>
+            {/each}
+        </dl>
+    {/if}
+    {#if summary.blankCount > 0}
+        <div class="text-muted-foreground">
+            {summary.answered.length > 0 ? `${summary.blankCount} left blank` : 'Nothing filled in'}
+        </div>
+    {/if}
 </div>

@@ -977,6 +977,7 @@ pub fn build_manifest(
             })
         }),
         access_modes: vec![],
+        action_credential_settings: vec![],
     }
 }
 
