@@ -1,5 +1,6 @@
 import type { SyncRun } from '$lib/server/db/schema'
 import type { StatusTone } from '$lib/components/app'
+import { formatNumber } from './number-format'
 
 export interface SourceBadge {
     tone: StatusTone
@@ -59,7 +60,7 @@ export function formatRelativeTime(value: Date | string, now: Date = new Date())
 }
 
 export function pluralize(count: number, noun: string): string {
-    const formatted = count.toLocaleString()
+    const formatted = formatNumber(count)
     if (count !== 1) return `${formatted} ${noun}`
     return `${formatted} ${noun.endsWith('ies') ? `${noun.slice(0, -3)}y` : noun.replace(/s$/, '')}`
 }

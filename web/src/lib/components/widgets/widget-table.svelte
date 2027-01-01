@@ -4,6 +4,7 @@
     import { Input } from '$lib/components/ui/input'
     import { Button } from '$lib/components/ui/button'
     import { cn } from '$lib/utils'
+    import { formatNumber } from '$lib/utils/number-format'
     import type { TableCell, TableElement } from '$lib/widgets/schema'
     import { sortValues } from '$lib/widgets/sort'
 
@@ -94,7 +95,7 @@
 
     function formatCell(value: TableCell | undefined): string {
         if (value === null || value === undefined) return ''
-        if (typeof value === 'number') return value.toLocaleString()
+        if (typeof value === 'number') return formatNumber(value)
         if (typeof value === 'boolean') return value ? 'Yes' : 'No'
         return value
     }
