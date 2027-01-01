@@ -57,7 +57,6 @@
     import ArtifactResizablePane from '$lib/components/artifacts/artifact-resizable-pane.svelte'
     import ArtifactPane from '$lib/components/artifacts/artifact-pane.svelte'
     import CitationPreviewPane from '$lib/components/citation-preview-pane.svelte'
-    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import { folderBridge } from '$lib/desktop/folders'
     import {
@@ -130,11 +129,8 @@
     let headerTitleInputRef: HTMLInputElement | undefined = $state()
     let optimisticTitle = $state<string | null>(null)
     let paletteOpen = $state(false)
-    // Only the desktop app shares folders. Known after hydration, so the server render matches.
-    let canUseFolders = $state(false)
     onMount(() => {
-        canUseFolders = folderBridge() !== undefined
-        if (canUseFolders) void chatFolders.refresh()
+        if (folderBridge() !== undefined) void chatFolders.refresh()
     })
     const isChatPage = $derived(page.url.pathname === '/' || page.url.pathname.startsWith('/chat'))
 
@@ -669,18 +665,6 @@
                                                 }}>
                                                 {headerLabel}
                                             </button>
-                                        {/if}
-                                        {#if currentChat && canUseFolders}
-                                            {@const chatId = currentChat.id}
-                                            <span
-                                                class="bg-border mx-1 h-4 w-px shrink-0"
-                                                aria-hidden="true"></span>
-                                            <ChatFolderMenu
-                                                class="max-w-64 shrink"
-                                                folder={chatFolders.folderOf(chatId)}
-                                                emptyLabel="Add folder"
-                                                onChoose={(folder) =>
-                                                    chatFolders.setFolder(chatId, folder)} />
                                         {/if}
                                     {/if}
                                 </div>

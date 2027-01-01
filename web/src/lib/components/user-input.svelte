@@ -65,6 +65,8 @@
         onModelChange?: (modelId: string) => void
         onAttachClick?: () => void
         onFilesDropped?: (files: FileList | File[]) => void
+        /** Shown in a strip tucked behind the top edge of the box. */
+        header?: Snippet
         attachments?: Snippet
         /** Controls for the bottom row, after the attach button. */
         toolbar?: Snippet
@@ -109,6 +111,7 @@
         attachments,
         addMenuItems,
         toolbar,
+        header,
         mentionedDocs = $bindable([]),
         canSubmit = undefined,
         ariaLabel = undefined,
@@ -726,6 +729,16 @@
     ondragover={handleDragOver}
     ondragleave={handleDragLeave}
     ondrop={handleDrop}>
+    {#if header}
+        <!-- Hidden rather than removed in search mode, so the box stays put. -->
+        <div
+            class={cn(
+                'bg-muted mx-3.5 -mb-4 flex rounded-t-2xl px-2 pt-1 pb-5',
+                inputMode === 'search' && 'invisible',
+            )}>
+            {@render header()}
+        </div>
+    {/if}
     <div
         bind:this={shellRef}
         data-mode={inputMode}

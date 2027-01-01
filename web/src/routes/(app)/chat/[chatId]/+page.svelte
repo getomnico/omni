@@ -73,7 +73,9 @@
         type ToolApprovedEvent,
     } from '$lib/types/approvals'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
-    import { folderStreamParams } from '$lib/desktop/folders'
+    import { folderBridge, folderStreamParams, type ChatFolder } from '$lib/desktop/folders'
+    import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
+    import ChatFolderStrip from '$lib/components/chat-folder-strip.svelte'
     import QuestionCard from '$lib/components/question-card.svelte'
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
@@ -1775,6 +1777,16 @@
 
     // This will trigger the streaming of AI response when the component is mounted
     // If no response is currently being streamed, nothing happens
+    // Only the desktop app shares folders. Known after hydration, so the server render matches.
+    let canUseFolders = $state(false)
+    onMount(() => {
+        canUseFolders = folderBridge() !== undefined
+    })
+
+    function chooseFolder(folder: ChatFolder | null) {
+        chatFolders.setFolder(data.chat.id, folder)
+    }
+
     onMount(() => {
         artifactPaneState.bind(
             () => ({
@@ -3784,6 +3796,18 @@
                             class="hidden"
                             onchange={(e) =>
                                 handleFilesSelected((e.target as HTMLInputElement).files)} />
+                        {#snippet folderMenuItems({ close }: { close: () => void })}
+                            <ChatFolderMenuItems
+                                folder={chatFolders.folderOf(data.chat.id)}
+                                onChoose={chooseFolder}
+                                {close} />
+                        {/snippet}
+                        {#snippet folderStrip()}
+                            {@const folder = chatFolders.folderOf(data.chat.id)}
+                            {#if folder}
+                                <ChatFolderStrip {folder} onChoose={chooseFolder} />
+                            {/if}
+                        {/snippet}
                         <UserInput
                             bind:this={userInputRef}
                             bind:value={userMessage}
@@ -3794,6 +3818,10 @@
                             }}
                             onInput={(v) => (userMessage = v)}
                             onAttachClick={() => uploadInputEl?.click()}
+                            addMenuItems={canUseFolders ? folderMenuItems : undefined}
+                            header={canUseFolders && chatFolders.folderOf(data.chat.id)
+                                ? folderStrip
+                                : undefined}
                             onFilesDropped={(files) => handleFilesSelected(files)}
                             attachments={uploadChips}
                             placeholders={{

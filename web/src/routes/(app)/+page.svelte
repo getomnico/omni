@@ -18,7 +18,7 @@
     import InputModeSwitch from '$lib/components/input-mode-switch.svelte'
     import { homeUploads, type PendingUpload } from '$lib/home-uploads.svelte'
     import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
-    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderStrip from '$lib/components/chat-folder-strip.svelte'
     import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import { folderBridge, type ChatFolder } from '$lib/desktop/folders'
@@ -320,6 +320,7 @@
                 onFilesDropped={(files) => handleFilesSelected(files)}
                 attachments={uploadChips}
                 {toolbar}
+                header={canUseFolders && pendingFolder ? folderStrip : undefined}
                 placeholders={{
                     search: 'Search for anything',
                     chat: 'Ask anything',
@@ -349,6 +350,13 @@
                     onChoose={(folder) => (pendingFolder = folder)}
                     {close} />
             {/snippet}
+            {#snippet folderStrip()}
+                {#if pendingFolder}
+                    <ChatFolderStrip
+                        folder={pendingFolder}
+                        onChoose={(folder) => (pendingFolder = folder)} />
+                {/if}
+            {/snippet}
             {#snippet toolbar()}
                 <ApprovalModeMenu
                     mode={userPreferences.get('approvalMode')}
@@ -356,15 +364,6 @@
                     hasLocalFolder={pendingFolder !== null}
                     onChange={(mode) => userPreferences.set('approvalMode', mode)} />
             {/snippet}
-            {#if inputMode === 'chat' && canUseFolders && pendingFolder}
-                <div class="mt-1 flex">
-                    <ChatFolderMenu
-                        class="min-w-0"
-                        folder={pendingFolder}
-                        emptyLabel="Work in a folder"
-                        onChoose={(folder) => (pendingFolder = folder)} />
-                </div>
-            {/if}
         </div>
     </div>
 
