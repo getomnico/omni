@@ -1,5 +1,6 @@
 import type { StatusTone } from '$lib/components/app'
 import type { ConnectedAppSync } from '$lib/setup/core-steps'
+import { formatNumber } from '$lib/utils/number-format'
 
 export interface SyncStatus {
     meta: string
@@ -8,7 +9,7 @@ export interface SyncStatus {
 }
 
 function documents(count: number): string {
-    return count === 1 ? '1 document' : `${count.toLocaleString()} documents`
+    return count === 1 ? '1 document' : `${formatNumber(count)} documents`
 }
 
 export function syncStatus(sync: ConnectedAppSync): SyncStatus {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getChartContext, Tooltip as TooltipPrimitive } from "layerchart";
 	import { cn, type WithElementRef, type WithoutChildren } from "$lib/utils.js";
+	import { formatNumber } from "$lib/utils/number-format";
 	import { getPayloadConfigFromPayload, useChart, type TooltipPayload } from "./chart-utils.js";
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
@@ -168,7 +169,7 @@
 							</div>
 							{#if item.value !== undefined}
 								<span class="font-mono font-medium text-foreground tabular-nums">
-									{item.value.toLocaleString()}
+									{typeof item.value === "number" ? formatNumber(item.value) : item.value.toLocaleString()}
 								</span>
 							{/if}
 						</div>

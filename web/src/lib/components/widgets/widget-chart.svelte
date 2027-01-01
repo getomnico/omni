@@ -4,6 +4,7 @@
     import * as Chart from '$lib/components/ui/chart'
     import type { ChartElement } from '$lib/widgets/schema'
     import { categoryAxis } from '$lib/widgets/layout'
+    import { formatCompactNumber, formatNumber } from '$lib/utils/number-format'
 
     type Props = { element: ChartElement }
     let { element }: Props = $props()
@@ -15,10 +16,6 @@
         'var(--chart-4)',
         'var(--chart-5)',
     ]
-    const compact = new Intl.NumberFormat(undefined, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-    })
 
     let series = $derived(
         element.series.map((s, i) => ({
@@ -44,14 +41,14 @@
 
     function formatValue(value: unknown): string {
         if (typeof value !== 'number') return String(value)
-        return `${element.value_prefix ?? ''}${value.toLocaleString()}${element.value_suffix ?? ''}`
+        return `${element.value_prefix ?? ''}${formatNumber(value)}${element.value_suffix ?? ''}`
     }
 
     function formatAxis(value: unknown): string {
         if (typeof value !== 'number') return String(value)
         // A suffix often already names a scale ("M", "k"), and compact notation would add a
         // second one, as in "1.5KM".
-        const digits = element.value_suffix ? value.toLocaleString() : compact.format(value)
+        const digits = element.value_suffix ? formatNumber(value) : formatCompactNumber(value)
         return `${element.value_prefix ?? ''}${digits}${element.value_suffix ?? ''}`
     }
 
