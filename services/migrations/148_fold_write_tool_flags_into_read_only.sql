@@ -1,6 +1,6 @@
 -- Every source now has one "Allow write tools" setting, stored as
 -- config.read_only = false. A source without the key has write tools off.
--- Fold the older per-connector flags into it so explicit choices carry over.
+-- Existing sources keep whatever they allowed before this change.
 
 -- Snowflake allowed writes only with write_tools_enabled = true and
 -- read_only = false.
@@ -14,11 +14,19 @@ SET config = (config - 'write_tools_enabled') || jsonb_build_object(
     )
 WHERE source_type = 'snowflake';
 
--- Remote MCP servers stored write_tools_enabled when an admin chose.
+-- Remote MCP servers ran write tools unless write_tools_enabled was false.
 UPDATE sources
 SET config = (config - 'write_tools_enabled') || jsonb_build_object(
         'read_only',
-        NOT (config ->> 'write_tools_enabled')::boolean
+        COALESCE(config -> 'write_tools_enabled' = 'false'::jsonb, false)
     )
-WHERE integration_type = 'remote_mcp'
-  AND config ? 'write_tools_enabled';
+WHERE integration_type = 'remote_mcp';
+
+-- Native connectors ran their own write actions unless read_only was true,
+-- but ran MCP write tools only with read_only = false. These connectors
+-- offer only MCP write tools, so an unset key already meant writes off.
+UPDATE sources
+SET config = config || '{"read_only": false}'::jsonb
+WHERE integration_type = 'connector'
+  AND source_type NOT IN ('snowflake', 'jira', 'confluence', 'github', 'clickup', 'windshift')
+  AND jsonb_typeof(config -> 'read_only') IS DISTINCT FROM 'boolean';

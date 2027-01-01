@@ -100,7 +100,7 @@ describe('Allow write tools', () => {
     })
 })
 
-describe('migration 128', () => {
+describe('migration 148', () => {
     const migration = fs.readFileSync(
         path.resolve(
             __dirname,
@@ -123,7 +123,33 @@ describe('migration 128', () => {
         expect(await configOf(snowflakeOn)).toEqual({ read_only: false })
         expect(await configOf(remoteOn)).toEqual({ read_only: false })
         expect(await configOf(remoteOff)).toEqual({ read_only: true })
-        expect(await configOf(remoteUnset)).toEqual({})
+        expect(await configOf(remoteUnset)).toEqual({ read_only: false })
+    })
+
+    it('keeps native write actions on unless the source was read-only', async () => {
+        const unset = await addSource('google_drive', { folder: 'x' })
+        const notBoolean = await addSource('slack', { read_only: 'no' })
+        const readOnly = await addSource('outlook', { read_only: true })
+        const allowed = await addSource('darwinbox', { read_only: false })
+
+        await db.execute(sql.raw(migration))
+
+        expect(await configOf(unset)).toEqual({ folder: 'x', read_only: false })
+        expect(await configOf(notBoolean)).toEqual({ read_only: false })
+        expect(await configOf(readOnly)).toEqual({ read_only: true })
+        expect(await configOf(allowed)).toEqual({ read_only: false })
+    })
+
+    it('leaves MCP-only connectors off when they never allowed writes', async () => {
+        const jiraUnset = await addSource('jira', {})
+        const githubAllowed = await addSource('github', { read_only: false })
+        const clickupReadOnly = await addSource('clickup', { read_only: true })
+
+        await db.execute(sql.raw(migration))
+
+        expect(await configOf(jiraUnset)).toEqual({})
+        expect(await configOf(githubAllowed)).toEqual({ read_only: false })
+        expect(await configOf(clickupReadOnly)).toEqual({ read_only: true })
     })
 
     it('turns Snowflake writes off unless both old flags allowed them', async () => {
