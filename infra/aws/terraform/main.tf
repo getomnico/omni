@@ -130,6 +130,7 @@ module "compute" {
   customer_name     = var.customer_name
   environment       = var.environment
   github_org        = var.github_org
+  omni_version      = var.omni_version
   vpc_id            = module.networking.vpc_id
   subnet_ids        = module.networking.private_subnet_ids
   security_group_id = module.networking.ecs_security_group_id

@@ -91,7 +91,7 @@ resource "google_cloud_run_v2_service" "web" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-web:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-web:${var.omni_version}"
 
       ports {
         container_port = 3000
@@ -204,7 +204,7 @@ resource "google_cloud_run_v2_service" "searcher" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-searcher:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-searcher:${var.omni_version}"
 
       ports {
         container_port = 3001
@@ -286,7 +286,7 @@ resource "google_cloud_run_v2_service" "indexer" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-indexer:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-indexer:${var.omni_version}"
 
       ports {
         container_port = 3002
@@ -373,7 +373,7 @@ resource "google_cloud_run_v2_service" "ai" {
     }
 
     containers {
-      image   = "ghcr.io/${var.github_org}/omni/omni-ai:latest"
+      image   = "ghcr.io/${var.github_org}/omni/omni-ai:${var.omni_version}"
       command = ["sh", "-c", "python -m uvicorn main:app --host 0.0.0.0 --port $${PORT} --workers $${AI_WORKERS:-1}"]
 
       ports {
@@ -492,7 +492,7 @@ resource "google_cloud_run_v2_service" "connector_manager" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-connector-manager:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-connector-manager:${var.omni_version}"
 
       ports {
         container_port = 3004
@@ -608,7 +608,7 @@ resource "google_cloud_run_v2_service" "google_connector" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-google-connector:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-google-connector:${var.omni_version}"
 
       ports {
         container_port = 4001
@@ -682,7 +682,7 @@ resource "google_cloud_run_v2_service" "atlassian_connector" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-atlassian-connector:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-atlassian-connector:${var.omni_version}"
 
       ports {
         container_port = 4003
@@ -754,7 +754,7 @@ resource "google_cloud_run_v2_service" "web_connector" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/omni-web-connector:latest"
+      image = "ghcr.io/${var.github_org}/omni/omni-web-connector:${var.omni_version}"
 
       ports {
         container_port = 4004
@@ -826,7 +826,7 @@ resource "google_cloud_run_v2_service" "connectors" {
     }
 
     containers {
-      image = "ghcr.io/${var.github_org}/omni/${each.value.image}:latest"
+      image = "ghcr.io/${var.github_org}/omni/${each.value.image}:${var.omni_version}"
 
       ports {
         container_port = each.value.port

@@ -26,6 +26,16 @@ jobs:
           sha256sum omni-docker-compose.tar.gz > omni-docker-compose.tar.gz.sha256
           cp scripts/install-cli.sh staging/install-cli.sh
 
+      # Each release pins its own images, so terraform apply sees every upgrade as a change.
+      - name: Set the version in the Terraform configs
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for cloud in aws gcp; do
+            file="infra/$cloud/terraform/variables.tf"
+            sed -i "/^variable \"omni_version\"/,/^}/ s/\"latest\"/\"${GITHUB_REF_NAME#v}\"/" "$file"
+            grep -A5 '^variable "omni_version"' "$file" | grep -qF "\"${GITHUB_REF_NAME#v}\""
+          done
+
       - name: Package AWS Terraform deployment
         run: |
           mkdir -p staging/terraform-aws

@@ -116,6 +116,7 @@ module "compute" {
   project_number = data.google_project.current.number
   region         = var.region
   github_org     = var.github_org
+  omni_version   = var.omni_version
   custom_domain  = var.custom_domain
 
   load_balancer_ip = module.loadbalancer.external_ip
@@ -213,6 +214,7 @@ module "migrations" {
   project_id    = var.project_id
   region        = var.region
   github_org    = var.github_org
+  omni_version  = var.omni_version
 
   vpc_connector_id   = module.networking.vpc_connector_id
   cloud_run_sa_email = google_service_account.cloud_run.email

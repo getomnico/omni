@@ -156,12 +156,12 @@ Services communicate via private DNS:
 ## Container Images
 
 Images pulled from GitHub Container Registry:
-- `ghcr.io/{github-org}/omni/omni-web:latest`
-- `ghcr.io/{github-org}/omni/omni-searcher:latest`
-- `ghcr.io/{github-org}/omni/omni-indexer:latest`
-- `ghcr.io/{github-org}/omni/omni-ai:latest`
-- `ghcr.io/{github-org}/omni/omni-google-connector:latest`
-- `ghcr.io/{github-org}/omni/omni-migrator:latest`
+- `ghcr.io/{github-org}/omni/omni-web:{omni-version}`
+- `ghcr.io/{github-org}/omni/omni-searcher:{omni-version}`
+- `ghcr.io/{github-org}/omni/omni-indexer:{omni-version}`
+- `ghcr.io/{github-org}/omni/omni-ai:{omni-version}`
+- `ghcr.io/{github-org}/omni/omni-google-connector:{omni-version}`
+- `ghcr.io/{github-org}/omni/omni-migrator:{omni-version}`
 
 Images must be public or authentication configured.
 

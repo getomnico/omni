@@ -14,6 +14,11 @@ variable "github_org" {
   type        = string
 }
 
+variable "omni_version" {
+  description = "Tag of the Omni images"
+  type        = string
+}
+
 variable "vpc_id" {
   description = "VPC ID"
   type        = string

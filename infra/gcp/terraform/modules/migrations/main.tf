@@ -16,7 +16,7 @@ resource "google_cloud_run_v2_job" "migrator" {
       }
 
       containers {
-        image = "ghcr.io/${var.github_org}/omni/omni-migrator:latest"
+        image = "ghcr.io/${var.github_org}/omni/omni-migrator:${var.omni_version}"
 
         resources {
           limits = {
@@ -73,6 +73,7 @@ resource "google_cloud_run_v2_job" "migrator" {
 resource "null_resource" "run_migrations" {
   triggers = {
     job_id = google_cloud_run_v2_job.migrator.id
+    image  = google_cloud_run_v2_job.migrator.template[0].template[0].containers[0].image
     # Runs it again on installs from before the services had their own login.
     database_service_username = local.database_service_username
   }
