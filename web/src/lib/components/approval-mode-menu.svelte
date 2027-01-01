@@ -52,7 +52,10 @@
                     </DropdownMenu.Trigger>
                 {/snippet}
             </Tooltip.Trigger>
-            <Tooltip.Content>Change permissions</Tooltip.Content>
+            <!-- Root's disabled doesn't close a tooltip that hovering already opened. -->
+            {#if !open}
+                <Tooltip.Content>Change permissions</Tooltip.Content>
+            {/if}
         </Tooltip.Root>
     </Tooltip.Provider>
     <DropdownMenu.Content
