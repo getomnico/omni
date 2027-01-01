@@ -7,7 +7,7 @@
     import UserInput, { type ModelOption } from '$lib/components/user-input.svelte'
     import UploadChip from '$lib/components/upload-chip.svelte'
     import ApprovalModeMenu from '$lib/components/approval-mode-menu.svelte'
-    import ChatFolderMenu from '$lib/components/chat-folder-menu.svelte'
+    import ChatFolderStrip from '$lib/components/chat-folder-strip.svelte'
     import ChatFolderMenuItems from '$lib/components/chat-folder-menu-items.svelte'
     import { chatFolders } from '$lib/desktop/chat-folder.svelte'
     import {
@@ -230,6 +230,7 @@
         onFilesDropped={attachFiles}
         {attachments}
         {toolbar}
+        header={canUseFolders && pendingFolder ? folderStrip : undefined}
         {models}
         {autoAvailable}
         {selectedModelId}
@@ -245,6 +246,11 @@
     {#snippet folderMenuItems({ close }: { close: () => void })}
         <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
     {/snippet}
+    {#snippet folderStrip()}
+        {#if pendingFolder}
+            <ChatFolderStrip folder={pendingFolder} onChoose={chooseFolder} />
+        {/if}
+    {/snippet}
     {#snippet toolbar()}
         <ApprovalModeMenu
             mode={userPreferences.get('approvalMode')}
@@ -252,15 +258,6 @@
             hasLocalFolder={pendingFolder !== null}
             onChange={(mode) => userPreferences.set('approvalMode', mode)} />
     {/snippet}
-    {#if canUseFolders && pendingFolder}
-        <div class="mt-1 flex">
-            <ChatFolderMenu
-                class="min-w-0"
-                folder={pendingFolder}
-                emptyLabel="Work in a folder"
-                onChoose={chooseFolder} />
-        </div>
-    {/if}
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"
