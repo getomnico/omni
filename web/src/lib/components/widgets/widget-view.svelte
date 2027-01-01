@@ -12,13 +12,14 @@
     let spec = $derived(result?.kind === 'elements' ? parseWidgetSpec(message.toolUse.input) : null)
 </script>
 
-<div class="not-prose">
+<div class="not-prose @container">
     {#if message.status === 'running'}
         <Skeleton class="h-40 w-full rounded-xl" />
     {:else if result?.kind === 'component'}
         <ArtifactInline artifact={{ ...result.artifact, key: message.toolUse.id }} />
     {:else if spec}
-        <div class="bg-card text-card-foreground flex flex-col gap-5 rounded-xl border p-5">
+        <div
+            class="bg-card text-card-foreground flex flex-col gap-6 rounded-xl border p-4 @lg:gap-8 @lg:p-6">
             <WidgetElements elements={spec.elements} widgetId={message.toolUse.id} />
         </div>
     {/if}

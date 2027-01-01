@@ -922,8 +922,9 @@ Opened by `⌘K`, by "Search" in the sidebar, and closed by `Esc` or `⌘K` agai
 
 Charts, tables and model-generated widgets rendered inside an assistant message.
 
-- **Layout**: `rounded-xl border bg-card p-4`, full column width, placed in the message's `space-y-4` flow, never overlapping the Composer. Content taller than `max-h-96` scrolls inside the card.
-- **Components**: optional header row `mb-3 flex items-center justify-between`: title `text-sm font-medium` left; `icon-sm` ghost buttons right (Expand, which opens the split pane of 3.7; Download where it applies). Charts follow 4.19. Tables use the DataTable cell styles without the outer container. Buttons inside a widget are `outline sm`, with at most one `default sm`.
+- **Layout**: `rounded-xl border bg-card p-4`, `p-6` at chat width, full column width, placed in the message's `space-y-4` flow, never overlapping the Composer. That is the only border: elements inside are separated by `gap-6` (`gap-8` at chat width) and `border-border` dividers, never by nested cards. Sizes respond to the card's width, not the window's.
+- **Components**: element titles are `text-base font-semibold`. Metrics are borderless, in 2 to 4 columns chosen so none is left alone on a row, with values on a shared line. Charts follow 4.19. Tables use the DataTable cell styles and run to the card's edges; only long text wraps, and a table wider than the card scrolls under a fixed first column with a fade at the edge. Files are rows with dividers. Sections are divider rows. Options longer than a few words get a line each at full width. Buttons are `outline sm`, with at most one `default` submit button per form.
+- **Submitted answers**: a user message bubble with only the fields that were filled in, then "15 left blank".
 - **Tokens only**: widget content uses the type scale, the spacing scale and `--chart-1` to `--chart-5`. Generated markup is checked for colour literals before it is rendered.
 - **States**: loading is a `h-40` skeleton inside the card. A widget that fails to render is an InlineAlert `danger` inside the card ("Couldn't display this widget") with Details. An artifact card that opens in the split pane is a single row: file icon, name in `text-sm font-medium`, type as Meta, and a `ChevronRight`.
 

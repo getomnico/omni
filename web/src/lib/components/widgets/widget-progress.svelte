@@ -8,10 +8,11 @@
     let percent = $derived(Math.round((element.value / element.max) * 100))
 </script>
 
-<div class="flex flex-col gap-1.5">
+<div class="flex flex-col gap-2">
     <div class="flex items-baseline justify-between gap-3 text-sm">
-        <span>{element.label}</span>
-        <span class="text-muted-foreground tabular-nums">{element.caption ?? `${percent}%`}</span>
+        <span class="font-medium">{element.label}</span>
+        <span class="text-muted-foreground text-right tabular-nums"
+            >{element.caption ?? `${percent}%`}</span>
     </div>
-    <Progress value={element.value} max={element.max} class="h-2" />
+    <Progress value={element.value} max={element.max} class="bg-accent h-1.5" />
 </div>
