@@ -1,6 +1,25 @@
 use shared::{DatabaseConfig, RedisConfig};
 use std::env;
 use std::process;
+use tracing::warn;
+
+const DEFAULT_SCHEDULER_INTERVAL_SECONDS: u64 = 30;
+
+/// Every deployment passes `SCHEDULER_POLL_INTERVAL_SECONDS`, which used to be ignored in favour of
+/// `SCHEDULER_INTERVAL_SECONDS`. The old name still wins, for installs that set it by hand.
+fn scheduler_interval_seconds(get: impl Fn(&str) -> Option<String>) -> u64 {
+    for name in [
+        "SCHEDULER_INTERVAL_SECONDS",
+        "SCHEDULER_POLL_INTERVAL_SECONDS",
+    ] {
+        let Some(value) = get(name) else { continue };
+        match value.trim().parse::<u64>() {
+            Ok(seconds) if seconds > 0 => return seconds,
+            _ => warn!("Ignoring {name}={value:?}: it must be a whole number of seconds above 0"),
+        }
+    }
+    DEFAULT_SCHEDULER_INTERVAL_SECONDS
+}
 
 #[derive(Debug, Clone)]
 pub struct ConnectorManagerConfig {
@@ -51,10 +70,7 @@ impl ConnectorManagerConfig {
             .parse::<usize>()
             .unwrap_or(3);
 
-        let scheduler_interval_seconds = env::var("SCHEDULER_INTERVAL_SECONDS")
-            .unwrap_or_else(|_| "30".to_string())
-            .parse::<u64>()
-            .unwrap_or(30);
+        let scheduler_interval_seconds = scheduler_interval_seconds(|name| env::var(name).ok());
 
         let stale_sync_timeout_minutes = env::var("STALE_SYNC_TIMEOUT_MINUTES")
             .unwrap_or_else(|_| "60".to_string())
@@ -107,6 +123,41 @@ impl ConnectorManagerConfig {
             sync_backoff_max_seconds,
             sync_max_consecutive_failures,
             connector_demand_url,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn interval(vars: &[(&str, &str)]) -> u64 {
+        scheduler_interval_seconds(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn scheduler_interval_comes_from_the_setting_deployments_pass() {
+        assert_eq!(interval(&[("SCHEDULER_POLL_INTERVAL_SECONDS", "90")]), 90);
+        assert_eq!(interval(&[]), 30);
+    }
+
+    #[test]
+    fn old_scheduler_interval_name_wins() {
+        let vars = [
+            ("SCHEDULER_POLL_INTERVAL_SECONDS", "60"),
+            ("SCHEDULER_INTERVAL_SECONDS", "3600"),
+        ];
+        assert_eq!(interval(&vars), 3600);
+    }
+
+    #[test]
+    fn unusable_scheduler_intervals_are_ignored() {
+        for value in ["0", "", "-5", "1m"] {
+            assert_eq!(interval(&[("SCHEDULER_POLL_INTERVAL_SECONDS", value)]), 30);
         }
     }
 }
