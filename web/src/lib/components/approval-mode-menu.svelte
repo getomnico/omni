@@ -1,6 +1,7 @@
 <script lang="ts">
-    import { Check, ChevronDown } from '@lucide/svelte'
+    import { Check } from '@lucide/svelte'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+    import * as Tooltip from '$lib/components/ui/tooltip'
     import type { ApprovalMode } from '$lib/types/approvals'
     import { cn } from '$lib/utils'
 
@@ -10,10 +11,9 @@
         autoAllowed: boolean
         hasLocalFolder: boolean
         onChange: (mode: ApprovalMode) => void
-        class?: string
     }
 
-    let { mode, autoAllowed, hasLocalFolder, onChange, class: className }: Props = $props()
+    let { mode, autoAllowed, hasLocalFolder, onChange }: Props = $props()
 
     let open = $state(false)
     const LABELS: Record<ApprovalMode, string> = { ask: 'Ask first', auto: 'Auto-approve' }
@@ -37,19 +37,31 @@
 {/snippet}
 
 <DropdownMenu.Root bind:open>
-    <DropdownMenu.Trigger
-        aria-label={`Approvals: ${LABELS[current]}`}
-        class={cn(
-            'text-muted-foreground hover:text-foreground hover:bg-accent flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-normal transition-colors duration-150 pointer-coarse:h-9',
-            open && 'bg-accent text-foreground',
-            className,
-        )}>
-        {LABELS[current]}
-        <ChevronDown class="size-3 shrink-0" />
-    </DropdownMenu.Trigger>
+    <Tooltip.Provider delayDuration={300}>
+        <Tooltip.Root disabled={open} ignoreNonKeyboardFocus>
+            <Tooltip.Trigger>
+                {#snippet child({ props })}
+                    <DropdownMenu.Trigger
+                        {...props}
+                        aria-label={`Approvals: ${LABELS[current]}`}
+                        class={cn(
+                            'text-muted-foreground hover:text-foreground hover:bg-accent flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-2 text-sm font-normal transition-colors duration-150 pointer-coarse:h-9',
+                            open && 'bg-accent text-foreground',
+                        )}>
+                        {LABELS[current]}
+                    </DropdownMenu.Trigger>
+                {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Change permissions</Tooltip.Content>
+        </Tooltip.Root>
+    </Tooltip.Provider>
     <DropdownMenu.Content
-        align="end"
+        side="top"
+        align="start"
         class="w-72 data-[state=closed]:animate-none data-[state=open]:animate-none">
+        <DropdownMenu.Label class="text-muted-foreground font-normal">
+            How should Omni’s changes be approved?
+        </DropdownMenu.Label>
         {@render option('ask', 'Omni asks before every change')}
         {@render option(
             'auto',

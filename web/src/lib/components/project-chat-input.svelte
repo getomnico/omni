@@ -229,6 +229,7 @@
         addMenuItems={canUseFolders ? folderMenuItems : undefined}
         onFilesDropped={attachFiles}
         {attachments}
+        {toolbar}
         {models}
         {autoAvailable}
         {selectedModelId}
@@ -244,21 +245,22 @@
     {#snippet folderMenuItems({ close }: { close: () => void })}
         <ChatFolderMenuItems folder={pendingFolder} onChoose={chooseFolder} {close} />
     {/snippet}
-    <div class="mt-1 flex items-center gap-2">
-        {#if canUseFolders && pendingFolder}
+    {#snippet toolbar()}
+        <ApprovalModeMenu
+            mode={userPreferences.get('approvalMode')}
+            autoAllowed={skipApprovalsEnabled}
+            hasLocalFolder={pendingFolder !== null}
+            onChange={(mode) => userPreferences.set('approvalMode', mode)} />
+    {/snippet}
+    {#if canUseFolders && pendingFolder}
+        <div class="mt-1 flex">
             <ChatFolderMenu
                 class="min-w-0"
                 folder={pendingFolder}
                 emptyLabel="Work in a folder"
                 onChoose={chooseFolder} />
-        {/if}
-        <ApprovalModeMenu
-            class="ml-auto"
-            mode={userPreferences.get('approvalMode')}
-            autoAllowed={skipApprovalsEnabled}
-            hasLocalFolder={pendingFolder !== null}
-            onChange={(mode) => userPreferences.set('approvalMode', mode)} />
-    </div>
+        </div>
+    {/if}
 </div>
 {#if messageSent && !submitting && createdChatId}
     <a href={resolve(`/chat/${createdChatId}`)} class="mt-2 inline-block text-sm underline"
