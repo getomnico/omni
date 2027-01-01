@@ -1,0 +1,48 @@
+{
+  "groups": {
+    "finance@example.com": ["alice@example.com"],
+    "everyone@example.com": ["alice@example.com", "bob@example.com"]
+  },
+  "docs": [
+    {
+      "id": "d-public",
+      "title": "Canteen menu",
+      "text": "upgradecheck marzipan canteen menu on fridays for all staff",
+      "permissions": { "public": true }
+    },
+    {
+      "id": "d-alice",
+      "title": "Alice salary review",
+      "text": "upgradecheck saffron salary review written for alice only",
+      "permissions": { "users": ["alice@example.com"] }
+    },
+    {
+      "id": "d-bob",
+      "title": "Bob travel plan",
+      "text": "upgradecheck turmeric travel plan written for bob only",
+      "permissions": { "users": ["bob@example.com"] }
+    },
+    {
+      "id": "d-finance",
+      "title": "Finance forecast",
+      "text": "upgradecheck cardamom forecast for the finance group",
+      "permissions": { "groups": ["finance@example.com"] }
+    },
+    {
+      "id": "d-everyone",
+      "title": "Team handbook",
+      "text": "upgradecheck paprika handbook for the group with alice and bob",
+      "permissions": { "groups": ["everyone@example.com"] }
+    },
+    {
+      "id": "d-nobody",
+      "title": "Sealed letter",
+      "text": "upgradecheck fenugreek letter that nobody here may read",
+      "permissions": { "users": ["stranger@example.com"] }
+    }
+  ],
+  "site": {
+    "/": { "title": "Test site", "text": "upgradecheck website front page about oregano" },
+    "/about": { "title": "About the test site", "text": "upgradecheck website page about rosemary" }
+  }
+}

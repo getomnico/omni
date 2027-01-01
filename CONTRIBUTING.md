@@ -111,6 +111,8 @@ The Rust connector SDK's MCP tests use the Python SDK's environment, so run `cd 
 
 The browser tests start their own database and Redis, plus stand-ins for the AI service and the searcher. They need Playwright's Chromium: run `npx playwright install chromium` once first.
 
+Before a release, run the [upgrade tests](tests/upgrade/README.md). They upgrade a seeded install from the last release to the new version.
+
 Rust package names are in each `Cargo.toml`. Set `RUST_LOG=debug` to see logs.
 
 ### Writing Tests
