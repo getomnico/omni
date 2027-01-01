@@ -14,6 +14,14 @@ variable "github_org" {
   type        = string
 }
 
+# The release's Terraform package sets this to its own version, so each upgrade changes the images.
+# That is what makes terraform apply run the migrations and restart every service and connector.
+variable "omni_version" {
+  description = "Omni version to run, such as 0.2.6. Leave it unset to run the version this package came with"
+  type        = string
+  default     = "latest"
+}
+
 # Optional Variables with Defaults
 variable "region" {
   description = "AWS region"

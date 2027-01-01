@@ -24,6 +24,11 @@ variable "github_org" {
   type        = string
 }
 
+variable "omni_version" {
+  description = "Tag of the Omni images"
+  type        = string
+}
+
 variable "custom_domain" {
   description = "Custom domain for the application"
   type        = string
