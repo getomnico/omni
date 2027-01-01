@@ -7,8 +7,9 @@ export DATABASE_URL="postgresql://${DATABASE_USERNAME}:${ENCODED_PASSWORD}@${DAT
 
 MIGRATIONS_DIR="/migrations"
 
+# Without -U, pg_isready looks up the name of the container's user, which may not have one.
 wait_until=$((SECONDS + ${DATABASE_WAIT_SECONDS:-60}))
-until pg_isready -q -h "$DATABASE_HOST" -p "$DATABASE_PORT"; do
+until pg_isready -q -h "$DATABASE_HOST" -p "$DATABASE_PORT" -U "$DATABASE_USERNAME"; do
     if (( SECONDS >= wait_until )); then
         echo "ERROR: no answer from the database at $DATABASE_HOST:$DATABASE_PORT" >&2
         exit 1
