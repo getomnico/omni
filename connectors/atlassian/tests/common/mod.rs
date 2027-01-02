@@ -1,12 +1,23 @@
+#![allow(dead_code)]
+
+pub mod builders;
 pub mod mock_atlassian;
 
 use anyhow::Result;
+use builders::SOURCE_ID;
 use mock_atlassian::MockAtlassianApi;
+use omni_atlassian_connector::access::Principals;
+use omni_atlassian_connector::models::{AtlassianConnectorState, AtlassianSyncCheckpoint};
+use omni_atlassian_connector::pending::PendingChanges;
+use omni_atlassian_connector::user_resolver::{AtlassianProduct, UserResolver};
 use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState, config::ConnectorManagerConfig, create_app, remote_mcp::gateway::RemoteMcpGateway,
 };
-use omni_connector_sdk::SdkClient;
+use omni_connector_sdk::{
+    ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions, SdkClient,
+    SyncContext,
+};
 use redis::AsyncCommands;
 use shared::AIClient;
 use shared::ObjectStorage;
@@ -16,7 +27,9 @@ use shared::storage::postgres::PostgresStorage;
 use shared::test_environment::TestEnvironment;
 use shared::test_utils::{TEST_CALLER_SECRET, test_callers};
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 
@@ -30,6 +43,8 @@ pub struct TestFixture {
     pub sdk_client: SdkClient,
     pub state: AppState,
     pub pool: PgPool,
+    /// The last sync that saved its checkpoint.
+    last_success: Mutex<Option<String>>,
     _test_env: TestEnvironment,
     _server_handle: tokio::task::JoinHandle<()>,
 }
@@ -154,7 +169,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
         &connector_secrets.secret_for("atlassian")?,
     )?;
 
-    let mock_api = Arc::new(MockAtlassianApi::new());
+    let mock_api = Arc::new(MockAtlassianApi::default());
 
     let pool = test_env.db_pool.pool().clone();
 
@@ -163,6 +178,7 @@ pub async fn setup_test_fixture(source_type: String) -> Result<TestFixture> {
         sdk_client,
         state: app_state,
         pool,
+        last_success: Mutex::new(None),
         _test_env: test_env,
         _server_handle: server_handle,
     })
@@ -178,7 +194,7 @@ async fn seed_atlassian_source(pool: &PgPool, source_type: String) -> Result<()>
     // Update the existing test source to be an Atlassian source
     sqlx::query(
         r#"
-        UPDATE sources SET source_type = $1, name = $2
+        UPDATE sources SET source_type = $1, name = $2, scope = 'org'
         WHERE id = $3
         "#,
     )
@@ -208,21 +224,16 @@ async fn seed_atlassian_source(pool: &PgPool, source_type: String) -> Result<()>
     Ok(())
 }
 
-/// Count events in the connector_events_queue
-pub async fn count_queued_events(pool: &PgPool) -> Result<i64> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM connector_events_queue")
-        .fetch_one(pool)
-        .await?;
-    Ok(row.0)
-}
-
-/// Get all queued events with their payloads
-pub async fn get_queued_events(pool: &PgPool) -> Result<Vec<serde_json::Value>> {
+/// Returns the queued events and empties the queue.
+pub async fn take_queued_events(pool: &PgPool) -> Result<Vec<serde_json::Value>> {
     let rows = sqlx::query_as::<_, (serde_json::Value,)>(
         "SELECT payload FROM connector_events_queue ORDER BY created_at",
     )
     .fetch_all(pool)
     .await?;
+    sqlx::query("DELETE FROM connector_events_queue")
+        .execute(pool)
+        .await?;
     Ok(rows.into_iter().map(|(p,)| p).collect())
 }
 
@@ -238,4 +249,226 @@ pub async fn get_queued_events_by_type(
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|(p,)| p).collect())
+}
+
+pub fn principals(users: &[&str], groups: &[&str]) -> Principals {
+    Principals {
+        anyone: false,
+        users: users.iter().map(|id| id.to_string()).collect(),
+        groups: groups.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
+/// What a sync sent to the index.
+#[derive(Debug, Default)]
+pub struct Synced {
+    documents: BTreeMap<String, DocumentPermissions>,
+    details: BTreeMap<String, (DocumentMetadata, DocumentAttributes)>,
+    content_ids: BTreeMap<String, String>,
+    pub deleted: Vec<String>,
+    pub memberships: BTreeMap<String, Vec<String>>,
+}
+
+impl Synced {
+    pub fn document_ids(&self) -> Vec<&str> {
+        self.documents.keys().map(String::as_str).collect()
+    }
+
+    pub fn details(&self, document_id: &str) -> &(DocumentMetadata, DocumentAttributes) {
+        &self.details[document_id]
+    }
+
+    pub async fn text(&self, fixture: &TestFixture, document_id: &str) -> Result<String> {
+        let content_id = &self.content_ids[document_id];
+        Ok(fixture.state.content_storage.get_text(content_id).await?)
+    }
+
+    pub fn is_public(&self, document_id: &str) -> bool {
+        self.documents[document_id].public
+    }
+
+    pub fn group_names(&self, document_id: &str) -> &[String] {
+        &self.documents[document_id].groups
+    }
+
+    pub fn members(&self, group: &str) -> Vec<&str> {
+        let emails = self.memberships.get(group).into_iter().flatten();
+        emails.map(|email| account_of(email)).collect()
+    }
+
+    /// Everyone who can find the document, either by name or through a group.
+    pub fn readers(&self, document_id: &str) -> Vec<&str> {
+        let permissions = &self.documents[document_id];
+        let mut readers: Vec<&str> = permissions.users.iter().map(|e| account_of(e)).collect();
+        for group in &permissions.groups {
+            readers.extend(self.members(group));
+        }
+        readers.sort();
+        readers.dedup();
+        readers
+    }
+}
+
+fn account_of(email: &str) -> &str {
+    email.strip_suffix("@example.com").expect("a test address")
+}
+
+/// Runs syncs whose documents arrive but whose checkpoints are lost.
+pub async fn without_checkpoint<T>(
+    fixture: &TestFixture,
+    syncs: impl AsyncFnOnce() -> Result<T>,
+) -> Result<T> {
+    let before = fixture.last_success.lock().unwrap().clone();
+    let result = syncs().await;
+    *fixture.last_success.lock().unwrap() = before;
+    result
+}
+
+/// A sync that was cut off after its first attempt. Each attempt loads what the
+/// previous one saved.
+pub struct InterruptedSync {
+    ctx: SyncContext,
+    resolver: Arc<UserResolver>,
+}
+
+impl InterruptedSync {
+    pub async fn start(fixture: &TestFixture, product: AtlassianProduct) -> Result<Self> {
+        let sync_run_id = fixture
+            .sdk_client
+            .create_sync_run(SOURCE_ID, SyncType::Full)
+            .await?;
+        Ok(Self {
+            ctx: SyncContext::new(
+                fixture.sdk_client.clone(),
+                sync_run_id,
+                SOURCE_ID.to_string(),
+                "atlassian".to_string(),
+                SyncType::Full,
+                Arc::new(AtomicBool::new(false)),
+            ),
+            resolver: Arc::new(UserResolver::new(
+                fixture.mock_api.clone(),
+                product,
+                HashMap::new(),
+            )),
+        })
+    }
+
+    /// Returns what the run's checkpoint holds afterwards, and the documents sent.
+    pub async fn attempt(
+        &self,
+        fixture: &TestFixture,
+        sync: impl AsyncFnOnce(
+            Arc<UserResolver>,
+            &SyncContext,
+            &PendingChanges<'_>,
+            AtlassianSyncCheckpoint,
+        ) -> Result<()>,
+    ) -> Result<(AtlassianSyncCheckpoint, Vec<String>)> {
+        let before = self.saved(fixture).await?;
+        let pending = PendingChanges::load(&self.ctx, before.sync_run_id.as_deref())
+            .await?
+            .with_resume_points(AtlassianSyncCheckpoint {
+                sync_run_id: Some(self.ctx.sync_run_id().to_string()),
+                ..Default::default()
+            });
+        sync(self.resolver.clone(), &self.ctx, &pending, before).await?;
+        fixture.sdk_client.flush_all().await?;
+        let mut documents: Vec<String> = take_queued_events(&fixture.pool)
+            .await?
+            .into_iter()
+            .filter_map(|event| Some(event["document_id"].as_str()?.to_string()))
+            .collect();
+        documents.sort();
+        Ok((self.saved(fixture).await?, documents))
+    }
+
+    async fn saved(&self, fixture: &TestFixture) -> Result<AtlassianSyncCheckpoint> {
+        let (checkpoint,): (Option<serde_json::Value>,) =
+            sqlx::query_as("SELECT checkpoint FROM sync_runs WHERE id = $1")
+                .bind(self.ctx.sync_run_id())
+                .fetch_one(&fixture.pool)
+                .await?;
+        Ok(checkpoint
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
+    }
+}
+
+pub async fn connector_state(fixture: &TestFixture) -> Result<AtlassianConnectorState> {
+    let state = fixture.sdk_client.get_connector_state(SOURCE_ID).await?;
+    Ok(serde_json::from_value(state.expect("a saved state"))?)
+}
+
+/// Runs one sync and collects the result from the queue. Every account has the address {id}@example.com.
+pub async fn run_sync<T>(
+    fixture: &TestFixture,
+    product: AtlassianProduct,
+    sync: impl AsyncFnOnce(Arc<UserResolver>, &SyncContext, &PendingChanges<'_>) -> Result<T>,
+) -> Result<(T, Synced)> {
+    let sync_run_id = fixture
+        .sdk_client
+        .create_sync_run(SOURCE_ID, SyncType::Incremental)
+        .await?;
+    let ctx = SyncContext::new(
+        fixture.sdk_client.clone(),
+        sync_run_id.clone(),
+        SOURCE_ID.to_string(),
+        "atlassian".to_string(),
+        SyncType::Incremental,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let resolver = Arc::new(UserResolver::new(
+        fixture.mock_api.clone(),
+        product,
+        HashMap::new(),
+    ));
+
+    let last_success = fixture.last_success.lock().unwrap().clone();
+    let pending = PendingChanges::load(&ctx, last_success.as_deref()).await?;
+    let result = match sync(resolver, &ctx, &pending).await {
+        Ok(result) => result,
+        Err(e) => {
+            fixture
+                .sdk_client
+                .fail(&sync_run_id, &e.to_string())
+                .await?;
+            return Err(e);
+        }
+    };
+    fixture.sdk_client.flush_all().await?;
+    fixture.sdk_client.complete(&sync_run_id).await?;
+    *fixture.last_success.lock().unwrap() = Some(sync_run_id);
+
+    let mut synced = Synced::default();
+    for event in take_queued_events(&fixture.pool).await? {
+        match serde_json::from_value(event)? {
+            ConnectorEvent::DocumentCreated {
+                document_id,
+                content_id,
+                metadata,
+                permissions,
+                attributes,
+                ..
+            } => {
+                let attributes = attributes.expect("attributes");
+                synced
+                    .details
+                    .insert(document_id.clone(), (metadata, attributes));
+                synced.content_ids.insert(document_id.clone(), content_id);
+                synced.documents.insert(document_id, permissions);
+            }
+            ConnectorEvent::DocumentDeleted { document_id, .. } => synced.deleted.push(document_id),
+            ConnectorEvent::GroupMembershipSync {
+                group_email,
+                member_emails,
+                ..
+            } => {
+                synced.memberships.insert(group_email, member_emails);
+            }
+            other => panic!("Unexpected event {:?}", other),
+        }
+    }
+    Ok((result, synced))
 }

@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use time::OffsetDateTime;
 
 use omni_atlassian_connector::models::{
-    ConfluenceContent, ConfluenceCqlPage, ConfluenceCqlSpace, ConfluenceCqlVersion, ConfluencePage,
-    ConfluencePageBody, ConfluencePageLinks, ConfluencePageStatus, ConfluenceVersion, JiraFields,
-    JiraIssue, JiraIssueType, JiraProject, JiraStatus, JiraStatusCategory,
+    ConfluenceContent, ConfluencePage, ConfluencePageBody, ConfluencePageLinks,
+    ConfluencePageStatus, ConfluenceSpace, ConfluenceVersion, JiraFields, JiraIssue, JiraIssueType,
+    JiraProject, JiraStatus, JiraStatusCategory,
 };
 
 const TEST_BASE_URL: &str = "https://test-company.atlassian.net";
@@ -26,6 +26,13 @@ async fn test_confluence_page_to_connector_event() {
         TEST_BASE_URL,
         "content-abc".to_string(),
         permissions,
+        &ConfluenceSpace {
+            id: "100".to_string(),
+            key: "ENG".to_string(),
+            name: "Engineering".to_string(),
+            r#type: "global".to_string(),
+        },
+        Some("Ada".to_string()),
     );
 
     match event {
@@ -111,78 +118,6 @@ async fn test_confluence_page_extract_plain_text() {
     assert_eq!(text, "Hello world");
 }
 
-#[tokio::test]
-async fn test_cql_page_conversion() {
-    let cql_page = ConfluenceCqlPage {
-        id: "111".to_string(),
-        title: "CQL Page".to_string(),
-        status: "current".to_string(),
-        content_type: "page".to_string(),
-        space: Some(ConfluenceCqlSpace {
-            id: Some(222),
-            key: "DEV".to_string(),
-            name: "Development".to_string(),
-        }),
-        version: Some(ConfluenceCqlVersion {
-            number: 3,
-            when: "2024-06-15T10:00:00.000Z".to_string(),
-            minor_edit: false,
-        }),
-        body: None,
-        links: None,
-    };
-
-    let page = cql_page.into_confluence_page();
-    assert!(page.is_some());
-
-    let page = page.unwrap();
-    assert_eq!(page.id, "111");
-    assert_eq!(page.title, "CQL Page");
-    assert_eq!(page.space_id, "222");
-    assert_eq!(page.version.number, 3);
-    assert_eq!(page.status, ConfluencePageStatus::Current);
-}
-
-#[tokio::test]
-async fn test_cql_page_conversion_without_space_returns_none() {
-    let cql_page = ConfluenceCqlPage {
-        id: "111".to_string(),
-        title: "No Space Page".to_string(),
-        status: "current".to_string(),
-        content_type: "page".to_string(),
-        space: None,
-        version: Some(ConfluenceCqlVersion {
-            number: 1,
-            when: "2024-01-01T00:00:00.000Z".to_string(),
-            minor_edit: false,
-        }),
-        body: None,
-        links: None,
-    };
-
-    assert!(cql_page.into_confluence_page().is_none());
-}
-
-#[tokio::test]
-async fn test_cql_page_conversion_without_version_returns_none() {
-    let cql_page = ConfluenceCqlPage {
-        id: "111".to_string(),
-        title: "No Version Page".to_string(),
-        status: "current".to_string(),
-        content_type: "page".to_string(),
-        space: Some(ConfluenceCqlSpace {
-            id: Some(222),
-            key: "DEV".to_string(),
-            name: "Development".to_string(),
-        }),
-        version: None,
-        body: None,
-        links: None,
-    };
-
-    assert!(cql_page.into_confluence_page().is_none());
-}
-
 // --- Helpers ---
 
 fn make_test_confluence_page() -> ConfluencePage {
@@ -253,7 +188,8 @@ fn make_test_jira_issue() -> JiraIssue {
             labels: None,
             comment: None,
             components: None,
-            security: None,
+            security: Some(None),
+            issuerestriction: None,
             extra_fields: HashMap::new(),
         },
     }
