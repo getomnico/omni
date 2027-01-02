@@ -10,7 +10,8 @@ pub enum DocumentAccess<'a> {
     /// Only what the user with this email address can read.
     User(&'a str),
     /// Everything except what other users connected with a login of their own. For admin API
-    /// keys. `user_id` is the owner of the key, who still gets their own connections.
+    /// keys. `user_id` is the owner of the key, who still gets their own connections until
+    /// they remove them.
     Admin { user_id: Option<&'a str> },
 }
 
@@ -38,7 +39,8 @@ impl DocumentRead {
             DocumentAccess::Admin { user_id } => {
                 let hidden: Vec<String> = sqlx::query_scalar(
                     "SELECT quote_literal(id) FROM sources
-                     WHERE config ? 'user_login' AND created_by IS DISTINCT FROM $1",
+                     WHERE config ? 'user_login'
+                       AND (is_deleted OR created_by IS DISTINCT FROM $1)",
                 )
                 .bind(user_id)
                 .fetch_all(&mut *tx)

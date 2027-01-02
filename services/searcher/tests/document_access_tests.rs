@@ -464,6 +464,18 @@ async fn admin_access_leaves_out_what_other_users_connected_themselves() -> Resu
         let (_, text) = orchard.request(Method::GET, &uri, None).await?;
         assert_eq!(text.contains("bobonly"), sees_it, "{admin:?}: {text}");
     }
+
+    // The documents of a removed connection stay until the cleanup, but nobody gets them.
+    sqlx::query("UPDATE sources SET is_deleted = true, is_active = false WHERE id = $1")
+        .bind(&own_source)
+        .execute(pool)
+        .await?;
+    let open = json!({
+        "query": "", "document_id": bobs, "admin_access": true,
+        "admin_user_id": orchard.user_ids[BOB],
+    });
+    let (status, text) = orchard.request(Method::POST, "/search", Some(open)).await?;
+    assert_ne!(status, StatusCode::OK, "{text}");
     Ok(())
 }
 
