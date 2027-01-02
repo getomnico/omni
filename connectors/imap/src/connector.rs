@@ -9,12 +9,18 @@ use omni_connector_sdk::{
 };
 use serde_json::{Value as JsonValue, json};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::timeout;
 use tracing::warn;
 
 use crate::client::ImapSession;
 use crate::config::{ImapAccountConfig, ImapCredentials};
 use crate::models::ImapConnectorState;
 use crate::sync::SyncManager;
+
+/// The connector manager gives up on an action after 30 seconds, so a server that never
+/// answers has to be reported before then.
+const ACTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct ImapConnector {
     sync_manager: Arc<SyncManager>,
@@ -30,8 +36,12 @@ impl ImapConnector {
         config: &ImapAccountConfig,
         credentials: &ImapCredentials,
     ) -> Result<JsonValue> {
-        let connected =
-            ImapSession::connect(config, &credentials.username, &credentials.password).await;
+        let connected = timeout(
+            ACTION_CONNECT_TIMEOUT,
+            ImapSession::connect(config, &credentials.username, &credentials.password),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("Timed out connecting to the IMAP server")));
         let mut session = match connected {
             Ok(session) => session,
             // The check itself worked, so its answer is a result and not a failed action.

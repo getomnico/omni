@@ -9,7 +9,7 @@ use omni_imap_connector::connector::ImapConnector;
 use omni_imap_connector::sync::SyncManager;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
@@ -101,4 +101,26 @@ async fn credentials_check_reports_an_unreachable_server() {
         body["result"],
         json!({ "authenticated": false, "reason": "server" })
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn credentials_check_answers_before_the_connector_manager_gives_up() {
+    // Connections are queued but never answered.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+
+    let connector = ImapConnector::new(Arc::new(SyncManager::new()));
+    let started = Instant::now();
+    connector
+        .execute_action(
+            "validate_credentials",
+            json!({}),
+            Some(credential()),
+            Some(source(port)),
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
