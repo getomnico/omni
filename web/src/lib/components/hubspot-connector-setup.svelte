@@ -98,15 +98,13 @@
     {open}
     title="Add HubSpot"
     logo={hubspotLogo}
-    description="Uses a HubSpot service key."
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
     onCancel={handleCancel}>
     <Section title="1. Create a service key">
         <p class="text-muted-foreground text-sm">
-            In HubSpot, open Development, then Keys, then Service keys, and create a key with these
-            read-only scopes. Omni uses it only to sync.
+            In HubSpot, go to Development, Keys, Service keys. Create a key with these scopes:
         </p>
         <ul class="text-muted-foreground list-disc pl-5 text-sm">
             {#each scopes as scope}
