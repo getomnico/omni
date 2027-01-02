@@ -90,7 +90,9 @@ def map_task_to_document(
     task_name = task.get("name", "Untitled")
 
     assignees = task.get("assignees", [])
-    assignee_names = ",".join(a.get("username", "") for a in assignees if a.get("username"))
+    assignee_names = ",".join(
+        a.get("username", "") for a in assignees if a.get("username")
+    )
     assignee_emails = ",".join(a.get("email", "") for a in assignees if a.get("email"))
 
     tags = task.get("tags", [])
@@ -123,7 +125,11 @@ def map_task_to_document(
         ),
         permissions=DocumentPermissions(
             public=False,
-            groups=[hierarchy.get_permission_group(task.get("list", {}).get("id", ""), team_id)],
+            groups=[
+                hierarchy.get_permission_group(
+                    task.get("list", {}).get("id", ""), team_id
+                )
+            ],
         ),
         attributes={
             "source_type": "clickup",
@@ -230,7 +236,7 @@ def map_doc_to_document(
             updated_at=_from_unix_ms(doc.get("date_updated")),
             content_type="doc",
             mime_type="text/plain",
-            url=None,
+            url=f"https://app.clickup.com/{team_id}/v/dc/{doc['id']}",
         ),
         permissions=DocumentPermissions(
             public=False,

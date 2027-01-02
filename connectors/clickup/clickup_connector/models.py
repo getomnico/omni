@@ -41,7 +41,9 @@ class ClickUpSourceConfig:
 
         return cls(
             api_url=api_url_value if isinstance(api_url_value, str) else None,
-            include_docs=include_docs_value if isinstance(include_docs_value, bool) else True,
+            include_docs=(
+                include_docs_value if isinstance(include_docs_value, bool) else True
+            ),
             space_filters=_string_set(space_filters_value),
         )
 
@@ -113,7 +115,8 @@ class WorkspaceSyncState:
             else None
         )
         return cls(
-            last_task_updated_ts=_int_value(raw.get("last_task_updated_ts")) or old_last_updated,
+            last_task_updated_ts=_int_value(raw.get("last_task_updated_ts"))
+            or old_last_updated,
             last_doc_updated_ts=_int_value(raw.get("last_doc_updated_ts")),
             in_progress=progress,
         )
@@ -166,7 +169,9 @@ class ClickUpSyncCheckpoint:
         if isinstance(workspaces_value, Mapping):
             for workspace_id, state_value in workspaces_value.items():
                 if isinstance(workspace_id, str) and isinstance(state_value, Mapping):
-                    workspaces[workspace_id] = WorkspaceSyncState.from_mapping(state_value)
+                    workspaces[workspace_id] = WorkspaceSyncState.from_mapping(
+                        state_value
+                    )
         mode_value = raw.get("mode")
         return cls(
             mode=mode_value if isinstance(mode_value, str) else None,
@@ -197,7 +202,8 @@ class ClickUpSyncCheckpoint:
         data: dict[str, object] = {
             "version": CHECKPOINT_VERSION,
             "workspaces": {
-                workspace_id: state.to_json() for workspace_id, state in self.workspaces.items()
+                workspace_id: state.to_json()
+                for workspace_id, state in self.workspaces.items()
             },
         }
         if self.mode is not None:
@@ -336,6 +342,7 @@ class ClickUpApiDocPage(TypedDict, total=False):
     id: str
     name: str
     content: str
+    pages: list["ClickUpApiDocPage"]
 
 
 def _int_value(value: object) -> int:
