@@ -275,6 +275,7 @@ describe('memory calls in the response', () => {
                 status === 'completed'
                     ? JSON.stringify({
                           status: 'saved',
+                          created: true,
                           memory: { id: 'm1', scope: 'user', project_id: null },
                       })
                     : 'Not saved.',
