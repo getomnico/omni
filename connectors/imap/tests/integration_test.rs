@@ -80,6 +80,7 @@ fn test_incremental_sync_flow_builds_thread_correctly() {
         indexed_uids: vec![1],
         messages: HashMap::from([(1, email_root.clone())]),
         skipped_uids: Default::default(),
+        full_sync_run: None,
     };
 
     let mut by_message_id: HashMap<String, u32> =
@@ -93,7 +94,7 @@ fn test_incremental_sync_flow_builds_thread_correctly() {
         "content-1".into(),
         "Test Account",
         None,
-        Some("alice@example.com"),
+        "alice@example.com",
         false,
     );
 
@@ -138,7 +139,7 @@ fn test_incremental_sync_flow_builds_thread_correctly() {
         "content-2".into(),
         "Test Account",
         None,
-        Some("alice@example.com"),
+        "alice@example.com",
         true, // is_update because thread already existed
     );
 
@@ -209,7 +210,7 @@ fn test_incremental_sync_flow_builds_thread_correctly() {
         "content-3".into(),
         "Test Account",
         None,
-        Some("alice@example.com"),
+        "alice@example.com",
         true,
     );
 
@@ -260,6 +261,7 @@ fn test_connector_state_persistence_across_restarts() {
             indexed_uids: vec![100, 101],
             messages: HashMap::from([(100, email1.clone()), (101, email2.clone())]),
             skipped_uids: [102].into_iter().collect(), // One message skipped due to size
+            full_sync_run: None,
         },
     );
 
@@ -354,6 +356,7 @@ fn test_uidvalidity_change_clears_state() {
             m
         },
         skipped_uids: [99].into_iter().collect(),
+        full_sync_run: None,
     };
 
     // Server now reports different UIDVALIDITY
@@ -463,7 +466,7 @@ fn test_email_with_attachment_end_to_end() {
         "content-fin".into(),
         "Finance Mailbox",
         Some("https://mail.example.com/folder/{folder}/uid/{uid}"),
-        Some("finance@example.com"),
+        "finance@example.com",
         false,
     );
 
