@@ -5,6 +5,7 @@ from typing import Any
 
 from omni_connector import Document, DocumentMetadata, DocumentPermissions
 
+from .client import HubSpotAccount
 from .config import HUBSPOT_OBJECT_CONFIGS
 
 
@@ -12,7 +13,9 @@ def map_hubspot_object_to_document(
     object_type: str,
     obj: dict[str, Any],
     content_id: str,
-    portal_id: str | None = None,
+    permissions: DocumentPermissions,
+    owner_email: str | None = None,
+    account: HubSpotAccount | None = None,
 ) -> Document:
     """
     Map a HubSpot object to an Omni Document.
@@ -22,14 +25,16 @@ def map_hubspot_object_to_document(
     - title: Derived from object type (e.g., contact name, deal name)
     - content_id: Pre-stored content reference
     - metadata: Timestamps, URL, author, mime_type
-    - permissions: Set to public (CRM data is org-wide)
+    - permissions: The record's owner and super admins, see access.py
     - attributes: Object type, hubspot properties for filtering
 
     Args:
         object_type: Type of HubSpot object
         obj: HubSpot object data as dict
         content_id: ID from content storage
-        portal_id: Optional HubSpot portal ID for URL generation
+        permissions: Who can find the document
+        owner_email: The record's owner, if they are an active user
+        account: The HubSpot account, for URL generation
 
     Returns:
         Omni Document instance
@@ -53,14 +58,28 @@ def map_hubspot_object_to_document(
     )
 
     # Build HubSpot URL
-    url = _build_hubspot_url(object_type, hubspot_id, portal_id)
+    url = _build_hubspot_url(object_type, hubspot_id, account)
+
+    attributes = {
+        "source_type": "hubspot",
+        "object_type": object_type,
+        "hubspot_id": hubspot_id,
+    }
+    optional = {
+        "owner_email": owner_email,
+        "stage": properties.get("dealstage") or properties.get("hs_pipeline_stage"),
+        "priority": properties.get("hs_ticket_priority")
+        or properties.get("hs_task_priority"),
+        "status": properties.get("hs_task_status"),
+    }
+    attributes.update({key: value for key, value in optional.items() if value})
 
     return Document(
         external_id=external_id,
         title=title,
         content_id=content_id,
         metadata=DocumentMetadata(
-            author=properties.get("hubspot_owner_id"),
+            author=owner_email,
             created_at=created_at,
             updated_at=updated_at,
             url=url,
@@ -68,12 +87,8 @@ def map_hubspot_object_to_document(
             mime_type="text/plain",
             extra=None,
         ),
-        permissions=DocumentPermissions(public=True),
-        attributes={
-            "source_type": "hubspot",
-            "object_type": object_type,
-            "hubspot_id": hubspot_id,
-        },
+        permissions=permissions,
+        attributes=attributes,
     )
 
 
@@ -181,12 +196,12 @@ def _parse_timestamp(value: str | int | None) -> datetime | None:
 def _build_hubspot_url(
     object_type: str,
     hubspot_id: str | None,
-    portal_id: str | None,
+    account: HubSpotAccount | None,
 ) -> str | None:
     """Build URL to the HubSpot record."""
     if not hubspot_id:
         return None
-    if not portal_id:
+    if not account:
         return None
 
     # Map object types to URL paths
@@ -206,4 +221,6 @@ def _build_hubspot_url(
     if not path:
         return None
 
-    return f"https://app.hubspot.com/contacts/{portal_id}/{path}/{hubspot_id}"
+    return (
+        f"https://{account.ui_domain}/contacts/{account.portal_id}/{path}/{hubspot_id}"
+    )

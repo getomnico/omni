@@ -363,7 +363,35 @@
         "aliases": [],
         "default_sync_interval_seconds": 3600
       }
-    ]
+    ],
+    "oauth": {
+      "auth_endpoint": "https://mcp.hubspot.com/oauth/authorize/user",
+      "client_config_provider_template": null,
+      "enrich_endpoint": null,
+      "extra_auth_params": {},
+      "grant_types": null,
+      "identity_scopes": [],
+      "issuer_source_config_key": null,
+      "pkce_required": true,
+      "provider": "hubspot",
+      "registration_endpoint": null,
+      "registration_requires_initial_access_token": false,
+      "resource": null,
+      "scope_separator": " ",
+      "scopes": {
+        "hubspot": {
+          "read": [],
+          "write": []
+        }
+      },
+      "supports_org_oauth": false,
+      "token_endpoint": "https://mcp.hubspot.com/oauth/v3/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "token_response_fields": [],
+      "userinfo_email_field": "email",
+      "userinfo_endpoint": null,
+      "validate_endpoint_urls": false
+    }
   },
   {
     "connector_id": "imap",

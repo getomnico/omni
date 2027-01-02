@@ -2,12 +2,15 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from functools import wraps
 from typing import Any
 
+import httpx
 from hubspot import HubSpot
 
-from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS
+from .access import HubSpotAccess
+from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS, last_modified_property
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,13 @@ class NotFoundError(HubSpotError):
     """Resource not found (404)."""
 
     pass
+
+
+@dataclass(frozen=True)
+class HubSpotAccount:
+    portal_id: str
+    # The host of the account's web app, which differs by data center.
+    ui_domain: str
 
 
 def with_retry(max_retries: int = 3, base_delay: float = 1.0):
@@ -123,13 +133,8 @@ class HubSpotClient:
 
     def __init__(self, access_token: str, base_url: str | None = None):
         """
-        Initialize with OAuth access token or private app token.
-
-        The token should have these scopes:
-        - crm.objects.contacts.read (contacts + engagements)
-        - crm.objects.companies.read
-        - crm.objects.deals.read
-        - tickets
+        Initialize with a service key or access token. The README lists the
+        scopes it needs.
         """
         self._client = HubSpot(access_token=access_token)
         self._access_token = access_token
@@ -164,28 +169,129 @@ class HubSpotClient:
             after=after,
         )
 
-    def _get_api_for_type(self, object_type: str) -> Any:
+    @with_retry(max_retries=3)
+    async def search_modified(
+        self,
+        object_type: str,
+        since_ms: int,
+        after: str | None = None,
+    ) -> Any:
+        """Get a page of objects modified since `since_ms`, oldest first."""
+        modified = last_modified_property(object_type)
+        request = {
+            "filterGroups": [
+                {
+                    "filters": [
+                        {
+                            "propertyName": modified,
+                            "operator": "GTE",
+                            "value": str(since_ms),
+                        }
+                    ]
+                }
+            ],
+            "sorts": [{"propertyName": modified, "direction": "ASCENDING"}],
+            "properties": HUBSPOT_OBJECT_CONFIGS[object_type]["properties"],
+            "limit": BATCH_SIZE,
+        }
+        if after:
+            request["after"] = after
+        api = self._get_api_for_type(object_type, "search_api")
+        return await asyncio.to_thread(
+            api.do_search, public_object_search_request=request
+        )
+
+    @with_retry(max_retries=3)
+    async def get_archived(self, object_type: str, after: str | None = None) -> Any:
+        """Get a page of deleted objects that HubSpot can still restore."""
+        api = self._get_api_for_type(object_type)
+        return await asyncio.to_thread(
+            api.get_page, limit=BATCH_SIZE, after=after, archived=True
+        )
+
+    @with_retry(max_retries=3)
+    async def _get_directory_page(self, api: Any, after: str | None) -> Any:
+        if self._base_url:
+            api.api_client.configuration.host = self._base_url
+        return await asyncio.to_thread(api.get_page, limit=BATCH_SIZE, after=after)
+
+    async def _list_directory(self, api: Any) -> list[Any]:
+        items: list[Any] = []
+        after: str | None = None
+        while True:
+            page = await self._get_directory_page(api, after)
+            items.extend(page.results)
+            if not (page.paging and page.paging.next and page.paging.next.after):
+                return items
+            after = page.paging.next.after
+
+    async def get_access(self, super_admins_group: str) -> HubSpotAccess:
+        """Read who owns records and who is a super admin.
+
+        The list of owners also has queues, which have no address, and people
+        from a connected Salesforce who can't sign in to HubSpot. The list of
+        users doesn't say who is deactivated, but those aren't active owners.
+        """
+        owners = await self._list_directory(self._client.crm.owners.owners_api)
+        users = await self._list_directory(self._client.settings.users.users_api)
+        user_ids = {user.id for user in users}
+        active = [
+            owner
+            for owner in owners
+            if owner.email and not owner.archived and str(owner.user_id) in user_ids
+        ]
+        active_ids = {str(owner.user_id) for owner in active}
+        return HubSpotAccess(
+            super_admins_group=super_admins_group,
+            super_admin_emails=sorted(
+                {
+                    user.email.lower()
+                    for user in users
+                    if user.super_admin and user.id in active_ids
+                }
+            ),
+            owner_emails={owner.id: owner.email.lower() for owner in active},
+        )
+
+    def _get_api_for_type(self, object_type: str, kind: str = "basic_api") -> Any:
         """Get the appropriate API client for the object type."""
         api_map = {
-            "contacts": self._client.crm.contacts.basic_api,
-            "companies": self._client.crm.companies.basic_api,
-            "deals": self._client.crm.deals.basic_api,
-            "tickets": self._client.crm.tickets.basic_api,
-            "calls": self._client.crm.objects.calls.basic_api,
-            "emails": self._client.crm.objects.emails.basic_api,
-            "meetings": self._client.crm.objects.meetings.basic_api,
-            "notes": self._client.crm.objects.notes.basic_api,
-            "tasks": self._client.crm.objects.tasks.basic_api,
+            "contacts": self._client.crm.contacts,
+            "companies": self._client.crm.companies,
+            "deals": self._client.crm.deals,
+            "tickets": self._client.crm.tickets,
+            "calls": self._client.crm.objects.calls,
+            "emails": self._client.crm.objects.emails,
+            "meetings": self._client.crm.objects.meetings,
+            "notes": self._client.crm.objects.notes,
+            "tasks": self._client.crm.objects.tasks,
         }
 
-        api = api_map.get(object_type)
-        if not api:
+        resource = api_map.get(object_type)
+        if not resource:
             raise HubSpotError(f"Unsupported object type: {object_type}")
+        api = getattr(resource, kind)
 
         if self._base_url:
             api.api_client.configuration.host = self._base_url
 
         return api
+
+    async def get_account(self) -> HubSpotAccount:
+        """Read where the account's records can be opened."""
+        async with httpx.AsyncClient(
+            base_url=self._base_url or "https://api.hubapi.com",
+            headers={"Authorization": f"Bearer {self._access_token}"},
+        ) as client:
+            response = await client.get("/account-info/v3/details")
+        if response.status_code != 200:
+            raise HubSpotError(
+                f"Can't read the account details: {response.status_code} {response.text}"
+            )
+        details = response.json()
+        return HubSpotAccount(
+            portal_id=str(details["portalId"]), ui_domain=details["uiDomain"]
+        )
 
     async def test_connection(self) -> bool:
         """Test the connection by fetching a single contact."""

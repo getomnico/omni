@@ -10,6 +10,8 @@ import {
     parseOAuthSourceBinding,
     revokeDynamicallyRegisteredClient,
     scopesForExistingSourceUserFlow,
+    takesNoScopes,
+    buildAuthUrl,
     staleDynamicClientReplacement,
     tokenEndpointAuthMethodForConfig,
     windshiftInternalOrigin,
@@ -348,6 +350,24 @@ describe('OAuth connector helpers', () => {
         expect(
             scopesForExistingSourceUserFlow(config, 'windshift', 'write', ['items:write']),
         ).toEqual(['mcp:access', 'items:read', 'items:write'])
+    })
+
+    it('asks for no scope when the provider derives them from the client', () => {
+        const config: OAuthManifestConfig = {
+            ...baseManifest,
+            scopes: { hubspot: { read: [], write: [] } },
+        }
+        const creds = {
+            clientId: 'id',
+            clientSecret: 'secret',
+            tokenEndpointAuthMethod: 'client_secret_post' as const,
+        }
+
+        expect(takesNoScopes(config, 'hubspot')).toBe(true)
+        expect(takesNoScopes(config, 'unknown')).toBe(false)
+        expect(takesNoScopes(baseManifest, 'example')).toBe(false)
+        const url = new URL(buildAuthUrl(config, creds, [], 'state'))
+        expect(url.searchParams.has('scope')).toBe(false)
     })
 
     it('rejects requested scopes not declared by the connector', () => {

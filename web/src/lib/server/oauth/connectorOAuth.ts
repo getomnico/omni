@@ -1019,6 +1019,12 @@ export function scopesForExistingSourceUserFlow(
     return [...new Set([...readScopes, ...requestedWriteScopes])]
 }
 
+/// A source type declared with empty scope lists gets its scopes from the provider.
+export function takesNoScopes(config: OAuthManifestConfig, sourceType: string): boolean {
+    const declared = config.scopes[sourceType]
+    return declared?.read.length === 0 && declared.write.length === 0
+}
+
 export interface OAuthAuthorization {
     url: string
     requiredScopes: string[]
@@ -1149,7 +1155,11 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
         args.mode,
         args.requiredScopes,
     )
-    if (actionScopes.length === 0 && args.source?.integrationType !== IntegrationType.REMOTE_MCP) {
+    if (
+        actionScopes.length === 0 &&
+        !takesNoScopes(manifestConfig, args.sourceType) &&
+        args.source?.integrationType !== IntegrationType.REMOTE_MCP
+    ) {
         throw new Error(`No ${args.mode} action scopes declared for source_type=${args.sourceType}`)
     }
 
@@ -1229,7 +1239,7 @@ function pkceForConfig(
     return { verifier, challenge }
 }
 
-function buildAuthUrl(
+export function buildAuthUrl(
     config: OAuthManifestConfig,
     creds: ClientCreds,
     scopes: string[],
@@ -1240,7 +1250,8 @@ function buildAuthUrl(
         client_id: creds.clientId,
         redirect_uri: callbackUrl(),
         response_type: 'code',
-        scope: scopes.join(config.scope_separator),
+        // Some providers derive the scopes from the client and take none here.
+        ...(scopes.length > 0 ? { scope: scopes.join(config.scope_separator) } : {}),
         state: stateToken,
         ...config.extra_auth_params,
     })

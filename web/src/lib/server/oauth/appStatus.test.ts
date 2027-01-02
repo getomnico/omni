@@ -148,7 +148,7 @@ const PROMPTS: Record<string, string | null> = {
     google_ads: 'Google Ads',
     google_chat: null,
     google_drive: 'Google Workspace',
-    hubspot: null,
+    hubspot: 'HubSpot',
     imap: null,
     jira: null,
     linear: null,

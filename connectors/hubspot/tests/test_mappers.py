@@ -1,11 +1,15 @@
 """Tests for HubSpot object-to-document mapping."""
 
+from omni_connector import DocumentPermissions
+from hubspot_connector.client import HubSpotAccount
 from hubspot_connector.mappers import (
     _contact_title,
     _parse_timestamp,
     generate_content,
     map_hubspot_object_to_document,
 )
+
+PERMISSIONS = DocumentPermissions(users=["ann@example.com"])
 
 
 class TestMapHubSpotObjectToDocument:
@@ -17,7 +21,9 @@ class TestMapHubSpotObjectToDocument:
             "contacts",
             mock_hubspot_contact,
             "content-id-123",
-            portal_id="12345",
+            PERMISSIONS,
+            owner_email="ann@example.com",
+            account=HubSpotAccount("12345", "app.hubspot.com"),
         )
 
         assert doc.external_id == "contacts:123"
@@ -26,17 +32,18 @@ class TestMapHubSpotObjectToDocument:
         assert doc.attributes["object_type"] == "contacts"
         assert doc.attributes["source_type"] == "hubspot"
         assert doc.attributes["hubspot_id"] == "123"
-        assert doc.permissions.public is True
-        assert doc.metadata.author == "owner-456"
+        assert doc.permissions == PERMISSIONS
+        assert doc.metadata.author == "ann@example.com"
         assert doc.metadata.mime_type == "text/plain"
 
-    def test_mapping_without_portal_id(self, mock_hubspot_contact):
-        """Test mapping without portal_id (URL should be None)."""
+    def test_mapping_without_an_account(self, mock_hubspot_contact):
+        """Test mapping without an account (URL should be None)."""
         doc = map_hubspot_object_to_document(
             "contacts",
             mock_hubspot_contact,
             "content-id-123",
-            portal_id=None,
+            PERMISSIONS,
+            account=None,
         )
 
         assert doc.metadata.url is None

@@ -10,6 +10,8 @@ import logging
 import socket
 import threading
 import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -67,6 +69,7 @@ def _contact_payload(
             "jobtitle": "Engineer",
             "lifecyclestage": "lead",
             "createdate": "2024-01-15T10:30:00.000Z",
+            "lastmodifieddate": "2024-06-01T14:00:00.000Z",
             "hs_lastmodifieddate": "2024-06-01T14:00:00.000Z",
             "hubspot_owner_id": "owner-1",
         },
@@ -230,11 +233,47 @@ class MockHubSpotAPI:
         self.objects: dict[str, list[dict[str, Any]]] = {}
         self.should_fail_auth: bool = False
         self.forbidden_types: set[str] = set()
+        self.owners: list[dict[str, Any]] = []
+        self.archived: dict[str, list[str]] = {}
+        self.searches: list[tuple[str, int]] = []
+        self.users: list[dict[str, Any]] = []
+        self.reset()
 
     def reset(self) -> None:
         self.objects.clear()
+        self.archived.clear()
+        self.searches.clear()
         self.should_fail_auth = False
         self.forbidden_types.clear()
+        self.owners = [
+            self.owner("owner-1", "Ann@example.com", 2),
+            self.owner("owner-2", "bob@example.com", 3),
+            self.owner("owner-3", "carl@example.com", 4),
+            self.owner("owner-4", "root@example.com", 1),
+        ]
+        self.users = [
+            {"id": "1", "email": "Root@example.com", "superAdmin": True},
+            {"id": "2", "email": "ann@example.com", "superAdmin": False},
+            {"id": "3", "email": "bob@example.com", "superAdmin": False},
+            {"id": "4", "email": "carl@example.com", "superAdmin": False},
+        ]
+
+    @staticmethod
+    def owner(
+        owner_id: str,
+        email: str | None,
+        user_id: int | None = None,
+        archived: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "id": owner_id,
+            "email": email,
+            "userId": user_id,
+            "type": "PERSON" if email else "QUEUE",
+            "archived": archived,
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+        }
 
     def add_contact(self, obj_id: str = "101", **kwargs: Any) -> None:
         self.objects.setdefault("contacts", []).append(
@@ -293,6 +332,23 @@ class MockHubSpotAPI:
                     status_code=403,
                 )
 
+            archived = request.query_params.get("archived", "").lower() == "true"
+            if archived and object_type == "meetings":
+                return JSONResponse({"message": "Not supported"}, status_code=400)
+            if archived:
+                return JSONResponse(
+                    {
+                        "results": [
+                            {
+                                **_object_payload(object_type, obj_id, {}),
+                                "archived": True,
+                                "archivedAt": "2024-07-01T00:00:00.000Z",
+                            }
+                            for obj_id in mock.archived.get(object_type, [])
+                        ]
+                    }
+                )
+
             items = mock.objects.get(object_type, [])
 
             limit = int(request.query_params.get("limit", "100"))
@@ -303,9 +359,12 @@ class MockHubSpotAPI:
             has_more = (start + limit) < len(items)
 
             # Filter properties if requested
-            requested_props = request.query_params.get("properties")
-            if requested_props:
-                prop_list = requested_props.split(",")
+            prop_list = [
+                name
+                for value in request.query_params.getlist("properties")
+                for name in value.split(",")
+            ]
+            if prop_list:
                 filtered_page = []
                 for obj in page:
                     filtered_props = {
@@ -322,8 +381,52 @@ class MockHubSpotAPI:
 
             return JSONResponse(body)
 
+        async def search_objects(request: Request) -> JSONResponse:
+            object_type = request.path_params["object_type"]
+            if object_type in mock.forbidden_types:
+                return JSONResponse({"message": "Missing scope"}, status_code=403)
+            body = await request.json()
+            search_filter = body["filterGroups"][0]["filters"][0]
+            since = int(search_filter["value"])
+            mock.searches.append((object_type, since))
+            results = [
+                obj
+                for obj in mock.objects.get(object_type, [])
+                if datetime.fromisoformat(
+                    obj["properties"][search_filter["propertyName"]]
+                ).timestamp()
+                * 1000
+                >= since
+            ]
+            return JSONResponse({"total": len(results), "results": results})
+
+        def directory(name: str, get_items: Callable[[], list[dict[str, Any]]]):
+            async def list_items(request: Request) -> JSONResponse:
+                if name in mock.forbidden_types:
+                    return JSONResponse({"message": "Missing scope"}, status_code=403)
+                # One item per page.
+                start = int(request.query_params.get("after", "0"))
+                items = get_items()
+                body: dict[str, Any] = {"results": items[start : start + 1]}
+                if start + 1 < len(items):
+                    body["paging"] = {"next": {"after": str(start + 1)}}
+                return JSONResponse(body)
+
+            return list_items
+
+        async def account_details(request: Request) -> JSONResponse:
+            return JSONResponse({"portalId": 12345678, "uiDomain": "app.hubspot.com"})
+
         routes = [
+            Route("/account-info/v3/details", account_details),
+            Route("/crm/v3/owners/", directory("owners", lambda: mock.owners)),
+            Route("/settings/v3/users/", directory("users", lambda: mock.users)),
             Route("/crm/v3/objects/{object_type}", list_objects),
+            Route(
+                "/crm/v3/objects/{object_type}/search",
+                search_objects,
+                methods=["POST"],
+            ),
         ]
         return Starlette(routes=routes)
 
@@ -448,7 +551,7 @@ async def source_id(
     mock_hubspot_api.reset()
     sid = await seed.create_source(
         source_type="hubspot",
-        config={"api_url": mock_hubspot_server, "portal_id": "12345678"},
+        config={"api_url": mock_hubspot_server},
     )
     await seed.create_credentials(
         sid, {"access_token": "test-token"}, provider="hubspot"

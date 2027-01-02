@@ -3,6 +3,40 @@
 # Batch size for pagination (HubSpot max is 100)
 BATCH_SIZE = 100
 
+HUBSPOT_MCP_URL = "https://mcp.hubspot.com"
+
+# The remote MCP server's tools for CRM records. Its marketing, content and
+# reporting tools are left out.
+HUBSPOT_MCP_TOOLS = frozenset(
+    {
+        "get_user_details",
+        "get_organization_details",
+        "discover_hubspot_schema",
+        "search_crm_objects",
+        "get_crm_objects",
+        "query_crm_data",
+        "search_owners",
+        "search_properties",
+        "get_properties",
+        "manage_crm_objects",
+    }
+)
+
+# HubSpot can't list the deleted objects of these types.
+TYPES_WITHOUT_DELETED_LIST = frozenset({"meetings"})
+
+# A search can't page past this many results.
+SEARCH_RESULT_LIMIT = 10_000
+
+# How far an incremental sync reaches back before the previous one started, as
+# HubSpot's search index lags behind changes.
+SEARCH_LAG_MS = 10 * 60 * 1000
+
+
+def last_modified_property(object_type: str) -> str:
+    return "lastmodifieddate" if object_type == "contacts" else "hs_lastmodifieddate"
+
+
 # Object types to sync
 HUBSPOT_OBJECT_TYPES = [
     # CRM Core Objects
@@ -31,6 +65,7 @@ HUBSPOT_OBJECT_CONFIGS: dict[str, dict[str, list[str]]] = {
             "jobtitle",
             "lifecyclestage",
             "createdate",
+            "lastmodifieddate",
             "hs_lastmodifieddate",
             "hubspot_owner_id",
         ],
