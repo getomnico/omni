@@ -33,6 +33,19 @@ export async function getAtlassianReaders(sourceId: string): Promise<AtlassianRe
     return atlassianReadersSchema.nullable().parse(row?.readers ?? null)
 }
 
+const mcpOAuthCheckSchema = z.object({ endpoint_url: z.string(), offered: z.boolean() })
+
+export type McpOAuthCheck = z.infer<typeof mcpOAuthCheckSchema>
+
+/** Whether an MCP server offers OAuth, from Connector Manager's last check. Null before the first. */
+export async function getMcpOAuthCheck(sourceId: string): Promise<McpOAuthCheck | null> {
+    const [row] = await db
+        .select({ check: sql<unknown>`connector_state -> 'oauth_check'` })
+        .from(sources)
+        .where(eq(sources.id, sourceId))
+    return mcpOAuthCheckSchema.nullable().parse(row?.check ?? null)
+}
+
 // Generic function to get all sources of given type(s)
 export async function getSourcesByType(...sourceTypes: string[]): Promise<Source[]> {
     return await db

@@ -52,6 +52,13 @@
     let oauthDialogOpen = $state(false)
     let probeSummary = $state<string | null>(null)
 
+    const needsUserSignIn = $derived(
+        authType !== AuthType.OAUTH &&
+            data.oauthCheck?.offered === true &&
+            data.oauthCheck.endpoint_url === endpointUrl.trim(),
+    )
+    const canWrite = $derived(writeToolsEnabled && !needsUserSignIn)
+
     const hasChanges = $derived(
         name !== initialName ||
             endpointUrl !== initialEndpointUrl ||
@@ -109,6 +116,7 @@
             const body = await response.json().catch(() => null)
             if (!response.ok) throw new Error(body?.message || body?.error || 'Save failed')
             bearerToken = ''
+            endpointUrl = body.config.endpoint_url
             toast.success('MCP server updated')
             await invalidateAll()
             probeSummary = null
@@ -239,22 +247,27 @@
             <SettingRows>
                 <SettingRow
                     label="Allow write tools"
-                    description="Omni asks each user before it makes a change.">
-                    <Switch bind:checked={writeToolsEnabled} aria-label="Allow write tools" />
+                    description={needsUserSignIn
+                        ? 'To allow write tools, change Authentication to Per-user OAuth.'
+                        : 'Omni asks each user before it makes a change.'}>
+                    <Switch
+                        bind:checked={() => canWrite, (checked) => (writeToolsEnabled = checked)}
+                        disabled={needsUserSignIn}
+                        aria-label="Allow write tools" />
                 </SettingRow>
                 <SettingRow
                     label="Destructive tools"
                     description="Includes tools the server marks as destructive, such as delete tools.">
                     <Switch
                         bind:checked={destructiveToolsEnabled}
-                        disabled={!writeToolsEnabled}
+                        disabled={!canWrite}
                         aria-label="Destructive tools" />
                 </SettingRow>
                 {#if data.tools}
                     <ToolRows
                         read={data.tools.read}
                         write={data.tools.write}
-                        writesAllowed={writeToolsEnabled} />
+                        writesAllowed={canWrite} />
                 {/if}
             </SettingRows>
         </Section>
@@ -266,7 +279,7 @@
         {#if authType === AuthType.OAUTH}
             <Section
                 title="OAuth"
-                description="Each person authorizes individually before using protected tools.">
+                description="Each user authorizes individually before using protected tools.">
                 <SettingRows>
                     <SettingRow
                         label="OAuth app"

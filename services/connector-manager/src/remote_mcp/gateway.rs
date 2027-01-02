@@ -1,6 +1,7 @@
-use crate::credential_service::CredentialService;
+use crate::credential_service::{CredentialService, credential_needs_refresh};
 use crate::models::ConnectorManifest;
 use crate::remote_mcp::oauth::parse_oauth_config;
+use crate::remote_mcp::oauth_discovery::{PinnedHttp, discover_oauth_metadata};
 use crate::remote_mcp::tool_result::McpToolResult;
 use futures::StreamExt;
 use redis::AsyncCommands;
@@ -16,6 +17,8 @@ use shared::{DatabasePool, net::is_public_ip, traits::Repository};
 use std::net::SocketAddr;
 use std::time::Duration;
 use thiserror::Error;
+use time::OffsetDateTime;
+use tokio::time::timeout;
 use tracing::warn;
 
 pub const REMOTE_MCP_CONNECTOR_ID_PREFIX: &str = "remote_mcp:";
@@ -23,6 +26,8 @@ pub const REMOTE_MCP_MANIFEST_TTL_SECONDS: u64 = 300;
 const REMOTE_MCP_CONNECT_TIMEOUT_SECONDS: u64 = 5;
 const REMOTE_MCP_READ_TIMEOUT_SECONDS: u64 = 20;
 const REMOTE_MCP_OVERALL_TIMEOUT_SECONDS: u64 = 30;
+/// Refreshes run one after another, and a manifest only lives for a few minutes.
+const OAUTH_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MCP_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_MCP_CATALOG_ITEMS: usize = 200;
 const MAX_MCP_SCHEMA_BYTES: usize = 64 * 1024;
@@ -108,9 +113,12 @@ impl RemoteMcpGateway {
         &self,
         source_id: &str,
     ) -> Result<ConnectorManifest, GatewayError> {
-        let source = self.load_source(source_id).await?;
+        let mut source = self.load_source(source_id).await?;
         let config = parse_remote_mcp_config(&source)?;
-        let manifest = self.discover_manifest(&source, &config).await?;
+        validate_endpoint_for_gateway(&config.endpoint_url).await?;
+        let oauth = self.check_oauth(&mut source, &config).await?;
+        let config = parse_remote_mcp_config(&source)?;
+        let manifest = self.discover_manifest(&source, &config, oauth).await?;
         self.publish_manifest(&manifest).await?;
         Ok(manifest)
     }
@@ -256,12 +264,46 @@ impl RemoteMcpGateway {
             .ok_or_else(|| GatewayError::SourceNotFound(source_id.to_string()))
     }
 
+    /// Finds out whether the server offers OAuth, and saves the answer with the source. When the
+    /// server can't be reached, the last answer stays.
+    async fn check_oauth(
+        &self,
+        source: &mut Source,
+        config: &RemoteMcpConfig,
+    ) -> Result<Option<JsonValue>, GatewayError> {
+        let discovery =
+            discover_oauth_metadata(&PinnedHttp, &config.endpoint_url, &source.source_type);
+        let oauth = match timeout(OAUTH_CHECK_TIMEOUT, discovery)
+            .await
+            .unwrap_or_else(|_| Err(GatewayError::Protocol("OAuth check timed out".to_string())))
+        {
+            Ok(oauth) => oauth,
+            Err(e) => {
+                warn!(source_id = %source.id, error = %e, "remote MCP OAuth metadata discovery failed");
+                return Ok(None);
+            }
+        };
+        let state = serde_json::to_value(RemoteMcpState {
+            oauth_check: OAuthCheck {
+                endpoint_url: config.endpoint_url.clone(),
+                offered: oauth.is_some(),
+            },
+        })?;
+        if source.connector_state.as_ref() != Some(&state) {
+            shared::db::repositories::SourceRepository::new(self.db_pool.pool())
+                .update_connector_state(&source.id, state.clone())
+                .await?;
+            source.connector_state = Some(state);
+        }
+        Ok(oauth.filter(|_| config.auth_type == Some(AuthType::OAuth)))
+    }
+
     async fn discover_manifest(
         &self,
         source: &Source,
         config: &RemoteMcpConfig,
+        oauth: Option<JsonValue>,
     ) -> Result<ConnectorManifest, GatewayError> {
-        validate_endpoint_for_gateway(&config.endpoint_url).await?;
         let mut session_id = None;
         let headers = self.discovery_auth_headers(source, config).await?;
 
@@ -329,17 +371,6 @@ impl RemoteMcpGateway {
                 warn!(source_id = %source.id, error = %e, "remote MCP prompts/list failed");
                 Vec::new()
             });
-
-        let oauth = if config.auth_type == Some(AuthType::OAuth) {
-            self.discover_oauth_metadata(&config.endpoint_url, &source.source_type)
-                .await
-                .unwrap_or_else(|e| {
-                    warn!(source_id = %source.id, error = %e, "remote MCP OAuth metadata discovery failed");
-                    None
-                })
-        } else {
-            None
-        };
 
         Ok(build_manifest(
             source, config, version, actions, resources, prompts, oauth,
@@ -435,15 +466,18 @@ impl RemoteMcpGateway {
                         })?;
                 let credential = match credential {
                     Some(credential) => {
-                        let oauth_value = self
-                            .discover_oauth_metadata(&config.endpoint_url, &source.source_type)
-                            .await?
-                            .ok_or_else(|| {
-                                GatewayError::Protocol(
-                                    "missing OAuth metadata for bootstrap credential refresh"
-                                        .to_string(),
-                                )
-                            })?;
+                        let oauth_value = discover_oauth_metadata(
+                            &PinnedHttp,
+                            &config.endpoint_url,
+                            &source.source_type,
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            GatewayError::Protocol(
+                                "missing OAuth metadata for bootstrap credential refresh"
+                                    .to_string(),
+                            )
+                        })?;
                         let oauth = parse_oauth_config(&oauth_value).map_err(|e| {
                             GatewayError::Protocol(format!("invalid OAuth metadata: {e}"))
                         })?;
@@ -517,15 +551,17 @@ impl RemoteMcpGateway {
             _ => None,
         };
         if config.auth_type == Some(AuthType::OAuth) {
-            if let Some(credential) = user_credential.take() {
-                let oauth_value = self
-                    .discover_oauth_metadata(&config.endpoint_url, &source.source_type)
-                    .await?
-                    .ok_or_else(|| {
-                        GatewayError::Protocol(
-                            "missing OAuth metadata for credential refresh".to_string(),
-                        )
-                    })?;
+            if let Some(credential) = user_credential.take_if(|credential| {
+                credential_needs_refresh(credential, OffsetDateTime::now_utc())
+            }) {
+                let oauth_value =
+                    discover_oauth_metadata(&PinnedHttp, &config.endpoint_url, &source.source_type)
+                        .await?
+                        .ok_or_else(|| {
+                            GatewayError::Protocol(
+                                "missing OAuth metadata for credential refresh".to_string(),
+                            )
+                        })?;
                 let oauth = parse_oauth_config(&oauth_value)
                     .map_err(|e| GatewayError::Protocol(format!("invalid OAuth metadata: {e}")))?;
                 user_credential = Some(
@@ -544,152 +580,6 @@ impl RemoteMcpGateway {
             org_credential.as_ref(),
             user_credential.as_ref(),
         )
-    }
-
-    async fn discover_oauth_metadata(
-        &self,
-        endpoint_url: &str,
-        source_type: &str,
-    ) -> Result<Option<JsonValue>, GatewayError> {
-        let endpoint = Url::parse(endpoint_url)
-            .map_err(|e| GatewayError::Protocol(format!("invalid endpoint URL: {e}")))?;
-        let mut candidates = Vec::new();
-        if endpoint.path() != "/" {
-            candidates.push(format!(
-                "{}/.well-known/oauth-protected-resource{}",
-                endpoint.origin().ascii_serialization(),
-                endpoint.path()
-            ));
-        }
-        candidates.push(format!(
-            "{}/.well-known/oauth-protected-resource",
-            endpoint.origin().ascii_serialization()
-        ));
-
-        for candidate in candidates {
-            let response = pinned_http_client_for_url(&candidate)
-                .await?
-                .get(&candidate)
-                .header("accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| GatewayError::Protocol(format!("OAuth metadata fetch failed: {e}")))?;
-            if !response.status().is_success() {
-                continue;
-            }
-            let prm_text = read_limited_response_text(response).await?;
-            let prm: JsonValue = serde_json::from_str(&prm_text).map_err(|e| {
-                GatewayError::Protocol(format!("OAuth metadata JSON parse failed: {e}"))
-            })?;
-            let auth_server = prm
-                .get("authorization_servers")
-                .and_then(|v| v.as_array())
-                .and_then(|servers| servers.iter().find_map(|v| v.as_str()))
-                .ok_or_else(|| {
-                    GatewayError::Protocol(
-                        "OAuth protected resource metadata has no authorization server".to_string(),
-                    )
-                })?;
-            let auth_url = Url::parse(auth_server).map_err(|e| {
-                GatewayError::Protocol(format!("invalid authorization server URL: {e}"))
-            })?;
-            let auth_metadata_url = format!(
-                "{}/.well-known/oauth-authorization-server{}",
-                auth_url.origin().ascii_serialization(),
-                if auth_url.path() == "/" {
-                    ""
-                } else {
-                    auth_url.path()
-                }
-            );
-            let as_response = pinned_http_client_for_url(&auth_metadata_url)
-                .await?
-                .get(&auth_metadata_url)
-                .header("accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| {
-                    GatewayError::Protocol(format!("authorization metadata fetch failed: {e}"))
-                })?;
-            if !as_response.status().is_success() {
-                continue;
-            }
-            let as_text = read_limited_response_text(as_response).await?;
-            let as_metadata: JsonValue = serde_json::from_str(&as_text).map_err(|e| {
-                GatewayError::Protocol(format!("authorization metadata JSON parse failed: {e}"))
-            })?;
-            let auth_endpoint = as_metadata
-                .get("authorization_endpoint")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    GatewayError::Protocol("missing authorization_endpoint".to_string())
-                })?;
-            validate_endpoint_for_gateway(auth_endpoint).await?;
-            let token_endpoint = as_metadata
-                .get("token_endpoint")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| GatewayError::Protocol("missing token_endpoint".to_string()))?;
-            validate_endpoint_for_gateway(token_endpoint).await?;
-            let userinfo_endpoint = match as_metadata
-                .get("userinfo_endpoint")
-                .and_then(|v| v.as_str())
-            {
-                Some(value) => {
-                    validate_endpoint_for_gateway(value).await?;
-                    value.to_string()
-                }
-                None => endpoint.origin().ascii_serialization(),
-            };
-            let registration_endpoint = match as_metadata
-                .get("registration_endpoint")
-                .and_then(|v| v.as_str())
-            {
-                Some(value) => {
-                    validate_endpoint_for_gateway(value).await?;
-                    Some(value.to_string())
-                }
-                None => None,
-            };
-            let resource = match prm.get("resource").and_then(|v| v.as_str()) {
-                Some(value) => {
-                    validate_endpoint_for_gateway(value).await?;
-                    value.to_string()
-                }
-                None => endpoint_url.to_string(),
-            };
-            let scopes = as_metadata
-                .get("scopes_supported")
-                .and_then(|v| v.as_array())
-                .map(|values| values.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
-                .unwrap_or_default();
-            let token_auth_method = as_metadata
-                .get("token_endpoint_auth_methods_supported")
-                .and_then(|v| v.as_array())
-                .and_then(|values| {
-                    values
-                        .iter()
-                        .find_map(|v| (v.as_str() == Some("none")).then_some("none"))
-                })
-                .unwrap_or("client_secret_post");
-            return Ok(Some(json!({
-                "provider": format!("{REMOTE_MCP_CONNECTOR_ID_PREFIX}{source_type}"),
-                "credential_provider": "remote_mcp",
-                "auth_endpoint": auth_endpoint,
-                "token_endpoint": token_endpoint,
-                "userinfo_endpoint": userinfo_endpoint,
-                "userinfo_email_field": "email",
-                "identity_scopes": [],
-                "scopes": { source_type: { "read": scopes, "write": scopes } },
-                "extra_auth_params": {},
-                "scope_separator": " ",
-                "registration_endpoint": registration_endpoint,
-                "token_endpoint_auth_method": token_auth_method,
-                "resource": resource,
-                "protected_resource_metadata_url": candidate,
-                "authorization_server_metadata_url": auth_metadata_url,
-            })));
-        }
-        Ok(None)
     }
 
     async fn json_rpc(
@@ -848,6 +738,34 @@ impl RemoteMcpGateway {
     }
 }
 
+/// What connector-manager saves in a remote MCP source's `connector_state`.
+#[derive(Debug, Serialize, Deserialize)]
+struct RemoteMcpState {
+    oauth_check: OAuthCheck,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct OAuthCheck {
+    /// The address that was checked. The answer says nothing about another one.
+    endpoint_url: String,
+    offered: bool,
+}
+
+/// Whether the tools only read until users sign in themselves. Writes with a shared token, or with
+/// no sign-in, are for servers that don't offer OAuth. Without an answer yet, the admin's "Allow
+/// write tools" setting alone decides.
+fn needs_user_sign_in_to_write(
+    config: &RemoteMcpConfig,
+    connector_state: Option<&JsonValue>,
+) -> bool {
+    config.auth_type != Some(AuthType::OAuth)
+        && connector_state
+            .and_then(|state| RemoteMcpState::deserialize(state).ok())
+            .is_some_and(|state| {
+                state.oauth_check.offered && state.oauth_check.endpoint_url == config.endpoint_url
+            })
+}
+
 struct JsonRpcResponse {
     body: JsonValue,
     session_id: Option<String>,
@@ -857,7 +775,7 @@ pub fn parse_remote_mcp_config(source: &Source) -> Result<RemoteMcpConfig, Gatew
     if source.integration_type != IntegrationType::RemoteMcp {
         return Err(GatewayError::NotRemoteMcp(source.id.clone()));
     }
-    let config: RemoteMcpConfig =
+    let mut config: RemoteMcpConfig =
         serde_json::from_value(source.config.clone()).map_err(|e| GatewayError::InvalidConfig {
             source_id: source.id.clone(),
             message: e.to_string(),
@@ -890,6 +808,7 @@ pub fn parse_remote_mcp_config(source: &Source) -> Result<RemoteMcpConfig, Gatew
             });
         }
     }
+    config.read_only |= needs_user_sign_in_to_write(&config, source.connector_state.as_ref());
     Ok(config)
 }
 
@@ -1257,7 +1176,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use shared::models::{SourceScope, UserFilterMode};
-    use time::OffsetDateTime;
 
     fn credential(
         user_id: Option<&str>,
@@ -1390,6 +1308,34 @@ mod tests {
         })))
         .unwrap_err();
         assert!(matches!(err, GatewayError::UnsupportedAuthType { .. }));
+    }
+
+    #[test]
+    fn tools_only_read_while_users_can_sign_in_but_do_not() {
+        let read_only = |auth_type: Option<&str>, connector_state: Option<JsonValue>| {
+            let mut source = source(json!({
+                "endpoint_url": "https://mcp.example.com/mcp",
+                "auth_type": auth_type,
+                "read_only": false
+            }));
+            source.connector_state = connector_state;
+            parse_remote_mcp_config(&source).unwrap().read_only
+        };
+        let checked = |endpoint_url: &str, offered: bool| {
+            Some(json!({"oauth_check": {"endpoint_url": endpoint_url, "offered": offered}}))
+        };
+        let endpoint = "https://mcp.example.com/mcp";
+
+        for auth_type in [None, Some("bearer_token")] {
+            assert!(read_only(auth_type, checked(endpoint, true)));
+            assert!(!read_only(auth_type, checked(endpoint, false)));
+            assert!(!read_only(auth_type, None));
+            assert!(!read_only(
+                auth_type,
+                checked("https://old.example.com/mcp", true)
+            ));
+        }
+        assert!(!read_only(Some("oauth"), checked(endpoint, true)));
     }
 
     #[test]

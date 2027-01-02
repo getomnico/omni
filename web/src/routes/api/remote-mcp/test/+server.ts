@@ -7,7 +7,11 @@ import { serviceCredentials } from '$lib/server/db/schema'
 import { decryptConfig } from '$lib/server/crypto/encryption'
 import { getConfig } from '$lib/server/config'
 import { AuthType, ServiceProvider } from '$lib/types'
-import { probeRemoteMcpServer, remoteMcpConfigFromInput } from '$lib/server/mcp/client'
+import {
+    probeRemoteMcpServer,
+    remoteMcpConfigFromInput,
+    remoteMcpOffersOAuth,
+} from '$lib/server/mcp/client'
 
 export const POST: RequestHandler = async ({ request, locals }) => {
     if (!locals.user) throw error(401, 'Unauthorized')
@@ -67,5 +71,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         }
     }
 
-    return json({ ...probe, refreshResult }, { status: probe.ok ? 200 : 400 })
+    // Connector Manager checks the servers that are already added.
+    const offersOAuth = sourceId ? null : await remoteMcpOffersOAuth(config.endpoint_url)
+
+    return json({ ...probe, offersOAuth, refreshResult }, { status: probe.ok ? 200 : 400 })
 }

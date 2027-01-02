@@ -32,6 +32,7 @@
     interface ManifestInfo {
         toolCount: number
         resourceCount: number
+        readOnly: boolean
     }
 
     let {
@@ -52,6 +53,7 @@
         resourceCount: number | null
         suggestedSourceType: string | null
         oauth: unknown | null
+        offersOAuth: boolean | null
         error?: string
     }
 
@@ -60,11 +62,18 @@
     let endpointUrl = $state('')
     let sourceType = $state('')
     let authType = $state<string>('')
+    let authTypeChosen = $state(false)
+    /// The address where users can sign in with OAuth, from the last test.
+    let oauthEndpointUrl = $state<string | null>(null)
     let bearerToken = $state('')
     let writeToolsEnabled = $state(false)
     let probe = $state<ProbeResult | null>(null)
     let isTesting = $state(false)
     let isCreating = $state(false)
+
+    const needsUserSignIn = $derived(
+        authType !== AuthType.OAUTH && oauthEndpointUrl === endpointUrl.trim(),
+    )
 
     const canCreate = $derived(
         Boolean(probe?.ok && name.trim() && endpointUrl.trim() && sourceType.trim()),
@@ -77,7 +86,7 @@
             sourceType: sourceType.trim(),
             authType: authType || null,
             bearerToken: includeSecret ? bearerToken : undefined,
-            writeToolsEnabled,
+            writeToolsEnabled: writeToolsEnabled && !needsUserSignIn,
         }
     }
 
@@ -86,6 +95,8 @@
         endpointUrl = ''
         sourceType = ''
         authType = ''
+        authTypeChosen = false
+        oauthEndpointUrl = null
         bearerToken = ''
         writeToolsEnabled = false
         probe = null
@@ -97,17 +108,24 @@
         if (addOpen) resetForm()
     })
 
-    async function testConnection() {
+    async function testConnection(retested = false) {
         isTesting = true
         probe = null
         probeError = null
+        const tested = payload()
         try {
             const response = await fetch('/api/remote-mcp/test', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify(payload()),
+                body: JSON.stringify(tested),
             })
             const body = (await response.json().catch(() => null)) as ProbeResult | null
+            oauthEndpointUrl = body?.offersOAuth ? tested.endpointUrl : null
+            const suggested = body?.offersOAuth ? AuthType.OAUTH : ''
+            if (!retested && !authTypeChosen && authType !== suggested) {
+                authType = suggested
+                return await testConnection(true)
+            }
             if (!response.ok || !body?.ok) {
                 throw new Error(body?.error || 'Remote MCP probe failed')
             }
@@ -168,7 +186,7 @@
                     meta={[
                         m ? `${m.toolCount} tools` : 'Not yet discovered',
                         authLabel(source.authType),
-                        source.config.read_only === false ? null : 'Read-only',
+                        source.config.read_only === false && !m?.readOnly ? null : 'Read-only',
                     ]
                         .filter(Boolean)
                         .join(' · ')}>
@@ -212,7 +230,11 @@
         resetForm()
     }}>
     {#snippet secondary()}
-        <Button type="button" variant="outline" loading={isTesting} onclick={testConnection}>
+        <Button
+            type="button"
+            variant="outline"
+            loading={isTesting}
+            onclick={() => testConnection()}>
             Test connection
         </Button>
     {/snippet}
@@ -253,7 +275,10 @@
     <Section title="2. Authentication">
         <div class="space-y-4">
             <Field label="Authentication" id="mcp-auth">
-                <Select.Root type="single" bind:value={authType}>
+                <Select.Root
+                    type="single"
+                    bind:value={authType}
+                    onValueChange={() => (authTypeChosen = true)}>
                     <Select.Trigger id="mcp-auth" class="w-full">
                         {authOptionLabel(authType)}
                     </Select.Trigger>
@@ -284,8 +309,16 @@
             <SettingRows>
                 <SettingRow
                     label="Allow write tools"
-                    description="Chat still asks each user to approve every write.">
-                    <Switch bind:checked={writeToolsEnabled} aria-label="Allow write tools" />
+                    description={needsUserSignIn
+                        ? 'To allow write tools, change Authentication to Per-user OAuth.'
+                        : 'Omni asks each user before it makes a change.'}>
+                    <Switch
+                        bind:checked={
+                            () => writeToolsEnabled && !needsUserSignIn,
+                            (checked) => (writeToolsEnabled = checked)
+                        }
+                        disabled={needsUserSignIn}
+                        aria-label="Allow write tools" />
                 </SettingRow>
             </SettingRows>
         </div>

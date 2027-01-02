@@ -43,6 +43,7 @@ import type { Actions, PageServerLoad } from './$types'
 interface LiveConnectorInfo {
     source_type: string
     manifest?: {
+        read_only?: boolean
         integration_type?: string
         actions?: unknown[]
         resources?: unknown[]
@@ -313,7 +314,10 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             config: Record<string, unknown>
             isActive: boolean
         }[]
-        manifestBySourceType: Record<string, { toolCount: number; resourceCount: number }>
+        manifestBySourceType: Record<
+            string,
+            { toolCount: number; resourceCount: number; readOnly: boolean }
+        >
     } = { sources: [], manifestBySourceType: {} }
 
     try {
@@ -327,6 +331,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
                 mcpTab.manifestBySourceType[c.source_type] = {
                     toolCount: c.manifest.actions?.length ?? 0,
                     resourceCount: c.manifest.resources?.length ?? 0,
+                    readOnly: c.manifest.read_only === true,
                 }
             }
         }

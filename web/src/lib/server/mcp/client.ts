@@ -236,7 +236,8 @@ export async function readRemoteMcpLimitedJson(response: Response): Promise<any>
 function resourceMetadataUrlFromChallenge(response: Response): string | null {
     const challenge = response.headers.get('www-authenticate')
     if (!challenge) return null
-    return /resource_metadata="([^"]+)"/.exec(challenge)?.[1] ?? null
+    const match = /(?:^|[\s,])resource_metadata\s*=\s*(?:"([^"]+)"|([^\s,"]+))/.exec(challenge)
+    return match?.[1] ?? match?.[2] ?? null
 }
 
 function oauthFromChallenge(response: Response): Record<string, unknown> | null {
@@ -421,7 +422,13 @@ async function fetchAllowedJson(url: string): Promise<any | null> {
         headers: { accept: 'application/json' },
     })
     if (!response.ok) return null
-    return readRemoteMcpLimitedJson(response)
+    try {
+        return await readRemoteMcpLimitedJson(response)
+    } catch (err) {
+        // Some servers answer every path with a web page.
+        if (err instanceof SyntaxError) return null
+        throw err
+    }
 }
 
 async function protectedResourceMetadataUrl(endpointUrl: string): Promise<string | null> {
@@ -436,7 +443,7 @@ async function protectedResourceMetadataUrl(endpointUrl: string): Promise<string
         },
     }).catch(() => null)
     const challenged = init ? resourceMetadataUrlFromChallenge(init.response) : null
-    if (challenged) return challenged
+    if (challenged && (await fetchAllowedJson(challenged).catch(() => null))) return challenged
 
     for (const candidate of wellKnownProtectedResourceUrls(endpointUrl)) {
         if (await fetchAllowedJson(candidate)) return candidate
@@ -449,9 +456,13 @@ function authServerMetadataUrls(issuerOrMetadata: string): string[] {
     if (url.pathname.includes('/.well-known/oauth-authorization-server')) {
         return [url.toString()]
     }
+    const path = url.pathname.replace(/\/+$/, '')
     return [
-        `${url.origin}/.well-known/oauth-authorization-server${url.pathname === '/' ? '' : url.pathname}`,
-        `${url.origin}/.well-known/openid-configuration${url.pathname === '/' ? '' : url.pathname}`,
+        ...new Set([
+            `${url.origin}/.well-known/oauth-authorization-server${path}`,
+            `${url.origin}/.well-known/openid-configuration${path}`,
+            `${url.origin}${path}/.well-known/openid-configuration`,
+        ]),
     ]
 }
 
@@ -533,6 +544,17 @@ export async function discoverRemoteMcpOAuthConfig(args: {
     }
 
     return null
+}
+
+/** Whether users can sign in to the server with OAuth. Null when that isn't known. */
+export async function remoteMcpOffersOAuth(endpointUrl: string): Promise<boolean | null> {
+    try {
+        return (
+            (await discoverRemoteMcpOAuthConfig({ endpointUrl, sourceType: 'remote_mcp' })) !== null
+        )
+    } catch {
+        return null
+    }
 }
 
 export function remoteMcpConfigFromInput(input: {
