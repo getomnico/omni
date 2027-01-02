@@ -212,9 +212,7 @@
         </SettingRows>
     </Section>
 
-    <Section
-        title="User access"
-        description="Control which Microsoft 365 users get their data indexed.">
+    <Section title="User access" description="Choose whose data Omni indexes.">
         <div class="space-y-4">
             <RadioGroup.Root bind:value={userFilterMode} name="userFilterMode" disabled={!enabled}>
                 <div class="flex items-start space-x-3">
@@ -222,9 +220,6 @@
                     <Label for="all">
                         <div>
                             <div class="text-sm font-medium">All users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Index data for all Microsoft 365 users
-                            </div>
                         </div>
                     </Label>
                 </div>
@@ -234,9 +229,6 @@
                     <Label for="whitelist">
                         <div>
                             <div class="text-sm font-medium">Specific users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Only index data from selected users
-                            </div>
                         </div>
                     </Label>
                 </div>
@@ -246,9 +238,6 @@
                     <Label for="blacklist">
                         <div>
                             <div class="text-sm font-medium">Exclude users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Index all users except selected ones
-                            </div>
                         </div>
                     </Label>
                 </div>

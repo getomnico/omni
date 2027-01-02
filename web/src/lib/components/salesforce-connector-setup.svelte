@@ -229,7 +229,7 @@
     {open}
     title="Add Salesforce"
     logo={salesforceLogo}
-    description="Sync Salesforce data into Omni, or enable native read actions with per-user OAuth."
+    guide="salesforce"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -246,15 +246,12 @@
             </Tabs.Root>
             <p class="text-muted-foreground text-sm">
                 {#if authMode === 'jwt'}
-                    Configure the JWT bearer flow on an External Client App in Setup, then paste its
-                    key and your private key below.
+                    Syncs Salesforce records. Needs an External Client App with the JWT bearer flow.
                 {:else if authMode === 'token'}
-                    Use a session ID or OAuth access token. It expires after a couple of hours, so
-                    this mode is for quick trials only.
+                    For quick trials only. The token expires after a few hours.
                 {:else}
-                    Omni will not sync or index Salesforce records. Each user authorizes Salesforce
-                    with their own account before using the native read actions. First authorize the
-                    source org to bind this source to the correct Salesforce organization.
+                    Omni does not sync records. Each person signs in to Salesforce to use its
+                    actions.
                 {/if}
             </p>
             {#if authMode !== 'no-sync'}
@@ -271,7 +268,7 @@
                 <Field
                     label="Consumer key"
                     id="consumer-key"
-                    help="The External Client App's client ID (Setup, External Client App Manager).">
+                    help="The client ID of the External Client App.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="consumer-key"
@@ -285,7 +282,7 @@
                 <Field
                     label="Private key (PEM)"
                     id="private-key"
-                    help="The RSA private key paired with the certificate uploaded to the app. No password or security token needed.">
+                    help="The key that matches the app's certificate.">
                     {#snippet children({ describedBy, invalid })}
                         <Textarea
                             id="private-key"
@@ -311,7 +308,7 @@
                 <Field
                     label="Login URL"
                     id="login-url"
-                    help="Use https://login.salesforce.com for production or https://test.salesforce.com for a sandbox.">
+                    help="For a sandbox, use https://test.salesforce.com.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="login-url"
@@ -321,10 +318,7 @@
                             required />
                     {/snippet}
                 </Field>
-                <Field
-                    label="Instance URL"
-                    id="instance-url"
-                    help="Binds this source to the correct Salesforce organization.">
+                <Field label="Instance URL" id="instance-url">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="instance-url"
@@ -335,10 +329,7 @@
                     {/snippet}
                 </Field>
             {:else if authMode === 'token'}
-                <Field
-                    label="Instance URL"
-                    id="instance-url-token"
-                    help="Native actions require each user to authorize Salesforce through Omni.">
+                <Field label="Instance URL" id="instance-url-token">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="instance-url-token"
@@ -390,7 +381,7 @@
                 <Field
                     label="Login URL"
                     id="oauth-login-url"
-                    help="Use https://login.salesforce.com for production or https://test.salesforce.com for a sandbox. Add Omni's OAuth callback URL, shown under OAuth apps, to the External Client App.">
+                    help="For a sandbox, use https://test.salesforce.com.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="oauth-login-url"

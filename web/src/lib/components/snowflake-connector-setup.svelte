@@ -173,7 +173,7 @@
     {open}
     title="Add Snowflake"
     logo={snowflakeLogo}
-    description="Indexes metadata only. Warehouse rows and query results stay live-only."
+    guide="snowflake"
     submitLabel="Add source"
     {submitting}
     onSubmit={submit}

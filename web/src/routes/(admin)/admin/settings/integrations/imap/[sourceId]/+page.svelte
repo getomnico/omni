@@ -153,7 +153,7 @@
         </SettingRows>
     </Section>
 
-    <Section title="Connection" description="Omni connects over TLS, usually on port 993.">
+    <Section title="Connection" description="The port is usually 993. The server must support TLS.">
         <div class="grid grid-cols-3 gap-3">
             <Field label="IMAP server" id="host" class="col-span-2">
                 {#snippet children({ describedBy })}
@@ -181,9 +181,7 @@
         </div>
     </Section>
 
-    <Section
-        title="Credentials"
-        description="Leave the password blank to keep the saved one. Fill it in to replace it.">
+    <Section title="Credentials" description="Leave the password blank to keep the saved one.">
         <div class="space-y-4">
             <Field label="Username or email" id="username">
                 {#snippet children({ describedBy })}
@@ -200,7 +198,7 @@
             <Field
                 label="Password"
                 id="password"
-                help="Use an app-specific password if two-factor authentication is enabled on your account.">
+                help="With two-factor sign-in, use an app password.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="password"
@@ -220,7 +218,7 @@
             <Field
                 label="Only sync these folders"
                 id="folder-allowlist"
-                help="Leave empty to sync all folders. If set, only listed folders are indexed.">
+                help="Leave empty to sync all folders.">
                 {#snippet children({ describedBy })}
                     <div class="flex gap-2">
                         <Input
@@ -261,7 +259,7 @@
             <Field
                 label="Never sync these folders"
                 id="folder-denylist"
-                help="The denylist takes priority over the allowlist.">
+                help="These folders are skipped even if they are also in the list above.">
                 {#snippet children({ describedBy })}
                     <div class="flex gap-2">
                         <Input
@@ -305,7 +303,7 @@
         <Field
             label="Skip messages larger than (MB)"
             id="maxMessageSizeMb"
-            help="Set to 0 for no limit. Useful to skip large attachments.">
+            help="0 means no limit.">
             {#snippet children({ describedBy })}
                 <Input
                     id="maxMessageSizeMb"

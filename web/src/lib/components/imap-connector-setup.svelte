@@ -149,6 +149,7 @@
     title="Add IMAP mailbox"
     logo={imapLogo}
     description="Indexes email from any IMAP mailbox, such as Gmail, Outlook or Fastmail. Credentials are stored encrypted and never leave the server."
+    guide="imap"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -176,7 +177,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field label="Port" id="imap-port" help="Omni connects over TLS, usually on port 993.">
+            <Field label="Port" id="imap-port" help="Usually 993. The server must support TLS.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-port"
@@ -207,7 +208,7 @@
             <Field
                 label="Password"
                 id="imap-pass"
-                help="Use an app-specific password if two-factor authentication is enabled on your account.">
+                help="With two-factor sign-in, use an app password.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-pass"
@@ -242,7 +243,7 @@
                 label="Never sync these folders"
                 id="imap-denylist"
                 optional
-                help="Comma-separated. The defaults cover common Trash and Spam folder names across Gmail, Outlook and other providers.">
+                help="Comma-separated.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-denylist"

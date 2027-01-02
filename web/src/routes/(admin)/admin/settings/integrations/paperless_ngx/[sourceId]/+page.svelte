@@ -78,10 +78,7 @@
     </Section>
 
     <Section title="Connection">
-        <Field
-            label="Paperless-ngx URL"
-            id="base_url"
-            help="The base URL of your paperless-ngx instance.">
+        <Field label="Paperless-ngx URL" id="base_url">
             {#snippet children({ describedBy, invalid })}
                 <Input
                     id="base_url"
@@ -99,7 +96,7 @@
         <Field
             label="API key"
             id="api_key"
-            help="Generate an API token in paperless-ngx under Settings → API.">
+            help="The token's user must be able to view users and documents.">
             {#snippet children({ describedBy, invalid })}
                 <MaskedCredentialInput
                     id="api_key"

@@ -104,7 +104,7 @@
     {open}
     title="Add Paperless-ngx"
     logo={paperlessLogo}
-    description="Indexes documents and their OCR content from your paperless-ngx instance. Credentials are stored encrypted."
+    guide="paperless"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -122,10 +122,7 @@
                         aria-invalid={invalid} />
                 {/snippet}
             </Field>
-            <Field
-                label="Paperless-ngx URL"
-                id="paperless-url"
-                help="The base URL of your instance, without a trailing slash.">
+            <Field label="Paperless-ngx URL" id="paperless-url">
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="paperless-url"
@@ -143,7 +140,7 @@
         <Field
             label="API key"
             id="paperless-key"
-            help="Generate an API token in paperless-ngx under Settings, API. Its user needs permission to view users, documents, tags, correspondents, document types, storage paths and custom fields.">
+            help="The token's user must be able to view users and documents.">
             {#snippet children({ describedBy, invalid })}
                 <Input
                     id="paperless-key"

@@ -1090,7 +1090,7 @@ Error copy formula: **what happened** + **why, if known** + **what to do**. "Cou
 - **Submit button** is enabled by default and validates on click. It is disabled only while submitting.
 - **Test before save** for credentials: a "Test connection" `outline` button, at the left end of a Sheet footer or beside "Save changes" in the save bar, result shown as an InlineAlert (`info` on success with the detail found, `danger` on failure).
 - **Navigation with unsaved changes** asks "Discard changes?" via ConfirmDialog.
-- **Multi-step setup** (connector setup): numbered steps as Sections inside a Sheet or page ("1. Register the app", "2. Paste credentials"), reference values in CopyFields, sticky footer with the primary action.
+- **Multi-step setup** (connector setup): numbered steps as Sections inside a Sheet or page ("1. Register the app", "2. Paste credentials"), reference values in CopyFields, sticky footer with the primary action. The form holds only what the admin needs to fill it in: labels, placeholders, and one short line of help where a field is unclear. Longer explanations go in the docs, linked as "Setup guide" at the top (ConnectorSheet `guide`).
 
 ### 5.6 Permissions
 

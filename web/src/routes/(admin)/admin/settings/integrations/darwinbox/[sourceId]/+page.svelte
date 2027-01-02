@@ -46,9 +46,7 @@
             description={form.message} />
     {/if}
 
-    <Section
-        title="Action participants"
-        description="Leave as everyone to let any authenticated organization member invoke Darwinbox actions.">
+    <Section title="Action participants" description="Choose who can use Darwinbox actions.">
         <div class="space-y-4">
             <RadioGroup.Root bind:value={participantMode} name="participant_mode">
                 <div class="flex items-start space-x-3">

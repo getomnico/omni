@@ -63,7 +63,6 @@
             placeholder="My Local Files"
             {disabled}
             required />
-        <p class="text-muted-foreground text-sm">A friendly name to identify this source</p>
     </div>
 
     <!-- Base Path -->
@@ -76,9 +75,7 @@
             placeholder="/data/documents"
             {disabled}
             required />
-        <p class="text-muted-foreground text-sm">
-            Absolute path to the directory to index. Must be accessible from the server.
-        </p>
+        <p class="text-muted-foreground text-sm">A full path on the server.</p>
     </div>
 
     <!-- Advanced Settings -->
@@ -100,7 +97,7 @@
                 <div class="space-y-3">
                     <Label>File Extensions</Label>
                     <p class="text-muted-foreground text-sm">
-                        Only index files with these extensions. Leave empty to index all text files.
+                        Leave empty to index all text files.
                     </p>
 
                     <div class="flex gap-2">
@@ -146,9 +143,6 @@
                 <!-- Exclude Patterns -->
                 <div class="space-y-3">
                     <Label>Exclude Patterns</Label>
-                    <p class="text-muted-foreground text-sm">
-                        Glob patterns for files/directories to exclude.
-                    </p>
 
                     <div class="flex gap-2">
                         <Input
@@ -202,7 +196,6 @@
                             bind:value={maxFileSizeMb}
                             {disabled}
                             placeholder="10" />
-                        <p class="text-muted-foreground text-sm">Skip files larger than this</p>
                     </div>
                 </div>
             </div>

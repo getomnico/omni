@@ -56,15 +56,14 @@
             onReplacementCancel={onCredentialReplacementCancel}
             placeholder="Paste your Google service account JSON key here..." />
         <p class="text-muted-foreground text-sm">
-            Download this from the Google Cloud Console under "Service Accounts" > "Keys".
+            In Google Cloud, open the service account and create a key.
         </p>
     </div>
 
     {#if isSaDirect}
         {#if showSaDirectInfo}
             <p class="text-muted-foreground text-sm">
-                The service account will authenticate as itself without domain-wide delegation. Add
-                the service account email to each shared drive as
+                Add the service account email to each shared drive as
                 <span class="font-medium">Content manager</span> or
                 <span class="font-medium">Manager</span>.
             </p>
@@ -81,10 +80,6 @@
                     {disabled}
                     oninput={onAccountDetailsChange ?? onCredentialsChange}
                     required />
-                <p class="text-muted-foreground text-sm">
-                    Used to validate and sync Google Workspace group memberships. This does not
-                    impersonate a Workspace user.
-                </p>
             </div>
         {/if}
     {:else}
@@ -99,9 +94,7 @@
                 {disabled}
                 oninput={onAccountDetailsChange ?? onCredentialsChange}
                 required />
-            <p class="text-muted-foreground text-sm">
-                The admin user the service account impersonates to access Google Workspace APIs.
-            </p>
+            <p class="text-muted-foreground text-sm">Omni reads Google Workspace as this admin.</p>
         </div>
 
         <div class="space-y-2">
@@ -115,9 +108,6 @@
                 {disabled}
                 oninput={onAccountDetailsChange ?? onCredentialsChange}
                 required />
-            <p class="text-muted-foreground text-sm">
-                Your Google Workspace domain (e.g., company.com).
-            </p>
         </div>
     {/if}
 </div>

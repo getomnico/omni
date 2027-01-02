@@ -124,10 +124,9 @@
         <div class="text-muted-foreground space-y-3 text-sm">
             {#if provider === 'google'}
                 <p>
-                    In Google Cloud, set up the OAuth consent screen with user type
-                    <strong class="text-foreground">Internal</strong>. Internal apps are limited to
-                    your Google Workspace and don't need Google's app verification. Then create an
-                    OAuth client of type Web application.
+                    In Google Cloud, set the OAuth consent screen to
+                    <strong class="text-foreground">Internal</strong>, then create a Web application
+                    client.
                 </p>
             {:else}
                 <p>Create an OAuth app with {displayName}, then paste its credentials below.</p>
@@ -167,7 +166,7 @@
                     label="Initial access token"
                     id="oauth-registration-token"
                     optional
-                    help="Needed only for dynamic client registration. Leave blank when you use a pre-created OAuth client.">
+                    help="Only for dynamic client registration.">
                     {#snippet children({ describedBy })}
                         <Input
                             id="oauth-registration-token"
@@ -181,9 +180,7 @@
             <Field
                 label="Client secret"
                 id="oauth-client-secret"
-                help={configured
-                    ? 'Stored encrypted and never shown. Leave blank to keep it, or enter a new one to replace it.'
-                    : 'Stored encrypted. Omni never shows it again.'}>
+                help={configured ? 'Leave blank to keep the saved secret.' : undefined}>
                 {#snippet children({ describedBy })}
                     <Input
                         id="oauth-client-secret"

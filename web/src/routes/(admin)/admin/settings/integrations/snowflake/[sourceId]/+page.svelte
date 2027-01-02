@@ -149,12 +149,12 @@
 
         <Section
             title="Metadata indexing"
-            description="Only metadata is indexed. Warehouse rows and query results remain live-only.">
+            description="Omni indexes metadata only, not table rows.">
             <div class="space-y-4">
                 <Field
                     label="Snowflake account URL"
                     id="accountUrl"
-                    help="The account is fixed to the credentials and OAuth authorizations already bound to this source. Create a new source to connect another account.">
+                    help="To connect another account, create a new source.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="accountUrl"
@@ -253,7 +253,7 @@
                         <InlineAlert
                             tone="warning"
                             title="Metadata credentials required"
-                            description="Turning on metadata sync requires organization Snowflake JWT credentials. Credential setup or rotation isn't available here. Create a new source with metadata credentials first." />
+                            description="To sync metadata, create a new source with metadata credentials." />
                     {/if}
                     <input type="hidden" name="warehouse" value={warehouse} />
                     <input type="hidden" name="role" value={role} />
@@ -271,7 +271,7 @@
 
         <Section
             title="Managed MCP actions"
-            description="Live actions use per-user Snowflake OAuth and don't sync or index query results.">
+            description="Each person signs in with their own Snowflake account.">
             <div class="space-y-4">
                 <SettingRows>
                     <SettingRow label="Enable managed MCP tools" for="mcpEnabled">
@@ -284,7 +284,7 @@
                         id="mcpEndpointUrl"
                         help={data.config.canChangeMcpEndpoint
                             ? undefined
-                            : 'This endpoint is locked because the source has account-bound authorization. Create a new source to connect a different endpoint.'}>
+                            : 'To connect a different endpoint, create a new source.'}>
                         {#snippet children({ describedBy, invalid })}
                             <Input
                                 id="mcpEndpointUrl"
