@@ -14,9 +14,9 @@
 
 <section
     aria-label="Setup"
-    class="border-border bg-card mt-8 flex w-full max-w-2xl items-center gap-4 rounded-lg border p-4">
+    class="border-border mt-8 flex w-full max-w-2xl items-center gap-4 rounded-lg border p-4">
     <div class="min-w-0 flex-1">
-        <h2 class="text-sm font-medium">Finish setting up Omni</h2>
+        <h2 class="text-muted-foreground text-sm font-medium">Finish setting up Omni</h2>
         <p class="text-muted-foreground text-sm">
             {doneCount} of {steps.length} steps done. Next: {nextStep.title}.
         </p>
