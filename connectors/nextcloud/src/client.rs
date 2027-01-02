@@ -472,6 +472,9 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
             Ok(Event::Text(ref e)) => {
                 text_buf.push_str(&e.decode().unwrap_or_default());
             }
+            Ok(Event::GeneralRef(ref reference)) => {
+                push_reference(&mut text_buf, reference).context("Malformed PROPFIND response")?;
+            }
             Ok(Event::End(ref e)) => {
                 let name_bytes = e.name();
                 let name_str = std::str::from_utf8(name_bytes.as_ref()).unwrap_or("");
@@ -542,6 +545,22 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
     Ok(entries)
 }
 
+/// Append the character behind a reference such as `&amp;` or `&#13;`, which the reader reports
+/// separately from the text around it.
+fn push_reference(text: &mut String, reference: &quick_xml::events::BytesRef) -> Result<()> {
+    match reference.resolve_char_ref()? {
+        Some(ch) => text.push(ch),
+        None => {
+            let name = reference.decode()?;
+            text.push_str(
+                quick_xml::escape::resolve_predefined_entity(&name)
+                    .ok_or_else(|| anyhow::anyhow!("Unknown entity {}", name))?,
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Parse the vCards of a system address book into user id → lowercase email address.
 fn parse_user_emails(xml: &str) -> Result<HashMap<String, String>> {
     use quick_xml::events::Event;
@@ -565,16 +584,7 @@ fn parse_user_emails(xml: &str) -> Result<HashMap<String, String>> {
             }
             Event::GeneralRef(reference) => {
                 if let Some(card) = card.as_mut() {
-                    match reference.resolve_char_ref()? {
-                        Some(ch) => card.push(ch),
-                        None => {
-                            let name = reference.decode()?;
-                            card.push_str(
-                                quick_xml::escape::resolve_predefined_entity(&name)
-                                    .ok_or_else(|| anyhow::anyhow!("Unknown entity {}", name))?,
-                            );
-                        }
-                    }
+                    push_reference(card, &reference)?;
                 }
             }
             Event::End(e) if e.local_name().as_ref() == b"address-data" => {
@@ -685,6 +695,32 @@ mod tests {
             Some("Wed, 20 Jul 2022 05:12:23 GMT")
         );
         assert_eq!(entries[1].permissions.as_deref(), Some("RGDNVW"));
+    }
+
+    #[test]
+    fn test_parse_multistatus_resolves_references() {
+        let xml = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:"><d:response>
+<d:href>/remote.php/dav/files/alice/R&amp;D/Q&amp;A%20&#x26;%20more.txt</d:href>
+<d:propstat><d:prop>
+<d:displayname>Q&amp;A &#38; more.txt</d:displayname>
+<d:getetag>&quot;abc123&quot;</d:getetag>
+</d:prop></d:propstat>
+</d:response></d:multistatus>"#;
+        let entries = parse_multistatus(xml).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].href,
+            "/remote.php/dav/files/alice/R&D/Q&A%20&%20more.txt"
+        );
+        assert_eq!(entries[0].display_name.as_deref(), Some("Q&A & more.txt"));
+        assert_eq!(entries[0].etag.as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn test_parse_multistatus_rejects_unknown_entity() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a&unknown;b</d:href></d:response></d:multistatus>"#;
+        assert!(parse_multistatus(xml).is_err());
     }
 
     #[test]

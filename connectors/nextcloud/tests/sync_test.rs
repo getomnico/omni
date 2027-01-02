@@ -495,6 +495,53 @@ async fn unlistable_subfolder_fails_the_sync() {
     }
 }
 
+#[tokio::test]
+async fn folder_with_an_ampersand_in_its_name_is_synced() {
+    const ANSWERS: RemoteFile = RemoteFile {
+        name: "R&D/Q&A.txt",
+        file_id: "8",
+        etag: "a1",
+        content_type: "text/plain",
+    };
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    let folder = format!("{DAV_ROOT}/R&D/");
+    let escaped = |entry: String| entry.replace('&', "&amp;");
+    mount_sharing(&server).await;
+    mount_propfind(&server, DAV_ROOT, "infinity", ResponseTemplate::new(403)).await;
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "1",
+        multistatus(&[
+            collection_entry(&format!("{DAV_ROOT}/")),
+            escaped(collection_entry(&folder)),
+        ]),
+    )
+    .await;
+    mount_propfind(
+        &server,
+        &folder,
+        "1",
+        multistatus(&[
+            escaped(collection_entry(&folder)),
+            escaped(propfind_entry(&ANSWERS)),
+        ]),
+    )
+    .await;
+    mount_download(&server, &ANSWERS, b"answers".to_vec()).await;
+
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(
+        document(&events, &source_id, &ANSWERS)["metadata"]["path"],
+        "/R&D/Q&A.txt"
+    );
+    assert_eq!(etag(&state, ANSWERS.file_id), Some(ANSWERS.etag));
+}
+
 /// A state as the previous sync left it for `notes.txt`, plus a file that is gone.
 /// The recorded access of files only alice can open.
 fn sent_to_alice(keys: &[&str]) -> HashMap<String, Option<String>> {
