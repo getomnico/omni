@@ -94,6 +94,7 @@ impl SyncManager {
         if !source.is_active {
             return Err(SyncError::SourceInactive(source_id.to_string()));
         }
+        self.require_active_user(source_id).await?;
 
         if source.integration_type == IntegrationType::RemoteMcp {
             return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
@@ -574,9 +575,21 @@ impl SyncManager {
         }
     }
 
-    /// Cancel any running sync whose source has been disabled or deleted.
-    /// Runs on every scheduler tick so that disabling a source stops an
-    /// in-progress sync within one tick interval.
+    /// Fails for a personal source whose user is deactivated.
+    pub async fn require_active_user(&self, source_id: &str) -> Result<(), SyncError> {
+        let paused = SourceRepository::new(&self.pool)
+            .find_ids_of_deactivated_users()
+            .await
+            .map_err(|e| SyncError::DatabaseError(e.to_string()))?;
+        if paused.contains(source_id) {
+            return Err(SyncError::UserInactive(source_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Cancel any running sync whose source has been disabled or deleted, or
+    /// whose user has been deactivated. Runs on every scheduler tick so that
+    /// an in-progress sync stops within one tick interval.
     pub async fn cancel_syncs_for_inactive_sources(&self) -> Result<Vec<String>, SyncError> {
         let source_repo = SourceRepository::new(&self.pool);
 
@@ -630,7 +643,7 @@ impl SyncManager {
 
         let run_ids: Vec<String> = running.into_iter().map(|r| r.id).collect();
         self.sync_run_repo
-            .mark_cancelled_many(&run_ids, "Source was disabled")
+            .mark_cancelled_many(&run_ids, "Source or its user was disabled")
             .await
             .map_err(|e| SyncError::DatabaseError(e.to_string()))
     }
@@ -734,6 +747,9 @@ pub enum SyncError {
 
     #[error("Source is inactive: {0}")]
     SourceInactive(String),
+
+    #[error("The user of this personal source is deactivated: {0}")]
+    UserInactive(String),
 
     #[error("Source does not support data sync: {0}")]
     SourceDoesNotSync(String),

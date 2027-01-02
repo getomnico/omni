@@ -225,6 +225,11 @@ pub async fn run_server() -> AnyhowResult<()> {
         extraction_semaphore: Arc::new(Semaphore::new(config.extraction_concurrency)),
     };
 
+    // First, so that the next step doesn't resume them.
+    if let Err(e) = sync_manager.cancel_syncs_for_inactive_sources().await {
+        warn!("Startup cancellation of paused syncs failed: {}", e);
+    }
+
     // Reconcile any sync_runs left in 'running' state from a previous
     // manager process before starting the scheduler.
     if let Err(e) = sync_manager.monitor_running_syncs().await {

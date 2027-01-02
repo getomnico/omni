@@ -414,11 +414,29 @@ fn source_allows_actor(source: &Source, user_id: Option<&str>) -> bool {
     source.scope == SourceScope::Org || user_id == Some(source.created_by.as_str())
 }
 
+/// A chat or task can still be running when its user is deactivated.
+async fn require_active_actor(state: &AppState, user_id: Option<&str>) -> Result<(), ApiError> {
+    let Some(user_id) = user_id else {
+        return Ok(());
+    };
+    let user = UserRepository::new(state.db_pool.pool())
+        .find_by_id(user_id.to_string())
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if user.is_some_and(|user| !user.is_active) {
+        return Err(ApiError::Forbidden(format!(
+            "This user is deactivated: {user_id}"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn execute_action(
     State(state): State<AppState>,
     Extension(caller): Extension<Service>,
     Json(request): Json<ExecuteActionRequest>,
 ) -> Result<axum::response::Response, ApiError> {
+    require_active_actor(&state, request.user_id.as_deref()).await?;
     let is_transient = request.transient_credentials.is_some();
     let source_type: String;
     let source: Option<Source>;
@@ -1398,6 +1416,7 @@ pub async fn read_resource(
         "Reading resource {} for source {}",
         request.uri, request.source_id
     );
+    require_active_actor(&state, request.user_id.as_deref()).await?;
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
     let source = source_repo
@@ -1554,6 +1573,7 @@ pub async fn get_prompt(
         "Getting prompt {} for source {}",
         request.name, request.source_id
     );
+    require_active_actor(&state, request.user_id.as_deref()).await?;
 
     let source_repo = SourceRepository::new(state.db_pool.pool());
     let source = source_repo
@@ -2099,6 +2119,7 @@ pub async fn get_skill(
     Json(request): Json<ExecuteSkillRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     info!("Getting skill {}", request.skill_id);
+    require_active_actor(&state, request.user_id.as_deref()).await?;
 
     let manifests = get_registered_manifests(&state.redis_client).await;
     let source = if let Some(source_id) = request.source_id.as_deref() {
@@ -2344,6 +2365,7 @@ impl From<SyncError> for ApiError {
             SyncError::SourceInactive(id) => {
                 ApiError::BadRequest(format!("Source is inactive: {}", id))
             }
+            error @ SyncError::UserInactive(_) => ApiError::BadRequest(error.to_string()),
             SyncError::SourceDoesNotSync(id) => {
                 ApiError::BadRequest(format!("Source does not support data sync: {}", id))
             }
@@ -4054,6 +4076,10 @@ pub async fn sdk_create_sync(
             request.source_id
         )));
     }
+    state
+        .sync_manager
+        .require_active_user(&request.source_id)
+        .await?;
     if state
         .sync_manager
         .is_sync_class_running(&request.source_id, request.sync_type.slot_class())
@@ -4161,8 +4187,7 @@ pub async fn sdk_notify_webhook(
             SyncType::Incremental,
             TriggerType::Webhook,
         )
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to trigger sync: {}", e)))?;
+        .await?;
 
     Ok(Json(SdkWebhookResponse { sync_run_id }))
 }

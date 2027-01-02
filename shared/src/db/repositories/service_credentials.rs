@@ -208,8 +208,8 @@ impl ServiceCredentialsRepo {
             r#"
             SELECT sc.user_id
             FROM service_credentials sc
+            JOIN users u ON u.id = sc.user_id AND u.is_active
             WHERE sc.source_id = $1
-              AND sc.user_id IS NOT NULL
               AND sc.auth_type = 'oauth'
               AND sc.provider = $2
             ORDER BY sc.updated_at DESC
@@ -236,8 +236,8 @@ impl ServiceCredentialsRepo {
             SELECT sc.source_id, sc.user_id
             FROM service_credentials sc
             JOIN sources s ON s.id = sc.source_id AND NOT s.is_deleted
-            WHERE sc.user_id IS NOT NULL
-              AND sc.auth_type = 'oauth'
+            JOIN users u ON u.id = sc.user_id AND u.is_active
+            WHERE sc.auth_type = 'oauth'
               AND sc.provider = $1
               AND s.source_type = ANY($2::text[])
             ORDER BY sc.updated_at DESC
