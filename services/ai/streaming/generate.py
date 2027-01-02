@@ -1815,7 +1815,7 @@ async def stream_generator(
 
             decisions: dict[str, ApprovalDecision] = {}
             if to_review and approval_reviewer is not None:
-                decisions = await approval_reviewer.review(to_review, registry)
+                decisions = await approval_reviewer.review(to_review, registry, context)
                 if await is_run_cancelled(redis_client, chat_id):
                     logger.info(f"Run cancelled during approval review for {chat_id}")
                     break
@@ -1824,20 +1824,16 @@ async def stream_generator(
             for tool_call in to_review:
                 decision = decisions.get(tool_call["id"])
                 source = registry.tool_call_source(tool_call["name"])
-                if (
-                    decision is not None
-                    and decision.approved_by is not None
-                    and source is not None
-                ):
+                if decision is not None and decision.approved_by is not None:
                     approval = await approvals_repo.create_automatic(
                         chat_id=chat_id,
                         user_id=chat_user_id,
                         tool_name=tool_call["name"],
                         tool_input=tool_call["input"],
                         tool_call_id=tool_call["id"],
-                        source_id=source.source_id,
-                        source_type=source.source_type,
-                        action_name=source.action_name,
+                        source_id=source.source_id if source is not None else None,
+                        source_type=source.source_type if source is not None else None,
+                        action_name=source.action_name if source is not None else None,
                         agent_run_id=agent_run_id,
                         approval_source=decision.approved_by,
                         review_reason=decision.reason,

@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from anthropic.types import ToolUseBlockParam
 
@@ -18,23 +19,27 @@ from approvals.checks import (
     NOT_ASKED_REASON,
     TOO_LONG_REASON,
     CheckResponseError,
+    memory_prompt,
+    parse_memory_answers,
     parse_risk_answers,
     parse_same_kind,
     reason_to_ask,
+    reason_to_ask_about_memory,
     risk_prompt,
     same_kind_prompt,
     was_asked_for,
 )
 from db.chats import ChatsRepository
 from db.configuration import ConfigurationRepository
+from datetime_utils import format_datetime
 from db.messages import MessagesRepository
-from db.models import AllowedAction, ApprovalMode, ChatMessage
+from db.models import AllowedAction, ApprovalMode, ChatMessage, UserConfiguration
 from db.tool_approvals import ApprovalSource
 from extensions import UsageDeniedError, enforce_usage_gates
 from provider_cache import ResolvedModel
 from providers import ProviderError
 from services.usage import UsageContext, UsagePurpose, track_usage
-from tools.registry import ToolCallSource, ToolRegistry
+from tools.registry import NewMemory, ToolCallSource, ToolContext, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -62,11 +67,12 @@ def _ask(reason: str) -> ApprovalDecision:
 
 
 def can_skip_approval(source: ToolCallSource | None) -> bool:
-    """Whether this kind of call may ever run without a person approving it.
+    """Whether the person can always allow this kind of call.
 
     Only actions that run on the person's own account in a connected source
-    can. Omni's own tools that ask, such as questions and sending email, always
-    ask, and so do changes made with the workspace's shared account.
+    can. Of Omni's own tools that ask, only a new memory ever runs without
+    asking, in auto-approve mode. Changes made with the workspace's shared
+    account always ask.
     """
     return source is not None and not source.uses_shared_account
 
@@ -90,17 +96,23 @@ class ApprovalReviewer:
         self._resolve_model = resolve_model
 
     async def review(
-        self, tool_calls: list[ToolUseBlockParam], registry: ToolRegistry
+        self,
+        tool_calls: list[ToolUseBlockParam],
+        registry: ToolRegistry,
+        context: ToolContext,
     ) -> dict[str, ApprovalDecision]:
         """Decisions by tool call id. Never raises: a failed check asks."""
         try:
-            return await self._review(tool_calls, registry)
+            return await self._review(tool_calls, registry, context)
         except Exception:
             logger.exception("Approval review failed for chat %s", self._chat_id)
             return {tool_call["id"]: _ASK for tool_call in tool_calls}
 
     async def _review(
-        self, tool_calls: list[ToolUseBlockParam], registry: ToolRegistry
+        self,
+        tool_calls: list[ToolUseBlockParam],
+        registry: ToolRegistry,
+        context: ToolContext,
     ) -> dict[str, ApprovalDecision]:
         configuration = ConfigurationRepository()
         settings = await configuration.get_global_configuration()
@@ -113,18 +125,25 @@ class ApprovalReviewer:
             if mode is ApprovalMode.AUTO or allowed
             else []
         )
-        decisions = await asyncio.gather(
-            *(
-                self._decide(
-                    tool_call,
-                    registry.tool_call_source(tool_call["name"]),
-                    mode,
-                    allowed,
-                    messages,
+
+        async def decide(tool_call: ToolUseBlockParam) -> ApprovalDecision:
+            if mode is ApprovalMode.AUTO:
+                memory = await registry.new_memory(
+                    tool_call["name"], tool_call["input"], context
                 )
-                for tool_call in tool_calls
+                if memory is not None:
+                    return await self._decide_memory(
+                        memory, messages, context.user_configuration
+                    )
+            return await self._decide(
+                tool_call,
+                registry.tool_call_source(tool_call["name"]),
+                mode,
+                allowed,
+                messages,
             )
-        )
+
+        decisions = await asyncio.gather(*(decide(call) for call in tool_calls))
         return {
             tool_call["id"]: decision
             for tool_call, decision in zip(tool_calls, decisions, strict=True)
@@ -211,6 +230,53 @@ class ApprovalReviewer:
             approved_by=ApprovalSource.MODEL_CHECK,
             reason=answers.reason[:MAX_REASON_CHARS],
         )
+
+    async def _decide_memory(
+        self,
+        memory: NewMemory,
+        messages: list[str],
+        user_configuration: UserConfiguration | None,
+    ) -> ApprovalDecision:
+        """Whether the user asked to have exactly this remembered."""
+        entry = {
+            "subject": memory.subject,
+            "content": memory.content,
+            "kind": memory.kind.value,
+            "expires_at": memory.expires_at,
+        }
+        if len(json.dumps(entry, ensure_ascii=False)) > MAX_INPUT_CHARS:
+            return _ask(TOO_LONG_REASON)
+        try:
+            answers = parse_memory_answers(
+                await self._ask_model(
+                    memory_prompt(
+                        messages=messages,
+                        entry=entry,
+                        today=format_datetime(
+                            datetime.now(UTC), user_configuration, "%A, %B %d, %Y"
+                        ),
+                    )
+                )
+            )
+        except (
+            CheckResponseError,
+            ProviderError,
+            TimeoutError,
+            UsageDeniedError,
+        ) as error:
+            logger.warning("Memory check failed in chat %s: %s", self._chat_id, error)
+            return _ask(CHECK_FAILED_REASON)
+
+        ask_reason = reason_to_ask_about_memory(answers)
+        logger.info(
+            "Memory check in chat %s: %s (%s)",
+            self._chat_id,
+            "asks" if ask_reason else "approved",
+            answers.model_dump_json(),
+        )
+        if ask_reason is not None:
+            return _ask(ask_reason)
+        return ApprovalDecision(approved_by=ApprovalSource.MODEL_CHECK, reason=None)
 
     async def _is_same_kind(
         self,
