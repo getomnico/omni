@@ -456,6 +456,7 @@ impl SyncManager {
                 break;
             }
             let folder = folder.name.as_str();
+            let before = state.folders.get(folder).cloned();
 
             match self.sync_folder(source, &mut session, folder, state).await {
                 Ok((scanned, processed)) => {
@@ -488,7 +489,11 @@ impl SyncManager {
                     }
                 }
             }
-            ctx.save_checkpoint(state.to_json()).await?;
+            // A checkpoint holds every folder and can be megabytes, so it is saved only
+            // when there is something new to keep.
+            if state.folders.get(folder) != before.as_ref() {
+                ctx.save_checkpoint(state.to_json()).await?;
+            }
         }
 
         session.logout().await;

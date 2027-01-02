@@ -22,7 +22,7 @@ pub struct ImapConnectorState {
 }
 
 /// Sync checkpoint for a single mailbox folder.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FolderSyncState {
     /// UIDVALIDITY value from the server.  If this changes the folder must be
     /// fully resynced because all UIDs have been reassigned.
@@ -63,7 +63,7 @@ impl ImapConnectorState {
 }
 
 /// A parsed email message ready for indexing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedEmail {
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,

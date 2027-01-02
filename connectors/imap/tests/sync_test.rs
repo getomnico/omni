@@ -101,6 +101,26 @@ async fn index_follows_the_mailbox() -> Result<()> {
     );
     assert_eq!(documents(&index), ["INBOX/<root>x1", "Renamed/<project>x1"]);
 
+    // A sync with nothing new writes the checkpoint once, at the end, not once per folder.
+    let mut db = fixture.test_env.admin_connection().await?;
+    sqlx::raw_sql(
+        "CREATE TABLE checkpoint_writes (run_id text);
+         CREATE FUNCTION count_checkpoint_write() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN INSERT INTO checkpoint_writes VALUES (NEW.id); RETURN NEW; END $$;
+         CREATE TRIGGER count_checkpoint_writes AFTER UPDATE OF checkpoint ON sync_runs
+         FOR EACH ROW EXECUTE FUNCTION count_checkpoint_write();",
+    )
+    .execute(&mut db)
+    .await?;
+    apply(
+        &mut index,
+        &fixture.sync(OWNER, &deny, SyncType::Incremental).await?,
+    );
+    let writes: i64 = sqlx::query_scalar("SELECT count(*) FROM checkpoint_writes")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(writes, 1);
+
     // A folder made again under the same name has a new UIDVALIDITY.
     mail.select("INBOX").await?;
     mail.delete("Renamed").await?;
