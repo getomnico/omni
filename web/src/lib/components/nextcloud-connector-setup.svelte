@@ -204,18 +204,14 @@
     </Section>
     <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <div class="text-muted-foreground space-y-2 text-sm">
-                <p>
-                    Use a separate account for Omni. Omni only reads files, but Nextcloud has no
-                    read-only password.
-                </p>
-                <p>
-                    People find a file in Omni if it's shared with them in Nextcloud under the same
-                    email address. Share the folders to index with this account and let it reshare
-                    them, or only their owner and this account will find the files. To include group
-                    shares, also make the account an admin of those groups.
-                </p>
-            </div>
+            <p class="text-muted-foreground text-sm">
+                Use a separate account for Omni.
+                <a
+                    href="https://docs.getomni.co/connectors/nextcloud#sharing-and-permissions"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-link hover:underline">Set up sharing</a>
+            </p>
             <Field label="Username" id="nc-user">
                 {#snippet children({ describedBy, invalid })}
                     <Input
