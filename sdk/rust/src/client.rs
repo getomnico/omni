@@ -56,7 +56,7 @@ pub struct DocumentIdsPage {
 #[serde(rename_all = "snake_case")]
 pub enum UnseenDecision {
     Remove,
-    /// Too many at once, so a later complete sync decides.
+    /// Too many at once, or everything, so a later complete sync decides.
     Wait,
 }
 

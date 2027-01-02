@@ -175,6 +175,9 @@ impl DavEntry {
 pub struct PendingChanges {
     pub sync_run_id: String,
     pub file_keys: HashSet<String>,
+    /// Those of them that the sync didn't find.
+    #[serde(default)]
+    pub gone: HashSet<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -665,7 +665,7 @@ class DocumentIdsPage(BaseModel):
 
 class UnseenDecision(str, Enum):
     REMOVE = "remove"
-    # Too many at once, so a later complete sync decides.
+    # Too many at once, or everything, so a later complete sync decides.
     WAIT = "wait"
 
 

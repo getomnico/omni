@@ -248,6 +248,7 @@ export class SdkClient {
   /**
    * One page of the ids Omni holds for the sync's source, after the id `after`.
    * Leaves out documents indexed since the sync started.
+   * Null if this Omni version doesn't know the call.
    */
   async listDocuments(syncRunId: string, after: string | null): Promise<DocumentIdsPage | null> {
     const query = after === null ? '' : `?${new URLSearchParams({ after })}`;

@@ -102,7 +102,7 @@ impl EventQueue {
             r#"
             SELECT DISTINCT payload->>'document_id'
             FROM connector_events_queue
-            WHERE source_id = $1 AND sync_run_id <> $2 AND created_at >= $3
+            WHERE source_id = $1::bpchar AND sync_run_id <> $2::bpchar AND created_at >= $3
               AND status IN ('pending', 'processing', 'failed')
               AND payload->>'document_id' = ANY($4)
             "#,

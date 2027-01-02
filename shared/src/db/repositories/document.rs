@@ -354,10 +354,11 @@ impl DocumentRepository {
     }
 
     pub async fn count_by_source(&self, source_id: &str) -> Result<i64, DatabaseError> {
-        let count = sqlx::query_scalar("SELECT count(*) FROM documents WHERE source_id = $1")
-            .bind(source_id)
-            .fetch_one(&self.pool)
-            .await?;
+        let count =
+            sqlx::query_scalar("SELECT count(*) FROM documents WHERE source_id = $1::bpchar")
+                .bind(source_id)
+                .fetch_one(&self.pool)
+                .await?;
 
         Ok(count)
     }
@@ -375,7 +376,7 @@ impl DocumentRepository {
             r#"
             SELECT external_id
             FROM documents
-            WHERE source_id = $1 AND last_indexed_at < $2
+            WHERE source_id = $1::bpchar AND last_indexed_at < $2
               AND external_id > COALESCE($3, '')
             ORDER BY external_id
             LIMIT $4
@@ -402,7 +403,7 @@ impl DocumentRepository {
             r#"
             SELECT external_id
             FROM documents
-            WHERE source_id = $1 AND last_indexed_at < $2 AND external_id = ANY($3)
+            WHERE source_id = $1::bpchar AND last_indexed_at < $2 AND external_id = ANY($3)
             "#,
         )
         .bind(source_id)

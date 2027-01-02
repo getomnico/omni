@@ -154,7 +154,8 @@ Forget every item that the sync didn't list, as the example does, also if its do
 Some documents stay for now. `complete` in the result is false then.
 
 - Nothing is removed in a resumed, cancelled or realtime sync.
-- If more than 50 documents and more than 20% of the source are missing, or if the sync saw nothing at all, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
+- If more than 50 documents and more than 20% of the source are missing, or if the sync saw nothing at all, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing. If such an item comes back but its permissions can't be read, emit `document_deleted` for it.
+- A document that a live update just sent stays too. `complete` doesn't count it, so don't delete what is left yourself if your connector also gets live updates.
 
 On an Omni version that is too old for this, the call logs a warning and removes nothing.
 

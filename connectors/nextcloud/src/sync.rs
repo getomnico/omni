@@ -49,6 +49,7 @@ pub async fn run_sync(
     // Changes sent by a sync whose checkpoint didn't count are unknown: send them again,
     // and remove the ones that are gone by now.
     let mut uncertain = HashSet::new();
+    let mut gone_before = HashSet::new();
     // Rewritten even when nothing is uncertain, so that the note of an earlier run isn't
     // taken for a failed one later.
     let noted_before = pending.is_some();
@@ -62,11 +63,14 @@ pub async fn run_sync(
             }
         }
         uncertain = pending.file_keys;
+        state.waiting.extend(pending.gone.iter().cloned());
+        gone_before = pending.gone;
     }
     state.sync_run_id = Some(sync_run_id.clone());
     let mut pending = PendingChanges {
         sync_run_id: sync_run_id.clone(),
         file_keys: uncertain,
+        gone: gone_before,
     };
     if noted_before {
         save_pending(&ctx, &pending).await?;
@@ -240,6 +244,7 @@ async fn execute_sync(
         let gone: Vec<String> = known.difference(&current_keys).cloned().collect();
         if !gone.is_empty() {
             pending.file_keys.extend(gone.iter().cloned());
+            pending.gone = gone.iter().cloned().collect();
             save_pending(ctx, pending).await?;
         }
 
@@ -270,8 +275,10 @@ async fn execute_sync(
             .filter(|key| !removed.contains(&document_id(ctx.source_id(), key)))
             .collect();
         state.waiting.clear();
-        if removal.complete {
-            // Sent by an earlier sync and perhaps not in the index yet.
+        // What is left may come from an earlier sync and not be in the index yet, so Omni
+        // couldn't count it. Many at once wait until it can.
+        let found_nothing = current_keys.is_empty() && skipped.is_empty();
+        if removal.complete && !found_nothing && !is_large_drop(left.len(), known.len()) {
             kept.extend(delete_documents(ctx, &left).await);
         } else {
             state.waiting = left.iter().cloned().collect();
@@ -293,6 +300,11 @@ async fn execute_sync(
     }
 
     Ok((total_scanned, total_processed))
+}
+
+/// The limits Omni applies to the documents in its index.
+fn is_large_drop(missing: usize, known: usize) -> bool {
+    missing > 50 && missing * 100 > known * 20
 }
 
 /// Returns the keys for which that failed.
