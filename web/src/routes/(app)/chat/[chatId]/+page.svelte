@@ -568,6 +568,8 @@
         present_artifact: ['Preparing result', 'Finalizing'],
         render_widget: ['Building widget', 'Laying it out'],
         send_email: ['Sending email', 'Preparing email'],
+        get_settings: ['Checking settings'],
+        get_sync_history: ['Checking sync history'],
         list_scheduled_tasks: ['Checking scheduled tasks'],
         create_scheduled_task: ['Scheduling the task'],
         update_scheduled_task: ['Changing the task'],

@@ -508,3 +508,25 @@ async def test_a_run_that_waits_emails_and_deleting_the_task_closes_it(
     await service.delete(owner.user_id, task.id)
     [run] = await runs_of(task)
     assert run.status is RunStatus.EXPIRED
+
+
+async def test_a_run_reads_settings_only_once_its_owner_joins(owner, redis_client):
+    task = await add_task(owner, due=this_hour())
+    llm = GatedRecordingLLM([("text", "Done."), ("text", "Sure.")], owner.model_id)
+    worker, app = make_worker(llm, redis_client, owner)
+    await run_due(worker)
+    [run] = await runs_of(task)
+
+    messages = MessagesRepository()
+    path = await messages.get_active_path(run.chat_id)
+    await messages.create(
+        run.chat_id,
+        {"role": "user", "content": "Why isn't Notion syncing?"},
+        parent_id=path[-1].id,
+    )
+    async with _client(app) as client:
+        await collect_sse_events(client, run.chat_id)
+
+    alone, joined = llm.calls
+    assert 'toolset="settings"' not in str(alone["system_prompt"])
+    assert 'toolset="settings"' in str(joined["system_prompt"])
