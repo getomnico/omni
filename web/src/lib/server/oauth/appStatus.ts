@@ -11,6 +11,13 @@ import type { OAuthAppStatus } from '$lib/types/oauth-app'
 
 const logger = createLogger('oauth-app-status')
 
+/** Source types whose settings page shows the prompt. None of them support DCR. */
+const PROMPT_SOURCE_TYPES: ReadonlySet<string> = new Set(['hubspot'])
+
+export function showsOAuthAppPrompt(sourceType: string): boolean {
+    return PROMPT_SOURCE_TYPES.has(sourceType)
+}
+
 /** Whether people can sign in to this source, or an admin must add the OAuth app first. */
 export async function getOAuthAppStatus(source: Source): Promise<OAuthAppStatus> {
     try {

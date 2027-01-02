@@ -24,6 +24,7 @@
     import { getSourceNoun, hasSyncChoices, isSyncDisabledSource } from '$lib/utils/sources'
     import { ENABLE_CONNECTORS_DOCS_URL, sourceRowState } from '$lib/utils/source-status'
     import ConnectorEnableHelp from '$lib/components/connectors/connector-enable-help.svelte'
+    import OAuthAppPrompt from '$lib/components/oauth-integrations/oauth-app-prompt.svelte'
     import StartSourceButton from '$lib/components/sources/start-source-button.svelte'
     import { needsEnabling } from '$lib/connector-enablement'
     import type { SourceType } from '$lib/types'
@@ -203,6 +204,13 @@
                     title={`Couldn't sync ${data.source.name}`}
                     description="Scheduled syncs are paused after repeated failures. Fix the cause, then sync again."
                     details={latestFailedRun?.errorMessage ?? undefined} />
+            {/if}
+
+            {#if data.oauthApp}
+                <OAuthAppPrompt
+                    displayName={data.oauthApp.displayName ?? data.source.name}
+                    status={data.oauthApp.status}
+                    isAdmin />
             {/if}
 
             {@render children()}
