@@ -14,8 +14,9 @@ You are helping build a connector for Omni, an open-source AI agent platform for
 - **SDKs are local dependencies** in this monorepo, not published package registries.
 - **Python, TypeScript, and Rust are first-class.** Pick the language that best fits the provider SDK/ecosystem.
 - **Agents depend on connector contracts.** Model read/write actions, permissions, OAuth scopes, resources, prompts, and document IDs carefully.
-- **Prefer first-party integrations.** For MCP, prefer a provider-managed Streamable HTTP server over a first-party self-hosted HTTP server, then over a first-party stdio/binary server. Use a community implementation only when no suitable first-party option exists and document the security and maintenance rationale.
-- **Preserve the end-user security boundary.** User-initiated provider operations must use the invoking user's delegated credential whenever the provider supports it. Never silently substitute an org-wide credential.
+- **Prefer first-party integrations.** For MCP, prefer a provider-managed Streamable HTTP server over a first-party self-hosted HTTP server, then over a first-party stdio/binary server. If the provider has no official MCP server, write native Omni tools. A community MCP server needs the maintainer's approval.
+- **Preserve the end-user security boundary.** User-initiated provider operations must use the invoking user's delegated credential whenever the provider supports it. Never substitute an org-wide credential. The org credential is for sync and read-only setup checks only.
+- **Exceptions need approval.** Only the maintainer can approve an exception to a rule about sync, permissions, credentials or tools. Ask before you build it.
 
 **Scheduled sync flow:** connector-manager creates a sync run -> sends `POST /sync` to the connector -> connector fetches source config/credentials through the SDK -> connector fetches provider data -> stores/extracts content via SDK -> emits events -> checkpoints as it advances -> completes or fails through SDK.
 
@@ -25,16 +26,18 @@ You are helping build a connector for Omni, an open-source AI agent platform for
 
 Every new built-in connector usually requires changes across these areas:
 
-1. **Provider discovery and design** — official APIs/SDKs/MCP, auth methods, tenant model, permissions, sync/change capabilities, rate limits, deletion history, and the decision to sync, expose live tools, or both.
-2. **Connector implementation** — sync logic, provider client, config/credential types, manifest, actions/tools/resources/prompts/skills.
+1. **Provider discovery and design** — official APIs/SDKs/MCP, auth methods, tenant model, permissions, organization and personal sign-in, sync/change capabilities, rate limits, deletion history, and the decision to sync, expose live tools, or both.
+2. **Connector implementation** — sync logic, provider client, config/credential types, manifest, search operators, actions/tools/resources/prompts/skills.
 3. **Database migration** — add source type to `sources_source_type_check`; add service provider to `service_credentials_provider_check` if new.
 4. **Rust `SourceType` enum** — add variant in `shared/src/models.rs` even for Python/TS connectors, because connector-manager is Rust.
-5. **Frontend** — `SourceType`, `ServiceProvider` if new, icon, setup dialog, integrations page, **per-source settings route**, OAuth/catalog state, sync interval defaults.
+5. **Frontend** — `SourceType`, `ServiceProvider` if new, icon, setup dialog, integrations page, **per-source settings route**, organization and personal connection, short setup screens, shared OAuth app message, OAuth/catalog state, sync interval defaults.
 6. **Docker Compose** — service definition, dev override, port in `.env.example`, `ENABLED_CONNECTORS` comment.
-7. **Terraform** — AWS ECS task/service and GCP Cloud Run service.
-8. **GitHub Actions** — path filter, build job, release matrix entry.
-9. **Integration tests** — mock provider API/MCP, connector-manager/testcontainer harness, sync/action/auth assertions.
-10. **Operations and documentation** — least-privilege provider setup, credential rotation, reconnect/recovery, rate-limit behavior, known exclusions, and troubleshooting.
+7. **Helm** — connector entry in `infra/helm/omni/values.yaml` and in the chart README list.
+8. **Terraform** — AWS ECS task/service and GCP Cloud Run service.
+9. **GitHub Actions** — path filter, build job, release matrix entry.
+10. **Integration tests** — mock provider API/MCP, connector-manager/testcontainer harness, sync/action/auth assertions.
+11. **Live permission test** — two real people, one with access and one without, tested again after access is removed.
+12. **Operations and documentation** — least-privilege provider setup, credential rotation, reconnect/recovery, rate-limit behavior, known exclusions, and troubleshooting.
 
 # Provider Discovery and Integration Design
 
@@ -55,9 +58,9 @@ Choose and document one integration shape:
 - MCP-only remote integration; or
 - hybrid metadata/content sync plus provider-managed MCP.
 
-State exactly what is indexed and what remains live-only. If a provider-native MCP server exists, do not recreate its tool surface as native actions without a concrete reason. If its endpoint or catalog varies by connected `Source`, identify that before implementation: never hard-code a tenant endpoint or assume a connector-wide discovery result is valid for every source.
+State exactly what is indexed and what remains live-only. If a provider-native MCP server exists, do not recreate its tool surface as native actions without the maintainer's approval. If its endpoint or catalog varies by connected `Source`, identify that before implementation: never hard-code a tenant endpoint or assume a connector-wide discovery result is valid for every source.
 
-For third-party dependencies, use an official provider package when practical. If a community MCP/server/package is unavoidable, pin it, review its credential handling and transitive dependencies, verify its license, and record why first-party alternatives were unsuitable.
+For third-party dependencies, use an official provider package when practical. If a community package (or an approved community MCP server) is unavoidable, pin it, review its credential handling and transitive dependencies, verify its license, and record why first-party alternatives were unsuitable.
 
 # Choosing a Language
 
@@ -107,6 +110,7 @@ The manifest describes both sync capability and agent capability. Key fields:
 - `source_type_aliases` — optional friendlier names per source type, e.g. `drive` for `google_drive`.
 - `sync_modes` — any subset of `full`, `incremental`, `realtime` that is truly implemented.
 - `search_operators`
+- `access_modes` — `org_wide`, `per_user` or both.
 - `actions`
 - `read_only` — Rust SDK supports connector-level read-only; connector-manager blocks write actions for read-only connectors/sources.
 - `extra_schema`, `attributes_schema`
@@ -124,6 +128,8 @@ Search operators let users filter results with keywords like `from:alice@example
 - `attribute_key` — document attribute to filter on, e.g. `sender`, `channel_name`.
 - `value_type` — usually `person`, `text`, or `datetime`.
 
+Every connector must offer operators for the fields people filter by in that app, such as owner, status or project.
+
 For operators to work, emit matching keys in each document's `attributes`. Attributes are for filtering/faceting/tool routing; they are not embedded as document body text.
 
 # Content Storage
@@ -135,7 +141,7 @@ Store content through connector-manager. Do not write directly to storage tables
 3. **`extract_text(data, mime_type, filename)`** — same extraction but returns text without storing; use when you need to combine/post-process text before saving.
 4. **`save_binary(content, content_type)`** — raw binary as base64, returns `content_id` (Python/TS helper; Rust can store text/extracted content directly).
 
-Prefer `extract_and_store_content` for user-facing files and attachments. If extraction fails for a document but metadata is still useful, emit a metadata-only/fallback text document rather than silently dropping it.
+Prefer `extract_and_store_content` for user-facing files and attachments. If a file can never be read (unsupported or corrupt), emit a metadata-only document rather than dropping it. A temporary error is not such a case: retry it, and fail the run if it persists.
 
 # Emitting Documents and Events
 
@@ -251,11 +257,11 @@ Actions are how connectors expose provider capabilities to Omni agents and setup
 - `description` — agent-facing description; explain when to use it and important IDs/side effects.
 - `input_schema` — JSON Schema object for parameters. Keep it strict and concrete.
 - `mode` — `read` or `write`. Default is write in shared/Rust, so set read explicitly for non-mutating actions. Unknown MCP tools remain write.
-- `credential_scope` — `user` by default or deliberately `org` for setup/org-wide operations.
+- `credential_scope` — `user` by default. Use `org` only for read-only setup checks.
 - `required_scopes` — action-level OAuth scopes when known; `None` means only coarse credential checks are possible.
 - `source_types` — restrict action to specific source types. Empty means all source types for that connector.
-- `admin_only` — restricts callers to admins and resolves the org credential.
-- `actor_scoped` — only for a write whose connector implementation derives/enforces the affected provider identity from the trusted actor; it cannot be combined with `admin_only`, org `credential_scope`, or read mode.
+- `admin_only` — restricts callers to admins and resolves the org credential, so don't use it for writes.
+- `actor_scoped` — only for a write whose connector implementation derives/enforces the affected provider identity from the trusted actor; it cannot be combined with `admin_only`, org `credential_scope`, or read mode. A write that runs on the org credential this way needs the maintainer's approval.
 - `hidden` — hidden from all chat/agent tool listings but still present in the manifest and dispatchable by name for setup/internal flows.
 - `origin` — `native` or `mcp`; discovered tools must retain MCP provenance.
 
@@ -276,7 +282,9 @@ Action implementation rules:
 - Return `ActionResponse.success(...)`, `failure(...)`, or `not_supported(...)` for JSON actions.
 - For file/download actions, return a real HTTP response with content type and filename headers.
 - Prefer source-native IDs in action params, but document in the schema when Omni document IDs are accepted/resolved.
-- Keep write actions narrow and safe; mark `mode="write"` and require user OAuth where appropriate.
+- Keep write actions narrow and safe; mark `mode="write"` and run them with the person's own sign-in.
+- Connector-manager blocks writes until an admin turns on "Allow write tools" for the source (`config.read_only = false`). Don't add a second switch, and keep `read_only` when you save source config.
+- The dispatcher can run actions on the org credential, for example when a manifest has no `oauth`. That it can doesn't mean it may: without a per-person sign-in, don't offer live tools on the org credential unless the maintainer approves.
 
 # MCP, Resources, Prompts, and OAuth
 
@@ -284,12 +292,13 @@ SDKs can bridge an external MCP server into the connector protocol.
 
 ## MCP implementation choice
 
-Use this order unless provider constraints make it impossible:
+Use the provider's official MCP server, in this order:
 
 1. Provider-managed first-party Streamable HTTP.
 2. First-party self-hosted Streamable HTTP.
 3. First-party stdio/binary.
-4. Vetted community server with documented justification.
+
+If there is no official server, write native Omni tools. A community server needs the maintainer's approval.
 
 Prefer HTTP over spawning a CLI, npm package, or downloaded binary. Do not choose a random community package when the provider exposes an official endpoint. Record the upstream owner, URL, availability status, protocol revision, authentication method, license where relevant, and tool categories.
 
@@ -317,12 +326,16 @@ To enable MCP:
 Python, TypeScript, and Rust SDKs expose declarative `OAuthManifestConfig` support.
 
 - Declare provider auth/token/userinfo endpoints, identity scopes, per-source-type read/write scopes, extra auth params, scope separator, optional enrich endpoint, PKCE, token auth method, resource indicator, grant types, endpoint validation, and org-OAuth support accurately.
-- Investigate DCR first. When supported, declare `registration_endpoint`, whether an initial access token is required, public/confidential client behavior, and returned secret expiry. When unsupported, require the administrator to configure a provider OAuth client in settings.
+- Investigate DCR first. When supported, declare `registration_endpoint`, whether an initial access token is required, public/confidential client behavior, and returned secret expiry. When unsupported, require the administrator to configure a provider OAuth client in settings, and use the shared message described under Frontend Changes.
 - Tenant/account-specific issuers or endpoints require source-scoped OAuth client configuration. Never let one source silently use another tenant's client or endpoint.
 - Use the narrowest read scopes for sync/read actions and add write scopes only for write tools. If a provider uses roles rather than distinct read/write scopes, retain Omni's write classification/approval and document that provider RBAC is the authority.
 - User-context actions, tools, resources, and prompts require the invoking user's credential whenever supported. Missing user auth must produce `needs_user_auth`; org fallback is forbidden.
-- Org credentials may be used for sync, hidden setup actions, and explicit org/admin operations. Exceptional org-credential user writes are allowed only when delegated auth is unavailable and `actor_scoped` enforcement is narrow, server-side, and tested.
+- Org credentials are for sync and read-only setup checks. Request read-only access for them where the app offers it. Writes use each person's own sign-in. Any other use needs the maintainer's approval, and an approved write must be enforced server-side and tested.
 - Implement access-token refresh/expiry/reconnect behavior and ensure refresh failures cannot cause org-credential fallback.
+
+## Organization and personal connections
+
+An admin must be able to connect the app for everyone, and each person must be able to connect and sync their own account. Skip this only when the app has no user accounts. Declare the manifest's `access_modes` to match. The web app offers a personal connection only for `per_user` with OAuth and no source-specific client (`client_config_provider_template`). If the provider can't fit this, ask the maintainer instead of building your own sign-in flow.
 
 ## OAuth credential validation and source binding
 
@@ -353,7 +366,7 @@ Do not trust tenant IDs, account URLs, principal emails, or similar claims merel
 - Preserve parent references in metadata/attributes: `container_id`, `thread_id`, `parent_message_id`, `attachment_id`, etc.
 - For threaded systems, decide whether to index each message separately, group by thread, or re-emit the full thread on changes. Implement incremental/realtime repair accordingly.
 - For attachments, distinguish linked provider files from uploaded blobs. Prefer extracting/storing attachment content as its own document when independently useful, with a back-reference to the parent item.
-- For unsupported/oversized/private attachments, emit metadata-only documents or pointers rather than silently dropping them.
+- For unsupported or oversized attachments, emit metadata-only documents with the parent's permissions rather than dropping them silently. Don't emit attachments whose access rules you can't read.
 
 # Frontend Changes
 
@@ -368,6 +381,11 @@ Read existing connector patterns before editing. Typical files:
 7. **`web/src/routes/(admin)/admin/settings/integrations/<source-type>/[sourceId]/+page.server.ts` and `+page.svelte`** — admin-only source settings load/save and UI. Verify the Settings link from the integrations list resolves to this route (some source types use an explicit slug mapping in `+page.svelte`).
 
 A setup dialog alone is not enough: existing sources need a working Settings page. Follow a neighboring connector route for admin and source-type guards, enable/disable, sync controls where applicable, OAuth reconnect/client configuration, and honest status/error messaging. Preserve unrelated source config when saving; validate editable fields on the server. Never return or prefill secrets, tokens, or internal bindings in page props. Rotate credentials only through an explicit write-only flow; changing the account/tenant must not silently retain credentials or identity bindings from the old account. Do not trigger metadata sync for MCP-only sources or enable sync without required credentials. Add route tests for navigation, permissions, config preservation, invalid input, and sync gating.
+
+## Setup screens and the OAuth app message
+
+- Show only what's needed to fill in the form, in simple English (ASD-STE100). Put explanations in the docs.
+- When an admin must add an OAuth app and it's missing, use the shared `OAuthAppPrompt` (`web/src/lib/components/oauth-integrations/oauth-app-prompt.svelte`). Source settings pages already show it from the manifest. A setup dialog that needs the app renders it with the status from `getOAuthAppForSourceType` (`web/src/lib/server/oauth/appStatus.ts`); that works only when all sources share one app. Don't write your own notice. Connectors that register with DCR and need no initial access token never show it.
 
 ## Icon Sourcing
 
@@ -395,6 +413,10 @@ COMPOSE_PROFILES=${ENABLED_CONNECTORS}
 
 Only containers whose `profiles:` value appears in this list start. Core services run regardless.
 
+# Helm
+
+Add the connector to `connectors` in `infra/helm/omni/values.yaml`, off by default, with the same port, limits and settings as Compose. Add its name to the list in `infra/helm/omni/README.md`.
+
 # Terraform
 
 Follow existing connector patterns:
@@ -409,7 +431,7 @@ Follow existing connector patterns:
 - Keep requests, pages, downloads, MCP schemas, and responses size-bounded. Stream large payloads where supported.
 - Use deterministic pagination ordering where possible. Detect repeated cursors/pages to prevent infinite loops.
 - Never log access tokens, refresh tokens, API keys, private keys, authorization headers, raw credential payloads, or secret-bearing provider error bodies. Redact URLs that may contain secrets.
-- Emit actionable errors with source/unit context but no secrets. Decide whether an item failure can be emitted and skipped or must fail the whole run based on consistency and permission risk.
+- Emit actionable errors with source/unit context but no secrets. Never skip an item after an error: retry it, or fail the run so that no cursor or checkpoint moves past it.
 - Add health/setup validation that proves account identity and required privileges, not merely TCP reachability.
 
 # Integration Testing
@@ -446,6 +468,10 @@ Test these behaviors when relevant:
 - permissions, nested role/group membership, revocation, disabled users, and fail-closed missing ACL data
 - rate limits, retries, repeated cursors, response bounds, SSRF checks, and secret redaction
 - realtime watcher heartbeat/cancel/unavailable/gap-repair path
+
+## Live permission test
+
+Automated tests are not enough. Against the real app, use two real people: one with access to an item and one without. Check that search and tools show it only to the first. Then remove the access, sync, and check that the first person can't see it either. Record the result in the PR.
 
 Run examples:
 
@@ -490,6 +516,7 @@ cargo test -p omni-my-connector
 | Icon assets | `web/src/lib/images/icons/` |
 | Setup dialog examples | `web/src/lib/components/*-setup.svelte` |
 | Integrations page | `web/src/routes/(admin)/admin/settings/integrations/+page.svelte` |
+| Missing OAuth app message | `web/src/lib/components/oauth-integrations/oauth-app-prompt.svelte` |
 | Display order | `web/src/routes/(admin)/admin/settings/integrations/+page.server.ts` |
 | Source settings route examples | `web/src/routes/(admin)/admin/settings/integrations/salesforce/[sourceId]/`, `web/src/routes/(admin)/admin/settings/integrations/snowflake/[sourceId]/` |
 
@@ -500,6 +527,7 @@ cargo test -p omni-my-connector
 | Docker Compose services | `docker/docker-compose.yml` |
 | Docker Compose dev overrides | `docker/docker-compose.dev.yml` |
 | Port assignments & ENABLED_CONNECTORS | `.env.example` |
+| Helm chart | `infra/helm/omni/values.yaml`, `infra/helm/omni/templates/_helpers.tpl` |
 | AWS task definitions | `infra/aws/terraform/modules/compute/task_definitions.tf` |
 | AWS ECS services | `infra/aws/terraform/modules/compute/services.tf` |
 | GCP Cloud Run | `infra/gcp/terraform/modules/compute/services.tf` |
@@ -520,13 +548,21 @@ cargo test -p omni-my-connector
 Before calling a connector complete, verify:
 
 - The provider discovery report and sync/MCP/indexing decisions are recorded.
-- All supported modes and advertised capabilities work end to end; unsupported modes are not declared.
+- Full and incremental sync work, as do all other advertised capabilities; unsupported modes are not declared.
+- No item is skipped after an error, and deleted or unshared items are removed.
+- Omni never shows someone more than the app does. A document whose access rules Omni can't read stays hidden.
+- Tools come from the official MCP server, or are native if there is none. Writes follow "Allow write tools" and use the person's own sign-in.
+- The org credential only syncs and checks setup, read-only where the app offers it.
+- An admin can connect the app for everyone, and each person can connect and sync their own account.
+- Setup tests credentials when they're added, setup screens are short, and a missing OAuth app shows the shared message.
+- Requests wait when the app asks them to slow down, and search operators cover the fields people use in that app.
+- The live permission test with two real people passes, before and after access is removed.
 - Full/incremental/realtime (as applicable), deletions, permission revocation, config changes, resume, cancellation, and repair are covered.
 - The auth matrix proves every user-facing operation uses the intended principal and least privilege.
 - OAuth bootstrap, refresh, tenant/principal validation, and catalog recovery work after service restarts.
 - Setup UI reports missing privileges/auth/catalog state with actionable remediation.
 - The integrations-list Settings link opens a tested per-source settings page; admins can manage supported configuration without exposing secrets or triggering unsupported sync.
-- Source type/provider migrations, shared enums, frontend, icon/license, Compose, Terraform, CI, and release matrix are updated.
+- Source type/provider migrations, shared enums, frontend, icon/license, Compose, Helm, Terraform, CI, and release matrix are updated.
 - A README/runbook documents minimum provider privileges, callback URLs, credential rotation, reconnect, rate limits, expected latency, exclusions, and troubleshooting.
 - Unit/type/lint checks and connector-manager-backed integration tests pass.
 
