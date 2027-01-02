@@ -250,26 +250,27 @@ export const actions: Actions = {
                 }
             }
 
-            const losesAdmin = targetUser.role === 'admin' && role !== 'admin'
-            if (losesAdmin) await userRepository.updateAsAdmin(currentUser.id, userId, { role })
-
-            const updatedEmail = email.toLowerCase()
-            await updateUserProfile({
-                userId,
-                email: updatedEmail,
-                actor: userActor(currentUser),
-                request: requestInfo(event),
-            })
-            if (!losesAdmin) await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
+                if (role === 'admin') {
+                    await userRepository.update(userId, { role, updatedAt: new Date() })
+                } else {
+                    await userRepository.updateUnlessLastAdmin(userId, { role })
+                }
+                // Sent before the rest is saved, so that a later error can't lose it.
                 await emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
                     userId,
-                    email: updatedEmail,
+                    email: targetUser.email,
                     previousRole: targetUser.role,
                     role,
                 })
             }
+            await updateUserProfile({
+                userId,
+                email: email.toLowerCase(),
+                actor: userActor(currentUser),
+                request: requestInfo(event),
+            })
 
             return {
                 success: true,
@@ -371,7 +372,6 @@ export const actions: Actions = {
             await setUserActive({
                 userId,
                 isActive,
-                adminId: currentUser.id,
                 actor: userActor(currentUser),
                 request: requestInfo(event),
             })

@@ -1,5 +1,4 @@
 import { and, eq, inArray } from 'drizzle-orm'
-import { offersIndividual } from '$lib/connector-setup'
 import { fetchConnectorCatalog } from '$lib/server/connector-catalog'
 import { db } from '$lib/server/db'
 import { AdminRequiredError, lockActiveAdmins } from '$lib/server/db/users'
@@ -13,13 +12,9 @@ import {
     user,
     type Source,
 } from '$lib/server/db/schema'
-import { AuthType } from '$lib/types'
+import { AccessMode, AuthType } from '$lib/types'
 import { logger } from '$lib/server/logger'
-import {
-    cancelRunningSyncs,
-    markSourcesDeleted,
-    revokeSourceOAuthClient,
-} from '$lib/server/sources/delete'
+import { cancelRunningSyncs, markSourcesDeleted } from '$lib/server/sources/delete'
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -85,7 +80,9 @@ export async function deleteUser(userId: string, deletedBy: string): Promise<Del
     })
     const catalog = hasOwnSource ? await fetchConnectorCatalog() : []
     const individualTypes = new Set(
-        catalog.filter(offersIndividual).map((entry) => entry.source_type),
+        catalog
+            .filter((entry) => entry.manifest.access_modes.includes(AccessMode.PER_USER))
+            .map((entry) => entry.source_type),
     )
     const result = await db.transaction(async (tx): Promise<DeleteUserResult> => {
         if (!(await lockActiveAdmins(tx)).has(deletedBy)) {
@@ -128,15 +125,10 @@ export async function deleteUser(userId: string, deletedBy: string): Promise<Del
 
     if (result.deleted) {
         for (const source of result.removedSources) {
-            for (const cleanUp of [
-                () => cancelRunningSyncs(source.id),
-                () => revokeSourceOAuthClient(source),
-            ]) {
-                try {
-                    await cleanUp()
-                } catch (err) {
-                    logger.warn(`Failed to clean up after deleted source ${source.id}`, err)
-                }
+            try {
+                await cancelRunningSyncs(source.id)
+            } catch (err) {
+                logger.warn(`Failed to cancel the syncs of deleted source ${source.id}`, err)
             }
         }
     }

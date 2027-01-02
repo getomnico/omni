@@ -17,9 +17,13 @@ vi.mock('$lib/server/config', () => {
     const config = { services: { connectorManagerUrl: 'http://cm.test' }, app: { publicUrl: '' } }
     return { getConfig: () => config, app: config.app, config }
 })
-const { managerCalls } = vi.hoisted(() => ({ managerCalls: [] as string[] }))
+const { managerCalls, managerDown } = vi.hoisted(() => ({
+    managerCalls: [] as string[],
+    managerDown: { value: false },
+}))
 vi.mock('$lib/server/service-secret', () => ({
     serviceFetch: async (url: string) => {
+        if (managerDown.value) throw new Error('unreachable')
         managerCalls.push(url)
         return Response.json([])
     },
@@ -51,6 +55,8 @@ import { DELETE as deleteSource } from '../../routes/api/sources/[sourceId]/+ser
 
 type Page = typeof import('../../routes/(admin)/admin/settings/user-management/+page.server')
 let actions: Page['actions']
+let setUserActive: (typeof import('$lib/server/users'))['setUserActive']
+let lockActiveAdmins: (typeof import('$lib/server/db/users'))['lockActiveAdmins']
 
 const admin = { id: ulid(), email: 'admin@example.com', role: 'admin' }
 
@@ -127,12 +133,14 @@ const activeAdmins = () =>
 
 const catalogEntry = (sourceType: string, accessModes: string[]) => ({
     source_type: sourceType,
-    manifest: { oauth: { provider: 'fake' }, access_modes: accessModes },
+    manifest: { oauth: null, access_modes: accessModes },
 })
 
 beforeAll(async () => {
     await startTestDb()
     // The user repository keeps the database it finds when it's imported.
+    ;({ setUserActive } = await import('$lib/server/users'))
+    ;({ lockActiveAdmins } = await import('$lib/server/db/users'))
     ;({ actions } =
         await import('../../routes/(admin)/admin/settings/user-management/+page.server'))
     await insertUser(admin.id, 'admin')
@@ -140,6 +148,7 @@ beforeAll(async () => {
 afterAll(stopTestDb)
 beforeEach(() => {
     managerCalls.length = 0
+    managerDown.value = false
     emitted.length = 0
     revoke.mockReset()
     catalog.mockReset()
@@ -180,21 +189,23 @@ it('removes the connections of the user first', async () => {
     }
     expect(await loginsOf(connected)).toEqual([])
     expect(managerCalls).toEqual([`http://cm.test/sync/${syncRunId}/cancel`])
-    expect(revoke.mock.calls).toEqual([[`fake:${connected}`]])
     expect(emitted).toEqual([`source.deleted ${connected}`, 'user.deleted'])
 
     expect(await sourceRow(ofSam)).toMatchObject({ isDeleted: false, createdBy: sam })
     expect(await loginsOf(ofSam)).toHaveLength(1)
 })
 
-it('still deletes the user when a provider does not answer', async () => {
+it('still deletes the user when a sync cannot be cancelled', async () => {
     const mia = await insertUser()
-    const sources = [await insertSource(mia), await insertSource(mia)]
-    revoke.mockRejectedValue(new Error('unreachable'))
+    const source = await insertSource(mia)
+    await getTestDb()
+        .insert(schema.syncRuns)
+        .values({ id: ulid(), sourceId: source, syncType: 'full', status: 'running' })
+    managerDown.value = true
 
     expect(await remove(mia)).toMatchObject({ success: true })
     expect(await userExists(mia)).toBe(false)
-    expect(revoke).toHaveBeenCalledTimes(sources.length)
+    expect(emitted).toEqual([`source.deleted ${source}`, 'user.deleted'])
 })
 
 it('changes nothing when the user set up connections for the organization', async () => {
@@ -350,6 +361,14 @@ it('deletes a single source the same way, but not while its provider does not an
     expect(emitted).toEqual([`source.deleted ${source}`])
 })
 
+const waitingForLock = async () => {
+    const [row] = await getTestDb().execute<{ waiting: number }>(
+        sql`SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+    )
+    return row.waiting
+}
+
 describe('the last admin', () => {
     // Without the shared admin, so that only the two in the test are left.
     beforeEach(async () => {
@@ -369,15 +388,29 @@ describe('the last admin', () => {
             (userId: string, actorId?: string) => act('toggleActive', { userId }, actorId),
         ],
     ])('stays when two admins %s at the same moment', async (_, first, second) => {
-        for (let round = 0; round < 5; round++) {
-            const [mia, sam] = [
-                await insertUser(ulid(), 'admin'),
-                await insertUser(ulid(), 'admin'),
-            ]
-            await Promise.all([first(sam, mia), second(mia, sam)])
-            expect(await activeAdmins()).toHaveLength(1)
-            await getTestDb().update(schema.user).set({ isActive: false })
-        }
+        const [mia, sam] = [await insertUser(ulid(), 'admin'), await insertUser(ulid(), 'admin')]
+        let both: Promise<unknown> = Promise.resolve()
+        await getTestDb().transaction(async (tx) => {
+            await lockActiveAdmins(tx)
+            both = Promise.all([first(sam, mia), second(mia, sam)])
+            await vi.waitFor(async () => expect(await waitingForLock()).toBe(2), 5000)
+        })
+        await both
+        expect(await activeAdmins()).toHaveLength(1)
+    })
+
+    it('cannot be turned off by a directory sync', async () => {
+        const mia = await insertUser(ulid(), 'admin')
+        const turnOff = (userId: string) =>
+            setUserActive({
+                userId,
+                isActive: false,
+                actor: { type: 'system' } as never,
+                request: {} as never,
+            })
+        await expect(turnOff(mia)).rejects.toThrow('There must be another active admin')
+        expect(await activeAdmins()).toHaveLength(1)
+        await turnOff(await insertUser())
     })
 
     it('cannot demote themselves, also when there is an inactive admin', async () => {

@@ -8,6 +8,7 @@ vi.mock('$lib/server/db/users', () => ({
         create: vi.fn(),
         findById: vi.fn(),
         update: vi.fn(),
+        updateUnlessLastAdmin: vi.fn(),
     },
 }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
@@ -265,16 +266,15 @@ describe('setUserActive', () => {
 
     it('deactivates the user, ends their sessions and emits user.activeChanged', async () => {
         vi.mocked(userRepository.findById).mockResolvedValue(existing as never)
-        vi.mocked(userRepository.update).mockResolvedValue({
+        vi.mocked(userRepository.updateUnlessLastAdmin).mockResolvedValue({
             ...existing,
             isActive: false,
         } as never)
 
         await setUserActive({ userId: 'user-2', isActive: false, actor: directoryActor, request })
 
-        expect(userRepository.update).toHaveBeenCalledWith('user-2', {
+        expect(userRepository.updateUnlessLastAdmin).toHaveBeenCalledWith('user-2', {
             isActive: false,
-            updatedAt: expect.any(Date),
         })
         expect(invalidateUserSessions).toHaveBeenCalledWith('user-2')
         expect(revokeAllDesktopDevices).toHaveBeenCalledWith('user-2')

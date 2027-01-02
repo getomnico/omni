@@ -16,7 +16,7 @@ export async function lockActiveAdmins(tx: Transaction): Promise<Set<string>> {
         .from(user)
         .where(and(eq(user.role, 'admin'), eq(user.isActive, true)))
         .orderBy(user.id)
-        .for('update')
+        .for('no key update')
     return new Set(admins.map((admin) => admin.id))
 }
 
@@ -90,26 +90,24 @@ export class UserRepository {
     }
 
     /**
-     * Update a user's role or active state on behalf of an admin. Throws `AdminRequiredError`
-     * when that would leave no active admin, or when the admin isn't one anymore.
+     * Demote or deactivate a user. Throws `AdminRequiredError` for the last active admin.
      */
-    async updateAsAdmin(
-        adminId: string,
+    async updateUnlessLastAdmin(
         id: string,
         changes: Partial<Pick<typeof user.$inferInsert, 'role' | 'isActive'>>,
     ) {
         return await this.db.transaction(async (tx) => {
             const admins = await lockActiveAdmins(tx)
-            if (!admins.has(adminId)) throw new AdminRequiredError('You are no longer an admin')
-            admins.delete(id)
-            if (admins.size === 0)
+            if (admins.size === 1 && admins.has(id)) {
                 throw new AdminRequiredError('There must be another active admin')
-            const [updated] = await tx
+            }
+            const [updatedUser] = await tx
                 .update(user)
                 .set({ ...changes, updatedAt: new Date() })
                 .where(eq(user.id, id))
                 .returning()
-            return updated
+
+            return updatedUser
         })
     }
 
