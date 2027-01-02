@@ -10,9 +10,7 @@ import {
 import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
-import { getOAuthAppStatus, showsOAuthAppPrompt } from '$lib/server/oauth/appStatus'
-import { getSourceDisplayName } from '$lib/utils/icons'
-import type { SourceType } from '$lib/types'
+import { getOAuthApp } from '$lib/server/oauth/appStatus'
 import type { LayoutServerLoad } from './$types.js'
 
 interface ConnectorManagerSourceOverview {
@@ -122,16 +120,9 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
               })
         : null
 
-    const oauthApp = showsOAuthAppPrompt(source.sourceType)
-        ? {
-              displayName: getSourceDisplayName(source.sourceType as SourceType),
-              status: await getOAuthAppStatus(source),
-          }
-        : null
-
     return {
         source,
-        oauthApp,
+        oauthApp: await getOAuthApp(source),
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
         hasWriteTools: overview.has_write_tools,

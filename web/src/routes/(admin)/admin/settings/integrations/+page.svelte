@@ -52,7 +52,7 @@
         sourceRowState,
         type SourceBadge,
     } from '$lib/utils/source-status'
-    import { invalidateAll } from '$app/navigation'
+    import { afterNavigate, goto, invalidateAll } from '$app/navigation'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
     import { SvelteMap } from 'svelte/reactivity'
@@ -107,16 +107,11 @@
         data.connectorCards.slice(0, halfway),
         data.connectorCards.slice(halfway),
     ])
-    let activeOAuthProvider = $state<OAuthProvider | null>(
+    const requestedOAuthProvider = () =>
         data.oauthProviders.find((app) => app.provider === page.url.searchParams.get('provider')) ??
-            null,
-    )
+        null
+    let activeOAuthProvider = $state<OAuthProvider | null>(requestedOAuthProvider())
     const windshiftConfigured = $derived(Boolean(data.windshiftEffectiveBaseUrl))
-    const googleAdsOAuthConfigured = $derived(
-        data.oauthProviders.some(
-            (provider) => provider.provider === 'google_ads' && provider.configured,
-        ),
-    )
 
     $effect(() => {
         latestSyncRuns = data.latestSyncRuns
@@ -235,8 +230,19 @@
         activeSetup = null
     }
 
+    // A setup form on this page can link to an app's form.
+    afterNavigate(() => {
+        const requested = requestedOAuthProvider()
+        if (!requested) return
+        activeSetup = null
+        activeOAuthProvider = requested
+    })
+
     function closeOAuthDialog() {
         activeOAuthProvider = null
+        if (page.url.searchParams.has('provider')) {
+            void goto('?tab=oauth', { replaceState: true, noScroll: true, keepFocus: true })
+        }
     }
 
     const oauthProviderIcons: Record<string, string> = {
@@ -495,7 +501,7 @@
 <OrgConnectorSetup
     active={activeSetup}
     googleDwdEnabled={data.googleDwdEnabled}
-    {googleAdsOAuthConfigured}
+    googleAdsOAuthApp={data.googleAdsOAuthApp}
     oauthRedirectUri={data.oauthRedirectUri}
     onSuccess={handleSetupSuccess}
     onCancel={closeSetup} />

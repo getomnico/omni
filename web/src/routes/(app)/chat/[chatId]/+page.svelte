@@ -675,9 +675,7 @@
 
     let pendingApproval = $state<ApprovalRequiredEvent | null>(pendingApprovalFromData())
     // Live OAuth metadata indexed by tool_call_id. The SSE oauth_required
-    // event is the only place we learn `provider_configured` and a friendly
-    // source display name; the persisted envelope on its own can render the
-    // card in degraded mode (provider treated as "configured" optimistically).
+    // event carries a friendly source display name.
     let oauthEventByToolCallId = $state<Record<string, OAuthRequiredEvent>>({})
     // Calls that ran without asking since the page loaded, by tool call id.
     let liveAutomaticApprovals = $state.raw<Record<string, AutomaticApproval>>({})
@@ -694,7 +692,6 @@
                 getSourceDisplayName(event.source_type as SourceType) ??
                 event.source_type,
             provider: event.provider,
-            providerConfigured: event.provider_configured ?? true,
             oauthStartUrl: event.oauth_start_url,
             subagentTitle: event.subagent_title,
             status: 'pending',
@@ -1499,7 +1496,6 @@
                                             data.pendingOAuth.sourceType as SourceType,
                                         ) ?? data.pendingOAuth.sourceType,
                                     provider: data.pendingOAuth.provider,
-                                    providerConfigured: true,
                                     oauthStartUrl: data.pendingOAuth.oauthStartUrl,
                                     status: 'pending',
                                     subagentTitle: data.pendingOAuth.subagentTitle,
@@ -1566,7 +1562,6 @@
                                             // Optimistic default on refresh; corrected by
                                             // the live SSE event when present, and the
                                             // card itself can re-check via /api/oauth/provider-status.
-                                            providerConfigured: true,
                                             oauthStartUrl: envelope.payload.oauth_start_url,
                                             status: 'pending',
                                         })

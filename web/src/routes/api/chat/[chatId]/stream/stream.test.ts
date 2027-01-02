@@ -13,8 +13,6 @@ vi.mock('$lib/server/db/chats.js', () => ({
     chatMessageRepository: {},
 }))
 
-vi.mock('$lib/server/oauth/connectorOAuth.js', () => ({ isProviderConfigured: vi.fn() }))
-
 const { GET } = await import('./+server')
 
 const messageStartEvent =

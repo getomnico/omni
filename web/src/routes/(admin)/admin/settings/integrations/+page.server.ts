@@ -23,7 +23,8 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { SyncRun } from '$lib/server/db/schema'
-import { IntegrationType, supportsDataSync, type AccessMode } from '$lib/types'
+import { getOAuthAppForSourceType } from '$lib/server/oauth/appStatus'
+import { IntegrationType, SourceType, supportsDataSync, type AccessMode } from '$lib/types'
 import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
@@ -341,6 +342,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         oauthProviders,
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),
+        googleAdsOAuthApp: await getOAuthAppForSourceType(SourceType.GOOGLE_ADS),
         mcpTab,
         skipApprovalsEnabled: await skipApprovalsEnabled(),
         windshiftConfig,

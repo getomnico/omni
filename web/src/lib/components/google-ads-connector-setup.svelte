@@ -1,19 +1,23 @@
 <script lang="ts">
-    import { ConnectorSheet, Field, InlineAlert, Section } from '$lib/components/app'
+    import { ConnectorSheet, Field, Section } from '$lib/components/app'
     import googleAdsLogo from '$lib/images/icons/google-ads.svg'
     import { openConnectorOAuth } from '$lib/oauth/connect'
     import { Input } from '$lib/components/ui/input'
     import { AuthType, ServiceProvider, SourceType, type GoogleAdsSourceConfig } from '$lib/types'
     import { toast } from 'svelte-sonner'
+    import OAuthAppPrompt from '$lib/components/oauth-integrations/oauth-app-prompt.svelte'
+    import type { OAuthAppStatus } from '$lib/types/oauth-app'
 
     interface Props {
         open: boolean
-        oauthConfigured?: boolean
+        oauthApp: OAuthAppStatus | null
         onSuccess?: () => void
         onCancel?: () => void
     }
 
-    let { open = false, oauthConfigured = false, onCancel }: Props = $props()
+    let { open = false, oauthApp, onCancel }: Props = $props()
+
+    const canSignIn = $derived(oauthApp === null || oauthApp.state === 'ready')
 
     let sourceName = $state('Google Ads')
     let developerToken = $state('')
@@ -39,9 +43,6 @@
         isSubmitting = true
         try {
             const ids = parseCustomerIds()
-            if (!oauthConfigured) {
-                throw new Error('Configure the Google Ads OAuth client before connecting')
-            }
             if (!developerToken.trim()) throw new Error('Developer token is required')
             if (ids.length === 0) throw new Error('At least one customer ID is required')
 
@@ -109,63 +110,63 @@
     description="Indexes account structure and enables live report actions. Performance metrics are fetched live, not synced into the index. After adding the source you continue with Google to authorize access."
     submitLabel="Add source"
     submitting={isSubmitting}
+    hideFooter={!canSignIn}
     onSubmit={handleSubmit}
     onCancel={handleCancel}>
-    {#if !oauthConfigured}
-        <InlineAlert
-            tone="warning"
-            title="Google Ads OAuth client is not configured"
-            description="Configure one in the OAuth app clients tab first. Omni uses it to authorize access with Google." />
-    {/if}
-    <Section title="1. Name the source">
-        <Field label="Source name" id="google-ads-name">
-            {#snippet children({ describedBy })}
-                <Input
-                    id="google-ads-name"
-                    bind:value={sourceName}
-                    placeholder="Google Ads"
-                    aria-describedby={describedBy} />
-            {/snippet}
-        </Field>
-    </Section>
-    <Section title="2. Enter account details">
-        <div class="space-y-4">
-            <Field
-                label="Developer token"
-                id="google-ads-developer-token"
-                help="Required by the Google Ads API. Configure production or basic access in Google Ads API Center.">
+    <OAuthAppPrompt status={oauthApp} isAdmin>
+        <Section title="1. Name the source">
+            <Field label="Source name" id="google-ads-name">
                 {#snippet children({ describedBy })}
                     <Input
-                        id="google-ads-developer-token"
-                        bind:value={developerToken}
-                        type="password"
-                        autocomplete="off"
-                        aria-describedby={describedBy}
-                        required />
-                {/snippet}
-            </Field>
-            <Field
-                label="Customer IDs"
-                id="google-ads-customer-ids"
-                help="Comma- or space-separated Google Ads customer IDs to index.">
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="google-ads-customer-ids"
-                        bind:value={customerIds}
-                        placeholder="1234567890, 0987654321"
-                        aria-describedby={describedBy}
-                        required />
-                {/snippet}
-            </Field>
-            <Field label="Manager or login customer ID" id="google-ads-login-customer-id" optional>
-                {#snippet children({ describedBy })}
-                    <Input
-                        id="google-ads-login-customer-id"
-                        bind:value={loginCustomerId}
-                        placeholder="1234567890"
+                        id="google-ads-name"
+                        bind:value={sourceName}
+                        placeholder="Google Ads"
                         aria-describedby={describedBy} />
                 {/snippet}
             </Field>
-        </div>
-    </Section>
+        </Section>
+        <Section title="2. Enter account details">
+            <div class="space-y-4">
+                <Field
+                    label="Developer token"
+                    id="google-ads-developer-token"
+                    help="Required by the Google Ads API. Configure production or basic access in Google Ads API Center.">
+                    {#snippet children({ describedBy })}
+                        <Input
+                            id="google-ads-developer-token"
+                            bind:value={developerToken}
+                            type="password"
+                            autocomplete="off"
+                            aria-describedby={describedBy}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Customer IDs"
+                    id="google-ads-customer-ids"
+                    help="Comma- or space-separated Google Ads customer IDs to index.">
+                    {#snippet children({ describedBy })}
+                        <Input
+                            id="google-ads-customer-ids"
+                            bind:value={customerIds}
+                            placeholder="1234567890, 0987654321"
+                            aria-describedby={describedBy}
+                            required />
+                    {/snippet}
+                </Field>
+                <Field
+                    label="Manager or login customer ID"
+                    id="google-ads-login-customer-id"
+                    optional>
+                    {#snippet children({ describedBy })}
+                        <Input
+                            id="google-ads-login-customer-id"
+                            bind:value={loginCustomerId}
+                            placeholder="1234567890"
+                            aria-describedby={describedBy} />
+                    {/snippet}
+                </Field>
+            </div>
+        </Section>
+    </OAuthAppPrompt>
 </ConnectorSheet>

@@ -8,19 +8,22 @@ vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn() }))
 
 const signIn = createRawSnippet(() => ({ render: () => '<a>Sign in to Acme</a>' }))
 
-function body(status: OAuthAppStatus, isAdmin: boolean): string {
+function body(status: OAuthAppStatus | null, isAdmin: boolean): string {
     return render(OAuthAppPrompt, {
-        props: { displayName: 'Acme', status, isAdmin, children: signIn },
+        props: { status, isAdmin, children: signIn },
     }).body
 }
 
-const missing: OAuthAppStatus = { state: 'missing', provider: 'acme' }
+const settingsHref = '/admin/settings/integrations?tab=oauth&provider=acme'
+const missing: OAuthAppStatus = { state: 'missing', displayName: 'Acme', settingsHref }
 
 describe('OAuthAppPrompt', () => {
     it('shows only the sign-in when people can sign in', () => {
-        const html = body({ state: 'ready' }, true)
-        expect(html).toContain('Sign in to Acme')
-        expect(html).not.toContain('OAuth app')
+        for (const status of [{ state: 'ready', settingsHref } as const, null]) {
+            const html = body(status, true)
+            expect(html).toContain('Sign in to Acme')
+            expect(html).not.toContain('OAuth app')
+        }
     })
 
     it('asks an admin to add the app and hides the sign-in', () => {

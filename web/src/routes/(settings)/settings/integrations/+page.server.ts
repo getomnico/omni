@@ -86,8 +86,13 @@ export const load: PageServerLoad = async ({ locals }) => {
     }
 
     const email = locals.user.email
-    const { orgSources, availableToConnect, providedByOrg, connectorNameBySourceType } =
-        await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
+    const {
+        orgSources,
+        availableToConnect,
+        missingOAuthApps,
+        providedByOrg,
+        connectorNameBySourceType,
+    } = await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
     const connectorRunState = await fetchConnectorRunState().catch(
         (error): ConnectorRunState | null => {
             // The page still works without it; sources just show no waiting state.
@@ -123,6 +128,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         documentCounts,
         connectorRunState,
         availableToConnect,
+        missingOAuthApps,
         providedByOrg,
         duplicateSourceIds,
         skipApprovalsEnabled: await skipApprovalsEnabled(),
