@@ -29,7 +29,7 @@ describe('OAuthAppPrompt', () => {
     it('asks an admin to add the app and hides the sign-in', () => {
         const html = body(missing, true)
         expect(html).toContain('Add the Acme OAuth app')
-        expect(html).toContain('People cannot sign in to Acme until you add the app.')
+        expect(html).toContain('Users cannot sign in to Acme until you add the app.')
         expect(html).toContain('data-tone="warning"')
         expect(html).toContain('/admin/settings/integrations?tab=oauth&amp;provider=acme')
         expect(html).not.toContain('Sign in to Acme')

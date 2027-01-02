@@ -250,8 +250,7 @@
                 {:else if authMode === 'token'}
                     For quick trials only. The token expires after a few hours.
                 {:else}
-                    Omni does not sync records. Each person signs in to Salesforce to use its
-                    actions.
+                    Omni does not sync records. Each user signs in to Salesforce to use its actions.
                 {/if}
             </p>
         </div>

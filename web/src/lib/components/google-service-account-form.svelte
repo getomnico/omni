@@ -15,9 +15,7 @@
         // SA-direct group membership sync needs the Workspace domain but never
         // impersonates an admin user.
         showDomain?: boolean
-        // Hide the SA-direct explanation paragraph when the surrounding page
-        // already explains the mode (e.g. a banner on the settings page).
-        showSaDirectInfo?: boolean
+
         onCredentialsChange?: () => void
         onAccountDetailsChange?: () => void
         onCredentialReplacementStart?: () => void
@@ -32,7 +30,7 @@
         disabled = false,
         mode = 'dwd',
         showDomain = false,
-        showSaDirectInfo = true,
+
         onCredentialsChange,
         onAccountDetailsChange,
         onCredentialReplacementStart,
@@ -61,13 +59,11 @@
     </div>
 
     {#if isSaDirect}
-        {#if showSaDirectInfo}
-            <p class="text-muted-foreground text-sm">
-                Add the service account email to each shared drive as
-                <span class="font-medium">Content manager</span> or
-                <span class="font-medium">Manager</span>.
-            </p>
-        {/if}
+        <p class="text-muted-foreground text-sm">
+            Add the service account email to each shared drive as
+            <span class="font-medium">Content manager</span> or
+            <span class="font-medium">Manager</span>.
+        </p>
         {#if showDomain}
             <div class="space-y-2">
                 <Label for="sa-direct-domain">Organization domain</Label>
@@ -94,7 +90,9 @@
                 {disabled}
                 oninput={onAccountDetailsChange ?? onCredentialsChange}
                 required />
-            <p class="text-muted-foreground text-sm">Omni reads Google Workspace as this admin.</p>
+            <p class="text-muted-foreground text-sm">
+                Omni uses this admin account to list your users and groups.
+            </p>
         </div>
 
         <div class="space-y-2">

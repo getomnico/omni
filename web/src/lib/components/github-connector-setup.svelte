@@ -150,7 +150,7 @@
                 label="API URL"
                 id="github-api-url"
                 optional
-                help="Only for GitHub Enterprise: https://<host>/api/v3">
+                help="Only for GitHub Enterprise Server: https://<host>/api/v3">
                 {#snippet children({ describedBy })}
                     <Input
                         id="github-api-url"

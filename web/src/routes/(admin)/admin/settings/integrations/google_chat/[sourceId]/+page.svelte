@@ -221,10 +221,7 @@
             description="Connected via OAuth{data.principalEmail
                 ? ` as ${data.principalEmail}`
                 : ''}.">
-            <InlineAlert
-                tone="info"
-                title="Managed by the connecting user"
-                description="Only the owner can change the account, under Connections." />
+            <InlineAlert tone="info" title="You cannot change the account here" />
         </Section>
     {:else if isJwt}
         <Section title="Credentials">
@@ -237,9 +234,7 @@
             </div>
         </Section>
 
-        <Section
-            title="User access"
-            description="Omni indexes the spaces that these users can see.">
+        <Section title="User access" description="Choose whose Google Chat spaces Omni indexes.">
             <div class="space-y-4">
                 <RadioGroup.Root
                     bind:value={userFilterMode}

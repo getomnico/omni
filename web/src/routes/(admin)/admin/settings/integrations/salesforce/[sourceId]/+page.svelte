@@ -84,7 +84,7 @@
 
     <Section
         title="User OAuth"
-        description="People sign in with their own account to use Salesforce actions.">
+        description="External Client App credentials used when individual Omni users authorize Salesforce native actions. Stored for this source only and never shared with other Salesforce orgs.">
         {#snippet action()}
             {#if data.oauthApp?.state === 'ready'}
                 <div class="flex flex-wrap items-center gap-2">
@@ -103,6 +103,11 @@
         {/snippet}
 
         <div class="space-y-3">
+            <p class="text-muted-foreground text-sm">
+                Configure a pre-created External Client App (client ID and secret) or authenticated
+                Dynamic Client Registration with an administrator-issued initial access token. The
+                registration token is removed after successful registration.
+            </p>
             <div class="flex flex-wrap items-center gap-2 text-sm">
                 {#if data.actionAuth.authorized}
                     <StatusBadge
@@ -123,7 +128,8 @@
             </div>
             {#if isNoSync && !data.actionAuth.authorized}
                 <p class="text-muted-foreground text-sm">
-                    Sign in once as an admin to link your Salesforce organization.
+                    Authorize this admin account once after setup to verify and bind the Salesforce
+                    organization. Other users authorize from chat when they first use an action.
                 </p>
             {/if}
         </div>

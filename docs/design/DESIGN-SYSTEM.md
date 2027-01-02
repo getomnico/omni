@@ -930,9 +930,9 @@ Charts, tables and model-generated widgets rendered inside an assistant message.
 
 ### 4c.4 Sources: OAuth apps tab
 
-- **Layout**: PageHeader "Sources" (unchanged), this tab selected; the PageHeader primary button becomes "Add OAuth app". One Section, "OAuth apps", description "Client credentials that let people connect their own accounts."
+- **Layout**: PageHeader "Sources" (unchanged), this tab selected; the PageHeader primary button becomes "Add OAuth app". One Section, "OAuth apps", description "Client credentials that let users connect their own accounts."
 - **Components**: DataTable. Columns: App (logo `size-5` plus name), Client ID (`font-mono text-xs text-muted-foreground`, truncated), Connections (count, right-aligned), Added (date), row menu (Edit, Delete). Row click opens a Sheet titled with the app name: redirect URI as a CopyField, Client ID, Client secret as a secret input with "Replace", scopes as a DescriptionList; footer "Cancel", "Save changes". "Add OAuth app" opens the same Sheet with numbered Sections ("1. Register the app", "2. Paste credentials") and the footer "Cancel", "Add OAuth app".
-- **States**: loading TableSkeleton; empty is EmptyState `inline` in the table body ("No OAuth apps", "Add one so people can connect their own accounts."); load error is an InlineAlert above the table. Delete opens a ConfirmDialog: "Delete OAuth app "Google"?", "12 people lose their Google connection. This cannot be undone.", confirm "Delete OAuth app".
+- **States**: loading TableSkeleton; empty is EmptyState `inline` in the table body ("No OAuth apps", "Add one so users can connect their own accounts."); load error is an InlineAlert above the table. Delete opens a ConfirmDialog: "Delete OAuth app "Google"?", "12 people lose their Google connection. This cannot be undone.", confirm "Delete OAuth app".
 
 ### 4c.5 Sources: MCP servers tab
 

@@ -153,7 +153,9 @@
         </SettingRows>
     </Section>
 
-    <Section title="Connection" description="The port is usually 993. The server must support TLS.">
+    <Section
+        title="Connection"
+        description="The port is usually 993. Omni does not support STARTTLS.">
         <div class="grid grid-cols-3 gap-3">
             <Field label="IMAP server" id="host" class="col-span-2">
                 {#snippet children({ describedBy })}

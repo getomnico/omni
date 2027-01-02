@@ -177,7 +177,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field label="Port" id="imap-port" help="Usually 993. The server must support TLS.">
+            <Field label="Port" id="imap-port" help="Usually 993. Omni does not support STARTTLS.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-port"

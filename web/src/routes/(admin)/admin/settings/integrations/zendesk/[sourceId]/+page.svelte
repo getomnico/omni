@@ -8,6 +8,7 @@
         Section,
         SettingRow,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -129,6 +130,9 @@
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="zendesk" />
+        {/snippet}
         <div class="space-y-4">
             <Field label="Credential type" id="credentialType">
                 {#snippet children()}

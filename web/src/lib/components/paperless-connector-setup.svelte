@@ -140,7 +140,7 @@
         <Field
             label="API key"
             id="paperless-key"
-            help="The token's user must be able to view users and documents.">
+            help="Its user must be able to view users, documents, tags, correspondents, document types, storage paths and custom fields.">
             {#snippet children({ describedBy, invalid })}
                 <Input
                     id="paperless-key"

@@ -221,10 +221,7 @@
             description="Connected via OAuth{data.principalEmail
                 ? ` as ${data.principalEmail}`
                 : ''}.">
-            <InlineAlert
-                tone="info"
-                title="Managed by the connecting user"
-                description="Only the owner can change the account, under Connections." />
+            <InlineAlert tone="info" title="You cannot change the account here" />
         </Section>
     {:else if isJwt}
         <Section title="Credentials">

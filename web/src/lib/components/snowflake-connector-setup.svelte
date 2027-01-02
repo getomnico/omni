@@ -298,10 +298,7 @@
                             aria-invalid={invalid} />
                     {/snippet}
                 </Field>
-                <InlineAlert
-                    tone="info"
-                    title="Snowflake MCP tools have not been discovered"
-                    description="Add Snowflake and discover tools using a user OAuth credential.">
+                <InlineAlert tone="info" title="Sign in to Snowflake to find its tools">
                     {#snippet action()}
                         <Button variant="outline" size="sm" onclick={submit}
                             >Add and discover tools</Button>

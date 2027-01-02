@@ -7,6 +7,7 @@
         SaveBar,
         Section,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -93,10 +94,13 @@
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="paperless" />
+        {/snippet}
         <Field
             label="API key"
             id="api_key"
-            help="The token's user must be able to view users and documents.">
+            help="Its user must be able to view users, documents, tags, correspondents, document types, storage paths and custom fields.">
             {#snippet children({ describedBy, invalid })}
                 <MaskedCredentialInput
                     id="api_key"

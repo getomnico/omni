@@ -302,16 +302,10 @@
             description="Connected via OAuth{data.principalEmail
                 ? ` as ${data.principalEmail}`
                 : ''}.">
-            <div class="space-y-3">
-                <InlineAlert
-                    tone="info"
-                    title="Managed by the connecting user"
-                    description="Only the owner can change the account, under Connections." />
-                <InlineAlert
-                    tone="info"
-                    title="Folder filtering is managed by the owner"
-                    description="This source indexes all files that the connected account can open." />
-            </div>
+            <InlineAlert
+                tone="info"
+                title="You cannot change the account here"
+                description="Omni indexes all files that this account can open." />
         </Section>
     {:else if isJwt}
         {#if isSaDirect}
@@ -322,7 +316,6 @@
                         bind:domain
                         mode="sa-direct"
                         hasStoredKey={data.hasStoredKey}
-                        showSaDirectInfo={false}
                         showDomain
                         onCredentialsChange={handleCredentialChange}
                         onAccountDetailsChange={handleAccountDetailsChange}

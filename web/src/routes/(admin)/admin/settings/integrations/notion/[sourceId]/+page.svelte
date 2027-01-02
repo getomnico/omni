@@ -1,6 +1,12 @@
 <script lang="ts">
     import { enhance } from '$app/forms'
-    import { SaveBar, Section, SettingRows, UnsavedChangesGuard } from '$lib/components/app'
+    import {
+        SaveBar,
+        Section,
+        SettingRows,
+        SetupGuideLink,
+        UnsavedChangesGuard,
+    } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import type { PageProps } from './$types'
 
@@ -41,6 +47,9 @@
         }
     }}>
     <Section title="Sync">
+        {#snippet action()}
+            <SetupGuideLink page="notion" />
+        {/snippet}
         <SettingRows>
             <SourcePauseRow bind:enabled />
         </SettingRows>

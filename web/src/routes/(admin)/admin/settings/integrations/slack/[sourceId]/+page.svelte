@@ -7,6 +7,7 @@
         SaveBar,
         Section,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -89,6 +90,9 @@
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="slack" />
+        {/snippet}
         <div class="space-y-4">
             <Field label="Bot token" id="bot-token">
                 {#snippet children({ describedBy })}

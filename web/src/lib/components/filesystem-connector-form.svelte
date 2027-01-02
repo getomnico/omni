@@ -75,7 +75,9 @@
             placeholder="/data/documents"
             {disabled}
             required />
-        <p class="text-muted-foreground text-sm">A full path on the server.</p>
+        <p class="text-muted-foreground text-sm">
+            The path inside the filesystem connector container.
+        </p>
     </div>
 
     <!-- Advanced Settings -->
@@ -196,6 +198,7 @@
                             bind:value={maxFileSizeMb}
                             {disabled}
                             placeholder="10" />
+                        <p class="text-muted-foreground text-sm">Omni skips larger files.</p>
                     </div>
                 </div>
             </div>

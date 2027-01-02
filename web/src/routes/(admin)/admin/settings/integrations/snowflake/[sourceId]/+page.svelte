@@ -209,7 +209,7 @@
 
         <Section
             title="Managed MCP actions"
-            description="Each person signs in with their own Snowflake account.">
+            description="Live actions use per-user Snowflake OAuth and don't sync or index query results.">
             <div class="space-y-4">
                 <SettingRows>
                     <SettingRow label="Enable managed MCP tools" for="mcpEnabled">
@@ -222,7 +222,7 @@
                         id="mcpEndpointUrl"
                         help={data.config.canChangeMcpEndpoint
                             ? undefined
-                            : 'To connect a different endpoint, create a new source.'}>
+                            : 'This endpoint is locked because the source has account-bound authorization. Create a new source to connect a different endpoint.'}>
                         {#snippet children({ describedBy, invalid })}
                             <Input
                                 id="mcpEndpointUrl"
