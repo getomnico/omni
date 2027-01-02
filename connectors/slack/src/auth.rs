@@ -4,6 +4,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info};
 
+use crate::client::SlackErrorEnvelope;
 use crate::models::AuthTestResponse;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -77,14 +78,16 @@ impl AuthManager {
             return Err(anyhow!("Failed to validate bot token: {}", error_text));
         }
 
-        let auth_response: AuthTestResponse = response.json().await?;
-
-        if !auth_response.ok {
+        // Slack leaves out the other fields when it rejects a token.
+        let body = response.text().await?;
+        let envelope: SlackErrorEnvelope = serde_json::from_str(&body)?;
+        if !envelope.ok {
             return Err(anyhow!(
-                "Token validation failed: {}",
-                auth_response.error.unwrap_or("Unknown error".to_string())
+                "Slack rejected the bot token: {}",
+                envelope.format_error()
             ));
         }
+        let auth_response: AuthTestResponse = serde_json::from_str(&body)?;
 
         debug!(
             "Bot token validated for team: {} ({})",
@@ -104,5 +107,49 @@ impl AuthManager {
             *creds = new_creds;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+
+    async fn validate_with_answer(answer: Value) -> Result<SlackBotCredentials> {
+        let app = Router::new().route("/auth.test", post(|| async move { Json(answer) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base_url = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        AuthManager::with_base_url(base_url)
+            .validate_bot_token("xoxb-test")
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_reports_slacks_reason() {
+        let error = validate_with_answer(json!({"ok": false, "error": "token_revoked"}))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Slack rejected the bot token: token_revoked"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_accepted_token_needs_only_the_documented_fields() {
+        let credentials = validate_with_answer(json!({
+            "ok": true,
+            "url": "https://acme.slack.com/",
+            "team": "Acme",
+            "user": "omni",
+            "team_id": "T1",
+            "user_id": "U1",
+        }))
+        .await
+        .unwrap();
+        assert_eq!(credentials.team_id, "T1");
+        assert_eq!(credentials.bot_user_id, "U1");
     }
 }

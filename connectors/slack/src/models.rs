@@ -202,8 +202,8 @@ pub struct AuthTestResponse {
     pub team_id: String,
     pub user_id: String,
     pub bot_id: Option<String>,
+    #[serde(default)]
     pub is_enterprise_install: bool,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

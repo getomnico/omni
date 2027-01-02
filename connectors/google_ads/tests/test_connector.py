@@ -106,6 +106,33 @@ async def test_full_sync_with_mock_data():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "checkpoint",
+    [
+        {"last_sync_at": "2026-01-01T00:00:00+00:00"},
+        {"schema_version": 99, "last_successful_sync_at": "2026-01-01T00:00:00+00:00"},
+        {"schema_version": 1, "last_successful_sync_at": 1767225600},
+    ],
+)
+async def test_an_unreadable_checkpoint_leads_to_a_full_sync(checkpoint):
+    ctx = FakeContext(SyncMode.INCREMENTAL)
+    campaign = {"campaign": {"id": "123", "name": "Brand"}}
+    source_config = {
+        "customer_ids": ["1"],
+        "entity_types": ["campaign"],
+        "mock_data": {"customers": {"1": {"campaign": [campaign]}}},
+    }
+    credentials = {"developer_token": "dev", "access_token": "access"}
+
+    await GoogleAdsConnector().sync(source_config, credentials, checkpoint, ctx)
+
+    assert ctx.failed is None
+    assert [doc.external_id for doc in ctx.docs] == ["google_ads:1:campaign:123"]
+    assert ctx.completed["schema_version"] == 1
+    assert ctx.completed["last_successful_sync_at"]
+
+
+@pytest.mark.asyncio
 async def test_full_sync_cancellation_does_not_checkpoint_partial_entity():
     connector = GoogleAdsConnector()
     ctx = CancelAfterFirstScannedContext()
