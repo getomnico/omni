@@ -74,8 +74,13 @@ test('Cancel closes the app form and it stays closed after a reload', async ({ p
 
 test('the app form replaces the setup form that links to it', async ({ page }) => {
     await page.goto(SOURCES_PAGE)
-    await page.getByRole('button', { name: /Google Ads/ }).click()
-    await page.getByRole('link', { name: 'Add OAuth app' }).click()
+    const addApp = page.getByRole('link', { name: 'Add OAuth app' })
+    // The button does nothing until the page has loaded its scripts.
+    await expect(async () => {
+        await page.getByRole('button', { name: /Google Ads/ }).click({ timeout: 1000 })
+        await expect(addApp).toBeVisible({ timeout: 1000 })
+    }).toPass()
+    await addApp.click()
     await expect(page.getByRole('dialog')).toHaveCount(1)
     await expect(page.getByRole('dialog', { name: /OAuth app/ })).toBeVisible()
 
