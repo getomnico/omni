@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx
@@ -30,6 +30,12 @@ from .config import (
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.clickup.com"
+
+
+def _walk_pages(pages: list[ClickUpApiDocPage]) -> Iterator[ClickUpApiDocPage]:
+    for page in pages:
+        yield page
+        yield from _walk_pages(page.get("pages", []))
 
 
 class ClickUpError(Exception):
@@ -66,7 +72,9 @@ class ClickUpClient:
                     wait = max(float(reset) - time.time(), 1.0)
                 else:
                     wait = backoff
-                logger.warning("Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1)
+                logger.warning(
+                    "Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1
+                )
                 await asyncio.sleep(wait)
                 backoff *= 2
                 continue
@@ -76,7 +84,9 @@ class ClickUpClient:
 
             if resp.status_code >= 500:
                 if attempt < MAX_RETRIES:
-                    logger.warning("Server error %d, retrying in %.1fs", resp.status_code, backoff)
+                    logger.warning(
+                        "Server error %d, retrying in %.1fs", resp.status_code, backoff
+                    )
                     await asyncio.sleep(backoff)
                     backoff *= 2
                     continue
@@ -177,7 +187,9 @@ class ClickUpClient:
                 params["start"] = str(start)
                 params["start_id"] = start_id
 
-            data = await self._request("GET", f"/api/v2/task/{task_id}/comment", params=params)
+            data = await self._request(
+                "GET", f"/api/v2/task/{task_id}/comment", params=params
+            )
             batch = data.get("comments", [])
             if not batch:
                 break
@@ -203,9 +215,13 @@ class ClickUpClient:
         params: dict[str, Any] = {"limit": DOCS_PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
-        data = await self._request("GET", f"/api/v3/workspaces/{workspace_id}/docs", params=params)
+        data = await self._request(
+            "GET", f"/api/v3/workspaces/{workspace_id}/docs", params=params
+        )
         next_cursor = data.get("next_cursor")
-        return data.get("docs", []), next_cursor if isinstance(next_cursor, str) else None
+        return data.get("docs", []), (
+            next_cursor if isinstance(next_cursor, str) else None
+        )
 
     async def list_docs(self, workspace_id: str) -> AsyncIterator[ClickUpApiDoc]:
         """List docs in a workspace via the v3 cursor-paginated API."""
@@ -218,9 +234,15 @@ class ClickUpClient:
                 break
             cursor = next_cursor
 
-    async def get_doc_pages(self, workspace_id: str, doc_id: str) -> list[ClickUpApiDocPage]:
-        data = await self._request("GET", f"/api/v3/workspaces/{workspace_id}/docs/{doc_id}/pages")
-        return data.get("pages", [])
+    async def get_doc_pages(
+        self, workspace_id: str, doc_id: str
+    ) -> list[ClickUpApiDocPage]:
+        """Return all pages of a doc, each followed by its subpages."""
+        path = f"/api/v3/workspaces/{workspace_id}/docs/{doc_id}/pages"
+        data = await self._request("GET", path)
+        if not isinstance(data, list):
+            raise ClickUpError(f"{path} didn't return a list of pages")
+        return list(_walk_pages(data))
 
     # ── Lifecycle ───────────────────────────────────────────────────
 
