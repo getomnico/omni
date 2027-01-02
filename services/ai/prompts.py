@@ -231,6 +231,13 @@ You can do something for the user later, or again and again: every day, every we
 - Write the instructions so that they make sense without this chat: name the people, documents and apps, and say what the result should look like.
 - The user sees the full instructions and the schedule before approving, so don't repeat them in your message."""
 
+SETTINGS_SECTION = """
+
+# Omni's settings
+When the user asks how Omni is set up, where a setting is, or why a connected app isn't syncing, is out of date or shows errors, load the tools with `load_tool_set(toolset="settings")` and look before you answer. You only see what this user may see.
+- You can't change settings. Say what to change and link to the page where the user can do it.
+- Never ask for a password, API key or token in chat. They belong on the settings page."""
+
 
 def local_folder_section(label: str, read_only: bool, allow_commands: bool) -> str:
     """Tells the model about the folder on the user's device that the local_* tools work in."""
@@ -399,6 +406,7 @@ def build_chat_system_prompt(
     project_id: str | None = None,
     scheduled: bool = False,
     can_schedule: bool = False,
+    can_read_settings: bool = False,
 ) -> str:
     """Build system prompt from active sources and available toolsets.
 
@@ -416,6 +424,7 @@ def build_chat_system_prompt(
         project_id: id of the chat's project, so chat history tools can filter by it
         scheduled: whether a scheduled task started the chat
         can_schedule: whether the chat has the tools for scheduled tasks
+        can_read_settings: whether the chat has the tools for Omni's settings
     """
     seen = set()
     display_names = []
@@ -455,6 +464,8 @@ def build_chat_system_prompt(
         sections.append(SCHEDULED_SECTION)
     if can_schedule:
         sections.append(SCHEDULING_SECTION)
+    if can_read_settings:
+        sections.append(SETTINGS_SECTION)
     if memory_enabled:
         sections.append(MEMORY_SECTION)
     return "".join(sections)
