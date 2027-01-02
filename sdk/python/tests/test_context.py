@@ -140,9 +140,7 @@ async def test_complete_sends_correct_counts(sdk_client, mock_connector_manager)
     assert payload["documents_updated"] == 3  # 3 emits
 
     checkpoint_calls = [
-        c
-        for c in mock_connector_manager.calls
-        if "checkpoint" in str(c.request.url)
+        c for c in mock_connector_manager.calls if "checkpoint" in str(c.request.url)
     ]
     assert json.loads(checkpoint_calls[0].request.content) == {"cursor": "final"}
 
@@ -180,9 +178,7 @@ async def test_save_checkpoint_persists_and_heartbeats(
     await ctx.save_checkpoint({"page": 2, "cursor": "abc"})
 
     checkpoint_calls = [
-        c
-        for c in mock_connector_manager.calls
-        if "checkpoint" in str(c.request.url)
+        c for c in mock_connector_manager.calls if "checkpoint" in str(c.request.url)
     ]
     assert len(checkpoint_calls) == 1
     assert "sync-123" in str(checkpoint_calls[0].request.url)
@@ -378,10 +374,15 @@ class TestShouldIndexUser:
         ctx = self._make_ctx()
         assert ctx.should_index_user("anyone@example.com") is True
 
+
 @pytest.mark.asyncio
-async def test_emit_person_sync_serializes_canonical_event(sdk_client, mock_connector_manager):
+async def test_emit_person_sync_serializes_canonical_event(
+    sdk_client, mock_connector_manager
+):
     ctx = SyncContext(sdk_client=sdk_client, sync_run_id="run-1", source_id="source-1")
-    await ctx.emit_person_sync(PersonSyncRecord(external_id="E1", email="ada@example.com"))
+    await ctx.emit_person_sync(
+        PersonSyncRecord(external_id="E1", email="ada@example.com")
+    )
     await ctx.emit_person_deleted("grace@example.com")
     await ctx.flush()
     payload = json.loads(mock_connector_manager.calls[-1].request.content)
@@ -399,3 +400,16 @@ async def test_emit_person_sync_serializes_canonical_event(sdk_client, mock_conn
             "email": "grace@example.com",
         },
     ]
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_reports_the_sync_run(sdk_client, mock_connector_manager):
+    ctx = SyncContext(
+        sdk_client=sdk_client, sync_run_id="sync-run-123", source_id="source-456"
+    )
+
+    await ctx.heartbeat()
+
+    assert str(mock_connector_manager.calls[0].request.url).endswith(
+        "/sdk/sync/sync-run-123/heartbeat"
+    )

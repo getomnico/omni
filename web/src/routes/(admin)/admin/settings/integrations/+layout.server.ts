@@ -10,9 +10,7 @@ import {
 import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
-import { getOAuthAppStatus, showsOAuthAppPrompt } from '$lib/server/oauth/appStatus'
-import { getSourceDisplayName } from '$lib/utils/icons'
-import type { SourceType } from '$lib/types'
+import { getOAuthApp } from '$lib/server/oauth/appStatus'
 import type { LayoutServerLoad } from './$types.js'
 
 interface ConnectorManagerSourceOverview {
@@ -113,21 +111,17 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
         }),
     ])
     const source = mapSource(overview.source)
-    const connector = connectorDeployment
-        ? await loadConnectorSetupForSourceType(source.sourceType)
-              .then((setup) => setup.info)
-              .catch((error) => {
-                  locals.logger.warn('Failed to load the connector for this source', error)
-                  return null
-              })
-        : null
-
-    const oauthApp = showsOAuthAppPrompt(source.sourceType)
-        ? {
-              displayName: getSourceDisplayName(source.sourceType as SourceType),
-              status: await getOAuthAppStatus(source),
-          }
-        : null
+    const [oauthApp, connector] = await Promise.all([
+        getOAuthApp(source),
+        connectorDeployment
+            ? loadConnectorSetupForSourceType(source.sourceType)
+                  .then((setup) => setup.info)
+                  .catch((error) => {
+                      locals.logger.warn('Failed to load the connector for this source', error)
+                      return null
+                  })
+            : null,
+    ])
 
     return {
         source,

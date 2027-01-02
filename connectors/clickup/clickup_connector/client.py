@@ -3,11 +3,18 @@
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx
 
+from .config import (
+    DOCS_PER_PAGE,
+    INITIAL_BACKOFF_SECONDS,
+    MAX_COMMENT_COUNT,
+    MAX_RETRIES,
+    TASKS_PER_PAGE,
+)
 from .models import (
     ClickUpApiComment,
     ClickUpApiDoc,
@@ -19,17 +26,19 @@ from .models import (
     ClickUpApiWorkspace,
 )
 
-from .config import (
-    DOCS_PER_PAGE,
-    INITIAL_BACKOFF_SECONDS,
-    MAX_COMMENT_COUNT,
-    MAX_RETRIES,
-    TASKS_PER_PAGE,
-)
-
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.clickup.com"
+
+
+def _walk_pages(pages: list[ClickUpApiDocPage]) -> Iterator[ClickUpApiDocPage]:
+    for page in pages:
+        yield page
+        yield from _walk_pages(page.get("pages", []))
+
+
+TOKEN_OWNER_PATH = "/api/v2/user"
+WORKSPACES_PATH = "/api/v2/team"
 
 
 class ClickUpError(Exception):
@@ -38,6 +47,14 @@ class ClickUpError(Exception):
 
 class AuthenticationError(ClickUpError):
     """Invalid or expired token (401)."""
+
+
+class NotFoundError(ClickUpError):
+    """The object doesn't exist, or the token's owner can't open it (404)."""
+
+
+class NotAuthorizedError(ClickUpError):
+    """The token works, but not for this object (401)."""
 
 
 class RateLimitError(ClickUpError):
@@ -58,7 +75,10 @@ class ClickUpClient:
         """Make an HTTP request with rate-limit retry and error handling."""
         backoff = INITIAL_BACKOFF_SECONDS
         for attempt in range(MAX_RETRIES + 1):
-            resp = await self._client.request(method, path, **kwargs)
+            try:
+                resp = await self._client.request(method, path, **kwargs)
+            except httpx.HTTPError as e:
+                raise ClickUpError(f"Request to {path} failed: {e!r}") from e
 
             if resp.status_code == 429:
                 reset = resp.headers.get("X-RateLimit-Reset")
@@ -66,23 +86,36 @@ class ClickUpClient:
                     wait = max(float(reset) - time.time(), 1.0)
                 else:
                     wait = backoff
-                logger.warning("Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1)
+                logger.warning(
+                    "Rate limited, waiting %.1fs (attempt %d)", wait, attempt + 1
+                )
                 await asyncio.sleep(wait)
                 backoff *= 2
                 continue
 
             if resp.status_code == 401:
+                if path not in (TOKEN_OWNER_PATH, WORKSPACES_PATH):
+                    # Raises AuthenticationError if the token itself is the problem.
+                    await self._request("GET", TOKEN_OWNER_PATH)
+                    raise NotAuthorizedError(f"The ClickUp token can't open {path}")
                 raise AuthenticationError("Invalid or expired ClickUp token")
 
             if resp.status_code >= 500:
                 if attempt < MAX_RETRIES:
-                    logger.warning("Server error %d, retrying in %.1fs", resp.status_code, backoff)
+                    logger.warning(
+                        "Server error %d, retrying in %.1fs", resp.status_code, backoff
+                    )
                     await asyncio.sleep(backoff)
                     backoff *= 2
                     continue
                 raise ClickUpError(f"Server error {resp.status_code}: {resp.text}")
 
-            resp.raise_for_status()
+            if resp.status_code == 404:
+                raise NotFoundError(f"Not found: {path}")
+
+            if resp.status_code >= 400:
+                raise ClickUpError(f"Error {resp.status_code}: {resp.text}")
+
             return resp.json()
 
         raise ClickUpError("Max retries exceeded")
@@ -91,8 +124,44 @@ class ClickUpClient:
 
     async def get_workspaces(self) -> list[ClickUpApiWorkspace]:
         """List authorized workspaces. Also validates the token."""
-        data = await self._request("GET", "/api/v2/team")
+        data = await self._request("GET", WORKSPACES_PATH)
         return data.get("teams", [])
+
+    async def get_token_owner_email(self) -> str:
+        data = await self._request("GET", TOKEN_OWNER_PATH)
+        return data["user"]["email"]
+
+    # ── Access (v3 API) ─────────────────────────────────────────────
+
+    async def has_own_access(self, team_id: str, task: ClickUpApiTask) -> bool:
+        """Whether the task may have other readers than its list."""
+        data = await self._request(
+            "GET", f"/api/v3/workspaces/{team_id}/task/{task['id']}/acls"
+        )
+        # The fields are optional. A task without them may be private.
+        if data["data"].get("private") is not False:
+            return True
+        # For a subtask, the private parent may be a task.
+        return bool(
+            task.get("parent") and data["data"].get("parent_private") is not False
+        )
+
+    async def get_access(
+        self, team_id: str, kind: str, object_id: str
+    ) -> tuple[bool, set[str]]:
+        """Return whether the object is private, and the ids of the users it's
+        shared with. All members of the workspace can open it if it isn't private."""
+        path = f"/api/v3/workspaces/{team_id}/{kind}/{object_id}/acls/effective"
+        data = await self._request("GET", path)
+        private = data["data"]["effective_private"] is not False
+        user_ids: set[str] = set()
+        params: dict[str, Any] = {"limit": 100}
+        while True:
+            page = await self._request("GET", f"{path}/entries", params=params)
+            user_ids.update(str(entry["id"]) for entry in page["data"])
+            if not page["next_cursor"]:
+                return private, user_ids
+            params["cursor"] = page["next_cursor"]
 
     # ── Hierarchy (for name lookups) ────────────────────────────────
 
@@ -177,7 +246,9 @@ class ClickUpClient:
                 params["start"] = str(start)
                 params["start_id"] = start_id
 
-            data = await self._request("GET", f"/api/v2/task/{task_id}/comment", params=params)
+            data = await self._request(
+                "GET", f"/api/v2/task/{task_id}/comment", params=params
+            )
             batch = data.get("comments", [])
             if not batch:
                 break
@@ -203,9 +274,11 @@ class ClickUpClient:
         params: dict[str, Any] = {"limit": DOCS_PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
-        data = await self._request("GET", f"/api/v3/workspaces/{workspace_id}/docs", params=params)
+        data = await self._request(
+            "GET", f"/api/v3/workspaces/{workspace_id}/docs", params=params
+        )
         next_cursor = data.get("next_cursor")
-        return data.get("docs", []), next_cursor if isinstance(next_cursor, str) else None
+        return data["docs"], (next_cursor if isinstance(next_cursor, str) else None)
 
     async def list_docs(self, workspace_id: str) -> AsyncIterator[ClickUpApiDoc]:
         """List docs in a workspace via the v3 cursor-paginated API."""
@@ -218,9 +291,15 @@ class ClickUpClient:
                 break
             cursor = next_cursor
 
-    async def get_doc_pages(self, workspace_id: str, doc_id: str) -> list[ClickUpApiDocPage]:
-        data = await self._request("GET", f"/api/v3/workspaces/{workspace_id}/docs/{doc_id}/pages")
-        return data.get("pages", [])
+    async def get_doc_pages(
+        self, workspace_id: str, doc_id: str
+    ) -> list[ClickUpApiDocPage]:
+        """Return all pages of a doc, each followed by its subpages."""
+        path = f"/api/v3/workspaces/{workspace_id}/docs/{doc_id}/pages"
+        data = await self._request("GET", path)
+        if not isinstance(data, list):
+            raise ClickUpError(f"{path} didn't return a list of pages")
+        return list(_walk_pages(data))
 
     # ── Lifecycle ───────────────────────────────────────────────────
 

@@ -2,6 +2,7 @@ import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { ConnectorSetupInfo } from '$lib/connector-setup'
 import type { LlmProviderType } from '$lib/llm-providers'
 import type { PersonalConnectorOffer } from '$lib/personal-connections'
+import type { OAuthAppStatus } from '$lib/types/oauth-app'
 
 export const CORE_SETUP_STEP_IDS = {
     MODELS: 'models',
@@ -40,7 +41,7 @@ export interface AppsStepData {
     connectors: ConnectorSetupInfo[]
     connected: (ConnectedApp & { canStart: boolean })[]
     googleDwdEnabled: boolean
-    googleAdsOAuthConfigured: boolean
+    googleAdsOAuthApp: OAuthAppStatus | null
     oauthRedirectUri: string
 }
 

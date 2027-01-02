@@ -57,7 +57,7 @@
         </p>
     </Section>
 
-    {#if data.oauthApp?.status.state === 'ready'}
+    {#if data.oauthApp?.state === 'ready'}
         <Section title="HubSpot tools">
             <p class="text-muted-foreground mb-3 text-sm">
                 {#if !data.signedIn}

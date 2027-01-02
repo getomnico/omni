@@ -260,6 +260,10 @@ class SyncContext:
         self._documents_scanned += 1
         await self._client.increment_scanned(self._sync_run_id)
 
+    async def heartbeat(self) -> None:
+        """Show that the sync is still working during long steps that emit nothing."""
+        await self._client.heartbeat(self._sync_run_id)
+
     async def save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         """Checkpoint progress for resumability. Call periodically for long syncs.
 

@@ -12,5 +12,9 @@ DOCS_PER_PAGE = 100
 MAX_COMMENT_COUNT = 50
 MAX_CONTENT_LENGTH = 100_000
 CHECKPOINT_INTERVAL = 50
+# ClickUp doesn't say that a task's `date_updated` changes when the task becomes private.
+READ_ALL_TASKS_INTERVAL_MS = 24 * 60 * 60 * 1000
+# How far ClickUp's clock may be behind ours.
+CLOCK_TOLERANCE_MS = 5 * 60 * 1000
 MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1.0

@@ -19,12 +19,13 @@
     import ZendeskConnectorSetup from '$lib/components/zendesk-connector-setup.svelte'
     import NextcloudConnectorSetup from '$lib/components/nextcloud-connector-setup.svelte'
     import DarwinboxConnectorSetup from '$lib/components/darwinbox-connector-setup.svelte'
+    import type { OAuthAppStatus } from '$lib/types/oauth-app'
 
     interface Props {
         /** The connector id whose setup is open, or null. */
         active: string | null
         googleDwdEnabled: boolean
-        googleAdsOAuthConfigured: boolean
+        googleAdsOAuthApp: OAuthAppStatus | null
         oauthRedirectUri: string
         onSuccess: () => void
         onCancel: () => void
@@ -33,7 +34,7 @@
     let {
         active,
         googleDwdEnabled,
-        googleAdsOAuthConfigured,
+        googleAdsOAuthApp,
         oauthRedirectUri,
         onSuccess,
         onCancel,
@@ -46,7 +47,7 @@
 
 <GoogleAdsConnectorSetup
     open={active === 'google_ads'}
-    oauthConfigured={googleAdsOAuthConfigured}
+    oauthApp={googleAdsOAuthApp}
     {onSuccess}
     {onCancel} />
 

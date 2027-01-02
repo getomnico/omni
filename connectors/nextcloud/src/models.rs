@@ -57,7 +57,9 @@ impl DavEntry {
     pub fn relative_path(&self, username: &str) -> String {
         let prefix = format!("/remote.php/dav/files/{}", username);
         let path = self.href.trim_end_matches('/');
-        let decoded = urlencoding::decode(path.strip_prefix(&prefix).unwrap_or(path))
+        // The prefix follows any subdirectory Nextcloud is installed in.
+        let below_root = path.find(&prefix).map(|at| &path[at + prefix.len()..]);
+        let decoded = urlencoding::decode(below_root.unwrap_or(path))
             .unwrap_or_default()
             .into_owned();
         if decoded.is_empty() {
@@ -172,6 +174,9 @@ pub struct NextcloudConnectorState {
     pub etags: HashMap<String, String>,
     /// Set of known file keys (file_id or href) from the last sync.
     pub known_files: Vec<String>,
+    /// Map of file key → href. Nextcloud keeps a file's ETag when it is moved or renamed.
+    #[serde(default)]
+    pub paths: HashMap<String, String>,
 }
 
 impl NextcloudConnectorState {
@@ -237,6 +242,15 @@ mod tests {
     fn test_relative_path() {
         let entry = sample_entry();
         assert_eq!(entry.relative_path("alice"), "/Documents/report.pdf");
+    }
+
+    #[test]
+    fn test_relative_path_subdirectory_install() {
+        let entry = DavEntry {
+            href: "/nextcloud/remote.php/dav/files/alice/a.txt".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(entry.relative_path("alice"), "/a.txt");
     }
 
     #[test]

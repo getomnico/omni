@@ -17,13 +17,12 @@ import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
+from omni_connector.testing import OmniTestHarness, SeedHelper
+from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-
-from omni_connector.testing.harness import WEB_CALLER_HEADERS, connector_secret
-from omni_connector.testing import OmniTestHarness, SeedHelper
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +149,19 @@ class MockClickUpAPI:
         self.folderless_lists: dict[str, list[dict[str, Any]]] = {}
         self.tasks: dict[str, list[dict[str, Any]]] = {}
         self.comments: dict[str, list[dict[str, Any]]] = {}
+        self.docs: dict[str, list[dict[str, Any]]] = {}
+        self.docs_page_size = 100
+        self.failing_paths: set[str] = set()
+        # Objects whose readers can't be listed, while their privacy can be read.
+        self.failing_entries: set[str] = set()
+        # Who can open private objects, and which of these are private themselves
+        # instead of through a parent.
+        self.private: dict[str, list[int]] = {}
+        self.private_itself: set[str] = set()
+        self.missing: set[str] = set()
+        self.unauthorized: set[str] = set()
+        self.shared: dict[str, list[int]] = {}
+        self.acl_fields: dict[str, dict[str, object]] = {}
         self.should_fail_auth: bool = False
         self.comments_delay_seconds: float = 0
 
@@ -161,6 +173,16 @@ class MockClickUpAPI:
         self.folderless_lists.clear()
         self.tasks.clear()
         self.comments.clear()
+        self.docs.clear()
+        self.docs_page_size = 100
+        self.failing_paths.clear()
+        self.failing_entries.clear()
+        self.private.clear()
+        self.private_itself.clear()
+        self.missing.clear()
+        self.unauthorized.clear()
+        self.shared.clear()
+        self.acl_fields.clear()
         self.should_fail_auth = False
         self.comments_delay_seconds = 0
 
@@ -208,6 +230,26 @@ class MockClickUpAPI:
     def add_comment(self, task_id: str, **kwargs: Any) -> None:
         comment = _comment_payload(**kwargs)
         self.comments.setdefault(task_id, []).append(comment)
+
+    def set_private(self, path: str, user_ids: list[int], itself: bool = True) -> None:
+        """Make an object such as `list/1` private."""
+        self.private[path] = user_ids
+        if itself:
+            self.private_itself.add(path)
+
+    def add_doc(
+        self, team_id: str, doc_id: str, creator: int, parent: tuple[int, str]
+    ) -> dict[str, Any]:
+        doc = {
+            "id": doc_id,
+            "name": f"Doc {doc_id}",
+            "creator": creator,
+            "parent": {"type": parent[0], "id": parent[1]},
+            "date_created": 1709280000000,
+            "date_updated": 1709884800000,
+        }
+        self.docs.setdefault(team_id, []).append(doc)
+        return doc
 
     def create_app(self) -> Starlette:
         mock = self
@@ -266,7 +308,85 @@ class MockClickUpAPI:
             task_id = request.path_params["task_id"]
             return JSONResponse({"comments": mock.comments.get(task_id, [])})
 
+        async def get_user(request: Request) -> JSONResponse:
+            return JSONResponse(
+                {"user": {"id": 1, "username": "owner", "email": "Owner@test.com"}}
+            )
+
+        async def get_access(request: Request) -> JSONResponse:
+            path = "{kind}/{object_id}".format(**request.path_params)
+            if path in mock.missing:
+                return JSONResponse({"message": "Not found"}, status_code=404)
+            if path in mock.unauthorized:
+                return JSONResponse({"message": "Not authorized"}, status_code=401)
+            if path in mock.failing_paths:
+                return JSONResponse({"message": "Not available"}, status_code=403)
+            if request.url.path.endswith("/acls"):
+                return JSONResponse(
+                    {
+                        "data": {
+                            "private": path in mock.private_itself,
+                            "parent_private": path in mock.private
+                            and path not in mock.private_itself,
+                            **mock.acl_fields.get(path, {}),
+                        }
+                    }
+                )
+            if "/effective" in request.url.path and path in mock.failing_entries:
+                return JSONResponse({"message": "Not available"}, status_code=403)
+            if request.url.path.endswith("/effective"):
+                return JSONResponse(
+                    {"data": {"effective_private": path in mock.private}}
+                )
+            start = int(request.query_params.get("cursor", "0"))
+            user_ids = mock.private.get(path, mock.shared.get(path, []))
+            return JSONResponse(
+                {
+                    "data": [
+                        {"id": str(user_id), "permission_level": 1}
+                        for user_id in user_ids[start : start + 2]
+                    ],
+                    "next_cursor": str(start + 2) if len(user_ids) > start + 2 else "",
+                }
+            )
+
+        async def get_task(request: Request) -> JSONResponse:
+            if f"task/{request.path_params['task_id']}" in mock.unauthorized:
+                return JSONResponse({"err": "Team not authorized"}, status_code=401)
+            for tasks in mock.tasks.values():
+                for task in tasks:
+                    if task["id"] == request.path_params["task_id"]:
+                        return JSONResponse(task)
+            return JSONResponse({"err": "Task not found"}, status_code=404)
+
+        async def get_docs(request: Request) -> JSONResponse:
+            docs = mock.docs.get(request.path_params["team_id"], [])
+            start = int(request.query_params.get("cursor", "0"))
+            end = start + mock.docs_page_size
+            return JSONResponse(
+                {
+                    "docs": docs[start:end],
+                    "next_cursor": str(end) if end < len(docs) else "",
+                }
+            )
+
+        async def get_doc_pages(request: Request) -> JSONResponse:
+            if request.url.path in mock.failing_paths:
+                return JSONResponse({"err": "Not available"}, status_code=404)
+            return JSONResponse([{"id": "p", "name": "P", "content": "x"}])
+
         routes = [
+            Route("/api/v2/user", get_user),
+            Route("/api/v2/task/{task_id}", get_task),
+            *(
+                Route(
+                    "/api/v3/workspaces/{team_id}/{kind}/{object_id}/acls" + suffix,
+                    get_access,
+                )
+                for suffix in ("", "/effective", "/effective/entries")
+            ),
+            Route("/api/v3/workspaces/{team_id}/docs", get_docs),
+            Route("/api/v3/workspaces/{team_id}/docs/{doc_id}/pages", get_doc_pages),
             Route("/api/v2/team", get_teams),
             Route("/api/v2/team/{team_id}/space", get_spaces),
             Route("/api/v2/space/{space_id}/folder", get_folders),
@@ -340,8 +460,9 @@ def connector_server(connector_port: int) -> str:
     os.environ.setdefault("PORT", str(connector_port))
     os.environ["CONNECTOR_SECRET"] = connector_secret("clickup")
 
-    from clickup_connector import ClickUpConnector
     from omni_connector.server import create_app
+
+    from clickup_connector import ClickUpConnector
 
     app = create_app(ClickUpConnector())
     config = uvicorn.Config(

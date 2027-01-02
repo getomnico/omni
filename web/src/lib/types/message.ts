@@ -55,7 +55,6 @@ export type OAuthRequired = {
     sourceType: string
     sourceDisplayName: string
     provider: string
-    providerConfigured: boolean
     oauthStartUrl: string
     status: OAuthRequiredStatus
     // Set when a sub-agent asked for the connection.
@@ -120,7 +119,7 @@ export type ApprovalRequiredEvent = ApprovalRequiredItem & {
 }
 
 // Wire shape emitted by the AI service before the web layer enriches it
-// with provider_configured / source_display_name.
+// with source_display_name.
 export type OAuthRequiredAIEvent = {
     approval_id: string
     tool_call_id: string
@@ -135,7 +134,6 @@ export type OAuthRequiredAIEvent = {
 
 export type OAuthRequiredEvent = OAuthRequiredAIEvent & {
     source_display_name: string
-    provider_configured: boolean
 }
 
 export type ToolName = 'search' | 'read_document' | string

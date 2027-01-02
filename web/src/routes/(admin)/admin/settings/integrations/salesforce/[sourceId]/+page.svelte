@@ -2,7 +2,6 @@
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import {
-        InlineAlert,
         SaveBar,
         Section,
         SettingRow,
@@ -13,11 +12,8 @@
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
-    import { Loader2 } from '@lucide/svelte'
-    import { onMount, untrack } from 'svelte'
-    import { toast } from 'svelte-sonner'
+    import { untrack } from 'svelte'
     import type { PageProps } from './$types'
-    import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
 
     let { data }: PageProps = $props()
 
@@ -35,81 +31,6 @@
     let isSubmitting = $state(false)
     let hasUnsavedChanges = $derived(enabled !== originalEnabled)
     let skipUnsavedCheck = $state(false)
-
-    onMount(() => {
-        void checkUserOAuthStatus()
-    })
-
-    type ScopedOAuthProvider = {
-        provider: string
-        displayName: string
-        configured: boolean
-        updatedAt: string | null
-        config: Record<string, unknown>
-    }
-
-    let oauthDialogOpen = $state(false)
-    let oauthDialogProvider = $state<ScopedOAuthProvider | null>(null)
-    let oauthDialogLoading = $state(false)
-    // null = unknown/failed check; false = no usable per-user OAuth client
-    let userOAuthConfigured = $state<boolean | null>(null)
-
-    async function loadOAuthConfig(): Promise<ScopedOAuthProvider> {
-        const response = await fetch('/api/connector-configs')
-        if (!response.ok) {
-            throw new Error('Failed to load Salesforce OAuth configuration')
-        }
-        const configs = (await response.json()) as Array<{
-            provider: string
-            config: Record<string, unknown>
-            updatedAt: string
-        }>
-        const provider = `salesforce:${data.source.id}`
-        const saved = configs.find((item) => item.provider === provider)
-        const config = saved?.config ?? {}
-        const configured =
-            typeof config.oauth_client_id === 'string' &&
-            config.oauth_client_id.length > 0 &&
-            ((typeof config.oauth_client_secret === 'string' &&
-                config.oauth_client_secret.length > 0) ||
-                config.oauth_dynamic_client_registration === 'true')
-        return {
-            provider,
-            displayName: `Salesforce — ${data.source.name} user OAuth`,
-            configured,
-            updatedAt: saved?.updatedAt ?? null,
-            config,
-        }
-    }
-
-    async function checkUserOAuthStatus() {
-        oauthDialogLoading = true
-        try {
-            userOAuthConfigured = (await loadOAuthConfig()).configured
-        } catch {
-            userOAuthConfigured = null
-        } finally {
-            oauthDialogLoading = false
-        }
-    }
-
-    async function openOAuthConfig() {
-        oauthDialogLoading = true
-        try {
-            oauthDialogProvider = await loadOAuthConfig()
-            userOAuthConfigured = oauthDialogProvider.configured
-            oauthDialogOpen = true
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : 'Failed to load Salesforce OAuth')
-        } finally {
-            oauthDialogLoading = false
-        }
-    }
-
-    function closeOAuthConfig() {
-        oauthDialogOpen = false
-        oauthDialogProvider = null
-    }
 
     const userReadOAuthUrl = $derived(
         `/api/oauth/start?source_id=${data.source.id}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/salesforce/${data.source.id}`)}`,
@@ -176,34 +97,20 @@
         title="User OAuth"
         description="External Client App credentials used when individual Omni users authorize Salesforce native actions. Stored for this source only and never shared with other Salesforce orgs.">
         {#snippet action()}
-            <div class="flex flex-wrap items-center gap-2">
-                <Button
-                    type="button"
-                    variant="outline"
-                    disabled={oauthDialogLoading}
-                    onclick={openOAuthConfig}>
-                    {#if oauthDialogLoading}
-                        <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                    {/if}
-                    {oauthDialogProvider?.configured
-                        ? 'Edit user OAuth client'
-                        : 'Configure user OAuth client'}
-                </Button>
-                <Button
-                    type="button"
-                    variant="outline"
-                    disabled={oauthDialogLoading || userOAuthConfigured !== true}
-                    href={userReadOAuthUrl}
-                    onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
-                    {#if userOAuthConfigured === false}
-                        Configure OAuth client first
-                    {:else if data.actionAuth.authorized}
-                        Re-authorize Salesforce
-                    {:else}
-                        Authorize Salesforce
-                    {/if}
-                </Button>
-            </div>
+            {#if data.oauthApp?.state === 'ready'}
+                <div class="flex flex-wrap items-center gap-2">
+                    <Button variant="outline" href={data.oauthApp.settingsHref}
+                        >Edit OAuth app</Button>
+                    <Button
+                        variant="outline"
+                        href={userReadOAuthUrl}
+                        onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
+                        {data.actionAuth.authorized
+                            ? 'Re-authorize Salesforce'
+                            : 'Authorize Salesforce'}
+                    </Button>
+                </div>
+            {/if}
         {/snippet}
 
         <div class="space-y-3">
@@ -236,28 +143,6 @@
                     organization. Other users authorize from chat when they first use an action.
                 </p>
             {/if}
-            {#if userOAuthConfigured === false}
-                <InlineAlert
-                    tone="warning"
-                    title="Salesforce actions aren't configured yet"
-                    description="Salesforce native actions won't appear in chat until an External Client App is configured for per-user OAuth. Use the button above to set one up." />
-            {/if}
         </div>
     </Section>
 </div>
-
-{#if oauthDialogOpen && oauthDialogProvider}
-    <OAuthClientConfigDialog
-        open={oauthDialogOpen}
-        provider={oauthDialogProvider.provider}
-        displayName={oauthDialogProvider.displayName}
-        configured={oauthDialogProvider.configured}
-        registrationRequiresInitialAccessToken={data.oauth.registrationRequiresInitialAccessToken}
-        config={oauthDialogProvider.config}
-        onSaved={() => {
-            oauthDialogOpen = false
-            oauthDialogProvider = null
-            void checkUserOAuthStatus()
-        }}
-        onCancel={closeOAuthConfig} />
-{/if}

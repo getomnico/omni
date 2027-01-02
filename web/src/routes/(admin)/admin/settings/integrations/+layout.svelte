@@ -206,12 +206,7 @@
                     details={latestFailedRun?.errorMessage ?? undefined} />
             {/if}
 
-            {#if data.oauthApp}
-                <OAuthAppPrompt
-                    displayName={data.oauthApp.displayName ?? data.source.name}
-                    status={data.oauthApp.status}
-                    isAdmin />
-            {/if}
+            <OAuthAppPrompt status={data.oauthApp} isAdmin />
 
             {@render children()}
 

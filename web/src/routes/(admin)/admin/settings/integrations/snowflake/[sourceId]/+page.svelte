@@ -1,7 +1,7 @@
 <script lang="ts">
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
-    import { onMount, untrack } from 'svelte'
+    import { untrack } from 'svelte'
     import { toast } from 'svelte-sonner'
     import {
         Field,
@@ -17,9 +17,7 @@
     import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Switch } from '$lib/components/ui/switch'
-    import { Loader2 } from '@lucide/svelte'
     import type { PageProps } from './$types'
-    import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
 
     let { data }: PageProps = $props()
     let enabled = $state(untrack(() => data.source.isActive))
@@ -51,66 +49,6 @@
             includedObjectTypes !== data.config.includedObjectTypes.join(', ') ||
             mcpEndpointUrl !== data.config.mcpEndpointUrl,
     )
-
-    let oauthDialogOpen = $state(false)
-    let oauthDialogLoading = $state(false)
-    let oauthConfigured = $state<boolean | null>(null)
-    let oauthProvider = $state<{
-        provider: string
-        displayName: string
-        configured: boolean
-        updatedAt: string | null
-        config: Record<string, unknown>
-    } | null>(null)
-
-    async function loadOAuthConfig() {
-        const response = await fetch('/api/connector-configs')
-        if (!response.ok) throw new Error('Failed to load Snowflake OAuth configuration')
-        const configs = (await response.json()) as Array<{
-            provider: string
-            config: Record<string, unknown>
-            updatedAt: string
-        }>
-        const provider = `snowflake:${data.source.id}`
-        const saved = configs.find((item) => item.provider === provider)
-        const config = saved?.config ?? {}
-        const configured =
-            typeof config.oauth_client_id === 'string' &&
-            config.oauth_client_id.length > 0 &&
-            ((typeof config.oauth_client_secret === 'string' &&
-                config.oauth_client_secret.length > 0) ||
-                config.oauth_dynamic_client_registration === 'true')
-        return {
-            provider,
-            displayName: `Snowflake — ${data.source.name} MCP OAuth`,
-            configured,
-            updatedAt: saved?.updatedAt ?? null,
-            config,
-        }
-    }
-    async function checkOAuth() {
-        try {
-            oauthConfigured = (await loadOAuthConfig()).configured
-        } catch {
-            oauthConfigured = null
-        }
-    }
-    async function openOAuthDialog() {
-        oauthDialogLoading = true
-        try {
-            oauthProvider = await loadOAuthConfig()
-            oauthConfigured = oauthProvider.configured
-            oauthDialogOpen = true
-        } catch (err) {
-            toast.error(err instanceof Error ? err.message : 'Failed to load OAuth configuration')
-        } finally {
-            oauthDialogLoading = false
-        }
-    }
-
-    onMount(() => {
-        void checkOAuth()
-    })
 
     const userReadOAuthUrl = $derived(
         `/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`,
@@ -321,74 +259,46 @@
             }} />
     </form>
 
-    <Section
-        title="MCP user OAuth"
-        description="OAuth client configuration is scoped to this Snowflake source. Client secrets are write-only and are never shown here.">
-        {#snippet action()}
-            <div class="flex flex-wrap items-center gap-2">
-                <Button
-                    type="button"
-                    variant="outline"
-                    disabled={oauthDialogLoading}
-                    onclick={openOAuthDialog}>
-                    {#if oauthDialogLoading}
-                        <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-                    {/if}
-                    {oauthConfigured ? 'Edit MCP OAuth client' : 'Configure MCP OAuth client'}
-                </Button>
-                <Button
-                    type="button"
-                    variant="outline"
-                    disabled={oauthDialogLoading || oauthConfigured !== true}
-                    href={userReadOAuthUrl}
-                    onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, userReadOAuthUrl)}>
-                    {data.actionAuth.authorized ? 'Re-authorize Snowflake' : 'Authorize Snowflake'}
-                </Button>
+    {#if data.oauthApp}
+        <Section
+            title="MCP user OAuth"
+            description="OAuth client configuration is scoped to this Snowflake source. Client secrets are write-only and are never shown here.">
+            {#snippet action()}
+                {#if data.oauthApp?.state === 'ready'}
+                    <div class="flex flex-wrap items-center gap-2">
+                        <Button variant="outline" href={data.oauthApp.settingsHref}
+                            >Edit OAuth app</Button>
+                        <Button
+                            variant="outline"
+                            href={userReadOAuthUrl}
+                            onclick={(e: MouseEvent) =>
+                                connectorOAuthLinkClick(e, userReadOAuthUrl)}>
+                            {data.actionAuth.authorized
+                                ? 'Re-authorize Snowflake'
+                                : 'Authorize Snowflake'}
+                        </Button>
+                    </div>
+                {/if}
+            {/snippet}
+
+            <div class="space-y-3">
+                {#if data.actionAuth.authorized}
+                    <StatusBadge
+                        tone="neutral"
+                        label={`Authorized${
+                            data.actionAuth.principalEmail
+                                ? ` as ${data.actionAuth.principalEmail}`
+                                : ''
+                        }`} />
+                {:else}
+                    <StatusBadge tone="neutral" label="Not authorized for your account" />
+                {/if}
+                {#if data.actionAuth.grantedScopes.length}
+                    <p class="text-muted-foreground text-sm">
+                        Scopes: {data.actionAuth.grantedScopes.join(', ')}
+                    </p>
+                {/if}
             </div>
-        {/snippet}
-
-        <div class="space-y-3">
-            {#if data.actionAuth.authorized}
-                <StatusBadge
-                    tone="neutral"
-                    label={`Authorized${
-                        data.actionAuth.principalEmail
-                            ? ` as ${data.actionAuth.principalEmail}`
-                            : ''
-                    }`} />
-            {:else}
-                <StatusBadge tone="neutral" label="Not authorized for your account" />
-            {/if}
-            {#if data.actionAuth.grantedScopes.length}
-                <p class="text-muted-foreground text-sm">
-                    Scopes: {data.actionAuth.grantedScopes.join(', ')}
-                </p>
-            {/if}
-            {#if oauthConfigured === false}
-                <InlineAlert
-                    tone="warning"
-                    title="OAuth client required"
-                    description="Configure a source-scoped OAuth client before authorizing Snowflake." />
-            {/if}
-        </div>
-    </Section>
+        </Section>
+    {/if}
 </div>
-
-{#if oauthDialogOpen && oauthProvider}
-    <OAuthClientConfigDialog
-        open={oauthDialogOpen}
-        provider={oauthProvider.provider}
-        displayName={oauthProvider.displayName}
-        configured={oauthProvider.configured}
-        registrationRequiresInitialAccessToken={data.oauth.registrationRequiresInitialAccessToken}
-        config={oauthProvider.config}
-        onSaved={() => {
-            oauthDialogOpen = false
-            oauthProvider = null
-            void checkOAuth()
-        }}
-        onCancel={() => {
-            oauthDialogOpen = false
-            oauthProvider = null
-        }} />
-{/if}

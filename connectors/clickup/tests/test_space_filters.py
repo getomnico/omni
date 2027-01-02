@@ -1,10 +1,14 @@
 """Unit tests for ClickUp space-filtered sync."""
 
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
-from clickup_connector import ClickUpConnector
 from omni_connector import SyncMode
+
+from clickup_connector import ClickUpConnector
+
+MEMBER = {"user": {"id": 1, "email": "ann@example.com"}, "role": 1}
 
 
 class FakeContentStorage:
@@ -14,14 +18,18 @@ class FakeContentStorage:
 
 
 class FakeSyncContext:
-    def __init__(self, sync_mode: SyncMode = SyncMode.FULL, *, is_resume: bool = False) -> None:
+    def __init__(
+        self, sync_mode: SyncMode = SyncMode.FULL, *, is_resume: bool = False
+    ) -> None:
         self.content_storage = FakeContentStorage()
         self.documents_scanned = 0
         self.documents_emitted = 0
         self.emitted: list[Any] = []
+        self.source_id = "src"
         self.failed: str | None = None
         self.completed = False
         self.checkpoint: dict[str, Any] | None = None
+        self.connector_state: dict[str, Any] = {}
         self.sync_mode = sync_mode
         self.is_resume = is_resume
 
@@ -49,6 +57,12 @@ class FakeSyncContext:
     async def save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         self.checkpoint = checkpoint
 
+    async def heartbeat(self) -> None:
+        pass
+
+    async def save_connector_state(self, state: dict[str, Any]) -> None:
+        self.connector_state = state
+
     async def complete(self, checkpoint: dict[str, Any] | None = None) -> None:
         self.completed = True
         self.checkpoint = checkpoint
@@ -62,7 +76,7 @@ class FakeClickUpClient:
         self.base_url = base_url
 
     async def get_workspaces(self) -> list[dict[str, Any]]:
-        return [{"id": "team_1", "name": "Workspace", "members": []}]
+        return [{"id": "team_1", "name": "Workspace", "members": [MEMBER]}]
 
     async def list_spaces(self, team_id: str) -> list[dict[str, Any]]:
         assert team_id == "team_1"
@@ -119,6 +133,14 @@ class FakeClickUpClient:
 
     async def get_task_comments(self, task_id: str) -> list[dict[str, Any]]:
         return []
+
+    async def has_own_access(self, team_id: str, task: dict[str, Any]) -> bool:
+        return False
+
+    async def get_access(
+        self, team_id: str, kind: str, object_id: str
+    ) -> tuple[bool, set[str]]:
+        return False, set()
 
     async def close(self) -> None:
         pass
@@ -227,6 +249,7 @@ async def test_incremental_sync_uses_previous_checkpoint(monkeypatch) -> None:
                 "team_1": {
                     "last_task_updated_ts": 1700000000000,
                     "last_updated_ts": 1700000000000,
+                    "tasks_read_at": int(time.time() * 1000),
                 }
             },
         },
@@ -269,4 +292,6 @@ async def test_resume_from_docs_phase_does_not_reprocess_tasks(monkeypatch) -> N
     assert FakeClickUpClient.seen_date_updated_gt == []
     assert ctx.emitted == []
     assert ctx.checkpoint is not None
-    assert ctx.checkpoint["workspaces"]["team_1"]["last_task_updated_ts"] == 1709884800000
+    assert (
+        ctx.checkpoint["workspaces"]["team_1"]["last_task_updated_ts"] == 1709884800000
+    )
