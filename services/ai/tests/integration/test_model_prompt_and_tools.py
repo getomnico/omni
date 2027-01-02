@@ -236,7 +236,7 @@ async def connector_state(
         await conn.execute("DELETE FROM sources WHERE id = $1", SOURCE_ID)
         await conn.execute(
             """INSERT INTO sources (id, name, source_type, config, is_active, is_deleted, created_by)
-               VALUES ($1, $2, $3, '{}', true, false, $4)""",
+               VALUES ($1, $2, $3, '{"read_only": false}', true, false, $4)""",
             SOURCE_ID,
             "Work Gmail",
             "gmail",
