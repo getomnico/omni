@@ -314,7 +314,7 @@
                 <SettingRow
                     label="Let users skip approvals"
                     for="skip-approvals"
-                    description="When on, users can use auto-approve mode and always allow actions they choose. It only applies to sources where you allow write tools.">
+                    description="When on, users can use auto-approve mode and always allow actions they choose. Actions in a source also need write tools allowed there. Auto-approve also covers saving a memory the user asked for.">
                     <Switch
                         id="skip-approvals"
                         class="cursor-pointer"

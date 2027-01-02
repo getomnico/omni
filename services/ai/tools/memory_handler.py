@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from db.messages import MessagesRepository
 from db.models import ChatMessage, Project, UserConfiguration
 from db.projects import ProjectsRepository
+from db.tool_approvals import ApprovalSource
 from memory import MemoryProvider
 from memory.block import describe_expiry, fence_memory
 from memory.interface import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
@@ -37,6 +38,7 @@ from memory.types import (
     MemoryView,
     SaveMemoryRequest,
     SaveMemoryResult,
+    notes_limit,
 )
 from subagents.models import DELEGATE_TOOL_NAME
 from tools.chat_history_handler import CHAT_HISTORY_TOOL_NAMES
@@ -47,7 +49,7 @@ from tools.project_lookup import (
     other_project_note,
     unknown_project,
 )
-from tools.registry import ToolContext, ToolResult
+from tools.registry import NewMemory, ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +80,8 @@ _ENTRY_OUTSIDE_PROJECT = (
 _SAVE_TOOL: ToolParam = {
     "name": SAVE_MEMORY,
     "description": (
-        "Save something to memory so that later chats know it. The user approves it "
-        "first. One entry covers one topic. In a project chat, the entry applies only to that project; otherwise it "
+        "Save something to memory so that later chats know it. Omni may ask the user "
+        "to approve it first. One entry covers one topic. In a project chat, the entry applies only to that project; otherwise it "
         "applies everywhere. To change an entry, pass its id with the full new text; "
         "without an id, an entry with the same subject and kind is replaced. The result "
         "lists similar entries: if one says the same thing, merge them into one and "
@@ -367,6 +369,37 @@ class MemoryToolHandler:
     def requires_approval(self, tool_name: str) -> bool:
         return tool_name in (SAVE_MEMORY, DELETE_MEMORY)
 
+    async def new_memory(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> NewMemory | None:
+        if tool_name != SAVE_MEMORY or context.user_id is None:
+            return None
+        params = _SaveInput.model_validate(tool_input)
+        if params.id is not None:
+            return None
+        location = MemoryLocation.of_chat(context.project_id)
+        subject = params.subject.strip()
+        same_title = await self._provider.list_entries(
+            context.user_id, location=location, kind=params.kind, text=subject
+        )
+        # Saving under the subject of an entry replaces that entry.
+        if any(entry.subject.lower() == subject.lower() for entry in same_title):
+            return None
+        if params.kind == MemoryKind.NOTE:
+            limit = notes_limit(location)
+            notes = await self._provider.list_entries(
+                context.user_id, location=location, kind=params.kind, limit=limit
+            )
+            # One more would push another note out.
+            if len(notes) >= limit:
+                return None
+        return NewMemory(
+            subject=params.subject,
+            content=params.content,
+            kind=params.kind,
+            expires_at=params.expires_at,
+        )
+
     async def input_problem(
         self, tool_name: str, tool_input: dict, context: ToolContext
     ) -> str | None:
@@ -434,6 +467,10 @@ class MemoryToolHandler:
             return _text(problem, is_error=True)
         expires_at, clear_expiry = _expiry(params, context)
 
+        unseen = (
+            context.approval is not None
+            and context.approval.approval_source is ApprovalSource.MODEL_CHECK
+        )
         result = await self._provider.save(
             SaveMemoryRequest(
                 user_id=user_id,
@@ -450,6 +487,10 @@ class MemoryToolHandler:
                 memory_id=params.id,
                 expires_at=expires_at,
                 clear_expiry=clear_expiry,
+                # A save nobody looked at must not replace or push out an entry,
+                # including one written since it was checked.
+                create_only=unseen,
+                may_evict=not unseen,
             )
         )
         return _text(_format_saved(result))

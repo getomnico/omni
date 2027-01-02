@@ -16,6 +16,7 @@ from db.models import UserConfiguration
 from db.tool_approvals import ToolApproval
 from extensions.tool_calls import start_hooks, tool_call_listeners, wait_for_hooks
 from extensions.types import AIExtension, ToolCallEvent, ToolCallOutcome
+from memory.types import MemoryKind
 from tools.omni_tool_result import OAuthRequiredPayload
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,23 @@ class ToolCallSource:
     uses_shared_account: bool
 
 
+@dataclass(frozen=True)
+class NewMemory:
+    """A memory a call would add, without changing or removing any other."""
+
+    subject: str
+    content: str
+    kind: MemoryKind
+    expires_at: str | None
+
+
+@runtime_checkable
+class MemorySaver(Protocol):
+    async def new_memory(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> NewMemory | None: ...
+
+
 class ToolRegistry:
     """Collects tools from all handlers and dispatches tool calls."""
 
@@ -143,6 +161,18 @@ class ToolRegistry:
         for handler in self._handlers:
             if handler.can_handle(tool_name):
                 return _describe_source(handler, tool_name)
+        return None
+
+    async def new_memory(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> NewMemory | None:
+        """The memory a call adds. None for any other call, including one that
+        would change or remove a saved memory."""
+        for handler in self._handlers:
+            if handler.can_handle(tool_name):
+                if not isinstance(handler, MemorySaver):
+                    return None
+                return await handler.new_memory(tool_name, tool_input, context)
         return None
 
     async def input_problem(
