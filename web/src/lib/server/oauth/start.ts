@@ -3,7 +3,7 @@ import { getSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { SourceType } from '$lib/types'
 import { individualConnectBlock } from '$lib/connector-setup'
-import { askAdminToAddOAuthApp } from '$lib/oauth/app-message'
+import { askAdminToAddOAuthApp, registrationFailedMessage } from '$lib/oauth/app-message'
 import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import {
@@ -16,7 +16,15 @@ import {
     getOAuthManifestForSourceType,
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthAuthorization,
+    registersWithoutAdmin,
+    type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
+
+function notConfiguredMessage(config: OAuthManifestConfig, displayName: string): string {
+    return registersWithoutAdmin(config)
+        ? registrationFailedMessage(displayName)
+        : askAdminToAddOAuthApp(displayName)
+}
 
 export interface OAuthStartUser {
     id: string
@@ -109,7 +117,7 @@ export async function checkConnectorOAuthStart(
         }
         if (!(await isProviderConfigured(config.provider, config))) {
             const { info } = await loadConnectorSetupForSourceType(source.sourceType)
-            throw error(412, askAdminToAddOAuthApp(info?.name ?? source.name))
+            throw error(412, notConfiguredMessage(config, info?.name ?? source.name))
         }
 
         if (approvalId || approvalChatId) {
@@ -173,7 +181,7 @@ export async function checkConnectorOAuthStart(
         }
         const { info } = await loadConnectorSetupForSourceType(sourceTypes[0])
         if (!(await isProviderConfigured(config.provider, config))) {
-            throw error(412, askAdminToAddOAuthApp(info?.name ?? config.provider))
+            throw error(412, notConfiguredMessage(config, info?.name ?? config.provider))
         }
 
         const block = individualConnectBlock({

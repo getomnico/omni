@@ -9,6 +9,11 @@ export function askAdminToAddOAuthApp(displayName: string): string {
     return `Ask an admin to add the ${displayName} OAuth app.`
 }
 
+/** For apps where Omni registers itself, so no admin can add one. */
+export function registrationFailedMessage(displayName: string): string {
+    return `Omni could not register with ${displayName}. Try again in one minute.`
+}
+
 export function missingOAuthAppMessage(displayName: string, isAdmin: boolean): OAuthAppMessage {
     return isAdmin
         ? {

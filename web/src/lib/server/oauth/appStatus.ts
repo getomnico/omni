@@ -7,9 +7,9 @@ import {
     clientConfigProviderForSource,
     getOAuthConfigForSource,
     isAutoManagedOAuthProvider,
-    isClientConfigComplete,
+    isStoredClientUsable,
     loadStoredClientConfig,
-    tokenEndpointAuthMethodForConfig,
+    registersWithoutAdmin,
     type OAuthManifestConfig,
 } from './connectorOAuth'
 
@@ -92,15 +92,16 @@ async function appStatus(
     displayName: string,
     settingsHref: string,
 ): Promise<OAuthAppStatus | null> {
-    const needsToken = oauth.registration_requires_initial_access_token === true
-    const registersItself = isAutoManagedOAuthProvider(oauth)
-    if (registersItself && !needsToken) return null
+    if (registersWithoutAdmin(oauth)) return null
 
     const stored = await loadStoredClientConfig(oauth.provider, oauth)
-    const ready =
-        isClientConfigComplete(stored, tokenEndpointAuthMethodForConfig(stored, oauth)) ||
-        (registersItself && Boolean(stored.oauth_registration_initial_access_token))
-    return ready
+    // A registration that worked removes the attempt time. If it's still there, the
+    // token was refused, and the admin has to enter a new one.
+    const canRegister =
+        isAutoManagedOAuthProvider(oauth) &&
+        Boolean(stored.oauth_registration_initial_access_token) &&
+        !stored.oauth_registration_attempted_at
+    return isStoredClientUsable(stored, oauth) || canRegister
         ? { state: 'ready', settingsHref }
         : { state: 'missing', displayName, settingsHref }
 }

@@ -512,39 +512,40 @@ export async function loadStoredClientConfig(
     return (row?.config ?? {}) as Record<string, string>
 }
 
+/** Whether people can sign in with the stored client as it is now. */
+export function isStoredClientUsable(
+    storedConfig: Record<string, string>,
+    manifestConfig?: OAuthManifestConfig,
+): boolean {
+    const secretExpiresAt = Number(storedConfig.oauth_client_secret_expires_at ?? 0)
+    if (secretExpiresAt > 0 && secretExpiresAt <= Math.floor(Date.now() / 1000)) return false
+
+    const registrationIsCurrent =
+        !manifestConfig ||
+        !isAutoManagedOAuthProvider(manifestConfig) ||
+        storedConfig.oauth_dynamic_client_registration !== 'true' ||
+        (storedConfig.oauth_registration_endpoint === manifestConfig.registration_endpoint &&
+            storedConfig.oauth_redirect_uri === callbackUrl())
+    return (
+        registrationIsCurrent &&
+        isClientConfigComplete(
+            storedConfig,
+            tokenEndpointAuthMethodForConfig(storedConfig, manifestConfig),
+        )
+    )
+}
+
 async function loadClientCreds(
     provider: string,
     manifestConfig?: OAuthManifestConfig,
 ): Promise<ClientCreds | null> {
     const clientConfigProvider = manifestConfig?.client_config_provider || provider
     const storedConfig = await loadStoredClientConfig(provider, manifestConfig)
-    const storedMethod = storedConfig.oauth_token_endpoint_auth_method
-    const tokenEndpointAuthMethod = isOAuthTokenEndpointAuthMethod(storedMethod)
-        ? storedMethod
-        : (manifestConfig?.token_endpoint_auth_method ?? 'client_secret_post')
-    const clientId = storedConfig.oauth_client_id
-    const clientSecret = storedConfig.oauth_client_secret
-    const clientSecretExpiresAt = Number(storedConfig.oauth_client_secret_expires_at ?? 0)
-    const clientSecretExpired =
-        clientSecretExpiresAt > 0 && clientSecretExpiresAt <= Math.floor(Date.now() / 1000)
-
-    const dynamicRegistrationIsCurrent =
-        !manifestConfig ||
-        !isAutoManagedOAuthProvider(manifestConfig) ||
-        storedConfig.oauth_dynamic_client_registration !== 'true' ||
-        (storedConfig.oauth_registration_endpoint === manifestConfig.registration_endpoint &&
-            storedConfig.oauth_redirect_uri === callbackUrl())
-
-    if (
-        clientId &&
-        !clientSecretExpired &&
-        isClientConfigComplete(storedConfig, tokenEndpointAuthMethod) &&
-        dynamicRegistrationIsCurrent
-    ) {
+    if (isStoredClientUsable(storedConfig, manifestConfig)) {
         return {
-            clientId,
-            clientSecret: clientSecret || undefined,
-            tokenEndpointAuthMethod,
+            clientId: storedConfig.oauth_client_id,
+            clientSecret: storedConfig.oauth_client_secret || undefined,
+            tokenEndpointAuthMethod: tokenEndpointAuthMethodForConfig(storedConfig, manifestConfig),
             authEndpoint: storedConfig.oauth_auth_endpoint || undefined,
             tokenEndpoint: storedConfig.oauth_token_endpoint || undefined,
         }
@@ -962,6 +963,14 @@ export function isAutoManagedOAuthProvider(
         manifestConfig?.registration_endpoint &&
         (manifestConfig.token_endpoint_auth_method === 'none' ||
             manifestConfig.registration_requires_initial_access_token === true),
+    )
+}
+
+/** Omni registers the client with no input from an admin. */
+export function registersWithoutAdmin(manifestConfig: OAuthManifestConfig): boolean {
+    return (
+        isAutoManagedOAuthProvider(manifestConfig) &&
+        manifestConfig.registration_requires_initial_access_token !== true
     )
 }
 

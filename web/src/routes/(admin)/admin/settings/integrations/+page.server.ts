@@ -8,7 +8,8 @@ import { listDeliveryModes } from '$lib/server/db/connectors'
 import {
     fetchConnectorDeployment,
     fetchConnectorRunState,
-    listOfferedConnectors,
+    fetchConnectorCatalog,
+    isOfferedConnector,
     type ConnectorCatalogEntry,
     type ConnectorRunState,
 } from '$lib/server/connector-catalog'
@@ -136,13 +137,18 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
     try {
         const [catalog, runState, deployment, liveConnectorsResponse, sourcesResponse] =
             await Promise.all([
-                listOfferedConnectors(),
+                fetchConnectorCatalog(),
                 fetchConnectorRunState(),
                 fetchConnectorDeployment(),
                 serviceFetch(`${config.services.connectorManagerUrl}/connectors`),
                 serviceFetch(`${config.services.connectorManagerUrl}/sources`),
             ])
-        connectors = catalog
+        // A hidden connector can't be added, but its sources still need their OAuth app.
+        connectors = catalog.filter(
+            (connector) =>
+                isOfferedConnector(connector) ||
+                connectedSources.some((source) => source.sourceType === connector.source_type),
+        )
         connectorRunState = runState
         connectorDeployment = deployment
         if (liveConnectorsResponse.ok) {
@@ -183,7 +189,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
             }
             if (connector.manifest.integration_type === IntegrationType.REMOTE_MCP) continue
             const connectorId = connector.manifest.connector_id
-            if (!integrationMap.has(connectorId)) {
+            if (isOfferedConnector(connector) && !integrationMap.has(connectorId)) {
                 integrationMap.set(connectorId, {
                     id: connectorId,
                     name: connector.manifest.display_name,
@@ -192,8 +198,11 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
                     running: connector.running,
                 })
             }
-            const integration = integrationMap.get(connectorId)!
-            if (connectedSources.some((s) => s.sourceType === connector.source_type)) {
+            const integration = integrationMap.get(connectorId)
+            if (
+                integration &&
+                connectedSources.some((s) => s.sourceType === connector.source_type)
+            ) {
                 integration.connected = true
             }
 

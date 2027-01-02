@@ -232,10 +232,8 @@
 
     // A setup form on this page can link to an app's form.
     afterNavigate(() => {
-        const requested = requestedOAuthProvider()
-        if (!requested) return
-        activeSetup = null
-        activeOAuthProvider = requested
+        activeOAuthProvider = requestedOAuthProvider()
+        if (activeOAuthProvider) activeSetup = null
     })
 
     function closeOAuthDialog() {

@@ -64,6 +64,30 @@ describe('getOAuthApp', () => {
         expect(await getOAuthApp(source('acme'))).toEqual({ state: 'ready', settingsHref })
     })
 
+    it('is missing again after the registration token was refused', async () => {
+        mocks.catalog.mockResolvedValue([entry(needsToken)])
+        mocks.stored.mockResolvedValue({
+            oauth_registration_initial_access_token: 'token',
+            oauth_registration_attempted_at: '1',
+        })
+        expect(await getOAuthApp(source('acme'))).toEqual(missing)
+    })
+
+    it('is missing when the stored client no longer works', async () => {
+        const client = { oauth_client_id: 'id', oauth_client_secret: 's' }
+        mocks.stored.mockResolvedValue({ ...client, oauth_client_secret_expires_at: '1' })
+        expect(await getOAuthApp(source('acme'))).toEqual(missing)
+
+        mocks.catalog.mockResolvedValue([entry(needsToken)])
+        mocks.stored.mockResolvedValue({
+            ...client,
+            oauth_dynamic_client_registration: 'true',
+            oauth_registration_endpoint: needsToken.registration_endpoint,
+            oauth_redirect_uri: 'https://old-address.test/api/oauth/callback',
+        })
+        expect(await getOAuthApp(source('acme'))).toEqual(missing)
+    })
+
     it('needs no app without sign-in', async () => {
         mocks.catalog.mockResolvedValue([entry(null)])
         expect(await getOAuthApp(source('acme'))).toBeNull()

@@ -1559,9 +1559,6 @@
                                                     envelope.payload.source_type as SourceType,
                                                 ) ?? envelope.payload.source_type,
                                             provider: envelope.payload.provider,
-                                            // Optimistic default on refresh; corrected by
-                                            // the live SSE event when present, and the
-                                            // card itself can re-check via /api/oauth/provider-status.
                                             oauthStartUrl: envelope.payload.oauth_start_url,
                                             status: 'pending',
                                         })
