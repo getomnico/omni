@@ -421,7 +421,7 @@
     destructive
     typeToConfirm={deleteTarget?.email}
     title={`Delete user "${deleteTarget?.email ?? ''}"?`}
-    description="Their account and sign-in access are removed. This cannot be undone."
+    description="Removes the user's account, and their own connections with all content. This cannot be undone."
     confirmLabel="Delete user"
     errorTitle="Couldn't delete the user"
     onConfirm={deleteUser} />

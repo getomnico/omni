@@ -14,7 +14,8 @@ import { getEmailProvider } from '$lib/server/email/factory'
 import { app } from '$lib/server/config'
 import { sendInvite } from '$lib/server/invites'
 import type { PageServerLoad, Actions } from './$types'
-import { emitAdminEvent } from '$lib/server/extensions/admin-events'
+import { deleteUser } from '$lib/server/delete-user'
+import { emitAdminEvent, emitSourceEvent } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
     requireAdmin(locals)
@@ -330,7 +331,17 @@ export const actions: Actions = {
                 }
             }
 
-            await db.delete(table.user).where(eq(table.user.id, userId))
+            const result = await deleteUser(userId, currentUser.id)
+            if (!result.deleted) {
+                const names = result.sharedSources.map((source) => source.name).join(', ')
+                return fail(409, {
+                    error: `This user set up connections for your organization: ${names}. Deactivate the user instead.`,
+                    field: 'general',
+                })
+            }
+            for (const source of result.removedSources) {
+                await emitSourceEvent(event, 'source.deleted', source)
+            }
             await emitAdminEvent(event, 'user.deleted', {
                 userId,
                 email: targetUser.email,

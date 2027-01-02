@@ -21,6 +21,7 @@ vi.mock('$lib/server/password-utils', () => ({
     generateSecurePassword: () => 'generated-password',
 }))
 vi.mock('$lib/server/config', () => ({ app: { publicUrl: 'https://omni.example.com' } }))
+vi.mock('$lib/server/delete-user', () => ({ deleteUser: vi.fn() }))
 vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: vi.fn(async () => null) }))
 vi.mock('$lib/server/invites', () => ({ sendInvite: vi.fn(async () => 'no_email') }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({

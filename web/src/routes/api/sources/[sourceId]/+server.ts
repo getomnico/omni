@@ -1,17 +1,13 @@
-import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
-import { sources, syncRuns, serviceCredentials } from '$lib/server/db/schema'
-import { eq, and } from 'drizzle-orm'
-import { getConfig } from '$lib/server/config'
+import { sources } from '$lib/server/db/schema'
+import { eq } from 'drizzle-orm'
 import {
-    clientConfigProviderForSource,
-    getOAuthConfigForSource,
-    getOAuthManifestForSourceType,
-    isAutoManagedOAuthProvider,
-    removeDynamicallyRegisteredClient,
-} from '$lib/server/oauth/connectorOAuth'
+    cancelRunningSyncs,
+    markSourcesDeleted,
+    revokeSourceOAuthClient,
+} from '$lib/server/sources/delete'
 import { logger } from '$lib/server/logger'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
 import {
@@ -78,7 +74,7 @@ export const PATCH: RequestHandler = async (event) => {
 }
 
 export const DELETE: RequestHandler = async (event) => {
-    const { params, locals, fetch, url } = event
+    const { params, locals, url } = event
     if (!locals.user) {
         throw error(401, 'Unauthorized')
     }
@@ -97,45 +93,11 @@ export const DELETE: RequestHandler = async (event) => {
         throw error(403, 'Admin access required')
     }
 
-    const config = getConfig()
-    const connectorManagerUrl = config.services.connectorManagerUrl
+    await cancelRunningSyncs(sourceId)
 
-    // Cancel any running sync for this source
-    const runningSyncs = await db.query.syncRuns.findMany({
-        where: and(eq(syncRuns.sourceId, sourceId), eq(syncRuns.status, 'running')),
-    })
-
-    for (const sync of runningSyncs) {
+    if (url.searchParams.get('revoke_oauth_client') !== 'false') {
         try {
-            await serviceFetch(`${connectorManagerUrl}/sync/${sync.id}/cancel`, {
-                method: 'POST',
-            })
-        } catch (err) {
-            logger.warn(`Failed to cancel sync ${sync.id} for source ${sourceId}`, err)
-        }
-    }
-
-    // Revoke a source-scoped dynamically registered OAuth client before
-    // removing the source, then remove its encrypted local metadata. The
-    // connector manifest owns the source-key template; this route remains
-    // provider-agnostic.
-    const revokeOAuthClient = url.searchParams.get('revoke_oauth_client') !== 'false'
-    const oauthManifest =
-        (await getOAuthConfigForSource(source)) ??
-        (await getOAuthManifestForSourceType(source.sourceType))
-    const sourceOAuthProvider =
-        oauthManifest &&
-        oauthManifest.client_config_provider_template &&
-        isAutoManagedOAuthProvider(oauthManifest)
-            ? clientConfigProviderForSource(oauthManifest, sourceId)
-            : null
-    if (
-        sourceOAuthProvider &&
-        sourceOAuthProvider !== oauthManifest?.provider &&
-        revokeOAuthClient
-    ) {
-        try {
-            await removeDynamicallyRegisteredClient(sourceOAuthProvider)
+            await revokeSourceOAuthClient(source)
         } catch (err) {
             logger.warn(`Failed to revoke the source OAuth client for ${sourceId}`, err)
             throw error(
@@ -145,18 +107,7 @@ export const DELETE: RequestHandler = async (event) => {
         }
     }
 
-    // Delete service credentials eagerly (small table, contains sensitive OAuth tokens)
-    await db.delete(serviceCredentials).where(eq(serviceCredentials.sourceId, sourceId))
-
-    // Soft-delete the source — background cleanup in connector-manager will handle documents/embeddings
-    await db
-        .update(sources)
-        .set({
-            isActive: false,
-            isDeleted: true,
-            updatedAt: new Date(),
-        })
-        .where(eq(sources.id, sourceId))
+    await db.transaction((tx) => markSourcesDeleted(tx, [sourceId]))
     if (!source.isDeleted) await emitSourceEvent(event, 'source.deleted', source)
 
     return json({ success: true })

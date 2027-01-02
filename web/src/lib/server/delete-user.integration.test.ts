@@ -1,0 +1,179 @@
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { ulid } from 'ulid'
+import { getTestDb, startTestDb, stopTestDb } from '$lib/server/db/test-setup'
+import * as schema from '$lib/server/db/schema'
+import { encryptConfig } from '$lib/server/crypto/encryption'
+
+process.env.ENCRYPTION_KEY = 'test-encryption-key-that-is-at-least-32-chars'
+process.env.ENCRYPTION_SALT = 'test-salt-16-chars-min'
+
+vi.mock('$lib/server/db', () => ({
+    get db() {
+        return getTestDb()
+    },
+}))
+vi.mock('$lib/server/config', () => {
+    const config = { services: { connectorManagerUrl: 'http://cm.test' }, app: { publicUrl: '' } }
+    return { getConfig: () => config, app: config.app, config }
+})
+const { managerCalls } = vi.hoisted(() => ({ managerCalls: [] as string[] }))
+vi.mock('$lib/server/service-secret', () => ({
+    serviceFetch: async (url: string) => {
+        managerCalls.push(url)
+        return Response.json([])
+    },
+}))
+const { revoke } = vi.hoisted(() => ({ revoke: vi.fn() }))
+vi.mock('$lib/server/oauth/connectorOAuth', () => ({
+    getOAuthConfigForSource: async () => ({
+        provider: 'fake',
+        client_config_provider_template: 'fake:{source_id}',
+    }),
+    getOAuthManifestForSourceType: async () => null,
+    isAutoManagedOAuthProvider: () => true,
+    clientConfigProviderForSource: (_: unknown, id: string) => `fake:${id}`,
+    removeDynamicallyRegisteredClient: revoke,
+}))
+vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
+vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: async () => null }))
+const { emitted } = vi.hoisted(() => ({ emitted: [] as string[] }))
+vi.mock('$lib/server/extensions/admin-events', () => ({
+    emitAdminEvent: async (_: unknown, name: string) => void emitted.push(name),
+    emitSourceEvent: async (_: unknown, name: string, source: { id: string }) =>
+        void emitted.push(`${name} ${source.id}`),
+}))
+
+type Page = typeof import('../../routes/(admin)/admin/settings/user-management/+page.server')
+let actions: Page['actions']
+
+const admin = { id: ulid(), email: 'admin@example.com', role: 'admin' }
+
+async function insertUser(id = ulid(), role = 'user') {
+    await getTestDb()
+        .insert(schema.user)
+        .values({ id, email: `${id}@example.com`, passwordHash: 'hash', role })
+    return id
+}
+
+async function insertSource(createdBy: string, values: object = {}) {
+    const id = ulid()
+    await getTestDb()
+        .insert(schema.sources)
+        .values({
+            id,
+            name: 'Files',
+            sourceType: 'nextcloud',
+            scope: 'user',
+            config: {},
+            createdBy,
+            ...values,
+        })
+    await getTestDb()
+        .insert(schema.serviceCredentials)
+        .values({
+            id: ulid(),
+            sourceId: id,
+            userId: createdBy,
+            provider: 'nextcloud',
+            authType: 'basic_auth',
+            credentials: encryptConfig({ password: 'x' }),
+            config: {},
+        })
+    return id
+}
+
+const sourceRow = (id: string) =>
+    getTestDb().query.sources.findFirst({ where: eq(schema.sources.id, id) })
+const userExists = async (id: string) =>
+    !!(await getTestDb().query.user.findFirst({ where: eq(schema.user.id, id) }))
+const loginsOf = (sourceId: string) =>
+    getTestDb()
+        .select()
+        .from(schema.serviceCredentials)
+        .where(eq(schema.serviceCredentials.sourceId, sourceId))
+
+function remove(userId: string) {
+    const body = new FormData()
+    body.set('userId', userId)
+    return actions.deleteUser({
+        request: new Request('http://omni.test/x', { method: 'POST', body }),
+        locals: { user: admin, session: {}, requestId: 'req-1' },
+        getClientAddress: () => '10.0.0.1',
+    } as unknown as Parameters<Page['actions']['deleteUser']>[0])
+}
+
+beforeAll(async () => {
+    await startTestDb()
+    // The user repository keeps the database it finds when it's imported.
+    ;({ actions } =
+        await import('../../routes/(admin)/admin/settings/user-management/+page.server'))
+    await insertUser(admin.id, 'admin')
+})
+afterAll(stopTestDb)
+beforeEach(() => {
+    managerCalls.length = 0
+    emitted.length = 0
+    revoke.mockReset()
+})
+
+it('removes the connections of the user first', async () => {
+    const mia = await insertUser()
+    const sam = await insertUser()
+    const connected = await insertSource(mia)
+    const removedEarlier = await insertSource(mia, { isDeleted: true, isActive: false })
+    const ofSam = await insertSource(sam)
+    const syncRunId = ulid()
+    await getTestDb()
+        .insert(schema.syncRuns)
+        .values({ id: syncRunId, sourceId: connected, syncType: 'full', status: 'running' })
+    await getTestDb().insert(schema.magicLinks).values({
+        id: ulid(),
+        email: 'mia@example.com',
+        tokenHash: ulid(),
+        expiresAt: new Date(),
+        userId: mia,
+    })
+
+    expect(await remove(mia)).toMatchObject({ success: true })
+
+    expect(await userExists(mia)).toBe(false)
+    // The connector manager still needs the rows to remove the documents.
+    for (const id of [connected, removedEarlier]) {
+        expect(await sourceRow(id)).toMatchObject({ isDeleted: true, isActive: false })
+    }
+    expect(await loginsOf(connected)).toEqual([])
+    expect(managerCalls).toEqual([`http://cm.test/sync/${syncRunId}/cancel`])
+    expect(revoke.mock.calls).toEqual([[`fake:${connected}`]])
+    expect(emitted).toEqual([`source.deleted ${connected}`, 'user.deleted'])
+
+    expect(await sourceRow(ofSam)).toMatchObject({ isDeleted: false, createdBy: sam })
+    expect(await loginsOf(ofSam)).toHaveLength(1)
+})
+
+it('still deletes the user when a provider does not answer', async () => {
+    const mia = await insertUser()
+    const sources = [await insertSource(mia), await insertSource(mia)]
+    revoke.mockRejectedValue(new Error('unreachable'))
+
+    expect(await remove(mia)).toMatchObject({ success: true })
+    expect(await userExists(mia)).toBe(false)
+    expect(revoke).toHaveBeenCalledTimes(sources.length)
+})
+
+it('changes nothing when the user set up connections for the organization', async () => {
+    const mia = await insertUser()
+    const own = await insertSource(mia)
+    const shared = await insertSource(mia, { scope: 'org', name: 'Team files' })
+
+    expect(await remove(mia)).toMatchObject({
+        status: 409,
+        data: { error: expect.stringContaining('Team files') },
+    })
+    expect(await userExists(mia)).toBe(true)
+    for (const id of [own, shared]) {
+        expect(await sourceRow(id)).toMatchObject({ isDeleted: false, createdBy: mia })
+        expect(await loginsOf(id)).toHaveLength(1)
+    }
+    expect(emitted).toEqual([])
+})
