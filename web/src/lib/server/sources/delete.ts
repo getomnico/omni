@@ -12,6 +12,8 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import { serviceFetch } from '$lib/server/service-secret'
 
+const CANCEL_TIMEOUT_MS = 10_000
+
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 /** The connector manager removes the documents afterwards, and then the sources themselves. */
@@ -32,7 +34,7 @@ export async function cancelRunningSyncs(sourceId: string): Promise<void> {
         try {
             await serviceFetch(
                 `${getConfig().services.connectorManagerUrl}/sync/${sync.id}/cancel`,
-                { method: 'POST' },
+                { method: 'POST', signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) },
             )
         } catch (err) {
             logger.warn(`Failed to cancel sync ${sync.id} for source ${sourceId}`, err)

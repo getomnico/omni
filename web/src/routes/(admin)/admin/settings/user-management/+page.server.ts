@@ -1,10 +1,10 @@
 import { fail } from '@sveltejs/kit'
-import { eq, or, like, count } from 'drizzle-orm'
+import { or, like } from 'drizzle-orm'
 import { db } from '$lib/server/db'
 import * as table from '$lib/server/db/schema'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { hashPassword, generateSecurePassword } from '$lib/server/password-utils'
-import { userRepository } from '$lib/server/db/users'
+import { AdminRequiredError, userRepository } from '$lib/server/db/users'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
 import { twoFactorRepository } from '$lib/server/db/two-factor'
@@ -250,19 +250,8 @@ export const actions: Actions = {
                 }
             }
 
-            if (role !== targetUser.role && userId === currentUser.id && role !== 'admin') {
-                const [adminCountResult] = await db
-                    .select({ count: count() })
-                    .from(table.user)
-                    .where(eq(table.user.role, 'admin'))
-
-                if (adminCountResult.count === 1) {
-                    return fail(400, {
-                        error: 'Cannot demote the last admin',
-                        field: 'role',
-                    })
-                }
-            }
+            const losesAdmin = targetUser.role === 'admin' && role !== 'admin'
+            if (losesAdmin) await userRepository.updateAsAdmin(currentUser.id, userId, { role })
 
             const updatedEmail = email.toLowerCase()
             await updateUserProfile({
@@ -271,7 +260,7 @@ export const actions: Actions = {
                 actor: userActor(currentUser),
                 request: requestInfo(event),
             })
-            await userRepository.update(userId, { role, updatedAt: new Date() })
+            if (!losesAdmin) await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
                 await emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
@@ -288,6 +277,9 @@ export const actions: Actions = {
                 message: 'User updated successfully',
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'role' })
+            }
             console.error('Error updating user:', error)
             return fail(500, { error: 'Failed to update user', field: 'general' })
         }
@@ -317,25 +309,14 @@ export const actions: Actions = {
                 return fail(404, { error: 'User not found', field: 'general' })
             }
 
-            if (targetUser.role === 'admin') {
-                const [adminCountResult] = await db
-                    .select({ count: count() })
-                    .from(table.user)
-                    .where(eq(table.user.role, 'admin'))
-
-                if (adminCountResult.count === 1) {
-                    return fail(400, {
-                        error: 'Cannot delete the last admin',
-                        field: 'general',
-                    })
-                }
-            }
-
             const result = await deleteUser(userId, currentUser.id)
+            if (!result.deleted && result.reason === 'not_found') {
+                return fail(404, { error: 'User not found', field: 'general' })
+            }
             if (!result.deleted) {
                 const names = result.sharedSources.map((source) => source.name).join(', ')
                 return fail(409, {
-                    error: `This user set up sources for your organization: ${names}. Deactivate the user instead.`,
+                    error: `This user set up sources that others may use: ${names}. Deactivate the user instead.`,
                     field: 'general',
                 })
             }
@@ -354,6 +335,9 @@ export const actions: Actions = {
                 message: 'User deleted successfully',
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'general' })
+            }
             console.error('Error deleting user:', error)
             return fail(500, { error: 'Failed to delete user', field: 'general' })
         }
@@ -387,6 +371,7 @@ export const actions: Actions = {
             await setUserActive({
                 userId,
                 isActive,
+                adminId: currentUser.id,
                 actor: userActor(currentUser),
                 request: requestInfo(event),
             })
@@ -397,6 +382,9 @@ export const actions: Actions = {
                 message: `User ${targetUser.isActive ? 'deactivated' : 'activated'} successfully`,
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'general' })
+            }
             console.error('Error toggling user status:', error)
             return fail(500, {
                 error: 'Failed to update user status',

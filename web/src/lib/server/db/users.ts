@@ -4,6 +4,24 @@ import { db } from './index'
 import { user } from './schema'
 import * as schema from './schema'
 
+type Transaction = Parameters<Parameters<PostgresJsDatabase<typeof schema>['transaction']>[0]>[0]
+
+/**
+ * Keeps the active admins as they are until the transaction ends, so that two admins who act at
+ * the same moment can't remove each other.
+ */
+export async function lockActiveAdmins(tx: Transaction): Promise<Set<string>> {
+    const admins = await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(and(eq(user.role, 'admin'), eq(user.isActive, true)))
+        .orderBy(user.id)
+        .for('update')
+    return new Set(admins.map((admin) => admin.id))
+}
+
+export class AdminRequiredError extends Error {}
+
 export class UserRepository {
     private db: PostgresJsDatabase<typeof schema>
 
@@ -69,6 +87,30 @@ export class UserRepository {
         const [newUser] = await this.db.insert(user).values(userData).returning()
 
         return newUser
+    }
+
+    /**
+     * Update a user's role or active state on behalf of an admin. Throws `AdminRequiredError`
+     * when that would leave no active admin, or when the admin isn't one anymore.
+     */
+    async updateAsAdmin(
+        adminId: string,
+        id: string,
+        changes: Partial<Pick<typeof user.$inferInsert, 'role' | 'isActive'>>,
+    ) {
+        return await this.db.transaction(async (tx) => {
+            const admins = await lockActiveAdmins(tx)
+            if (!admins.has(adminId)) throw new AdminRequiredError('You are no longer an admin')
+            admins.delete(id)
+            if (admins.size === 0)
+                throw new AdminRequiredError('There must be another active admin')
+            const [updated] = await tx
+                .update(user)
+                .set({ ...changes, updatedAt: new Date() })
+                .where(eq(user.id, id))
+                .returning()
+            return updated
+        })
     }
 
     /**

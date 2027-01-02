@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { and, eq, sql } from 'drizzle-orm'
 import { ulid } from 'ulid'
-import { getTestDb, startTestDb, stopTestDb } from '$lib/server/db/test-setup'
+import { createTestChat, getTestDb, startTestDb, stopTestDb } from '$lib/server/db/test-setup'
 import * as schema from '$lib/server/db/schema'
 import { encryptConfig } from '$lib/server/crypto/encryption'
 
@@ -35,6 +35,9 @@ vi.mock('$lib/server/oauth/connectorOAuth', () => ({
     clientConfigProviderForSource: (_: unknown, id: string) => `fake:${id}`,
     removeDynamicallyRegisteredClient: revoke,
 }))
+const { catalog } = vi.hoisted(() => ({ catalog: vi.fn() }))
+vi.mock('$lib/server/connector-catalog', () => ({ fetchConnectorCatalog: catalog }))
+vi.mock('$lib/server/desktop', () => ({ revokeAllDesktopDevices: vi.fn() }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
 vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: async () => null }))
 const { emitted } = vi.hoisted(() => ({ emitted: [] as string[] }))
@@ -100,15 +103,32 @@ const loginsOf = (sourceId: string) =>
         .from(schema.serviceCredentials)
         .where(eq(schema.serviceCredentials.sourceId, sourceId))
 
-function remove(userId: string) {
+function act(
+    action: 'deleteUser' | 'toggleActive' | 'updateUser',
+    fields: Record<string, string>,
+    actorId = admin.id,
+) {
     const body = new FormData()
-    body.set('userId', userId)
-    return actions.deleteUser({
+    for (const [name, value] of Object.entries(fields)) body.set(name, value)
+    return actions[action]({
         request: new Request('http://omni.test/x', { method: 'POST', body }),
-        locals: { user: admin, session: {}, requestId: 'req-1' },
+        locals: { user: { ...admin, id: actorId }, session: {}, requestId: 'req-1' },
         getClientAddress: () => '10.0.0.1',
     } as unknown as Parameters<Page['actions']['deleteUser']>[0])
 }
+const remove = (userId: string, actorId?: string) => act('deleteUser', { userId }, actorId)
+const demote = (userId: string, actorId?: string) =>
+    act('updateUser', { userId, email: `${userId}@example.com`, role: 'user' }, actorId)
+
+const activeAdmins = () =>
+    getTestDb().query.user.findMany({
+        where: and(eq(schema.user.role, 'admin'), eq(schema.user.isActive, true)),
+    })
+
+const catalogEntry = (sourceType: string, accessModes: string[]) => ({
+    source_type: sourceType,
+    manifest: { oauth: { provider: 'fake' }, access_modes: accessModes },
+})
 
 beforeAll(async () => {
     await startTestDb()
@@ -122,6 +142,11 @@ beforeEach(() => {
     managerCalls.length = 0
     emitted.length = 0
     revoke.mockReset()
+    catalog.mockReset()
+    catalog.mockResolvedValue([
+        catalogEntry('nextcloud', ['org_wide', 'per_user']),
+        catalogEntry('clickup', ['org_wide']),
+    ])
 })
 
 it('removes the connections of the user first', async () => {
@@ -190,17 +215,91 @@ it('changes nothing when the user set up connections for the organization', asyn
 })
 
 it.each([
-    ['without a login, such as a website', null],
-    ['with a login that is not a sign-in of the user', 'bot_token'],
-])('treats a source %s as shared, whatever its scope', async (_, authType) => {
+    ['of an app that users cannot connect themselves', { sourceType: 'clickup' }, 'oauth'],
+    ['without a login, of such an app', { sourceType: 'web' }, null],
+    ['with a login that is not a sign-in of the user', {}, 'bot_token'],
+    ['from the organization setup of Google', { config: { domain: 'example.com' } }, 'oauth'],
+])('treats a source %s as shared, whatever its scope', async (_, values, authType) => {
     const mia = await insertUser()
-    const source = await insertSource(mia, { name: 'Website' }, authType)
+    const source = await insertSource(mia, { name: 'Website', ...values }, authType)
 
     expect(await remove(mia)).toMatchObject({
         status: 409,
         data: { error: expect.stringContaining('Website') },
     })
     expect(await sourceRow(source)).toMatchObject({ isDeleted: false, createdBy: mia })
+})
+
+it('treats a source that another user also signed in to as shared', async () => {
+    const mia = await insertUser()
+    const source = await insertSource(mia)
+    await getTestDb()
+        .insert(schema.serviceCredentials)
+        .values({
+            id: ulid(),
+            sourceId: source,
+            userId: await insertUser(),
+            provider: 'nextcloud',
+            authType: 'oauth',
+            credentials: encryptConfig({ password: 'x' }),
+            config: {},
+        })
+
+    expect(await remove(mia)).toMatchObject({ status: 409 })
+    expect(await loginsOf(source)).toHaveLength(2)
+})
+
+it('removes a connection whose sign-in has expired', async () => {
+    const mia = await insertUser()
+    const source = await insertSource(mia, {}, null)
+
+    expect(await remove(mia)).toMatchObject({ success: true })
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: true })
+})
+
+it('changes nothing when it does not know which apps users can connect', async () => {
+    const mia = await insertUser()
+    const source = await insertSource(mia)
+    catalog.mockRejectedValue(new Error('unreachable'))
+
+    expect(await remove(mia)).toMatchObject({ status: 500 })
+    expect(await userExists(mia)).toBe(true)
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: false })
+
+    const sam = await insertUser()
+    expect(await remove(sam)).toMatchObject({ success: true })
+})
+
+it('changes nothing when the last step fails', async () => {
+    const mia = await insertUser()
+    const source = await insertSource(mia)
+    // The row of another user that names Mia keeps the last statement from working.
+    const sam = await insertUser()
+    await getTestDb()
+        .insert(schema.toolApprovals)
+        .values({
+            id: ulid(),
+            chatId: await createTestChat(getTestDb(), sam),
+            userId: sam,
+            toolName: 'fake',
+            toolInput: {},
+        })
+    await getTestDb().execute(
+        sql`UPDATE tool_approvals SET resolved_by = ${mia} WHERE user_id = ${sam}`,
+    )
+
+    expect(await remove(mia)).toMatchObject({ status: 500 })
+
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: false, createdBy: mia })
+    expect(await loginsOf(source)).toHaveLength(1)
+    expect(managerCalls).toEqual([])
+    expect(emitted).toEqual([])
+})
+
+it('reports a user who was deleted twice at once only once', async () => {
+    const mia = await insertUser()
+    await Promise.all([remove(mia), remove(mia)])
+    expect(emitted).toEqual(['user.deleted'])
 })
 
 it('keeps the settings that a former admin made', async () => {
@@ -249,4 +348,44 @@ it('deletes a single source the same way, but not while its provider does not an
     expect(await sourceRow(source)).toMatchObject({ isDeleted: true, isActive: false })
     expect(await loginsOf(source)).toEqual([])
     expect(emitted).toEqual([`source.deleted ${source}`])
+})
+
+describe('the last admin', () => {
+    // Without the shared admin, so that only the two in the test are left.
+    beforeEach(async () => {
+        await getTestDb()
+            .update(schema.user)
+            .set({ isActive: false })
+            .where(eq(schema.user.role, 'admin'))
+    })
+
+    it.each([
+        ['delete each other', remove, remove],
+        ['demote each other', demote, demote],
+        ['delete and demote each other', remove, demote],
+        [
+            'delete and deactivate each other',
+            remove,
+            (userId: string, actorId?: string) => act('toggleActive', { userId }, actorId),
+        ],
+    ])('stays when two admins %s at the same moment', async (_, first, second) => {
+        for (let round = 0; round < 5; round++) {
+            const [mia, sam] = [
+                await insertUser(ulid(), 'admin'),
+                await insertUser(ulid(), 'admin'),
+            ]
+            await Promise.all([first(sam, mia), second(mia, sam)])
+            expect(await activeAdmins()).toHaveLength(1)
+            await getTestDb().update(schema.user).set({ isActive: false })
+        }
+    })
+
+    it('cannot demote themselves, also when there is an inactive admin', async () => {
+        const mia = await insertUser(ulid(), 'admin')
+        expect(await demote(mia, mia)).toMatchObject({
+            status: 409,
+            data: { error: 'There must be another active admin' },
+        })
+        expect(await activeAdmins()).toHaveLength(1)
+    })
 })

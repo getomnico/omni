@@ -9,11 +9,13 @@ vi.mock('$lib/server/db', () => ({ db: {} }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
 vi.mock('$lib/server/desktop', () => ({ revokeAllDesktopDevices: vi.fn() }))
 vi.mock('$lib/server/db/users', () => ({
+    AdminRequiredError: class extends Error {},
     userRepository: {
         emailExists: vi.fn(async () => false),
         create: vi.fn(),
         findById: vi.fn(),
         update: vi.fn(),
+        updateAsAdmin: vi.fn(),
     },
 }))
 vi.mock('$lib/server/password-utils', () => ({
