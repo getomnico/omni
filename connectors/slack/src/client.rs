@@ -16,15 +16,15 @@ const DEFAULT_SLACK_API_BASE: &str = "https://slack.com/api";
 /// attempting to deserialize into the typed success shape (which would fail
 /// with a misleading `missing field` for the absent success-only fields).
 #[derive(Deserialize)]
-struct SlackErrorEnvelope {
-    ok: bool,
+pub(crate) struct SlackErrorEnvelope {
+    pub(crate) ok: bool,
     error: Option<String>,
     needed: Option<String>,
     provided: Option<String>,
 }
 
 impl SlackErrorEnvelope {
-    fn format_error(&self) -> String {
+    pub(crate) fn format_error(&self) -> String {
         let base = self.error.as_deref().unwrap_or("unknown");
         match (self.needed.as_deref(), self.provided.as_deref()) {
             (Some(needed), Some(provided)) => {

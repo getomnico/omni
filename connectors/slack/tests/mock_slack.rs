@@ -73,7 +73,6 @@ async fn auth_test() -> Json<AuthTestResponse> {
         user_id: "U_BOT".to_string(),
         bot_id: Some("B_BOT".to_string()),
         is_enterprise_install: false,
-        error: None,
     })
 }
 

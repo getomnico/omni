@@ -126,21 +126,24 @@ def _checkpoint(
 
 
 def _parse_checkpoint(raw: dict[str, Any] | None) -> GoogleAdsCheckpoint:
-    if not raw:
-        return _checkpoint(last_successful_sync_at=None, last_completed_unit=None)
+    """The saved checkpoint, or an empty one, which leads to a full sync.
 
-    if raw.get("schema_version") != CHECKPOINT_SCHEMA_VERSION:
-        raise ValueError("Invalid Google Ads checkpoint schema_version")
+    A failed run keeps the saved checkpoint, so failing on one that can't be read
+    would fail every later sync too.
+    """
+    empty = _checkpoint(last_successful_sync_at=None, last_completed_unit=None)
+    if not raw:
+        return empty
 
     last_successful_sync_at = raw.get("last_successful_sync_at")
-    if last_successful_sync_at is not None and not isinstance(
-        last_successful_sync_at, str
-    ):
-        raise ValueError("Invalid Google Ads checkpoint last_successful_sync_at")
-
     last_completed_unit = raw.get("last_completed_unit")
-    if last_completed_unit is not None and not isinstance(last_completed_unit, str):
-        raise ValueError("Invalid Google Ads checkpoint last_completed_unit")
+    if (
+        raw.get("schema_version") != CHECKPOINT_SCHEMA_VERSION
+        or not isinstance(last_successful_sync_at, str | None)
+        or not isinstance(last_completed_unit, str | None)
+    ):
+        logger.warning("Can't read the saved Google Ads checkpoint, starting over")
+        return empty
 
     return _checkpoint(
         last_successful_sync_at=last_successful_sync_at,
