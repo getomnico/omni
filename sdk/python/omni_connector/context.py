@@ -264,7 +264,7 @@ class SyncContext:
         Nothing is removed in a resumed, cancelled or realtime sync. If very many
         documents are gone, or all of them, they wait for a later sync to confirm it. So
         forget the version of every item that is gone from the app, also of those whose
-        documents stay for now.
+        documents stay for now. An Omni version that is too old for this removes nothing.
         """
         result = UnseenRemoval()
         if not self._can_remove_unseen() or self.is_cancelled():
@@ -276,6 +276,11 @@ class SyncContext:
         after: str | None = None
         while True:
             page = await self._client.list_documents(run, after)
+            if page is None:
+                logger.warning(
+                    "This Omni version can't remove unseen documents, so they stay"
+                )
+                return result
             unseen += [
                 id
                 for id in page.document_ids

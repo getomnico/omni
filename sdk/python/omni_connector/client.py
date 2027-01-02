@@ -332,16 +332,20 @@ class SdkClient:
 
     async def list_documents(
         self, sync_run_id: str, after: str | None = None
-    ) -> DocumentIdsPage:
+    ) -> DocumentIdsPage | None:
         """One page of the ids Omni holds for the sync's source, after the id `after`.
 
-        Leaves out documents indexed since the sync started.
+        Leaves out documents indexed since the sync started. None if this Omni version is
+        too old to know the request.
         """
         client = await self._get_client()
         response = await client.get(
             f"{self.base_url}/sdk/sync/{sync_run_id}/documents",
             params={"after": after} if after is not None else None,
         )
+        # The connector manager's own 404, such as for an unknown sync, has a message.
+        if response.status_code == 404 and not response.content:
+            return None
         if not response.is_success:
             raise SdkClientError(
                 f"Failed to list documents: {response.status_code} - {response.text}"

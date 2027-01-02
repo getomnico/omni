@@ -3,6 +3,7 @@
 use axum::{
     Json, Router,
     extract::{Query, State},
+    http::StatusCode,
     routing::{get, post},
 };
 use omni_connector_sdk::{
@@ -215,4 +216,27 @@ async fn is_not_complete_while_documents_wait() {
     let result = ctx.remove_unseen().await.unwrap();
     assert_eq!(result.removed, names(0..10));
     assert!(!result.complete);
+}
+
+async fn remove_unseen_with(app: Router) -> anyhow::Result<UnseenRemoval> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = SdkClient::new(&url, "test.connector-secret-0123456789abcdef")?;
+    context(client, SyncType::Full, false, &Arc::default())
+        .await
+        .remove_unseen()
+        .await
+}
+
+#[tokio::test]
+async fn removes_nothing_when_the_manager_is_too_old_but_fails_on_other_errors() {
+    let removal = remove_unseen_with(Router::new()).await.unwrap();
+    assert_eq!(removal, UnseenRemoval::default());
+
+    for status in [StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR] {
+        let answer = (status, Json(json!({"error": "Sync run not found: run-1"})));
+        let app = Router::new().route("/sdk/sync/run-1/documents", get(|| async move { answer }));
+        assert!(remove_unseen_with(app).await.is_err());
+    }
 }

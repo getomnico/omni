@@ -4,6 +4,7 @@ use shared::models::{ConnectorEvent, PersonSyncRecord, SyncType};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tracing::warn;
 
 const UNSEEN_PAGE_SIZE: usize = 1_000;
 
@@ -166,7 +167,8 @@ impl SyncContext {
     ///
     /// Nothing is removed in a resumed, cancelled or realtime sync. If very many documents are
     /// gone, or all of them, they wait for a later sync to confirm it. So forget the version of
-    /// every item that is gone from the app, also of those whose documents stay for now.
+    /// every item that is gone from the app, also of those whose documents stay for now. An Omni
+    /// version that is too old for this removes nothing.
     pub async fn remove_unseen(&self) -> Result<UnseenRemoval> {
         let mut result = UnseenRemoval::default();
         if !self.can_remove_unseen() || self.is_cancelled() {
@@ -178,10 +180,14 @@ impl SyncContext {
         let mut unseen = Vec::new();
         let mut after: Option<String> = None;
         loop {
-            let page = self
+            let Some(page) = self
                 .sdk_client
                 .list_documents(run, after.as_deref())
-                .await?;
+                .await?
+            else {
+                warn!("This Omni version can't remove unseen documents, so they stay");
+                return Ok(result);
+            };
             after = page.document_ids.last().cloned();
             {
                 let documents = self.documents();

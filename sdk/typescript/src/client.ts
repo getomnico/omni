@@ -249,11 +249,13 @@ export class SdkClient {
    * One page of the ids Omni holds for the sync's source, after the id `after`.
    * Leaves out documents indexed since the sync started.
    */
-  async listDocuments(syncRunId: string, after: string | null): Promise<DocumentIdsPage> {
+  async listDocuments(syncRunId: string, after: string | null): Promise<DocumentIdsPage | null> {
     const query = after === null ? '' : `?${new URLSearchParams({ after })}`;
     const response = await this.get(`/sdk/sync/${syncRunId}/documents${query}`);
     if (!response.ok) {
       const text = await response.text();
+      // The connector manager's own 404, such as for an unknown sync, has a message.
+      if (response.status === 404 && text === '') return null;
       throw new SdkClientError(
         `Failed to list documents: ${response.status} - ${text}`,
         response.status

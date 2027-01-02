@@ -255,7 +255,7 @@ export class SyncContext {
    * Nothing is removed in a resumed, cancelled or realtime sync. If very many
    * documents are gone, or all of them, they wait for a later sync to confirm it. So
    * forget the version of every item that is gone from the app, also of those whose
-   * documents stay for now.
+   * documents stay for now. An Omni version that is too old for this removes nothing.
    */
   async removeUnseen(): Promise<UnseenRemoval> {
     const result: UnseenRemoval = { removed: [], complete: false };
@@ -265,7 +265,14 @@ export class SyncContext {
     const unseen: string[] = [];
     let after: string | null = null;
     for (;;) {
-      const page: DocumentIdsPage = await this.client.listDocuments(this._syncRunId, after);
+      const page: DocumentIdsPage | null = await this.client.listDocuments(
+        this._syncRunId,
+        after
+      );
+      if (page === null) {
+        logger.warn("This Omni version can't remove unseen documents, so they stay");
+        return result;
+      }
       for (const id of page.document_ids) {
         if (!this.seen.has(id) && !this.deleted.has(id)) unseen.push(id);
       }

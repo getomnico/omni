@@ -5,7 +5,13 @@ import json
 import pytest
 from httpx import Response
 
-from omni_connector import Document, SyncContext, SyncMode, UnseenRemoval
+from omni_connector import (
+    Document,
+    SdkClientError,
+    SyncContext,
+    SyncMode,
+    UnseenRemoval,
+)
 
 PAGE = 1_000
 
@@ -127,3 +133,21 @@ async def test_is_not_complete_while_documents_wait(sdk_client, mock_connector_m
     manager.waiting = True
     removal = await context(sdk_client).remove_unseen()
     assert removal == UnseenRemoval(names(0, 10), False)
+
+
+async def test_removes_nothing_when_the_manager_is_too_old(
+    sdk_client, mock_connector_manager
+):
+    mock_connector_manager.get("/sdk/sync/run-1/documents").respond(404)
+    assert await context(sdk_client).remove_unseen() == UnseenRemoval()
+
+
+@pytest.mark.parametrize("status", [404, 500])
+async def test_fails_when_the_manager_answers_with_an_error(
+    sdk_client, mock_connector_manager, status
+):
+    mock_connector_manager.get("/sdk/sync/run-1/documents").respond(
+        status, json={"error": "Sync run not found: run-1"}
+    )
+    with pytest.raises(SdkClientError):
+        await context(sdk_client).remove_unseen()

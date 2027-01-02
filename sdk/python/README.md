@@ -136,7 +136,7 @@ Some documents stay for now. `complete` in the result is false then.
 - Nothing is removed in a resumed, cancelled or realtime sync.
 - If more than 50 documents and more than 20% of the source are missing, or if the sync saw nothing at all, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
 
-This needs an Omni version that is at least as new as the SDK. Older versions answer with an error.
+On an Omni version that is too old for this, the call logs a warning and removes nothing.
 
 ## Connector Protocol (HTTP)
 

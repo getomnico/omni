@@ -590,12 +590,13 @@ impl SdkClient {
     }
 
     /// One page of the ids Omni holds for the sync's source, after the id `after`. Leaves out
-    /// documents indexed since the sync started.
+    /// documents indexed since the sync started. `None` if this Omni version is too old to know
+    /// the request.
     pub async fn list_documents(
         &self,
         sync_run_id: &str,
         after: Option<&str>,
-    ) -> SdkResult<DocumentIdsPage> {
+    ) -> SdkResult<Option<DocumentIdsPage>> {
         let response = self
             .client
             .get(format!(
@@ -605,8 +606,16 @@ impl SdkClient {
             .query(&after.map(|id| [("after", id)]))
             .send()
             .await?;
-        let response = ensure_ok(response, "list_documents").await?;
-        Ok(response.json().await?)
+        match ensure_ok(response, "list_documents").await {
+            Ok(response) => Ok(Some(response.json().await?)),
+            // The connector manager's own 404, such as for an unknown sync, has a message.
+            Err(SdkError::Http { status, body, .. })
+                if status == StatusCode::NOT_FOUND && body.is_empty() =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Report documents of the source that the sync didn't see.

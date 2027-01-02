@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { SdkClient } from '../src/client.js';
 import { SyncContext } from '../src/context.js';
+import { SdkClientError } from '../src/errors.js';
 import { SyncMode, type Document } from '../src/models.js';
 
 const BASE_URL = 'http://test-cm:8080';
@@ -120,5 +121,19 @@ describe('removeUnseen', () => {
     const manager = startManager(10, 'remove');
     manager.waiting = true;
     expect(await context().removeUnseen()).toEqual({ removed: names(0, 10), complete: false });
+  });
+
+  it('removes nothing when the manager is too old', async () => {
+    server.use(http.get(`${RUN_URL}/documents`, () => new HttpResponse(null, { status: 404 })));
+    expect(await context().removeUnseen()).toEqual({ removed: [], complete: false });
+  });
+
+  it.each([404, 500])('fails when the manager answers %s with an error', async (status) => {
+    server.use(
+      http.get(`${RUN_URL}/documents`, () =>
+        HttpResponse.json({ error: 'Sync run not found: run-1' }, { status })
+      )
+    );
+    await expect(context().removeUnseen()).rejects.toThrow(SdkClientError);
   });
 });
