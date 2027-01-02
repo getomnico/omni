@@ -357,6 +357,7 @@ describe('what can be changed', () => {
                     modelId: displayName,
                     displayName,
                     isDefault: displayName === 'Old',
+                    isSecondary: displayName === 'New',
                 })),
             )
             .returning()
@@ -364,6 +365,7 @@ describe('what can be changed', () => {
         const { card } = await approve(admin, { setting: 'default_model', value: next.id })
 
         expect(card).toMatchObject({ from: 'Old (Acme AI)', to: 'New (Acme AI)' })
+        expect(card?.note).toContain('secondary model')
         const { getModel } = await import('$lib/server/db/model-providers')
         expect((await getModel(old.id))?.isDefault).toBe(false)
         expect((await getModel(next.id))?.isDefault).toBe(true)

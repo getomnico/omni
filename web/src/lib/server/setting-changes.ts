@@ -122,7 +122,9 @@ async function planDefaultModel(id: string, event: ChangeEvent): Promise<Plan> {
             action: 'change the default AI model',
             from: current ? label(current) : 'Not set',
             to: label(model),
-            note: 'This changes it for everyone in the workspace.',
+            note: model.isSecondary
+                ? 'This changes it for everyone in the workspace. It is the secondary model now, so the workspace will have none until you pick another.'
+                : 'This changes it for everyone in the workspace.',
         },
         save: async () => {
             const before = await getModel(model.id)
