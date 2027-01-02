@@ -18,7 +18,7 @@ export function missingOAuthAppMessage(displayName: string, isAdmin: boolean): O
     return isAdmin
         ? {
               title: `Add the ${displayName} OAuth app`,
-              description: `People use their own ${displayName} account for ${displayName} tools. Add the OAuth app first. Then people can sign in.`,
+              description: `People cannot sign in to ${displayName} until you add the app.`,
           }
         : {
               title: `${displayName} sign-in is not ready`,

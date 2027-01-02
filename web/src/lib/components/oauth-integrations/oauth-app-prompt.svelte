@@ -35,7 +35,7 @@
         <Button variant="outline" size="sm" class="cursor-pointer" {href}>Add OAuth app</Button>
     {/snippet}
     <InlineAlert
-        tone="warning"
+        tone="info"
         title={message.title}
         description={message.description}
         action={isAdmin ? addApp : undefined} />
