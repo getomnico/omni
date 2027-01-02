@@ -7,7 +7,7 @@ from typing import Any
 
 from hubspot import HubSpot
 
-from .access import HubSpotAccess, super_admins_group, users_group
+from .access import HubSpotAccess
 from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS
 
 logger = logging.getLogger(__name__)
@@ -182,9 +182,7 @@ class HubSpotClient:
                 return items
             after = page.paging.next.after
 
-    async def get_access(
-        self, source_id: str, users_view_all_records: bool
-    ) -> HubSpotAccess:
+    async def get_access(self, super_admins_group: str) -> HubSpotAccess:
         """Read who owns records and who is a super admin.
 
         The list of owners also has queues, which have no address, and people
@@ -201,7 +199,7 @@ class HubSpotClient:
         ]
         active_ids = {str(owner.user_id) for owner in active}
         return HubSpotAccess(
-            super_admins_group=super_admins_group(source_id),
+            super_admins_group=super_admins_group,
             super_admin_emails=sorted(
                 {
                     user.email.lower()
@@ -209,9 +207,6 @@ class HubSpotClient:
                     if user.super_admin and user.id in active_ids
                 }
             ),
-            users_group=users_group(source_id),
-            user_emails=sorted({owner.email.lower() for owner in active}),
-            users_view_all_records=users_view_all_records,
             owner_emails={owner.id: owner.email.lower() for owner in active},
         )
 

@@ -5,7 +5,7 @@ from typing import Any
 
 from omni_connector import Connector, Document, SyncContext
 
-from .access import HubSpotAccess
+from .access import HubSpotAccess, super_admins_group
 from .client import AuthenticationError, ForbiddenError, HubSpotClient, HubSpotError
 from .config import HUBSPOT_OBJECT_TYPES
 from .mappers import generate_content, map_hubspot_object_to_document
@@ -80,9 +80,7 @@ class HubSpotConnector(Connector):
         logger.info("Starting HubSpot sync for portal %s", portal_id or "unknown")
 
         try:
-            access = await self._read_access(
-                client, source_config.get("users_view_all_records") is True, ctx
-            )
+            access = await self._read_access(client, ctx)
 
             # Sync each object type sequentially
             for object_type in HUBSPOT_OBJECT_TYPES:
@@ -108,10 +106,10 @@ class HubSpotConnector(Connector):
             await ctx.fail(str(e))
 
     async def _read_access(
-        self, client: HubSpotClient, users_view_all_records: bool, ctx: SyncContext
+        self, client: HubSpotClient, ctx: SyncContext
     ) -> HubSpotAccess:
         try:
-            access = await client.get_access(ctx.source_id, users_view_all_records)
+            access = await client.get_access(super_admins_group(ctx.source_id))
         except ForbiddenError as e:
             raise HubSpotError(
                 "Can't read the HubSpot owners and users, who decide who can find a "
@@ -125,13 +123,6 @@ class HubSpotConnector(Connector):
             group_email=access.super_admins_group,
             group_name="HubSpot super admins",
             member_emails=access.super_admin_emails,
-        )
-        # Sent as empty when the setting is off, which takes effect before the
-        # records themselves are updated.
-        await ctx.emit_group_membership(
-            group_email=access.users_group,
-            group_name="HubSpot users",
-            member_emails=access.user_emails if access.users_view_all_records else [],
         )
         return access
 

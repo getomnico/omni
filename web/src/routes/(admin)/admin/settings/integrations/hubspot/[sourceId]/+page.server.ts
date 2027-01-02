@@ -4,7 +4,7 @@ import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { SourceType, type HubSpotSourceConfig } from '$lib/types'
+import { SourceType } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -44,15 +44,11 @@ export const actions: Actions = {
 
         const formData = await request.formData()
         const isActive = formData.has('enabled')
-        const config: HubSpotSourceConfig = {
-            ...(source.config as HubSpotSourceConfig | null),
-            users_view_all_records: formData.has('usersViewAllRecords'),
-        }
 
         try {
             await updateSourceById(source.id, {
                 isActive,
-                config,
+                config: source.config || {},
             })
             await emitSourceUpdated(event, source)
 

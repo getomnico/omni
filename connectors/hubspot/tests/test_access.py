@@ -8,7 +8,6 @@ from hubspot_connector import HubSpotConnector
 from tests.conftest import MockHubSpotAPI
 
 SUPER_ADMINS = "hubspot-super-admins:src"
-USERS = "hubspot-users:src"
 
 
 @pytest.fixture
@@ -19,7 +18,7 @@ def hubspot(mock_hubspot_api: MockHubSpotAPI) -> MockHubSpotAPI:
 
 @pytest.fixture
 def sync(hubspot: MockHubSpotAPI, mock_hubspot_server: str):
-    async def run(**config: object) -> MagicMock:
+    async def run() -> MagicMock:
         ctx = MagicMock(spec=[])
         ctx.source_id = "src"
         ctx.documents_scanned = ctx.documents_emitted = 0
@@ -36,15 +35,8 @@ def sync(hubspot: MockHubSpotAPI, mock_hubspot_server: str):
         ):
             setattr(ctx, method, AsyncMock())
         await HubSpotConnector().sync(
-            {"api_url": mock_hubspot_server, **config},
-            {"access_token": "token"},
-            None,
-            ctx,
+            {"api_url": mock_hubspot_server}, {"access_token": "token"}, None, ctx
         )
-        ctx.members = {
-            call.kwargs["group_email"]: call.kwargs["member_emails"]
-            for call in ctx.emit_group_membership.await_args_list
-        }
         ctx.documents = {
             call.args[0].external_id: call.args[0].permissions
             for call in ctx.emit.await_args_list
@@ -64,29 +56,11 @@ async def test_record_is_for_its_owner_and_super_admins(hubspot, sync) -> None:
     assert contact.users == ["ann@example.com"]
     assert contact.groups == [SUPER_ADMINS]
     assert ctx.documents["companies:2"].users == ["bob@example.com"]
-    assert ctx.members == {SUPER_ADMINS: ["root@example.com"], USERS: []}
-
-
-async def test_setting_opens_records_to_all_active_hubspot_users(hubspot, sync) -> None:
-    hubspot.owners.append(hubspot.owner("gone", "gone@example.com", 5, archived=True))
-    hubspot.users.append({"id": "5", "email": "gone@example.com", "superAdmin": False})
-    hubspot.add_contact("1")
-    ctx = await sync(users_view_all_records=True)
-    permissions = ctx.documents["contacts:1"]
-    assert not permissions.public
-    assert permissions.groups == [SUPER_ADMINS, USERS]
-    assert ctx.members[USERS] == [
-        "ann@example.com",
-        "bob@example.com",
-        "carl@example.com",
-        "root@example.com",
-    ]
-
-    # Off again, or anything but true.
-    for value in (False, None, "false"):
-        ctx = await sync(users_view_all_records=value)
-        assert ctx.documents["contacts:1"].groups == [SUPER_ADMINS]
-        assert ctx.members[USERS] == []
+    ctx.emit_group_membership.assert_awaited_once_with(
+        group_email=SUPER_ADMINS,
+        group_name="HubSpot super admins",
+        member_emails=["root@example.com"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -121,7 +95,8 @@ async def test_sync_fails_if_people_cannot_be_read(hubspot, sync, directory) -> 
 async def test_deactivated_super_admins_are_left_out(hubspot, sync) -> None:
     hubspot.users.append({"id": "5", "email": "old@example.com", "superAdmin": True})
     ctx = await sync()
-    assert ctx.members[SUPER_ADMINS] == ["root@example.com"]
+    members = ctx.emit_group_membership.await_args.kwargs["member_emails"]
+    assert members == ["root@example.com"]
 
 
 async def test_sync_fails_without_super_admins(hubspot, sync) -> None:
