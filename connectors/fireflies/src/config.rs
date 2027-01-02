@@ -27,3 +27,6 @@ query GetTranscripts($limit: Int!, $skip: Int!, $fromDate: DateTime) {
   }
 }
 "#;
+
+/// Fireflies' own MCP server.
+pub const FIREFLIES_MCP_URL: &str = "https://api.fireflies.ai/mcp";
