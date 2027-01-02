@@ -3,6 +3,25 @@
 # Batch size for pagination (HubSpot max is 100)
 BATCH_SIZE = 100
 
+HUBSPOT_MCP_URL = "https://mcp.hubspot.com"
+
+# The remote MCP server's tools for CRM records. Its marketing, content and
+# reporting tools are left out.
+HUBSPOT_MCP_TOOLS = frozenset(
+    {
+        "get_user_details",
+        "get_organization_details",
+        "discover_hubspot_schema",
+        "search_crm_objects",
+        "get_crm_objects",
+        "query_crm_data",
+        "search_owners",
+        "search_properties",
+        "get_properties",
+        "manage_crm_objects",
+    }
+)
+
 # A search can't page past this many results.
 SEARCH_RESULT_LIMIT = 10_000
 

@@ -7,6 +7,10 @@ from typing import Any
 from omni_connector import (
     Connector,
     Document,
+    HttpMcpServer,
+    McpToolPolicy,
+    OAuthManifestConfig,
+    OAuthScopeSet,
     SearchOperator,
     SyncContext,
     SyncMode,
@@ -15,7 +19,12 @@ from omni_connector import (
 from .access import HubSpotAccess, super_admins_group
 from .checkpoint import HubSpotCheckpoint
 from .client import AuthenticationError, ForbiddenError, HubSpotClient, HubSpotError
-from .config import HUBSPOT_OBJECT_TYPES, SEARCH_LAG_MS
+from .config import (
+    HUBSPOT_MCP_TOOLS,
+    HUBSPOT_MCP_URL,
+    HUBSPOT_OBJECT_TYPES,
+    SEARCH_LAG_MS,
+)
 from .mappers import generate_content, map_hubspot_object_to_document
 from .pagination import paginate_all, paginate_archived, paginate_modified
 
@@ -48,6 +57,35 @@ class HubSpotConnector(Connector):
     @property
     def sync_modes(self) -> list[str]:
         return ["full", "incremental"]
+
+    @property
+    def mcp_server(self) -> HttpMcpServer:
+        return HttpMcpServer(url=HUBSPOT_MCP_URL)
+
+    @property
+    def mcp_tool_policy(self) -> McpToolPolicy:
+        return McpToolPolicy(allowed_tools=HUBSPOT_MCP_TOOLS)
+
+    def oauth_config(self) -> OAuthManifestConfig:
+        # The admin creates an MCP connector in HubSpot and enters its client
+        # here. HubSpot gives each person the scopes their own account allows.
+        return OAuthManifestConfig(
+            provider="hubspot",
+            auth_endpoint=f"{HUBSPOT_MCP_URL}/oauth/authorize/user",
+            token_endpoint=f"{HUBSPOT_MCP_URL}/oauth/v3/token",
+            scopes={"hubspot": OAuthScopeSet(read=[], write=[])},
+            pkce_required=True,
+            token_endpoint_auth_method="client_secret_post",
+            supports_org_oauth=False,
+        )
+
+    def prepare_mcp_headers(self, credentials: dict[str, Any]) -> dict[str, str]:
+        token = credentials.get("credentials", credentials).get("access_token")
+        # The sync's service key can't be used with the MCP server, and must
+        # never be used to act for a person.
+        if not token or token.startswith("pat-"):
+            raise ValueError("Missing HubSpot OAuth access token for MCP")
+        return {"Authorization": f"Bearer {token}"}
 
     @property
     def search_operators(self) -> list[SearchOperator]:
