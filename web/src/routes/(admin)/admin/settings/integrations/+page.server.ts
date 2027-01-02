@@ -29,6 +29,8 @@ import { fetchToolConnectors, getSourceTools } from '$lib/server/sources/tools'
 import { usableToolCount } from '$lib/types/source-tools'
 import { IntegrationType, SourceType, supportsDataSync, type AccessMode } from '$lib/types'
 import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
+import { getUserLoginSettings } from '$lib/server/user-logins'
+import type { UserLoginSettingsRow } from '$lib/user-login'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
 import { isSyncDisabledSource } from '$lib/utils/sources'
 import { fail } from '@sveltejs/kit'
@@ -95,6 +97,23 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
 async function buildConnectorCards(connectorIds: string[]): Promise<ConnectorSetupInfo[]> {
     const catalog = await loadConnectorCatalog()
     return connectorIds.flatMap((id) => catalog.connectors.filter((c) => c.id === id))
+}
+
+async function loadUserLoginRows(cards: ConnectorSetupInfo[]): Promise<UserLoginSettingsRow[]> {
+    const saved = await getUserLoginSettings()
+    return cards.flatMap(({ id, name, userLogin }) =>
+        userLogin
+            ? [
+                  {
+                      id,
+                      name,
+                      serverPlaceholder: userLogin.server.placeholder,
+                      enabled: saved.get(id)?.enabled ?? false,
+                      servers: saved.get(id)?.servers ?? [],
+                  },
+              ]
+            : [],
+    )
 }
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
@@ -303,6 +322,11 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         return []
     })
 
+    const userLoginRows = await loadUserLoginRows(connectorCards).catch((error) => {
+        locals.logger.error('Failed to load the settings of user connections', error)
+        return []
+    })
+
     // Load MCP tab data
     const mcpTab: {
         sources: {
@@ -362,6 +386,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         connectorDeployment,
         availableIntegrations,
         connectorCards,
+        userLoginRows,
         oauthProviders,
         googleDwdEnabled: isGoogleDwdEnabled(connectors),
         oauthRedirectUri: callbackUrl(),

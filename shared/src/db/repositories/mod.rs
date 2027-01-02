@@ -27,6 +27,6 @@ pub use person::{
     PersonRepository, PersonSearchFilter, PersonSearchResult, PersonSyncResult, PersonUpsert,
 };
 pub use service_credentials::ServiceCredentialsRepo;
-pub use source::SourceRepository;
+pub use source::{SourceReaders, SourceRepository};
 pub use sync_run::SyncRunRepository;
 pub use user::UserRepository;

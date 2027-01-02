@@ -15,7 +15,7 @@ use serde_json::Value as JsonValue;
 use shared::models::{
     AccessMode, ActionDefinition, ConnectorManifest, ConnectorSkillDefinition, IntegrationType,
     OAuthCredentialValidationRequest, OAuthCredentialValidationResponse, SearchOperator,
-    ServiceCredential, Source, SourceTypeAliases, SyncType,
+    ServiceCredential, Source, SourceTypeAliases, SyncType, UserLogin,
 };
 
 #[derive(Debug, Clone)]
@@ -162,6 +162,12 @@ pub trait Connector: Send + Sync + 'static {
         vec![]
     }
 
+    /// Lets users connect their own account with a login of the app, once an admin turns it on.
+    /// Use `user_server_client` for every request of such a source.
+    fn user_login(&self) -> Option<UserLogin> {
+        None
+    }
+
     /// Keys of the source's admin credential settings to receive with each
     /// action, in `ActionRequest::credential_settings`. Only the credential's
     /// non-secret `config` is read, never its secrets.
@@ -264,6 +270,7 @@ pub trait Connector: Send + Sync + 'static {
                 .oauth_config()
                 .and_then(|c| serde_json::to_value(c).ok()),
             access_modes: self.access_modes(),
+            user_login: self.user_login(),
             action_credential_settings: self.action_credential_settings(),
         }
     }

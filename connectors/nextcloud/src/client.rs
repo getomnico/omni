@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
-use reqwest::{Client, StatusCode};
+use omni_connector_sdk::user_server_client;
+use reqwest::{Client, ClientBuilder, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -89,16 +90,25 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 impl NextcloudClient {
     pub fn new(username: &str, password: &str) -> Self {
-        let client = Client::builder()
+        Self::with_builder(Client::builder(), username, password)
+            .expect("Failed to build HTTP client")
+    }
+
+    /// For a server that a user connected with their own login.
+    pub fn for_user(server_url: &str, username: &str, password: &str) -> Result<Self> {
+        Self::with_builder(user_server_client(server_url)?, username, password)
+    }
+
+    fn with_builder(builder: ClientBuilder, username: &str, password: &str) -> Result<Self> {
+        let client = builder
             .timeout(std::time::Duration::from_secs(300))
             .connect_timeout(std::time::Duration::from_secs(30))
-            .build()
-            .expect("Failed to build HTTP client");
-        Self {
+            .build()?;
+        Ok(Self {
             client,
             username: username.to_string(),
             password: password.to_string(),
-        }
+        })
     }
 
     /// List all files recursively under `base_url` via PROPFIND Depth: infinity.

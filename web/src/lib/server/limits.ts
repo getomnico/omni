@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit'
-import { rateLimit } from './rateLimit.js'
+import { isRateLimited, rateLimit } from './rateLimit.js'
 
 type Scope = 'user' | 'workspace'
 
@@ -61,6 +61,14 @@ export const LIMITS = {
         defaults: { user: 60, workspace: 600 },
         what: 'sync triggers',
     },
+    // Attempts for each user, and refused logins for each server.
+    appLogins: {
+        name: 'app-login',
+        windowSeconds: 15 * MINUTE,
+        envPrefix: 'RATE_LIMIT_APP_LOGINS',
+        defaults: { user: 10, workspace: 50 },
+        what: 'login attempts',
+    },
 } as const satisfies Record<string, LimitRule>
 
 function limitFor(rule: LimitRule, scope: Scope): number {
@@ -108,4 +116,31 @@ export async function enforceLimit(
         if (!result.success) return tooManyRequests(rule, result.resetTime)
     }
     return null
+}
+
+export interface LoginAttempt {
+    /** Why this attempt isn't allowed, or null when it is. */
+    refusal: string | null
+    countRefusedLogin: () => Promise<void>
+}
+
+/** Keeps the connect form from being used to guess the passwords of an app server. */
+export async function limitLoginAttempts(userId: string, server: string): Promise<LoginAttempt> {
+    const rule = LIMITS.appLogins
+    const perUser = limitFor(rule, 'user')
+    const perServer = limitFor(rule, 'workspace')
+    const serverKey = `${rule.name}:server:${server}`
+    const refusal = 'Too many login attempts. Try again in 15 minutes.'
+    const countRefusedLogin = async () => {
+        if (perServer > 0) await rateLimit(serverKey, perServer, rule.windowSeconds)
+    }
+
+    if (perServer > 0 && (await isRateLimited(serverKey, perServer))) {
+        return { refusal, countRefusedLogin }
+    }
+    if (perUser > 0) {
+        const result = await rateLimit(`${rule.name}:user:${userId}`, perUser, rule.windowSeconds)
+        if (!result.success) return { refusal, countRefusedLogin }
+    }
+    return { refusal: null, countRefusedLogin }
 }

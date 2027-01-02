@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, bail};
-use omni_connector_sdk::{OUTBOUND_HEADER, is_private_network_ip, is_public_ip};
+use omni_connector_sdk::{
+    OUTBOUND_HEADER, is_private_network_ip, is_public_ip, private_addresses_refused,
+};
 use spider::client::Proxy;
 use spider::client::dns::{Addrs, Name, Resolve, Resolving};
 use spider::utils::connect::init_background_runtime;
@@ -19,9 +21,6 @@ use crate::config::WebSourceConfig;
 /// before connecting to anything.
 const REFUSED_PROXY: &str = "http://refused.invalid";
 const REFUSED_HOST: &str = "refused.invalid";
-
-/// Set to `false` by operators whose Omni admins mustn't reach the server's private network.
-const ALLOW_PRIVATE_ENV: &str = "ALLOW_PRIVATE_ADDRESSES";
 
 /// Keeps a crawl on the public internet, apart from the source's own site when an admin has
 /// marked it as private. The pages choose the links, so without this a crawl could read other
@@ -70,10 +69,7 @@ impl AddressGuard {
         {
             warn!("The web connector ignores HTTP_PROXY, HTTPS_PROXY and ALL_PROXY");
         }
-        Self::new(
-            config,
-            std::env::var(ALLOW_PRIVATE_ENV).is_ok_and(|value| is_off(&value)),
-        )
+        Self::new(config, private_addresses_refused())
     }
 
     fn new(config: &WebSourceConfig, refused_by_operator: bool) -> Self {
@@ -198,10 +194,6 @@ impl Resolve for AddressGuard {
     }
 }
 
-fn is_off(value: &str) -> bool {
-    ["false", "0", "no", "off"].contains(&value.trim().to_ascii_lowercase().as_str())
-}
-
 fn host_ip<S>(host: &Host<S>) -> Option<IpAddr> {
     match host {
         Host::Ipv4(ip) => Some(IpAddr::V4(*ip)),
@@ -300,16 +292,6 @@ mod tests {
         let result = SpiderPageSource { guard }.crawl(&config, &[], tx).await;
         drain.await.unwrap();
         result.map(|r| r.pages_crawled)
-    }
-
-    #[test]
-    fn operator_values_that_refuse_private_addresses() {
-        assert!(
-            ["false", " False ", "0", "no", "off"]
-                .into_iter()
-                .all(is_off)
-        );
-        assert!(!["", "true", "1"].into_iter().any(is_off));
     }
 
     #[tokio::test]

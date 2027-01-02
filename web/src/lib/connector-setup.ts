@@ -1,5 +1,6 @@
 import { askAdminToAddOAuthApp } from '$lib/oauth/app-message'
 import { AccessMode } from '$lib/types'
+import type { UserLogin } from '$lib/user-login'
 
 /// Rules for how a connector can be set up. A source is either
 /// organization-wide (`scope = 'org'`) or individual (`scope = 'user'`), and a
@@ -26,6 +27,7 @@ export interface ConnectorManifestEntry {
             scopes: Record<string, { read?: string[] } | undefined>
             client_config_provider_template?: string | null
         } | null
+        user_login?: UserLogin | null
     }
 }
 
@@ -42,6 +44,9 @@ export interface ConnectorSetupInfo {
     running: boolean
     org: SetupOffer
     individual: SetupOffer
+    /// Users can connect with a login of the app itself, if an admin allows it.
+    /// Null where they sign in through OAuth.
+    userLogin: UserLogin | null
 }
 
 export interface CoverageSource {
@@ -124,6 +129,11 @@ export function describeConnector(
         running: entries.every((entry) => entry.running !== false),
         org,
         individual,
+        // A login makes one source, so the connector can only have one type.
+        userLogin:
+            personalSourceTypes.length === 0 && sourceTypes.length === 1
+                ? (first.manifest?.user_login ?? null)
+                : null,
     }
 }
 

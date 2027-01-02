@@ -4,13 +4,15 @@ import { db } from '$lib/server/db'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { serviceCredentials, syncRuns, documents } from '$lib/server/db/schema'
 import { eq, inArray, sql, count } from 'drizzle-orm'
+import { seesSourceDetails } from '$lib/user-login'
 
 export const GET: RequestHandler = async ({ locals }) => {
     if (!locals.user) {
         return json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    let allSources = await sourcesRepository.getVisibleTo(locals.user)
+    const user = locals.user
+    let allSources = await sourcesRepository.getVisibleTo(user)
 
     // Filter by API key source scoping
     const allowedSources = locals.apiKeyAllowedSources
@@ -59,7 +61,7 @@ export const GET: RequestHandler = async ({ locals }) => {
     const result = allSources.map((source) => {
         const latestSync = syncRunMap.get(source.id)
         // Errors can name internal hosts and accounts.
-        const seesDetails = locals.user?.role === 'admin' || source.createdBy === locals.user?.id
+        const seesDetails = seesSourceDetails(user, source)
         return {
             id: source.id,
             name: source.name,

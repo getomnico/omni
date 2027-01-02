@@ -87,6 +87,8 @@ def main() -> None:
             connector["oauth"] = previous_oauth
         elif manifest["oauth"]:
             connector["oauth"] = manifest["oauth"]
+        if manifest["user_login"]:
+            connector["user_login"] = manifest["user_login"]
         live[connector["connector_id"]] = connector
 
     merged = {**current, **live}

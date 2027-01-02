@@ -30,7 +30,8 @@ pub use content_storage::{ContentStorage, ContentStorageError};
 pub use db::repositories::{
     ConfigurationRepository, ConnectorConfigRepository, DocumentRepository, EmbeddingRepository,
     GroupRepository, PersonRepository, PersonSearchFilter, PersonSearchResult, PersonSyncResult,
-    PersonUpsert, ServiceCredentialsRepo, SourceRepository, TitleEntry, UserRepository,
+    PersonUpsert, ServiceCredentialsRepo, SourceReaders, SourceRepository, TitleEntry,
+    UserRepository,
 };
 pub use db::{DatabaseError, DatabasePool};
 pub use embedding_queue::{

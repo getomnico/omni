@@ -518,7 +518,32 @@
         "aliases": [],
         "default_sync_interval_seconds": 3600
       }
-    ]
+    ],
+    "user_login": {
+      "provider": "nextcloud",
+      "auth_type": "basic_auth",
+      "server": {
+        "key": "server_url",
+        "placeholder": "https://cloud.example.com"
+      },
+      "fields": [
+        {
+          "key": "username",
+          "label": "Username",
+          "secret": false,
+          "help": null
+        },
+        {
+          "key": "password",
+          "label": "App password",
+          "secret": true,
+          "help": "Create it in Nextcloud, under Personal settings > Security."
+        }
+      ],
+      "check_action": "validate_credentials",
+      "docs_url": null,
+      "replaced_by_org_source": false
+    }
   },
   {
     "connector_id": "notion",

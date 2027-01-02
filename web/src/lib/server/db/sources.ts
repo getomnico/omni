@@ -1,5 +1,6 @@
 import { eq, inArray, and, desc, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { USER_LOGIN_MARKER } from '$lib/user-login'
 import { db } from './index'
 import { sources, type Source } from './schema'
 import type {
@@ -44,8 +45,12 @@ export async function getSourcesByType(...sourceTypes: string[]): Promise<Source
 
 // "Allow write tools" (`read_only`) changes only through
 // setSourceWritesAllowed. Saving any other settings keeps the stored value.
+//
+// The settings of a source with its owner's login never change: another server
+// address would get that login, and the marker decides who may read.
 function keepingStoredReadOnly(config: unknown) {
-    return sql`${JSON.stringify(config)}::jsonb || jsonb_strip_nulls(jsonb_build_object('read_only', ${sources.config} -> 'read_only'))`
+    return sql`CASE WHEN ${sources.config} ? ${USER_LOGIN_MARKER}::text THEN ${sources.config}
+        ELSE (${JSON.stringify(config)}::jsonb - ${USER_LOGIN_MARKER}::text) || jsonb_strip_nulls(jsonb_build_object('read_only', ${sources.config} -> 'read_only')) END`
 }
 
 // Update a source by ID with any data

@@ -9,6 +9,7 @@ import { serviceCredentialsRepository } from '$lib/server/repositories/service-c
 import { db } from '$lib/server/db'
 import { serviceCredentials } from '$lib/server/db/schema'
 import { eq } from 'drizzle-orm'
+import { hasUserLogin } from '$lib/user-login'
 import { emitCredentialsSaved, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -16,7 +17,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
     const source = await getSourceById(params.sourceId)
 
-    if (!source) {
+    if (!source || hasUserLogin(source)) {
         throw error(404, 'Source not found')
     }
 
@@ -46,7 +47,7 @@ export const actions: Actions = {
         }
 
         const source = await getSourceById(params.sourceId)
-        if (!source) {
+        if (!source || hasUserLogin(source)) {
             throw error(404, 'Source not found')
         }
 

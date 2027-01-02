@@ -1,5 +1,7 @@
 import { serviceFetch } from '$lib/server/service-secret'
+import { error } from '@sveltejs/kit'
 import { requireAdmin } from '$lib/server/authHelpers'
+import { hasUserLogin } from '$lib/user-login'
 import { getConfig } from '$lib/server/config'
 import type { ConnectorDeployment } from '$lib/connector-enablement'
 import {
@@ -106,31 +108,32 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
     const [overview, documentCount, connectorRunState, connectorDeployment] = await Promise.all([
         overviewResponse.json() as Promise<ConnectorManagerSourceOverview>,
         sourcesRepository.getDocumentCount(params.sourceId),
-        fetchConnectorRunState().catch((error): ConnectorRunState | null => {
+        fetchConnectorRunState().catch((err): ConnectorRunState | null => {
             // The page still works without it; the source just shows no waiting state.
-            locals.logger.warn('Failed to check whether the connector is running', error)
+            locals.logger.warn('Failed to check whether the connector is running', err)
             return null
         }),
-        fetchConnectorDeployment().catch((error): ConnectorDeployment | null => {
-            locals.logger.warn('Failed to read how connectors are deployed', error)
+        fetchConnectorDeployment().catch((err): ConnectorDeployment | null => {
+            locals.logger.warn('Failed to read how connectors are deployed', err)
             return null
         }),
     ])
     const source = mapSource(overview.source)
+    if (hasUserLogin(source)) throw error(404, 'Source not found')
     const [oauthApp, tools, connector] = await Promise.all([
         getOAuthApp(source),
         fetchToolConnectors()
             .then((connectors) => getSourceTools(connectors, source, user.id))
-            .catch((error) => {
+            .catch((err) => {
                 // The rest of the page still works without the tools.
-                locals.logger.warn('Failed to load the tools for this source', error)
+                locals.logger.warn('Failed to load the tools for this source', err)
                 return null
             }),
         connectorDeployment
             ? loadConnectorSetupForSourceType(source.sourceType)
                   .then((setup) => setup.info)
-                  .catch((error) => {
-                      locals.logger.warn('Failed to load the connector for this source', error)
+                  .catch((err) => {
+                      locals.logger.warn('Failed to load the connector for this source', err)
                       return null
                   })
             : null,

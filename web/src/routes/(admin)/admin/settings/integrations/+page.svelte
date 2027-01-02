@@ -45,6 +45,8 @@
     import type { ConnectorSetupInfo as ConnectorCard } from '$lib/connector-setup'
     import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
+    import UserLoginSettingsDialog from '$lib/components/connectors/user-login-settings-dialog.svelte'
+    import type { UserLoginSettingsRow } from '$lib/user-login'
     import { SourceType } from '$lib/types'
     import { toolCountText } from '$lib/types/source-tools'
     import { getSourceNoun } from '$lib/utils/sources'
@@ -180,6 +182,14 @@
     }
 
     let activeSetup = $state<string | null>(null)
+
+    let activeUserLogin = $state<UserLoginSettingsRow | null>(null)
+
+    async function userLoginSaved() {
+        activeUserLogin = null
+        toast.success('Saved')
+        await invalidateAll()
+    }
 
     let notEnabled = $state<{ id: string; name: string } | null>(null)
 
@@ -489,6 +499,35 @@
                     {/each}
                 </div>
             </Section>
+
+            {#if data.userLoginRows.length > 0}
+                <Section
+                    title="User connections"
+                    description="Users connect their own account. Only they can find its content.">
+                    <List label="User connections">
+                        {#each data.userLoginRows as row (row.id)}
+                            <ListRow
+                                title={row.name}
+                                meta={row.enabled ? row.servers.join(' · ') : 'Off'}>
+                                {#snippet icon()}
+                                    {@render connectorLogo(
+                                        connectorIcon(row.id),
+                                        connectorFallbackIcon(row.id),
+                                    )}
+                                {/snippet}
+                                {#snippet trailing()}
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        class="cursor-pointer"
+                                        aria-label={`Edit user connections for ${row.name}`}
+                                        onclick={() => (activeUserLogin = row)}>Edit</Button>
+                                {/snippet}
+                            </ListRow>
+                        {/each}
+                    </List>
+                </Section>
+            {/if}
         </div>
     {:else if activeTab === 'oauth'}
         <OAuthAppsTable
@@ -519,6 +558,13 @@
         deployment={data.connectorDeployment}
         isAdmin
         onClose={() => (notEnabled = null)} />
+{/if}
+
+{#if activeUserLogin}
+    <UserLoginSettingsDialog
+        connector={activeUserLogin}
+        onSaved={userLoginSaved}
+        onClose={() => (activeUserLogin = null)} />
 {/if}
 
 <WindshiftServerSetup

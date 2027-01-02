@@ -4,6 +4,7 @@ import {
     getAllConnectorConfigsPublic,
     getConnectorConfig,
     upsertConnectorConfig,
+    USER_LOGIN_CONFIG_PREFIX,
 } from '$lib/server/db/connector-configs'
 import { validateWindshiftServerUrl } from '$lib/server/windshift-server-config'
 import { revokeDynamicallyRegisteredClient } from '$lib/server/oauth/connectorOAuth'
@@ -37,6 +38,9 @@ export const POST: RequestHandler = async (event) => {
     }
     const provider = body.provider.trim()
     const config = body.config
+    if (provider.startsWith(USER_LOGIN_CONFIG_PREFIX)) {
+        throw error(400, 'Change these settings through /api/user-logins')
+    }
 
     const existing = await getConnectorConfig(provider)
     const existingConfig = (existing?.config ?? {}) as Record<string, unknown>

@@ -11,7 +11,8 @@ use serde_json::json;
 use shared::callers::CALLER_SECRET_HEADER;
 use shared::db::repositories::{
     ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
-    ServiceCredentialsRepo, SourceTypeRegistration, SyncRunRepository,
+    ServiceCredentialsRepo, SourceReaders, SourceRepository, SourceTypeRegistration,
+    SyncRunRepository,
 };
 use shared::models::{
     ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType, ConnectorEvent,
@@ -78,8 +79,8 @@ async fn seed_source(pool: &sqlx::PgPool, source_type: &str, is_active: bool) ->
     let user_id = "01JGF7V3E0Y2R1X8P5Q7W9T4N6";
     sqlx::query(
         r#"
-        INSERT INTO sources (id, name, source_type, config, is_active, created_by, created_at, updated_at)
-        VALUES ($1, 'Extra Source', $2, '{}', $3, $4, NOW(), NOW())
+        INSERT INTO sources (id, name, source_type, scope, config, is_active, created_by, created_at, updated_at)
+        VALUES ($1, 'Extra Source', $2, 'org', '{}', $3, $4, NOW(), NOW())
         "#,
     )
     .bind(&id)
@@ -1880,6 +1881,7 @@ async fn register_action_manifest(
         resources: vec![],
         oauth,
         access_modes: vec![],
+        user_login: None,
         action_credential_settings: vec![],
     };
     let manifest_json = serde_json::to_string(&manifest).unwrap();
@@ -2552,6 +2554,7 @@ async fn register_oauth_mcp_manifest(fixture: &common::TestFixture) {
         resources: vec![],
         oauth: Some(json!({"provider": "google"})),
         access_modes: vec![],
+        user_login: None,
         action_credential_settings: vec![],
     };
     let _: () = redis_conn
@@ -2710,6 +2713,7 @@ async fn concurrent_manifest_registrations_cannot_claim_the_same_source_type() {
         resources: vec![],
         oauth: None,
         access_modes: vec![],
+        user_login: None,
         action_credential_settings: vec![],
     };
     let native = make_manifest("registry-test-native", IntegrationType::Connector);
@@ -2778,6 +2782,7 @@ async fn a_lapsed_connector_keeps_its_source_types() {
         resources: vec![],
         oauth: None,
         access_modes: vec![],
+        user_login: None,
         action_credential_settings: vec![],
     };
     let owner = manifest("owner-connector");
@@ -3230,4 +3235,265 @@ async fn test_web_app_can_only_run_read_actions() {
             usize::from(expected == StatusCode::OK)
         );
     }
+}
+
+const OWNER_EMAIL: &str = "owner@example.com";
+
+/// A source of a new user with the address `OWNER_EMAIL`, and one credential of theirs.
+async fn seed_personal_source(pool: &sqlx::PgPool, auth_type: AuthType) -> (String, String) {
+    let user_id = shared::utils::generate_ulid();
+    sqlx::query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'hash')")
+        .bind(&user_id)
+        .bind(OWNER_EMAIL)
+        .execute(pool)
+        .await
+        .unwrap();
+    let source_id = seed_source(pool, "local_files", true).await;
+    sqlx::query(
+        "UPDATE sources SET scope = 'user', created_by = $2, config = '{\"user_login\": true}' WHERE id = $1",
+    )
+        .bind(&source_id)
+        .bind(&user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    ServiceCredentialsRepo::new(pool.clone())
+        .unwrap()
+        .create(ServiceCredential {
+            id: shared::utils::generate_ulid(),
+            source_id: source_id.clone(),
+            user_id: Some(user_id.clone()),
+            provider: "nextcloud".to_string(),
+            auth_type,
+            principal_email: None,
+            credentials: json!({"username": "owner", "password": "own-login"}),
+            config: json!({}),
+            expires_at: None,
+            last_validated_at: None,
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+    (source_id, user_id)
+}
+
+/// One event of every kind, with documents that are shared as widely as possible.
+fn widely_shared_events(run: &str, source: &str) -> Vec<ConnectorEvent> {
+    let permissions = DocumentPermissions {
+        public: true,
+        users: vec!["colleague@example.com".to_string()],
+        groups: vec!["everyone".to_string()],
+    };
+    let metadata: DocumentMetadata = serde_json::from_value(json!({"title": "Notes"})).unwrap();
+    let updated = |document_id: &str, permissions| ConnectorEvent::DocumentUpdated {
+        sync_run_id: run.into(),
+        source_id: source.into(),
+        document_id: document_id.into(),
+        content_id: "content".into(),
+        metadata: metadata.clone(),
+        permissions,
+        attributes: None,
+    };
+    vec![
+        ConnectorEvent::DocumentCreated {
+            sync_run_id: run.into(),
+            source_id: source.into(),
+            document_id: "created".into(),
+            content_id: "content".into(),
+            metadata: metadata.clone(),
+            permissions: permissions.clone(),
+            attributes: None,
+        },
+        updated("updated", Some(permissions)),
+        updated("updated-without-permissions", None),
+        ConnectorEvent::DocumentDeleted {
+            sync_run_id: run.into(),
+            source_id: source.into(),
+            document_id: "deleted".into(),
+        },
+        ConnectorEvent::GroupMembershipSync {
+            sync_run_id: run.into(),
+            source_id: source.into(),
+            group_email: "everyone".into(),
+            group_name: None,
+            member_emails: vec!["colleague@example.com".into()],
+        },
+        ConnectorEvent::PersonSync {
+            sync_run_id: run.into(),
+            source_id: source.into(),
+            person: serde_json::from_value(
+                json!({"external_id": "1", "email": "colleague@example.com"}),
+            )
+            .unwrap(),
+        },
+        person_event(run, source, "colleague@example.com"),
+    ]
+}
+
+async fn queued_events(
+    pool: &sqlx::PgPool,
+    source_id: &str,
+) -> Vec<(String, Option<serde_json::Value>)> {
+    sqlx::query_as(
+        "SELECT event_type, payload->'permissions' FROM connector_events_queue WHERE source_id = $1 ORDER BY event_type, payload->>'document_id'",
+    )
+    .bind(source_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn only_the_owner_may_read_what_their_own_login_syncs() {
+    for batch in [false, true] {
+        let fixture = common::setup_test_fixture().await.unwrap();
+        let server = test_server(&fixture);
+        let pool = fixture.state.db_pool.pool();
+        let (source_id, _) = seed_personal_source(pool, AuthType::BasicAuth).await;
+        // A later sync gets the same treatment as the first.
+        for sync_type in [SyncType::Full, SyncType::Incremental] {
+            sqlx::query("DELETE FROM connector_events_queue")
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sync_runs SET status = 'completed'")
+                .execute(pool)
+                .await
+                .unwrap();
+            let run = SyncRunRepository::new(pool)
+                .create(&source_id, sync_type, "manual")
+                .await
+                .unwrap()
+                .id;
+            let events = widely_shared_events(&run, &source_id);
+            if batch {
+                server
+                    .post("/sdk/events/batch")
+                    .json(&json!({"sync_run_id": run, "source_id": source_id, "events": events}))
+                    .await;
+            } else {
+                for event in events {
+                    server
+                        .post("/sdk/events")
+                        .json(&json!({"sync_run_id": run, "source_id": source_id, "event": event}))
+                        .await;
+                }
+            }
+
+            let only_owner = json!({"public": false, "users": [OWNER_EMAIL], "groups": []});
+            let queued = queued_events(pool, &source_id).await;
+            let kinds: Vec<_> = queued.iter().map(|(kind, _)| kind.as_str()).collect();
+            assert_eq!(
+                kinds,
+                [
+                    "document_created",
+                    "document_deleted",
+                    "document_updated",
+                    "document_updated"
+                ],
+            );
+            for (kind, permissions) in &queued {
+                if kind != "document_deleted" {
+                    assert_eq!(permissions.as_ref(), Some(&only_owner), "{kind}");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_stored_for_an_owners_login_without_its_setting() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    let (source_id, _) = seed_personal_source(pool, AuthType::BasicAuth).await;
+    sqlx::query("UPDATE sources SET config = '{}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let run = create_running_sync(pool, &source_id).await;
+    let events = widely_shared_events(&run, &source_id);
+
+    server
+        .post("/sdk/events")
+        .json(&json!({"sync_run_id": run, "source_id": source_id, "event": events[0]}))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    server
+        .post("/sdk/events/batch")
+        .json(&json!({"sync_run_id": run, "source_id": source_id, "events": events}))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+
+    assert!(queued_events(pool, &source_id).await.is_empty());
+}
+
+#[tokio::test]
+async fn who_may_read_depends_on_how_the_source_is_connected() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    let readers =
+        |id: String| async move { SourceRepository::new(pool).find_readers(&id).await.unwrap() };
+    let owner = SourceReaders::Only(OWNER_EMAIL.to_string());
+
+    assert_eq!(
+        readers(TEST_SOURCE_ID.to_string()).await,
+        SourceReaders::AsSent
+    );
+    let (source_id, _) = seed_personal_source(pool, AuthType::BasicAuth).await;
+    assert_eq!(readers(source_id.clone()).await, owner);
+    sqlx::query("DELETE FROM service_credentials WHERE source_id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(readers(source_id.clone()).await, owner);
+
+    sqlx::query("UPDATE sources SET config = '{}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(readers(source_id).await, SourceReaders::AsSent);
+}
+
+#[tokio::test]
+async fn actions_on_a_personal_source_use_the_login_of_its_owner() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_action_manifest(
+        &fixture,
+        "filesystem",
+        "local_files",
+        None,
+        ActionCredentialScope::Org,
+        true,
+        ActionMode::Read,
+        false,
+    )
+    .await;
+    let (source_id, owner_id) = seed_personal_source(pool, AuthType::BasicAuth).await;
+    let run = |user_id: String| {
+        server.post("/action").json(&json!({
+            "source_id": source_id, "user_id": user_id, "action": "test_action", "params": {},
+        }))
+    };
+
+    run(owner_id).await.assert_status(StatusCode::OK);
+    let requests = fixture.mock_connector.get_action_requests();
+    let credentials = requests[0].credentials.as_ref().unwrap();
+    assert_eq!(credentials["credentials"]["password"], "own-login");
+
+    // Also refused for an admin.
+    sqlx::query("UPDATE users SET role = 'admin' WHERE id = '01JGF7V3E0Y2R1X8P5Q7W9T4N6'")
+        .execute(pool)
+        .await
+        .unwrap();
+    run("01JGF7V3E0Y2R1X8P5Q7W9T4N6".to_string())
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(fixture.mock_connector.get_action_requests().len(), 1);
 }

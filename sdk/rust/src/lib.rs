@@ -4,6 +4,7 @@ pub mod context;
 pub mod mcp_adapter;
 pub mod models;
 pub mod server;
+pub mod user_server;
 
 pub use client::{SdkClient, SdkError, SdkResult, build_connector_url};
 pub use connector::{Connector, SyncRequestValidationError};
@@ -20,6 +21,8 @@ pub use models::{
 };
 pub use server::{ServerConfig, create_router, serve, serve_with_config, serve_with_extra_routes};
 
+pub use user_server::user_server_client;
+
 pub use shared::models::DocumentAttributes;
 pub use shared::models::{
     AccessMode, ActionCredentialScope, ActionDefinition, ActionMode, ActionOrigin, AuthType,
@@ -28,8 +31,10 @@ pub use shared::models::{
     McpResourceDefinition, OAuthCredentialFlow, OAuthCredentialValidationRequest,
     OAuthCredentialValidationResponse, OAuthSourceBinding, PersonSyncRecord, SearchOperator,
     ServiceCredential, ServiceProvider, Source, SourceScope, SourceTypeAliases, SyncRun,
-    SyncStatus, SyncType,
+    SyncStatus, SyncType, UserLogin, UserLoginField, UserLoginServer,
 };
-pub use shared::net::{OUTBOUND_HEADER, is_private_network_ip, is_public_ip};
+pub use shared::net::{
+    OUTBOUND_HEADER, is_private_network_ip, is_public_ip, private_addresses_refused,
+};
 pub use shared::rate_limiter::{RateLimiter, RetryableError};
 pub use shared::telemetry;

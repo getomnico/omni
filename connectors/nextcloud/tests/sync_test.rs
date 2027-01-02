@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use common::{Fixture, MAX_EXTRACT_INPUT_BYTES};
 use omni_connector_sdk::SyncType;
+use omni_nextcloud_connector::client::NextcloudClient;
 use omni_nextcloud_connector::config::NextcloudConfig;
 use omni_nextcloud_connector::connector::NextcloudCredentials;
 use omni_nextcloud_connector::models::{NextcloudConnectorState, PendingChanges};
@@ -219,7 +220,8 @@ async fn run(
         username: "alice".to_string(),
         password: "secret".to_string(),
     };
-    run_sync(config, credentials, Some(prior), pending, ctx)
+    let client = NextcloudClient::new(&credentials.username, &credentials.password);
+    run_sync(config, credentials, client, Some(prior), pending, ctx)
         .await
         .unwrap();
 
@@ -432,7 +434,8 @@ async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServ
         ..Default::default()
     };
 
-    let error = run_sync(config, credentials, Some(prior), None, ctx)
+    let client = NextcloudClient::new(&credentials.username, &credentials.password);
+    let error = run_sync(config, credentials, client, Some(prior), None, ctx)
         .await
         .expect_err("an incomplete listing must fail the sync");
     assert!(

@@ -1114,6 +1114,75 @@ async fn test_api_document_operations() {
 }
 
 #[tokio::test]
+async fn documents_only_their_owner_may_read_stay_out_of_the_people_directory() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    sqlx::query(
+        "UPDATE sources SET scope = 'user', config = '{\"user_login\": true}' WHERE id = $1",
+    )
+    .bind(TEST_SOURCE_ID)
+    .execute(pool)
+    .await
+    .unwrap();
+    let processor =
+        QueueProcessor::new(fixture.state.clone()).with_poll_interval(Duration::from_millis(200));
+    let processor_handle = tokio::spawn(async move {
+        let _ = processor.start().await;
+    });
+
+    let content_id = fixture
+        .state
+        .content_storage
+        .store_content("Private notes".as_bytes(), None)
+        .await
+        .unwrap();
+    let event = ConnectorEvent::DocumentCreated {
+        sync_run_id: "sync_private".to_string(),
+        source_id: TEST_SOURCE_ID.to_string(),
+        document_id: "private_doc".to_string(),
+        content_id,
+        metadata: DocumentMetadata {
+            title: Some("Private notes".to_string()),
+            author: Some("friend@example.com".to_string()),
+            created_at: None,
+            updated_at: None,
+            content_type: None,
+            mime_type: Some("text/plain".to_string()),
+            size: None,
+            url: None,
+            path: None,
+            extra: None,
+        },
+        permissions: DocumentPermissions {
+            public: false,
+            users: vec!["owner@example.com".to_string()],
+            groups: vec![],
+        },
+        attributes: None,
+    };
+    EventQueue::new(pool.clone())
+        .enqueue(TEST_SOURCE_ID, &event)
+        .await
+        .unwrap();
+    common::wait_for_document_exists(
+        &DocumentRepository::new(pool),
+        TEST_SOURCE_ID,
+        "private_doc",
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("Document should be created");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM people")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(people, 0);
+    processor_handle.abort();
+}
+
+#[tokio::test]
 async fn test_people_extraction_from_events() {
     let fixture = common::setup_test_fixture().await.unwrap();
     let event_queue = EventQueue::new(fixture.state.db_pool.pool().clone());

@@ -16,6 +16,7 @@ import {
 import { requireGoogleDwd } from '$lib/server/google-dwd'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { ServiceProvider, AuthType, IntegrationType, supportsDataSync } from '$lib/types'
+import { hasUserLogin } from '$lib/user-login'
 import { canTurnOnSync } from '$lib/server/sources/can-sync'
 import {
     emitAdminEvent,
@@ -76,6 +77,9 @@ export const POST: RequestHandler = async (event) => {
     const source = await getSourceById(sourceId)
     if (!source) {
         throw error(404, 'Source not found')
+    }
+    if (hasUserLogin(source)) {
+        throw error(403, 'Only its owner can change this login')
     }
 
     const builtInProvider = Object.values(ServiceProvider).includes(provider)

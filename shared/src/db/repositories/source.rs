@@ -3,6 +3,18 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use std::collections::HashMap;
 
+/// Who may find the documents of a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceReaders {
+    /// Whoever the connector says.
+    AsSent,
+    /// Only the user with this address, whatever the connector says.
+    Only(String),
+    /// The source has its owner's own login but not the setting that goes with it, so nothing of
+    /// it may be stored.
+    Unknown,
+}
+
 #[derive(Clone)]
 pub struct SourceRepository {
     pool: PgPool,
@@ -84,6 +96,33 @@ impl SourceRepository {
         .await?;
 
         Ok(sources)
+    }
+
+    /// Who may find the documents of a source: only its owner when they connected it with their own
+    /// login of the app, which the web app marks with the `user_login` setting.
+    pub async fn find_readers(&self, source_id: &str) -> Result<SourceReaders, DatabaseError> {
+        let (owner, is_marked, has_login): (String, bool, bool) = sqlx::query_as(
+            r#"
+            SELECT u.email, s.config ? 'user_login', s.scope = 'user' AND
+                   EXISTS (
+                       SELECT 1 FROM service_credentials c
+                       WHERE c.source_id = s.id AND c.user_id = s.created_by
+                         AND c.auth_type <> 'oauth'
+                   )
+            FROM sources s
+            JOIN users u ON u.id = s.created_by
+            WHERE s.id = $1::bpchar
+            "#,
+        )
+        .bind(source_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(match (is_marked, has_login) {
+            (true, _) => SourceReaders::Only(owner),
+            (false, true) => SourceReaders::Unknown,
+            (false, false) => SourceReaders::AsSent,
+        })
     }
 
     pub async fn find_inactive(&self) -> Result<Vec<Source>, DatabaseError> {

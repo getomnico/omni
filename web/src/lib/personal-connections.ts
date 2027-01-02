@@ -1,3 +1,5 @@
+import type { UserLoginForm } from '$lib/user-login'
+
 /** A connector someone can still connect their own account to. */
 export interface PersonalConnectorOffer {
     id: string
@@ -9,6 +11,8 @@ export interface PersonalConnectorOffer {
     /** Source types an org-wide source already covers for this person. */
     coveredSourceTypes: string[]
     connectedSourceTypes: string[]
+    /** The form to connect with, or null for a connector that uses OAuth. */
+    userLogin: UserLoginForm | null
 }
 
 /** An app the organization already connected for this person. */

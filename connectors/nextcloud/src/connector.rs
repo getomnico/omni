@@ -2,7 +2,8 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use axum::response::Response;
 use omni_connector_sdk::{
-    ActionDefinition, ActionResponse, Connector, ServiceCredential, Source, SyncContext, SyncType,
+    ActionDefinition, ActionResponse, AuthType, Connector, ServiceCredential, ServiceProvider,
+    Source, SourceScope, SyncContext, SyncType, UserLogin, UserLoginField, UserLoginServer,
 };
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
@@ -58,10 +59,40 @@ use crate::config::NextcloudConfig;
 use crate::models::{NextcloudConnectorState, SourceState};
 use crate::sync::{build_download_url, run_sync};
 
-/// The login goes to the server in this config, so it never comes from the caller's params.
-fn action_config(source: Option<Source>) -> Result<NextcloudConfig> {
-    let source = source.ok_or_else(|| anyhow!("Nextcloud actions require a saved source"))?;
-    NextcloudConfig::from_source_config(&source.config)
+/// The client and the settings of an action. The login goes to the server in these settings, so
+/// they never come from the caller's params.
+fn action_context(
+    source: Option<Source>,
+    credentials: Option<ServiceCredential>,
+) -> Result<(NextcloudClient, NextcloudConfig, NextcloudCredentials)> {
+    let stored = credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
+    let credentials: NextcloudCredentials = serde_json::from_value(stored.credentials)?;
+    let (config, scope) = match source {
+        Some(source) => (source.config, source.scope),
+        // A user's login is checked before its source exists.
+        None => (stored.config, SourceScope::User),
+    };
+    let config = NextcloudConfig::from_source_config(&config)?;
+    let client = client_for(scope, &config, &credentials)?;
+    Ok((client, config, credentials))
+}
+
+pub(crate) fn client_for(
+    scope: SourceScope,
+    config: &NextcloudConfig,
+    credentials: &NextcloudCredentials,
+) -> Result<NextcloudClient> {
+    match scope {
+        SourceScope::Org => Ok(NextcloudClient::new(
+            &credentials.username,
+            &credentials.password,
+        )),
+        SourceScope::User => NextcloudClient::for_user(
+            &config.server_url,
+            &credentials.username,
+            &credentials.password,
+        ),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +145,37 @@ impl Connector for NextcloudConnector {
         vec![SyncType::Full, SyncType::Incremental]
     }
 
+    fn user_login(&self) -> Option<UserLogin> {
+        Some(UserLogin {
+            provider: ServiceProvider::Nextcloud,
+            auth_type: AuthType::BasicAuth,
+            server: UserLoginServer {
+                key: "server_url".to_string(),
+                placeholder: "https://cloud.example.com".to_string(),
+            },
+            fields: vec![
+                UserLoginField {
+                    key: "username".to_string(),
+                    label: "Username".to_string(),
+                    secret: false,
+                    help: None,
+                },
+                UserLoginField {
+                    key: "password".to_string(),
+                    label: "App password".to_string(),
+                    secret: true,
+                    help: Some(
+                        "Create it in Nextcloud, under Personal settings > Security.".to_string(),
+                    ),
+                },
+            ],
+            check_action: "validate_credentials".to_string(),
+            docs_url: None,
+            // Files that are only shared with the user may not reach the organization's account.
+            replaced_by_org_source: false,
+        })
+    }
+
     fn read_only(&self) -> bool {
         true
     }
@@ -128,7 +190,7 @@ impl Connector for NextcloudConnector {
                 mode: omni_connector_sdk::ActionMode::Read,
                 credential_scope: omni_connector_sdk::ActionCredentialScope::Org,
                 required_scopes: None,
-                source_types: Vec::new(),
+                source_types: self.source_types(),
                 admin_only: false,
                 actor_scoped: false,
                 hidden: false,
@@ -182,7 +244,8 @@ impl Connector for NextcloudConnector {
             }
             _ => None,
         };
-        run_sync(source_config, nextcloud_creds, state, pending, ctx).await
+        let client = client_for(source.scope, &source_config, &nextcloud_creds)?;
+        run_sync(source_config, nextcloud_creds, client, state, pending, ctx).await
     }
 
     async fn cancel(&self, _sync_run_id: &str) -> bool {
@@ -200,13 +263,7 @@ impl Connector for NextcloudConnector {
     ) -> Result<Response> {
         match action {
             "validate_credentials" => {
-                let config = action_config(source)?;
-                let creds =
-                    credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
-                let nextcloud_creds: NextcloudCredentials =
-                    serde_json::from_value(creds.credentials)?;
-                let client =
-                    NextcloudClient::new(&nextcloud_creds.username, &nextcloud_creds.password);
+                let (client, config, nextcloud_creds) = action_context(source, credentials)?;
                 let base_url = config.webdav_base_url(&nextcloud_creds.username);
                 let authenticated = client.validate_credentials(&base_url).await?;
                 Ok(
@@ -215,13 +272,7 @@ impl Connector for NextcloudConnector {
                 )
             }
             "fetch_file" => {
-                let config = action_config(source)?;
-                let creds =
-                    credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
-                let nextcloud_creds: NextcloudCredentials =
-                    serde_json::from_value(creds.credentials)?;
-                let client =
-                    NextcloudClient::new(&nextcloud_creds.username, &nextcloud_creds.password);
+                let (client, config, nextcloud_creds) = action_context(source, credentials)?;
 
                 let file_id = params
                     .get("file_id")

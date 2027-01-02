@@ -1,8 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from './index'
 import { connectorConfigs } from './schema'
 import type { ConnectorConfig } from './schema'
 import { decryptConfig, encryptConfig } from '../crypto/encryption'
+
+/** Settings of users' own logins. Only `$lib/server/user-logins` reads and writes them. */
+export const USER_LOGIN_CONFIG_PREFIX = 'user_login:'
 
 const SECRET_KEYS = [
     'oauth_client_secret',
@@ -83,12 +86,13 @@ export async function getConnectorConfigPublic(
 }
 
 export async function getAllConnectorConfigsPublic(): Promise<ConnectorConfigPublic[]> {
-    const rows = await db.select().from(connectorConfigs)
+    const rows = await db
+        .select()
+        .from(connectorConfigs)
+        .where(sql`NOT starts_with(${connectorConfigs.provider}, ${USER_LOGIN_CONFIG_PREFIX})`)
     return rows.map((row) => ({
         provider: row.provider,
-        config: stripSecrets(
-            decryptOAuthSecrets(row.config as Record<string, unknown>),
-        ),
+        config: stripSecrets(decryptOAuthSecrets(row.config as Record<string, unknown>)),
         updatedAt: row.updatedAt,
     }))
 }

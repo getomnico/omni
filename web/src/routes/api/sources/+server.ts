@@ -13,6 +13,7 @@ import { isGoogleSourceType, requireGoogleDwd } from '$lib/server/google-dwd'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
 import { emitSourceEvent } from '$lib/server/extensions/admin-events'
+import { seesSourceDetails, USER_LOGIN_MARKER } from '$lib/user-login'
 
 function validateAllowedActionOrigins(value: unknown): string[] | undefined {
     if (value === undefined) return undefined
@@ -63,7 +64,8 @@ export const GET: RequestHandler = async ({ locals }) => {
         throw error(401, 'Unauthorized')
     }
 
-    const allSources = await sourcesRepository.getVisibleTo(locals.user)
+    const user = locals.user
+    const allSources = await sourcesRepository.getVisibleTo(user)
     logger.debug(`/api/sources: found ${allSources.length} sources.`)
 
     // Get service credentials for all sources
@@ -100,7 +102,7 @@ export const GET: RequestHandler = async ({ locals }) => {
     const sanitizedSources = allSources.map((source) => {
         const latestSync = syncRunMap.get(source.id)
         // Settings and errors can name internal hosts and accounts.
-        const seesDetails = locals.user?.role === 'admin' || source.createdBy === locals.user?.id
+        const seesDetails = seesSourceDetails(user, source)
         let sourceConfig = seesDetails ? source.config : {}
         if (locals.user?.role !== 'admin' && source.sourceType === SourceType.DARWINBOX) {
             const config = structuredClone((sourceConfig ?? {}) as Record<string, unknown>)
@@ -157,6 +159,9 @@ export const POST: RequestHandler = async (event) => {
         sourceConfig.allowed_action_origins = validateAllowedActionOrigins(
             sourceConfig.allowed_action_origins,
         )
+    }
+    if (USER_LOGIN_MARKER in sourceConfig) {
+        throw error(400, `${USER_LOGIN_MARKER} can't be set`)
     }
     const isSyncDisabled = isSyncDisabledConfig(sourceConfig)
     const requestedIsActive = isActive ?? false

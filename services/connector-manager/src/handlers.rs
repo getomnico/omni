@@ -9,6 +9,7 @@ use crate::models::{
     SourceDetail, SourceHealth, SourceSyncOverview, TriggerSyncRequest, TriggerSyncResponse,
     TriggerType,
 };
+use crate::sole_reader::limit_to_sole_reader;
 use crate::sync_circuit_breaker::has_failure_streak;
 use crate::sync_manager::SyncError;
 use axum::{
@@ -25,7 +26,8 @@ use crate::credential_service::{CredentialService, CredentialServiceError};
 use shared::callers::Service;
 use shared::clients::ai::ExtractTextError;
 use shared::db::repositories::{
-    ConnectorRegistryRepository, SyncRunRepository, person::SOURCE_MUTATION_LOCK_NAMESPACE,
+    ConnectorRegistryRepository, SourceReaders, SyncRunRepository,
+    person::SOURCE_MUTATION_LOCK_NAMESPACE,
 };
 use shared::models::{
     ActionCredentialScope, ActionMode, ActionOrigin, ConnectorSourceCapabilities, IntegrationType,
@@ -447,6 +449,7 @@ pub async fn execute_action(
 
         // Look up the uniquely registered native connector by source_type.
         let manifest = unique_native_manifest(&manifests, &source_type).ok_or_else(|| {
+            state.sync_manager.request_connector(&source_type);
             ApiError::NotFound(format!(
                 "Connector not registered uniquely for type: {:?}",
                 source_type
@@ -620,7 +623,16 @@ pub async fn execute_action(
                 request.action
             )));
         }
-        let action_admin_only = action_def.admin_only;
+        // The owner's login only reaches what is theirs already, so the limits on an
+        // organization's credential don't apply.
+        let uses_owner_login = matches!(
+            source_repo
+                .find_readers(&source_id)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?,
+            SourceReaders::Only(_)
+        );
+        let action_admin_only = action_def.admin_only && !uses_owner_login;
         let action_mode = action_def.mode;
         // The web app only looks things up for the settings pages. Writes come from chat.
         if caller == Service::Web && action_mode != ActionMode::Read {
@@ -652,6 +664,7 @@ pub async fn execute_action(
         let org_credential_executed = org_scoped_action || !user_oauth_supported;
         write_needs_admin = action_mode == ActionMode::Write
             && org_credential_executed
+            && !uses_owner_login
             && !action_admin_only
             && !action_def.actor_scoped;
 
@@ -706,17 +719,28 @@ pub async fn execute_action(
         // per-user OAuth flow; org-credential-only connectors resolve the
         // org row and keep the actor identity downstream.
         let require_user_credential = user_scoped_action && user_oauth_supported;
-        creds = match resolve_credentials_with_policy(
-            &cred_service,
-            &source_id,
-            credential_user_id,
-            action_admin_only,
-            user_oauth_supported,
-            require_user_credential,
-            oauth_provider_from_manifest(&manifest),
-        )
-        .await?
-        {
+        let resolution = if uses_owner_login {
+            cred_service
+                .get_owner_credential(&db_source)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?
+                .map_or(
+                    CredentialResolution::NoCredentials,
+                    CredentialResolution::Resolved,
+                )
+        } else {
+            resolve_credentials_with_policy(
+                &cred_service,
+                &source_id,
+                credential_user_id,
+                action_admin_only,
+                user_oauth_supported,
+                require_user_credential,
+                oauth_provider_from_manifest(&manifest),
+            )
+            .await?
+        };
+        creds = match resolution {
             CredentialResolution::Resolved(c) => c,
             CredentialResolution::NeedsUserAuth { provider } => {
                 return Ok(needs_user_auth_response(
@@ -3454,8 +3478,14 @@ pub async fn sdk_emit_event(
     )
     .await?;
 
+    let events = limit_to_sole_reader(
+        state.db_pool.pool(),
+        &request.source_id,
+        vec![request.event],
+    )
+    .await?;
     EventQueue::new(state.db_pool.pool().clone())
-        .enqueue(&request.source_id, &request.event)
+        .enqueue_batch(&request.source_id, &events)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to enqueue event: {e}")))?;
     sync_run_repo
@@ -3501,8 +3531,10 @@ pub async fn sdk_emit_batch(
     )
     .await?;
 
+    let events =
+        limit_to_sole_reader(state.db_pool.pool(), &request.source_id, request.events).await?;
     EventQueue::new(state.db_pool.pool().clone())
-        .enqueue_batch(&request.source_id, &request.events)
+        .enqueue_batch(&request.source_id, &events)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to enqueue event batch: {e}")))?;
     sync_run_repo
@@ -4359,6 +4391,7 @@ mod tests {
             source_capabilities: Vec::new(),
             oauth: None,
             access_modes: vec![],
+            user_login: None,
             action_credential_settings: vec![],
         }
     }

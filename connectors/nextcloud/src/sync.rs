@@ -17,6 +17,7 @@ const BATCH_SIZE: usize = 20;
 pub async fn run_sync(
     config: NextcloudConfig,
     credentials: NextcloudCredentials,
+    client: NextcloudClient,
     state: Option<NextcloudConnectorState>,
     pending: Option<PendingChanges>,
     ctx: SyncContext,
@@ -72,7 +73,15 @@ pub async fn run_sync(
         save_pending(&ctx, &pending).await?;
     }
 
-    let result = execute_sync(&config, &credentials, &ctx, &mut pending, &mut state).await;
+    let result = execute_sync(
+        &config,
+        &credentials,
+        &client,
+        &ctx,
+        &mut pending,
+        &mut state,
+    )
+    .await;
 
     if ctx.is_cancelled() {
         info!("Nextcloud sync {} was cancelled", sync_run_id);
@@ -102,17 +111,17 @@ pub async fn run_sync(
 async fn execute_sync(
     config: &NextcloudConfig,
     credentials: &NextcloudCredentials,
+    client: &NextcloudClient,
     ctx: &SyncContext,
     pending: &mut PendingChanges,
     state: &mut NextcloudConnectorState,
 ) -> Result<(usize, usize)> {
-    let client = NextcloudClient::new(&credentials.username, &credentials.password);
     let base_url = config.webdav_base_url(&credentials.username);
 
     info!("Listing files from {}", base_url);
 
     let mut access =
-        AccessResolver::new(&client, ctx, &config.server_url, &credentials.username).await?;
+        AccessResolver::new(client, ctx, &config.server_url, &credentials.username).await?;
 
     let mut total_scanned = 0usize;
     let mut total_processed = 0usize;
@@ -149,7 +158,7 @@ async fn execute_sync(
 
             let (s, p, unsupported) = process_file_batch(
                 &file_entries,
-                &client,
+                client,
                 config,
                 &credentials.username,
                 ctx,
@@ -215,7 +224,7 @@ async fn execute_sync(
 
                 let (s, p, unsupported) = process_file_batch(
                     &page_files,
-                    &client,
+                    client,
                     config,
                     &credentials.username,
                     ctx,
