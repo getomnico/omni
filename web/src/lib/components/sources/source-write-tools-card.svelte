@@ -1,6 +1,6 @@
 <script lang="ts">
     import { invalidateAll } from '$app/navigation'
-    import { SettingRow, SettingRows } from '$lib/components/app'
+    import { SettingRow } from '$lib/components/app'
     import { Switch } from '$lib/components/ui/switch'
     import { toast } from 'svelte-sonner'
 
@@ -35,15 +35,14 @@
     }
 </script>
 
-<SettingRows>
-    <SettingRow
-        label="Allow write tools"
-        description="Chat still asks each user to approve every write."
-        for="allow-write-tools">
-        <Switch
-            id="allow-write-tools"
-            checked={allowWriteTools}
-            disabled={isSaving}
-            onCheckedChange={save} />
-    </SettingRow>
-</SettingRows>
+<SettingRow
+    label="Allow write tools"
+    description="Omni asks each user before it makes a change."
+    for="allow-write-tools">
+    <Switch
+        id="allow-write-tools"
+        class="cursor-pointer"
+        checked={allowWriteTools}
+        disabled={isSaving}
+        onCheckedChange={save} />
+</SettingRow>

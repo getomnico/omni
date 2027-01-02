@@ -17,6 +17,8 @@
     import SourceSyncIntervalSetting from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
     import SourceWriteToolsCard from '$lib/components/sources/source-write-tools-card.svelte'
+    import ToolsSection from '$lib/components/sources/tools-section.svelte'
+    import { page } from '$app/state'
     import { Button } from '$lib/components/ui/button'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import { MoreHorizontal } from '@lucide/svelte'
@@ -206,16 +208,32 @@
                     details={latestFailedRun?.errorMessage ?? undefined} />
             {/if}
 
-            <OAuthAppPrompt status={data.oauthApp} isAdmin />
+            <!-- The Tools section shows this itself when the app is only needed to sign in. -->
+            {#if !data.tools?.signIn}
+                <OAuthAppPrompt status={data.oauthApp} isAdmin />
+            {/if}
 
             {@render children()}
 
-            {#if data.hasWriteTools}
-                <Section title="Actions">
+            {#snippet writeSetting()}
+                {#if data.source}
                     <SourceWriteToolsCard
                         sourceId={data.source.id}
                         allowWriteTools={(data.source.config as Record<string, unknown>)
                             .read_only === false} />
+                {/if}
+            {/snippet}
+            {#if data.tools}
+                <ToolsSection
+                    tools={data.tools}
+                    oauthApp={data.oauthApp}
+                    returnTo={page.url.pathname}
+                    ownOAuthApp={data.ownOAuthApp}
+                    writeSetting={data.hasWriteTools ? writeSetting : undefined} />
+            {:else if data.hasWriteTools}
+                <!-- The tools could not be listed, but the setting must stay reachable. -->
+                <Section title="Tools">
+                    <SettingRows>{@render writeSetting()}</SettingRows>
                 </Section>
             {/if}
 
