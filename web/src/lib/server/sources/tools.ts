@@ -154,7 +154,7 @@ async function signInFor(
         flow: canWrite ? 'user_write' : 'user_read',
     })
     const missing =
-        canWrite && credential ? missingWriteScopes(actions, writeScopes, credential.config) : []
+        writesAllowed && credential ? missingWriteScopes(actions, credential.config) : []
     return {
         signedIn: credential !== null,
         account: credential?.principalEmail ?? null,
@@ -171,11 +171,7 @@ async function signInFor(
 }
 
 /** Write scopes that the tools need and the user's sign-in did not give. */
-function missingWriteScopes(
-    actions: Action[],
-    writeScopes: string[],
-    credentialConfig: unknown,
-): string[] {
+function missingWriteScopes(actions: Action[], credentialConfig: unknown): string[] {
     const granted = new Set(
         z.object({ granted_scopes: z.array(z.string()) }).safeParse(credentialConfig).data
             ?.granted_scopes,
@@ -183,9 +179,7 @@ function missingWriteScopes(
     const needed = actions
         .filter((action) => action.mode === 'write')
         .flatMap((action) => action.required_scopes ?? [])
-    return [...new Set(needed)].filter(
-        (scope) => writeScopes.includes(scope) && !granted.has(scope),
-    )
+    return [...new Set(needed)].filter((scope) => !granted.has(scope))
 }
 
 function toolTitle(name: string, sourceType: string): string {

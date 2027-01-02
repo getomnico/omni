@@ -93,6 +93,18 @@ describe('getSourceTools', () => {
         expect(tools?.signIn?.writeAccessUrl).toContain('flow=user_write&required_scopes=write')
     })
 
+    it('treats a sign-in with no recorded scopes as read only', async () => {
+        getByUserAndSource.mockResolvedValue({ principalEmail: null, config: {} })
+
+        const tools = await getSourceTools(
+            connector({ actions }),
+            source({ read_only: false }),
+            'user-1',
+        )
+
+        expect(tools?.signIn?.writeAccessUrl).toContain('required_scopes=write')
+    })
+
     it('does not guess about write access when a tool lists no scopes', async () => {
         getByUserAndSource.mockResolvedValue({
             principalEmail: null,
