@@ -10,10 +10,10 @@ use common::{Fixture, MAX_EXTRACT_INPUT_BYTES};
 use omni_connector_sdk::SyncType;
 use omni_nextcloud_connector::config::NextcloudConfig;
 use omni_nextcloud_connector::connector::NextcloudCredentials;
-use omni_nextcloud_connector::models::NextcloudConnectorState;
+use omni_nextcloud_connector::models::{NextcloudConnectorState, PendingChanges};
 use omni_nextcloud_connector::sync::run_sync;
-use serde_json::Value as JsonValue;
-use wiremock::matchers::{header, method, path};
+use serde_json::{Value as JsonValue, json};
+use wiremock::matchers::{header, method, path, path_regex, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const DAV_ROOT: &str = "/remote.php/dav/files/alice";
@@ -90,6 +90,7 @@ fn propfind_entry(file: &RemoteFile) -> String {
 }
 
 async fn mount_listing(server: &MockServer) {
+    mount_sharing(server).await;
     let entries: Vec<String> = [&NOTES, &REPORT, &MINUTES, &PHOTO, &DRAFT]
         .into_iter()
         .map(propfind_entry)
@@ -127,7 +128,9 @@ async fn downloaded_files(server: &MockServer) -> BTreeSet<String> {
         .await
         .unwrap()
         .iter()
-        .filter(|request| request.method.as_str() == "GET")
+        .filter(|request| {
+            request.method.as_str() == "GET" && request.url.path().starts_with(DAV_ROOT)
+        })
         .map(|request| {
             request
                 .url
@@ -181,6 +184,27 @@ async fn sync_as(
     sync_type: SyncType,
     max_file_size: u64,
 ) -> (String, NextcloudConnectorState) {
+    run(
+        fixture,
+        server,
+        source_id,
+        prior,
+        None,
+        sync_type,
+        max_file_size,
+    )
+    .await
+}
+
+async fn run(
+    fixture: &Fixture,
+    server: &MockServer,
+    source_id: &str,
+    prior: NextcloudConnectorState,
+    pending: Option<PendingChanges>,
+    sync_type: SyncType,
+    max_file_size: u64,
+) -> (String, NextcloudConnectorState) {
     let run_id = fixture.new_run(source_id, sync_type).await.unwrap();
     let ctx = fixture.context(source_id, &run_id, sync_type);
     let config = NextcloudConfig {
@@ -195,7 +219,7 @@ async fn sync_as(
         username: "alice".to_string(),
         password: "secret".to_string(),
     };
-    run_sync(config, credentials, Some(prior), ctx)
+    run_sync(config, credentials, Some(prior), pending, ctx)
         .await
         .unwrap();
 
@@ -244,6 +268,7 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
             DRAFT.file_id.to_string(),
             GONE_KEY.to_string(),
         ],
+        access: sent_to_alice(&[REPORT.file_id, MINUTES.file_id, DRAFT.file_id]),
         ..Default::default()
     };
 
@@ -378,6 +403,7 @@ async fn mount_propfind(server: &MockServer, url: &str, depth: &str, response: R
 /// Runs a sync over two previously indexed files, one of which only a complete listing could
 /// find, and asserts that it fails without deleting anything or promoting a checkpoint.
 async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServer) {
+    mount_sharing(server).await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
     let run_id = fixture
         .new_run(&source_id, SyncType::Incremental)
@@ -402,10 +428,11 @@ async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServ
             (REPORT.file_id.to_string(), REPORT.etag.to_string()),
         ]),
         known_files: vec![NOTES.file_id.to_string(), REPORT.file_id.to_string()],
+        access: sent_to_alice(&[NOTES.file_id, REPORT.file_id]),
         ..Default::default()
     };
 
-    let error = run_sync(config, credentials, Some(prior), ctx)
+    let error = run_sync(config, credentials, Some(prior), None, ctx)
         .await
         .expect_err("an incomplete listing must fail the sync");
     assert!(
@@ -469,15 +496,25 @@ async fn unlistable_subfolder_fails_the_sync() {
 }
 
 /// A state as the previous sync left it for `notes.txt`, plus a file that is gone.
+/// The recorded access of files only alice can open.
+fn sent_to_alice(keys: &[&str]) -> HashMap<String, Option<String>> {
+    let access = r#"{"public":false,"users":["alice@example.com"],"groups":[]}"#;
+    keys.iter()
+        .map(|key| (key.to_string(), Some(access.to_string())))
+        .collect()
+}
+
 fn synced_notes(href: &str) -> NextcloudConnectorState {
     NextcloudConnectorState {
         etags: HashMap::from([(NOTES.file_id.to_string(), NOTES.etag.to_string())]),
         known_files: vec![NOTES.file_id.to_string(), GONE_KEY.to_string()],
         paths: HashMap::from([(NOTES.file_id.to_string(), href.to_string())]),
+        ..Default::default()
     }
 }
 
 async fn mount_notes_only(server: &MockServer) {
+    mount_sharing(server).await;
     let body = format!(
         r#"<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">{}</d:multistatus>"#,
@@ -563,4 +600,526 @@ async fn file_over_the_size_limit_is_removed() {
         ]
     );
     assert!(state.known_files.is_empty());
+}
+
+fn ocs(data: JsonValue) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "ocs": { "meta": {}, "data": data } }))
+}
+
+/// A user directory with alice, bob and carol, and nothing shared.
+async fn mount_sharing(server: &MockServer) {
+    let cards: String = ["alice", "bob", "carol"]
+        .iter()
+        .map(|user| {
+            format!(
+                "<d:response><d:propstat><d:prop><card:address-data>BEGIN:VCARD\nUID:{user}\nEMAIL:{user}@example.com\nEND:VCARD\n</card:address-data></d:prop></d:propstat></d:response>"
+            )
+        })
+        .collect();
+    Mock::given(method("REPORT"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(format!(
+            r#"<d:multistatus xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">{cards}</d:multistatus>"#
+        )))
+        .with_priority(10)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/ocs/v2.php/apps/files_sharing/"))
+        .respond_with(ocs(json!([])))
+        .with_priority(10)
+        .mount(server)
+        .await;
+}
+
+const SHARES: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares";
+const INHERITED: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/inherited";
+
+const PLAN: RemoteFile = RemoteFile {
+    name: "team/plan.txt",
+    file_id: "7",
+    etag: "t1",
+    content_type: "text/plain",
+};
+
+fn share(share_type: u32, share_with: &str, permissions: u32, path: &str) -> JsonValue {
+    json!({
+        "share_type": share_type,
+        "share_with": share_with,
+        "permissions": permissions,
+        "path": path,
+    })
+}
+
+/// `notes.txt` in the root and `team/plan.txt` in a folder.
+async fn mount_team_files(server: &MockServer) {
+    mount_sharing(server).await;
+    mount_propfind(
+        server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[
+            collection_entry(&format!("{DAV_ROOT}/")),
+            propfind_entry(&NOTES),
+            collection_entry(&format!("{DAV_ROOT}/team/")),
+            propfind_entry(&PLAN),
+        ]),
+    )
+    .await;
+    mount_download(server, &NOTES, b"notes".to_vec()).await;
+    mount_download(server, &PLAN, b"plan".to_vec()).await;
+}
+
+/// The shares of the folder `/team` itself, above it, and on the files inside it.
+async fn mount_team_shares(
+    server: &MockServer,
+    own: JsonValue,
+    above: JsonValue,
+    inside: JsonValue,
+) {
+    for (url, subfiles, data) in [(SHARES, false, own), (SHARES, true, inside)] {
+        let mock = Mock::given(method("GET"))
+            .and(path(url))
+            .and(query_param("path", "/team"));
+        let mock = if subfiles {
+            mock.and(query_param("subfiles", "true"))
+        } else {
+            mock.and(query_param_is_missing("subfiles"))
+        };
+        mock.respond_with(ocs(data))
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(INHERITED))
+        .and(query_param("path", "/team"))
+        .respond_with(ocs(above))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+async fn mount_group(server: &MockServer, group: &str, response: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(format!("/ocs/v2.php/cloud/groups/{group}")))
+        .respond_with(response)
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+fn document<'a>(events: &'a [JsonValue], source_id: &str, file: &RemoteFile) -> &'a JsonValue {
+    event_for(events, &doc_id(source_id, file.file_id))
+}
+
+fn group_event(events: &[JsonValue]) -> &JsonValue {
+    events
+        .iter()
+        .find(|event| event["type"] == "group_membership_sync")
+        .expect("no group membership event")
+}
+
+#[tokio::test]
+async fn files_carry_the_access_of_their_shares_and_follow_changes() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    let group = format!("nextcloud-group:{source_id}:finance");
+    mount_team_files(&server).await;
+    mount_team_shares(
+        &server,
+        json!([share(1, "finance", 1, "/team")]),
+        json!([share(0, "carol", 1, "/parent")]),
+        json!([
+            share(0, "bob", 1, "/team/plan.txt"),
+            share(3, "token", 1, "/team/plan.txt"),
+        ]),
+    )
+    .await;
+    mount_group(&server, "finance", ocs(json!({ "users": ["bob"] }))).await;
+
+    let (first_run, first) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&first_run).await.unwrap();
+    assert_eq!(
+        document(&events, &source_id, &PLAN)["permissions"],
+        json!({
+            "public": false,
+            "users": ["alice@example.com", "bob@example.com", "carol@example.com"],
+            "groups": [group],
+        })
+    );
+    assert_eq!(
+        document(&events, &source_id, &NOTES)["permissions"],
+        json!({ "public": false, "users": ["alice@example.com"], "groups": [] })
+    );
+    assert_eq!(group_event(&events)["group_email"], json!(group));
+    assert_eq!(
+        group_event(&events)["member_emails"],
+        json!(["bob@example.com"])
+    );
+
+    // The shares are gone, and no file changed.
+    server.reset().await;
+    mount_team_files(&server).await;
+    let (second_run, second) = sync_once(&fixture, &server, &source_id, first).await;
+
+    let events = fixture.events(&second_run).await.unwrap();
+    assert_eq!(
+        summarize(&events),
+        vec![(
+            "document_updated".to_string(),
+            doc_id(&source_id, PLAN.file_id)
+        )]
+    );
+    assert_eq!(
+        events[0]["permissions"],
+        json!({ "public": false, "users": ["alice@example.com"], "groups": [] })
+    );
+
+    let (third_run, _) = sync_once(&fixture, &server, &source_id, second).await;
+    assert_eq!(
+        fixture.events(&third_run).await.unwrap(),
+        Vec::<JsonValue>::new()
+    );
+}
+
+#[tokio::test]
+async fn files_with_unreadable_shares_are_left_alone() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    Mock::given(method("GET"))
+        .and(path(SHARES))
+        .and(query_param("path", "/team"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let prior = NextcloudConnectorState {
+        etags: HashMap::from([(PLAN.file_id.to_string(), "t0".to_string())]),
+        known_files: vec![PLAN.file_id.to_string()],
+        ..Default::default()
+    };
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, NOTES.file_id)
+        )],
+        "the unreadable folder's file is neither sent nor deleted"
+    );
+    assert_eq!(etag(&state, PLAN.file_id), Some("t0"));
+    assert_eq!(sorted_known_files(&state), vec!["1", "7"]);
+}
+
+#[tokio::test]
+async fn a_group_whose_members_are_denied_grants_nothing() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    mount_team_shares(
+        &server,
+        json!([share(1, "finance", 1, "/team")]),
+        json!([]),
+        json!([]),
+    )
+    .await;
+    mount_group(&server, "finance", ResponseTemplate::new(403)).await;
+
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(group_event(&events)["member_emails"], json!([]));
+}
+
+#[tokio::test]
+async fn changes_of_a_run_that_did_not_count_are_sent_again() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+
+    let (_, synced) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+    // A later run sent a change to the plan, and a new file that is gone by now.
+    let pending = PendingChanges {
+        sync_run_id: "a run whose checkpoint didn't count".to_string(),
+        file_keys: [PLAN.file_id.to_string(), GONE_KEY.to_string()].into(),
+    };
+    let (run_id, state) = run(
+        &fixture,
+        &server,
+        &source_id,
+        synced,
+        Some(pending),
+        SyncType::Incremental,
+        0,
+    )
+    .await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            ("document_deleted".to_string(), doc_id(&source_id, GONE_KEY)),
+            (
+                "document_updated".to_string(),
+                doc_id(&source_id, PLAN.file_id)
+            ),
+        ]
+    );
+    assert_eq!(sorted_known_files(&state), vec!["1", "7"]);
+}
+
+#[tokio::test]
+async fn changed_access_is_not_left_on_a_file_that_cannot_be_read() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    mount_team_shares(
+        &server,
+        json!([share(0, "bob", 1, "/team")]),
+        json!([]),
+        json!([]),
+    )
+    .await;
+    let (_, first) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    // Bob's share is gone, and the plan can't be downloaded.
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{DAV_ROOT}/{}", PLAN.name)))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_team_files(&server).await;
+    let (second_run, second) = sync_once(&fixture, &server, &source_id, first).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&second_run).await.unwrap()),
+        vec![(
+            "document_deleted".to_string(),
+            doc_id(&source_id, PLAN.file_id)
+        )]
+    );
+
+    server.reset().await;
+    mount_team_files(&server).await;
+    let (third_run, _) = sync_once(&fixture, &server, &source_id, second).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&third_run).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, PLAN.file_id)
+        )]
+    );
+}
+
+#[tokio::test]
+async fn shares_the_account_may_not_see_add_nobody() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    Mock::given(method("GET"))
+        .and(path(INHERITED))
+        .and(query_param("path", "/team"))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(
+        document(&events, &source_id, &PLAN)["permissions"],
+        json!({ "public": false, "users": ["alice@example.com"], "groups": [] })
+    );
+}
+
+#[tokio::test]
+async fn a_file_shared_on_its_own_ignores_the_folder_it_was_put_in() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_sharing(&server).await;
+    let mounted = propfind_entry(&PLAN).replace(
+        "<d:resourcetype/>",
+        "<d:resourcetype/><nc:is-mount-root>true</nc:is-mount-root>",
+    );
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[
+            collection_entry(&format!("{DAV_ROOT}/")),
+            collection_entry(&format!("{DAV_ROOT}/team/")),
+            mounted,
+        ]),
+    )
+    .await;
+    mount_download(&server, &PLAN, b"plan".to_vec()).await;
+    mount_team_shares(
+        &server,
+        json!([share(0, "bob", 1, "/team")]),
+        json!([]),
+        json!([]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(INHERITED))
+        .and(query_param("path", "/team/plan.txt"))
+        .respond_with(ocs(json!([share(0, "carol", 1, "/salaries")])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(
+        document(&events, &source_id, &PLAN)["permissions"]["users"],
+        json!(["alice@example.com", "carol@example.com"])
+    );
+}
+
+#[tokio::test]
+async fn a_group_whose_members_cannot_be_read_now_holds_its_files_back() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    mount_team_shares(
+        &server,
+        json!([share(1, "R+D", 1, "/team")]),
+        json!([]),
+        json!([]),
+    )
+    .await;
+    // The id arrives at Nextcloud still encoded once after routing.
+    mount_group(&server, "R%252BD", ResponseTemplate::new(500)).await;
+
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, NOTES.file_id)
+        )]
+    );
+}
+
+#[tokio::test]
+async fn the_note_of_a_counted_run_is_cleared() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    let (first_run, first) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let pending = PendingChanges {
+        sync_run_id: first_run,
+        file_keys: [PLAN.file_id.to_string()].into(),
+    };
+    run(
+        &fixture,
+        &server,
+        &source_id,
+        first,
+        Some(pending),
+        SyncType::Incremental,
+        0,
+    )
+    .await;
+
+    let state: JsonValue = sqlx::query_scalar("SELECT connector_state FROM sources WHERE id = $1")
+        .bind(&source_id)
+        .fetch_one(fixture.pool())
+        .await
+        .unwrap();
+    assert_eq!(state["pending"]["file_keys"], json!([]));
+}
+
+#[tokio::test]
+async fn a_file_the_account_may_not_reshare_asks_for_no_shares() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_sharing(&server).await;
+    let read_only = propfind_entry(&PLAN).replace(
+        "<d:resourcetype/>",
+        "<d:resourcetype/><oc:permissions>SG</oc:permissions>",
+    );
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[
+            collection_entry(&format!("{DAV_ROOT}/")),
+            collection_entry(&format!("{DAV_ROOT}/team/")),
+            read_only,
+        ]),
+    )
+    .await;
+    mount_download(&server, &PLAN, b"plan".to_vec()).await;
+    // What Nextcloud 32 answers for the shares above a folder that can't be reshared.
+    Mock::given(method("GET"))
+        .and(path(INHERITED))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(
+        document(&events, &source_id, &PLAN)["permissions"],
+        json!({ "public": false, "users": ["alice@example.com"], "groups": [] })
+    );
+}
+
+#[tokio::test]
+async fn a_document_indexed_without_access_is_removed_when_it_cannot_be_sent_again() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    Mock::given(method("GET"))
+        .and(path(format!("{DAV_ROOT}/{}", PLAN.name)))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_team_files(&server).await;
+
+    // As a version without permissions left it.
+    let prior = NextcloudConnectorState {
+        etags: HashMap::from([(PLAN.file_id.to_string(), PLAN.etag.to_string())]),
+        known_files: vec![PLAN.file_id.to_string()],
+        ..Default::default()
+    };
+    let (run_id, _) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            (
+                "document_created".to_string(),
+                doc_id(&source_id, NOTES.file_id)
+            ),
+            (
+                "document_deleted".to_string(),
+                doc_id(&source_id, PLAN.file_id)
+            ),
+        ]
+    );
 }
