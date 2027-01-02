@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use time::format_description::well_known::{Rfc2822, Rfc3339};
 use tracing::{error, info, warn};
 
+use crate::access::AccessResolver;
 use crate::client::NextcloudClient;
 use crate::config::NextcloudConfig;
 use crate::connector::NextcloudCredentials;
-use crate::models::{DavEntry, NextcloudConnectorState};
+use crate::models::{DavEntry, NextcloudConnectorState, PendingChanges, SourceState};
 
 const BATCH_SIZE: usize = 20;
 
@@ -17,6 +18,7 @@ pub async fn run_sync(
     config: NextcloudConfig,
     credentials: NextcloudCredentials,
     state: Option<NextcloudConnectorState>,
+    pending: Option<PendingChanges>,
     ctx: SyncContext,
 ) -> Result<()> {
     let sync_run_id = ctx.sync_run_id().to_string();
@@ -44,16 +46,33 @@ pub async fn run_sync(
         state.paths.clear();
     }
 
-    let user_email = ctx.get_user_email_for_source().await.ok();
+    // Changes sent by a sync whose checkpoint didn't count are unknown: send them again,
+    // and remove the ones that are gone by now.
+    let mut uncertain = HashSet::new();
+    // Rewritten even when nothing is uncertain, so that the note of an earlier run isn't
+    // taken for a failed one later.
+    let noted_before = pending.is_some();
+    if let Some(pending) = pending
+        && state.sync_run_id.as_deref() != Some(pending.sync_run_id.as_str())
+    {
+        for key in &pending.file_keys {
+            state.access.insert(key.clone(), None);
+            if !state.known_files.contains(key) {
+                state.known_files.push(key.clone());
+            }
+        }
+        uncertain = pending.file_keys;
+    }
+    state.sync_run_id = Some(sync_run_id.clone());
+    let mut pending = PendingChanges {
+        sync_run_id: sync_run_id.clone(),
+        file_keys: uncertain,
+    };
+    if noted_before {
+        save_pending(&ctx, &pending).await?;
+    }
 
-    let result = execute_sync(
-        &config,
-        &credentials,
-        &ctx,
-        user_email.as_deref(),
-        &mut state,
-    )
-    .await;
+    let result = execute_sync(&config, &credentials, &ctx, &mut pending, &mut state).await;
 
     if ctx.is_cancelled() {
         info!("Nextcloud sync {} was cancelled", sync_run_id);
@@ -84,13 +103,16 @@ async fn execute_sync(
     config: &NextcloudConfig,
     credentials: &NextcloudCredentials,
     ctx: &SyncContext,
-    user_email: Option<&str>,
+    pending: &mut PendingChanges,
     state: &mut NextcloudConnectorState,
 ) -> Result<(usize, usize)> {
     let client = NextcloudClient::new(&credentials.username, &credentials.password);
     let base_url = config.webdav_base_url(&credentials.username);
 
     info!("Listing files from {}", base_url);
+
+    let mut access =
+        AccessResolver::new(&client, ctx, &config.server_url, &credentials.username).await?;
 
     let mut total_scanned = 0usize;
     let mut total_processed = 0usize;
@@ -131,10 +153,11 @@ async fn execute_sync(
                 config,
                 &credentials.username,
                 ctx,
-                user_email,
+                &mut access,
+                pending,
                 state,
             )
-            .await;
+            .await?;
             total_scanned += s;
             total_processed += p;
             for key in unsupported {
@@ -196,10 +219,11 @@ async fn execute_sync(
                     config,
                     &credentials.username,
                     ctx,
-                    user_email,
+                    &mut access,
+                    pending,
                     state,
                 )
-                .await;
+                .await?;
                 total_scanned += s;
                 total_processed += p;
                 for key in unsupported {
@@ -215,13 +239,17 @@ async fn execute_sync(
         let known_set: HashSet<String> = state.known_files.iter().cloned().collect();
         let deleted_keys: Vec<String> = known_set.difference(&current_keys).cloned().collect();
         let mut unsent_deletions = Vec::new();
+        if !deleted_keys.is_empty() {
+            pending.file_keys.extend(deleted_keys.iter().cloned());
+            save_pending(ctx, pending).await?;
+        }
 
         for key in &deleted_keys {
             if ctx.is_cancelled() {
                 unsent_deletions.push(key.clone());
                 continue;
             }
-            let doc_id = format!("nextcloud:{}:{}", ctx.source_id(), urlencoding::encode(key));
+            let doc_id = document_id(ctx.source_id(), key);
             let event = ConnectorEvent::DocumentDeleted {
                 sync_run_id: ctx.sync_run_id().to_string(),
                 source_id: ctx.source_id().to_string(),
@@ -243,6 +271,7 @@ async fn execute_sync(
                 || (v.starts_with("skipped:") && skipped_server_keys.contains(k))
         });
 
+        state.access.retain(|k, _| current_keys.contains(k));
         state
             .paths
             .retain(|k, _| current_keys.contains(k) || skipped_server_keys.contains(k));
@@ -259,6 +288,59 @@ async fn execute_sync(
     Ok((total_scanned, total_processed))
 }
 
+/// Whether the file can get a document in this sync: it is within the size limit and isn't
+/// an unchanged file without text.
+fn will_be_sent(
+    entry: &DavEntry,
+    config: &NextcloudConfig,
+    state: &NextcloudConnectorState,
+) -> bool {
+    let file_size = entry.content_length.or(entry.oc_size).unwrap_or(0);
+    let too_large = config.max_file_size > 0 && file_size > config.max_file_size;
+    let without_text = state.etags.get(&entry.file_key()).is_some_and(|stored| {
+        stored.strip_prefix("skipped:") == Some(entry.effective_etag().as_deref().unwrap_or(""))
+    });
+    !too_large && !without_text
+}
+
+/// A new version of an indexed file couldn't be sent. Its document still has the access it
+/// was sent with, so if that has changed, the document is removed until the file can be sent.
+async fn withdraw_if_access_changed(
+    ctx: &SyncContext,
+    key: &str,
+    permissions: &DocumentPermissions,
+    state: &mut NextcloudConnectorState,
+) -> Result<()> {
+    let current = fingerprint(permissions)?;
+    let unchanged = match state.access.get(key) {
+        Some(sent) => sent.as_deref() == Some(current.as_str()),
+        // Nothing recorded for a file indexed before: it was sent without Nextcloud's
+        // access, so its document can't be trusted either.
+        None => {
+            let skipped = state
+                .etags
+                .get(key)
+                .is_some_and(|etag| etag.starts_with("skipped:"));
+            skipped || !state.known_files.iter().any(|known| known == key)
+        }
+    };
+    if unchanged {
+        return Ok(());
+    }
+    let event = ConnectorEvent::DocumentDeleted {
+        sync_run_id: ctx.sync_run_id().to_string(),
+        source_id: ctx.source_id().to_string(),
+        document_id: document_id(ctx.source_id(), key),
+    };
+    if let Err(e) = ctx.emit_event(event).await {
+        warn!("Failed to remove the document of {}: {}", key, e);
+        return Ok(());
+    }
+    state.etags.remove(key);
+    state.access.insert(key.to_string(), Some(current));
+    Ok(())
+}
+
 /// Process a batch of file entries: check etag, download, extract, store, emit.
 /// Returns (scanned, processed, unsupported_keys) where unsupported_keys are file keys
 /// whose extraction succeeded without any text. The caller must remove these from current_keys
@@ -270,12 +352,38 @@ async fn process_file_batch(
     config: &NextcloudConfig,
     username: &str,
     ctx: &SyncContext,
-    user_email: Option<&str>,
+    access: &mut AccessResolver<'_>,
+    pending: &mut PendingChanges,
     state: &mut NextcloudConnectorState,
-) -> (usize, usize, Vec<String>) {
+) -> Result<(usize, usize, Vec<String>)> {
     let mut scanned = 0usize;
     let mut processed = 0usize;
     let mut unsupported_keys = Vec::new();
+
+    // Who may open each file is read on every sync, as sharing changes no ETag. What is
+    // about to change is noted before the first file is sent.
+    let noted = pending.file_keys.len();
+    let mut resolved = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if ctx.is_cancelled() {
+            break;
+        }
+        let permissions = access.permissions(entry).await;
+        if let Some(permissions) = &permissions {
+            let sent = state.access.get(&entry.file_key());
+            // Files that end up without a document record no access.
+            if will_be_sent(entry, config, state)
+                && sent.and_then(Option::as_deref) != Some(fingerprint(permissions)?.as_str())
+            {
+                pending.file_keys.insert(entry.file_key());
+            }
+        }
+        resolved.push(permissions);
+    }
+    if pending.file_keys.len() > noted {
+        save_pending(ctx, pending).await?;
+    }
+    let mut resolved = resolved.into_iter();
 
     for batch in entries.chunks(BATCH_SIZE) {
         if ctx.is_cancelled() {
@@ -285,6 +393,7 @@ async fn process_file_batch(
         for entry in batch {
             scanned += 1;
             let key = entry.file_key();
+            let permissions = resolved.next().flatten();
 
             // Checked before the etag skip, so that lowering the limit also removes
             // files that were indexed earlier and haven't changed since.
@@ -325,7 +434,16 @@ async fn process_file_batch(
                     .paths
                     .get(&key)
                     .is_some_and(|href| href != &entry.href);
-                if etags_match && !moved {
+                // A skipped file has no document, so its access doesn't matter.
+                let access_sent = was_skipped
+                    || match &permissions {
+                        Some(permissions) => {
+                            state.access.get(&key).and_then(Option::as_deref)
+                                == Some(fingerprint(permissions)?.as_str())
+                        }
+                        None => false,
+                    };
+                if etags_match && !moved && access_sent {
                     state.paths.insert(key.clone(), entry.href.clone());
                     if was_skipped {
                         unsupported_keys.push(key.clone());
@@ -333,6 +451,12 @@ async fn process_file_batch(
                     continue;
                 }
             }
+
+            // Without its access a file isn't sent: a new one stays unindexed and an indexed
+            // one stays as it is, until a sync can read its shares.
+            let Some(permissions) = permissions else {
+                continue;
+            };
 
             // is_update is true only when we have previously indexed this file
             // (etag stored without a "skipped:" prefix).
@@ -355,6 +479,7 @@ async fn process_file_batch(
                     // Download or extraction failure: keep in current_keys so an indexed
                     // document is not deleted, and leave the stored etag untouched so the
                     // next sync still sees the file as changed and retries it.
+                    withdraw_if_access_changed(ctx, &key, &permissions, state).await?;
                     continue;
                 }
             };
@@ -380,10 +505,13 @@ async fn process_file_batch(
                 Ok(id) => id,
                 Err(e) => {
                     warn!("Failed to store content for '{}': {}", entry.filename(), e);
+                    withdraw_if_access_changed(ctx, &key, &permissions, state).await?;
                     continue;
                 }
             };
 
+            let sent_access = fingerprint(&permissions)?;
+            let sent_for = permissions.clone();
             let event = build_file_event(
                 entry,
                 username,
@@ -391,12 +519,13 @@ async fn process_file_batch(
                 ctx.sync_run_id(),
                 ctx.source_id(),
                 &content_id,
-                user_email,
+                permissions,
                 is_update,
             );
 
             if let Err(e) = ctx.emit_event(event).await {
                 warn!("Failed to emit event for '{}': {}", entry.filename(), e);
+                withdraw_if_access_changed(ctx, &key, &sent_for, state).await?;
                 continue;
             }
 
@@ -404,6 +533,7 @@ async fn process_file_batch(
             if let Some(etag) = effective {
                 state.etags.insert(key.clone(), etag);
             }
+            state.access.insert(key.clone(), Some(sent_access));
             state.paths.insert(key, entry.href.clone());
             processed += 1;
         }
@@ -411,7 +541,25 @@ async fn process_file_batch(
         let _ = ctx.increment_scanned(batch.len() as i32).await;
     }
 
-    (scanned, processed, unsupported_keys)
+    Ok((scanned, processed, unsupported_keys))
+}
+
+fn document_id(source_id: &str, key: &str) -> String {
+    format!("nextcloud:{}:{}", source_id, urlencoding::encode(key))
+}
+
+fn fingerprint(permissions: &DocumentPermissions) -> Result<String> {
+    Ok(serde_json::to_string(permissions)?)
+}
+
+async fn save_pending(ctx: &SyncContext, pending: &PendingChanges) -> Result<()> {
+    let state = serde_json::to_value(SourceState {
+        pending: Some(pending.clone()),
+    })?;
+    ctx.sdk_client()
+        .save_connector_state(ctx.source_id(), state)
+        .await?;
+    Ok(())
 }
 
 /// Try to parse a date string as RFC 3339 first, then RFC 2822.
@@ -462,7 +610,7 @@ pub fn build_file_event(
     sync_run_id: &str,
     source_id: &str,
     content_id: &str,
-    user_email: Option<&str>,
+    permissions: DocumentPermissions,
     is_update: bool,
 ) -> ConnectorEvent {
     let doc_id = entry.document_id(source_id);
@@ -504,12 +652,6 @@ pub fn build_file_event(
         url: Some(web_url),
         path: Some(relative_path.clone()),
         extra: if extra.is_empty() { None } else { Some(extra) },
-    };
-
-    let permissions = DocumentPermissions {
-        public: false,
-        users: user_email.map(|e| vec![e.to_string()]).unwrap_or_default(),
-        groups: vec![],
     };
 
     let mut attributes = HashMap::new();
@@ -557,6 +699,14 @@ pub fn build_file_event(
 mod tests {
     use super::*;
 
+    fn only(email: &str) -> DocumentPermissions {
+        DocumentPermissions {
+            public: false,
+            users: vec![email.to_string()],
+            groups: vec![],
+        }
+    }
+
     #[test]
     fn test_build_download_url_relative() {
         assert_eq!(
@@ -603,7 +753,7 @@ mod tests {
             "run-1",
             "src-1",
             "cnt-1",
-            Some("alice@example.com"),
+            only("alice@example.com"),
             false,
         );
 
@@ -646,7 +796,7 @@ mod tests {
             "run-2",
             "src-2",
             "cnt-2",
-            None,
+            only("bob@example.com"),
             true,
         );
 
@@ -707,7 +857,7 @@ mod tests {
             "run-1",
             "src-1",
             "cnt-1",
-            None,
+            only("alice@example.com"),
             false,
         );
 
