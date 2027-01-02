@@ -1,4 +1,4 @@
-import { eq, inArray, and, desc } from 'drizzle-orm'
+import { eq, inArray, and, desc, sql } from 'drizzle-orm'
 import { db } from './index'
 import { sources, type Source } from './schema'
 import type {
@@ -24,6 +24,12 @@ export async function getSourcesByType(...sourceTypes: string[]): Promise<Source
         .orderBy(desc(sources.createdAt))
 }
 
+// "Allow write tools" (`read_only`) changes only through
+// setSourceWritesAllowed. Saving any other settings keeps the stored value.
+function keepingStoredReadOnly(config: unknown) {
+    return sql`${JSON.stringify(config)}::jsonb || jsonb_strip_nulls(jsonb_build_object('read_only', ${sources.config} -> 'read_only'))`
+}
+
 // Update a source by ID with any data
 export async function updateSourceById(
     sourceId: string,
@@ -46,10 +52,24 @@ export async function updateSourceById(
         userBlacklist?: string[] | null
     },
 ): Promise<void> {
+    const { config, ...rest } = data
     await db
         .update(sources)
         .set({
-            ...data,
+            ...rest,
+            ...(config !== undefined ? { config: keepingStoredReadOnly(config) } : {}),
+            updatedAt: new Date(),
+        })
+        .where(eq(sources.id, sourceId))
+}
+
+// Merged into the stored config so a concurrent save of other settings
+// can't undo it.
+export async function setSourceWritesAllowed(sourceId: string, allowed: boolean): Promise<void> {
+    await db
+        .update(sources)
+        .set({
+            config: sql`${sources.config} || jsonb_build_object('read_only', ${!allowed}::boolean)`,
             updatedAt: new Date(),
         })
         .where(eq(sources.id, sourceId))
@@ -216,7 +236,7 @@ export async function updateAtlassianSources(
                 .update(sources)
                 .set({
                     isActive: jiraEnabled,
-                    config: jiraConfig || jiraSource.config,
+                    config: keepingStoredReadOnly(jiraConfig || jiraSource.config),
                     updatedAt: new Date(),
                 })
                 .where(eq(sources.id, jiraSource.id))
@@ -227,7 +247,7 @@ export async function updateAtlassianSources(
                 .update(sources)
                 .set({
                     isActive: confluenceEnabled,
-                    config: confluenceConfig || confluenceSource.config,
+                    config: keepingStoredReadOnly(confluenceConfig || confluenceSource.config),
                     updatedAt: new Date(),
                 })
                 .where(eq(sources.id, confluenceSource.id))

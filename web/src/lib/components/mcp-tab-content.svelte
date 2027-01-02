@@ -61,7 +61,7 @@
     let sourceType = $state('')
     let authType = $state<string>('')
     let bearerToken = $state('')
-    let writeToolsEnabled = $state(true)
+    let writeToolsEnabled = $state(false)
     let probe = $state<ProbeResult | null>(null)
     let isTesting = $state(false)
     let isCreating = $state(false)
@@ -87,7 +87,7 @@
         sourceType = ''
         authType = ''
         bearerToken = ''
-        writeToolsEnabled = true
+        writeToolsEnabled = false
         probe = null
         isTesting = false
         isCreating = false
@@ -168,7 +168,7 @@
                     meta={[
                         m ? `${m.toolCount} tools` : 'Not yet discovered',
                         authLabel(source.authType),
-                        source.config.write_tools_enabled ? null : 'Read-only',
+                        source.config.read_only === false ? null : 'Read-only',
                     ]
                         .filter(Boolean)
                         .join(' · ')}>
@@ -283,9 +283,9 @@
             {/if}
             <SettingRows>
                 <SettingRow
-                    label="Write tools"
-                    description="Lets Omni use tools that change data in the server.">
-                    <Switch bind:checked={writeToolsEnabled} aria-label="Write tools" />
+                    label="Allow write tools"
+                    description="Chat still asks each user to approve every write.">
+                    <Switch bind:checked={writeToolsEnabled} aria-label="Allow write tools" />
                 </SettingRow>
             </SettingRows>
         </div>

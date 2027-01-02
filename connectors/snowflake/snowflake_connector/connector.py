@@ -178,9 +178,7 @@ class SnowflakeConnector(Connector):
         definition = next((item for item in catalog[0] if item.name == action), None)
         if definition is None:
             return False
-        return definition.mode == "read" or (
-            config.write_tools_enabled and not config.read_only
-        )
+        return definition.mode == "read" or not config.read_only
 
     async def get_manifest(
         self,
@@ -220,7 +218,6 @@ class SnowflakeConnector(Connector):
                         "mcp_endpoint_url",
                         "mcp_enabled",
                         "read_only",
-                        "write_tools_enabled",
                     )
                 },
             },
@@ -265,7 +262,7 @@ class SnowflakeConnector(Connector):
             action.origin = "mcp"
             if not action.source_types:
                 action.source_types = list(self.source_types)
-        if not config.write_tools_enabled or config.read_only:
+        if config.read_only:
             actions = [action for action in actions if action.mode == "read"]
         resources = await adapter.get_resource_definitions()
         prompts = await adapter.get_prompt_definitions()

@@ -35,7 +35,6 @@ class SnowflakeConfig(BaseModel):
     mcp_endpoint_url: str | None = None
     oauth_issuer_url: str | None = None
     mcp_enabled: bool = False
-    write_tools_enabled: bool = False
     include_tags: bool = False
     read_only: bool = True
     source_binding: SnowflakeSourceBinding | None = None

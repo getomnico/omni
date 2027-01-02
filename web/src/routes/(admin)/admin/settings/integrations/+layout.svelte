@@ -16,6 +16,7 @@
     } from '$lib/components/app'
     import SourceSyncIntervalSetting from '$lib/components/sources/source-sync-interval-card.svelte'
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
+    import SourceWriteToolsCard from '$lib/components/sources/source-write-tools-card.svelte'
     import { Button } from '$lib/components/ui/button'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import { MoreHorizontal } from '@lucide/svelte'
@@ -205,6 +206,15 @@
             {/if}
 
             {@render children()}
+
+            {#if data.hasWriteTools}
+                <Section title="Actions">
+                    <SourceWriteToolsCard
+                        sourceId={data.source.id}
+                        allowWriteTools={(data.source.config as Record<string, unknown>)
+                            .read_only === false} />
+                </Section>
+            {/if}
 
             {#if !isSyncDisabled}
                 <Section title="Schedule">

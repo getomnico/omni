@@ -6,7 +6,8 @@ use crate::models::{
     ActionRequest, ConnectorInfo, ConnectorManifest, ExecuteActionRequest, ExecutePromptRequest,
     ExecuteResourceRequest, ExecuteSkillRequest, ManifestSourceContext, McpCredentials,
     OAuthCredentialReadyRequest, OAuthCredentialValidationRequest, PromptRequest, ResourceRequest,
-    SourceHealth, SourceSyncOverview, TriggerSyncRequest, TriggerSyncResponse, TriggerType,
+    SourceDetail, SourceHealth, SourceSyncOverview, TriggerSyncRequest, TriggerSyncResponse,
+    TriggerType,
 };
 use crate::sync_circuit_breaker::has_failure_streak;
 use crate::sync_manager::SyncError;
@@ -192,7 +193,7 @@ pub async fn list_active_sources_for_capabilities(
 pub async fn get_source(
     State(state): State<AppState>,
     Path(source_id): Path<String>,
-) -> Result<Json<SourceSyncOverview>, ApiError> {
+) -> Result<Json<SourceDetail>, ApiError> {
     let source_repo = SourceRepository::new(state.db_pool.pool());
     let source = source_repo
         .find_by_id(source_id.clone())
@@ -207,7 +208,49 @@ pub async fn get_source(
         .pop()
         .ok_or_else(|| ApiError::NotFound(format!("Source not found: {}", source_id)))?;
 
-    Ok(Json(overview))
+    let manifests = get_registered_manifests(&state.redis_client).await;
+    let has_write_tools = manifests
+        .iter()
+        .find(|manifest| {
+            manifest
+                .source_types
+                .iter()
+                .any(|source_type| source_type == &overview.source.source_type)
+        })
+        .is_some_and(|manifest| manifest_has_write_tools(manifest, &overview.source.id));
+
+    Ok(Json(SourceDetail {
+        overview,
+        has_write_tools,
+    }))
+}
+
+fn manifest_has_write_tools(manifest: &ConnectorManifest, source_id: &str) -> bool {
+    if manifest.read_only {
+        return false;
+    }
+    // MCP tools are discovered lazily, so until the catalog loads we can't
+    // rule out write tools.
+    if manifest.mcp_enabled && !manifest.mcp_catalog_loaded {
+        return true;
+    }
+    manifest
+        .actions
+        .iter()
+        .chain(
+            manifest
+                .source_capabilities
+                .iter()
+                .filter(|group| group.source_id == source_id)
+                .flat_map(|group| group.actions.iter()),
+        )
+        .any(|action| action.mode == ActionMode::Write && !action.hidden)
+}
+
+/// Write actions and write tools stay off until an admin turns on "Allow
+/// write tools" for the source, which stores `read_only: false`.
+pub fn source_allows_writes(config: &Value) -> bool {
+    config.get("read_only").and_then(Value::as_bool) == Some(false)
 }
 
 fn source_supports_data_sync(source: &Source) -> bool {
@@ -639,17 +682,9 @@ pub async fn execute_action(
             ));
         }
 
-        // Generic read_only enforcement — the source config is the authority.
-        let source_read_only = db_source
-            .config
-            .get("read_only")
-            .and_then(|v| v.as_bool())
-            // MCP tools fail closed when an older source predates the
-            // explicit policy fields. Native actions retain their legacy
-            // behavior and must declare their own policy.
-            .or_else(|| (action_def.origin == ActionOrigin::Mcp).then_some(true))
-            .unwrap_or(false);
-        if (manifest.read_only || source_read_only) && action_mode == ActionMode::Write {
+        if (manifest.read_only || !source_allows_writes(&db_source.config))
+            && action_mode == ActionMode::Write
+        {
             return Err(ApiError::BadRequest(format!(
                 "Action '{}' is not allowed: source is read-only",
                 request.action
@@ -2738,7 +2773,6 @@ fn manifest_source_context(source: &Source) -> ManifestSourceContext {
             "mcp_endpoint_url",
             "mcp_enabled",
             "read_only",
-            "write_tools_enabled",
         ] {
             if let Some(value) = source.config.get(key) {
                 safe.insert(key.to_string(), value.clone());
