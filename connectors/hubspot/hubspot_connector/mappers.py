@@ -5,6 +5,7 @@ from typing import Any
 
 from omni_connector import Document, DocumentMetadata, DocumentPermissions
 
+from .client import HubSpotAccount
 from .config import HUBSPOT_OBJECT_CONFIGS
 
 
@@ -14,7 +15,7 @@ def map_hubspot_object_to_document(
     content_id: str,
     permissions: DocumentPermissions,
     owner_email: str | None = None,
-    portal_id: str | None = None,
+    account: HubSpotAccount | None = None,
 ) -> Document:
     """
     Map a HubSpot object to an Omni Document.
@@ -33,7 +34,7 @@ def map_hubspot_object_to_document(
         content_id: ID from content storage
         permissions: Who can find the document
         owner_email: The record's owner, if they are an active user
-        portal_id: Optional HubSpot portal ID for URL generation
+        account: The HubSpot account, for URL generation
 
     Returns:
         Omni Document instance
@@ -57,7 +58,7 @@ def map_hubspot_object_to_document(
     )
 
     # Build HubSpot URL
-    url = _build_hubspot_url(object_type, hubspot_id, portal_id)
+    url = _build_hubspot_url(object_type, hubspot_id, account)
 
     attributes = {
         "source_type": "hubspot",
@@ -195,12 +196,12 @@ def _parse_timestamp(value: str | int | None) -> datetime | None:
 def _build_hubspot_url(
     object_type: str,
     hubspot_id: str | None,
-    portal_id: str | None,
+    account: HubSpotAccount | None,
 ) -> str | None:
     """Build URL to the HubSpot record."""
     if not hubspot_id:
         return None
-    if not portal_id:
+    if not account:
         return None
 
     # Map object types to URL paths
@@ -220,4 +221,6 @@ def _build_hubspot_url(
     if not path:
         return None
 
-    return f"https://app.hubspot.com/contacts/{portal_id}/{path}/{hubspot_id}"
+    return (
+        f"https://{account.ui_domain}/contacts/{account.portal_id}/{path}/{hubspot_id}"
+    )

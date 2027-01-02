@@ -131,3 +131,16 @@ async def test_a_revoked_key_fails_the_sync(hubspot, mock_hubspot_server) -> Non
 
     ctx.complete.assert_not_awaited()
     assert "Authentication failed" in ctx.fail.await_args.args[0]
+
+
+async def test_meetings_sync_although_deleted_ones_cannot_be_listed(
+    hubspot, sync
+) -> None:
+    hubspot.add_meeting("1")
+    result = await sync()
+
+    assert result.emitted == ["meetings:1"]
+    assert "meetings" in result.saved["cursors"]
+    assert result.emit.await_args.args[0].metadata.url.startswith(
+        "https://app.hubspot.com/contacts/12345678/"
+    )

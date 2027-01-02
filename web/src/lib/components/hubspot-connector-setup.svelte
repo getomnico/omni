@@ -21,6 +21,7 @@
         'sales-email-read',
         'crm.objects.owners.read',
         'crm.objects.users.read',
+        'settings.users.read',
     ]
 
     let accessToken = $state('')

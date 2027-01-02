@@ -332,7 +332,10 @@ class MockHubSpotAPI:
                     status_code=403,
                 )
 
-            if request.query_params.get("archived", "").lower() == "true":
+            archived = request.query_params.get("archived", "").lower() == "true"
+            if archived and object_type == "meetings":
+                return JSONResponse({"message": "Not supported"}, status_code=400)
+            if archived:
                 return JSONResponse(
                     {
                         "results": [
@@ -411,7 +414,11 @@ class MockHubSpotAPI:
 
             return list_items
 
+        async def account_details(request: Request) -> JSONResponse:
+            return JSONResponse({"portalId": 12345678, "uiDomain": "app.hubspot.com"})
+
         routes = [
+            Route("/account-info/v3/details", account_details),
             Route("/crm/v3/owners/", directory("owners", lambda: mock.owners)),
             Route("/settings/v3/users/", directory("users", lambda: mock.users)),
             Route("/crm/v3/objects/{object_type}", list_objects),
@@ -544,7 +551,7 @@ async def source_id(
     mock_hubspot_api.reset()
     sid = await seed.create_source(
         source_type="hubspot",
-        config={"api_url": mock_hubspot_server, "portal_id": "12345678"},
+        config={"api_url": mock_hubspot_server},
     )
     await seed.create_credentials(
         sid, {"access_token": "test-token"}, provider="hubspot"

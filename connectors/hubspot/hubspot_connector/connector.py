@@ -18,12 +18,19 @@ from omni_connector import (
 
 from .access import HubSpotAccess, super_admins_group
 from .checkpoint import HubSpotCheckpoint
-from .client import AuthenticationError, ForbiddenError, HubSpotClient, HubSpotError
+from .client import (
+    AuthenticationError,
+    ForbiddenError,
+    HubSpotAccount,
+    HubSpotClient,
+    HubSpotError,
+)
 from .config import (
     HUBSPOT_MCP_TOOLS,
     HUBSPOT_MCP_URL,
     HUBSPOT_OBJECT_TYPES,
     SEARCH_LAG_MS,
+    TYPES_WITHOUT_DELETED_LIST,
 )
 from .mappers import generate_content, map_hubspot_object_to_document
 from .pagination import paginate_all, paginate_archived, paginate_modified
@@ -132,7 +139,6 @@ class HubSpotConnector(Connector):
             await ctx.fail("Missing access_token in credentials")
             return
 
-        portal_id = source_config.get("portal_id") or credentials.get("portal_id")
         api_url = source_config.get("api_url")
 
         client = HubSpotClient(access_token=access_token, base_url=api_url)
@@ -147,9 +153,9 @@ class HubSpotConnector(Connector):
             await ctx.fail(f"Connection test failed: {e}")
             return
 
-        logger.info("Starting HubSpot sync for portal %s", portal_id or "unknown")
-
         try:
+            account = await client.get_account()
+            logger.info("Starting HubSpot sync for portal %s", account.portal_id)
             access = await self._read_access(client, ctx)
 
             progress = HubSpotCheckpoint.resume(
@@ -166,7 +172,7 @@ class HubSpotConnector(Connector):
 
                 since = progress.cursors.get(object_type)
                 if await self._sync_object_type(
-                    client, object_type, since, portal_id, access, ctx
+                    client, object_type, since, account, access, ctx
                 ):
                     progress.cursors[object_type] = next_cursor
 
@@ -213,7 +219,7 @@ class HubSpotConnector(Connector):
         client: HubSpotClient,
         object_type: str,
         since_ms: int | None,
-        portal_id: str | None,
+        account: HubSpotAccount,
         access: HubSpotAccess,
         ctx: SyncContext,
     ) -> bool:
@@ -224,7 +230,7 @@ class HubSpotConnector(Connector):
             client: HubSpot API client
             object_type: Type of object to sync
             since_ms: Only sync objects modified since then
-            portal_id: HubSpot portal ID for URL generation
+            account: The HubSpot account, for URL generation
             access: Who can view records
             ctx: Sync context
 
@@ -251,7 +257,7 @@ class HubSpotConnector(Connector):
 
                 try:
                     doc = await self._process_object(
-                        object_type, obj, portal_id, access, ctx
+                        object_type, obj, account, access, ctx
                     )
                     if doc:
                         await ctx.emit(doc)
@@ -261,10 +267,8 @@ class HubSpotConnector(Connector):
                     await ctx.emit_error(external_id, str(e))
                     complete = False
 
-            async for obj in paginate_archived(client, object_type):
-                deleted_at = obj["archived_at"]
-                if since_ms is None or deleted_at.timestamp() * 1000 >= since_ms:
-                    await ctx.emit_deleted(f"{object_type}:{obj['id']}")
+            if object_type not in TYPES_WITHOUT_DELETED_LIST:
+                await self._remove_deleted(client, object_type, since_ms, ctx)
         except AuthenticationError:
             raise
         except HubSpotError as e:
@@ -279,11 +283,23 @@ class HubSpotConnector(Connector):
         logger.info("Finished syncing %s: %d objects processed", object_type, count)
         return complete
 
+    async def _remove_deleted(
+        self,
+        client: HubSpotClient,
+        object_type: str,
+        since_ms: int | None,
+        ctx: SyncContext,
+    ) -> None:
+        async for obj in paginate_archived(client, object_type):
+            deleted_at = obj["archived_at"]
+            if since_ms is None or deleted_at.timestamp() * 1000 >= since_ms:
+                await ctx.emit_deleted(f"{object_type}:{obj['id']}")
+
     async def _process_object(
         self,
         object_type: str,
         obj: dict[str, Any],
-        portal_id: str | None,
+        account: HubSpotAccount,
         access: HubSpotAccess,
         ctx: SyncContext,
     ) -> Document:
@@ -293,7 +309,7 @@ class HubSpotConnector(Connector):
         Args:
             object_type: Type of object
             obj: HubSpot object data
-            portal_id: HubSpot portal ID
+            account: The HubSpot account
             access: Who can view records
             ctx: Sync context
 
@@ -311,5 +327,5 @@ class HubSpotConnector(Connector):
             content_id=content_id,
             permissions=access.permissions(owner_id),
             owner_email=access.owner_email(owner_id),
-            portal_id=portal_id,
+            account=account,
         )

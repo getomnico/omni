@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from functools import wraps
 from typing import Any
 
+import httpx
 from hubspot import HubSpot
 
 from .access import HubSpotAccess
@@ -35,6 +37,13 @@ class NotFoundError(HubSpotError):
     """Resource not found (404)."""
 
     pass
+
+
+@dataclass(frozen=True)
+class HubSpotAccount:
+    portal_id: str
+    # The host of the account's web app, which differs by data center.
+    ui_domain: str
 
 
 def with_retry(max_retries: int = 3, base_delay: float = 1.0):
@@ -267,6 +276,22 @@ class HubSpotClient:
             api.api_client.configuration.host = self._base_url
 
         return api
+
+    async def get_account(self) -> HubSpotAccount:
+        """Read where the account's records can be opened."""
+        async with httpx.AsyncClient(
+            base_url=self._base_url or "https://api.hubapi.com",
+            headers={"Authorization": f"Bearer {self._access_token}"},
+        ) as client:
+            response = await client.get("/account-info/v3/details")
+        if response.status_code != 200:
+            raise HubSpotError(
+                f"Can't read the account details: {response.status_code} {response.text}"
+            )
+        details = response.json()
+        return HubSpotAccount(
+            portal_id=str(details["portalId"]), ui_domain=details["uiDomain"]
+        )
 
     async def test_connection(self) -> bool:
         """Test the connection by fetching a single contact."""

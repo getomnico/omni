@@ -22,6 +22,9 @@ HUBSPOT_MCP_TOOLS = frozenset(
     }
 )
 
+# HubSpot can't list the deleted objects of these types.
+TYPES_WITHOUT_DELETED_LIST = frozenset({"meetings"})
+
 # A search can't page past this many results.
 SEARCH_RESULT_LIMIT = 10_000
 

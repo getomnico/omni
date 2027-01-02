@@ -28,7 +28,7 @@ Omni syncs with a [service key](https://developers.hubspot.com/docs/apps/develop
 - `crm.objects.deals.read`
 - `crm.objects.tickets.read`
 - `sales-email-read` (emails)
-- `crm.objects.owners.read` and `crm.objects.users.read` (permissions)
+- `crm.objects.owners.read`, `crm.objects.users.read` and `settings.users.read` (permissions)
 
 Paste the key when you add the source. It is only used to sync.
 
@@ -42,7 +42,7 @@ To let people work with HubSpot from chat, Omni uses [HubSpot's MCP server](http
 
 ## Syncing
 
-After the first full sync, Omni reads only the records that changed, and removes the ones deleted in HubSpot. If a record owner is added, removed or changes their email, the next sync reads everything again.
+After the first full sync, Omni reads only the records that changed, and removes the ones deleted in HubSpot. HubSpot can't list deleted meetings, so those stay in Omni. If a record owner is added, removed or changes their email, the next sync reads everything again.
 
 ## Search filters
 
