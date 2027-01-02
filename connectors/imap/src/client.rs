@@ -111,8 +111,8 @@ impl ImapSession {
         let session = client
             .login(username, password)
             .await
-            .map_err(|(e, _)| anyhow::anyhow!("IMAP login failed: {}", e))
-            .context("Authentication failed")?;
+            .map_err(|(e, _)| anyhow::Error::new(e))
+            .context("IMAP login failed")?;
 
         info!("IMAP session established for {}", username);
         Ok(Self { session })

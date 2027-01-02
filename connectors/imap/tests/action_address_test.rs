@@ -3,12 +3,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::to_bytes;
 use omni_connector_sdk::{Connector, ServiceCredential, Source};
 use omni_imap_connector::connector::ImapConnector;
 use omni_imap_connector::sync::SyncManager;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
@@ -74,4 +75,52 @@ async fn actions_only_contact_the_saved_host() {
             "{action} contacted the caller's host"
         );
     }
+}
+
+#[tokio::test]
+async fn credentials_check_reports_an_unreachable_server() {
+    let saved = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = saved.local_addr().unwrap().port();
+    drop(saved);
+
+    let connector = ImapConnector::new(Arc::new(SyncManager::new()));
+    let response = connector
+        .execute_action(
+            "validate_credentials",
+            json!({}),
+            Some(credential()),
+            Some(source(port)),
+            None,
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(
+        body["result"],
+        json!({ "authenticated": false, "reason": "server" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn credentials_check_answers_before_the_connector_manager_gives_up() {
+    // Connections are queued but never answered.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+
+    let connector = ImapConnector::new(Arc::new(SyncManager::new()));
+    let started = Instant::now();
+    connector
+        .execute_action(
+            "validate_credentials",
+            json!({}),
+            Some(credential()),
+            Some(source(port)),
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() < Duration::from_secs(30));
 }

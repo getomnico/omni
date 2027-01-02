@@ -40,6 +40,7 @@ urlencoding = "2.1"
 base64 = "0.21"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 shared = { path = "../../shared" }
 omni-connector-manager = { path = "../../services/connector-manager" }
 redis = { workspace = true, features = ["tokio-comp", "connection-manager"] }
