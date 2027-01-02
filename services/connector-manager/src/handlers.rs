@@ -4005,7 +4005,7 @@ pub async fn sdk_get_source_sync_config(
 
     let cred_service = CredentialService::new(state.db_pool.clone());
     let credentials = cred_service
-        .raw_owner_credential(&source)
+        .get_owner_credential(&source)
         .await
         .map_err(|e| ApiError::Internal(format!("Database error: {}", e)))?
         .map(|c| c.credentials)
