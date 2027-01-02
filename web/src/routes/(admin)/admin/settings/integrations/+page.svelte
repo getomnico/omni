@@ -107,7 +107,10 @@
         data.connectorCards.slice(0, halfway),
         data.connectorCards.slice(halfway),
     ])
-    let activeOAuthProvider = $state<OAuthProvider | null>(null)
+    let activeOAuthProvider = $state<OAuthProvider | null>(
+        data.oauthProviders.find((app) => app.provider === page.url.searchParams.get('provider')) ??
+            null,
+    )
     const windshiftConfigured = $derived(Boolean(data.windshiftEffectiveBaseUrl))
     const googleAdsOAuthConfigured = $derived(
         data.oauthProviders.some(

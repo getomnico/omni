@@ -498,10 +498,10 @@ interface ClientCreds {
     tokenEndpoint?: string
 }
 
-async function loadClientCreds(
+export async function loadStoredClientConfig(
     provider: string,
     manifestConfig?: OAuthManifestConfig,
-): Promise<ClientCreds | null> {
+): Promise<Record<string, string>> {
     const clientConfigProvider = manifestConfig?.client_config_provider || provider
     // An explicit source-scoped config key must not fall back to the
     // provider-global client, which could use another source's credentials.
@@ -509,7 +509,15 @@ async function loadClientCreds(
     const row =
         (await getConnectorConfig(clientConfigProvider)) ??
         (allowProviderFallback ? await getConnectorConfig(provider) : null)
-    const storedConfig = (row?.config ?? {}) as Record<string, string>
+    return (row?.config ?? {}) as Record<string, string>
+}
+
+async function loadClientCreds(
+    provider: string,
+    manifestConfig?: OAuthManifestConfig,
+): Promise<ClientCreds | null> {
+    const clientConfigProvider = manifestConfig?.client_config_provider || provider
+    const storedConfig = await loadStoredClientConfig(provider, manifestConfig)
     const storedMethod = storedConfig.oauth_token_endpoint_auth_method
     const tokenEndpointAuthMethod = isOAuthTokenEndpointAuthMethod(storedMethod)
         ? storedMethod
