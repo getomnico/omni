@@ -1,5 +1,6 @@
 """Who can find a document, from a mock paperless-ngx server to the events a sync sends."""
 
+import itertools
 from dataclasses import dataclass, field
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -41,8 +42,13 @@ def paperless(mock_paperless_api: MockPaperlessAPI) -> MockPaperlessAPI:
 
 @pytest.fixture
 def sync(paperless: MockPaperlessAPI, mock_paperless_server: str):
+    state: dict[str, Any] = {}
+    runs = itertools.count(1)
+
     async def run(
-        checkpoint: dict[str, Any] | None = None, mode: SyncMode = SyncMode.INCREMENTAL
+        checkpoint: dict[str, Any] | None = None,
+        mode: SyncMode = SyncMode.INCREMENTAL,
+        base_url: str | None = None,
     ) -> Synced:
         synced = Synced()
 
@@ -63,6 +69,15 @@ def sync(paperless: MockPaperlessAPI, mock_paperless_server: str):
         ctx = MagicMock(spec=[])
         ctx.source_id = "src"
         ctx.sync_mode = mode
+        ctx.sync_run_id = f"run-{next(runs)}"
+        ctx.connector_state = dict(state)
+
+        async def save_state(new_state: dict[str, Any]) -> None:
+            state.clear()
+            state.update(new_state)
+            ctx.connector_state = dict(new_state)
+
+        ctx.save_connector_state = save_state
         ctx.documents_scanned = ctx.documents_emitted = 0
         ctx.is_cancelled = lambda: False
         ctx.content_storage = MagicMock()
@@ -76,7 +91,10 @@ def sync(paperless: MockPaperlessAPI, mock_paperless_server: str):
         ctx.complete = complete
         ctx.fail = fail
         await PaperlessConnector().sync(
-            {"base_url": mock_paperless_server}, {"api_key": "token"}, checkpoint, ctx
+            {"base_url": base_url or mock_paperless_server},
+            {"api_key": "token"},
+            checkpoint,
+            ctx,
         )
         return synced
 
@@ -198,4 +216,56 @@ async def test_missing_documents_are_removed_once_confirmed(paperless, sync) -> 
     assert not (await sync(second.checkpoint)).deleted
 
     paperless.documents.clear()
-    assert not (await sync(second.checkpoint)).deleted
+    empty = await sync(second.checkpoint)
+    assert not empty.deleted
+    assert empty.error
+
+
+async def test_changes_sent_by_an_unfinished_sync_can_be_undone(
+    paperless, sync
+) -> None:
+    for doc_id in (1, 2, 3):
+        paperless.add_document(doc_id, f"Doc {doc_id}", owner=1)
+    first = await sync()
+
+    # The checkpoint of this sync is lost after it shared 1, removed 2 and added 4.
+    paperless.document(1)["permissions"]["view"]["users"] = [2]
+    removed = paperless.documents.pop(1)
+    paperless.add_document(4, "Doc 4", owner=1)
+    lost = await sync(first.checkpoint)
+    assert lost.deleted == ["paperless:src:2"]
+
+    paperless.document(1)["permissions"]["view"]["users"] = []
+    paperless.documents[-1] = removed
+    for _ in range(3):
+        last = await sync(first.checkpoint)
+        assert set(last.documents) == {1, 2}
+        assert last.readers(1) == {"ann", "root"}
+        assert last.deleted == ["paperless:src:4"]
+
+    checkpoint = last.checkpoint
+    for _ in range(3):
+        settled = await sync(checkpoint)
+        assert not settled.documents
+        checkpoint = settled.checkpoint
+
+
+async def test_sync_fails_if_names_cannot_be_read(paperless, sync) -> None:
+    paperless.add_document(1, "Contract", owner=1)
+    paperless.can_read_tags = False
+    synced = await sync()
+    assert "view tags" in synced.error
+    assert synced.checkpoint is None
+
+
+async def test_another_server_is_read_in_full(
+    paperless, sync, mock_paperless_server
+) -> None:
+    for doc_id in (1, 2):
+        paperless.add_document(doc_id, f"Doc {doc_id}", owner=1)
+    first = await sync()
+    del paperless.documents[1]
+    other = mock_paperless_server.replace("localhost", "127.0.0.1")
+    synced = await sync(first.checkpoint, base_url=other)
+    assert set(synced.documents) == {1}
+    assert synced.deleted == ["paperless:src:2"]

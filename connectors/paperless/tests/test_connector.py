@@ -11,7 +11,6 @@ from paperless_connector.client import AuthenticationError, PaperlessError
 from paperless_connector.connector import PaperlessConnector
 from paperless_connector.models import PaperlessDocument
 
-
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -22,6 +21,9 @@ def _make_ctx(
     ctx = MagicMock(spec=[])  # spec=[] prevents auto-attribute creation
     ctx.source_id = source_id
     ctx.sync_mode = SyncMode.INCREMENTAL
+    ctx.sync_run_id = "run-1"
+    ctx.connector_state = {}
+    ctx.save_connector_state = AsyncMock()
     ctx.documents_scanned = 0
     ctx.documents_emitted = 0
     ctx.is_cancelled = MagicMock(return_value=False)
@@ -109,6 +111,7 @@ def _no_access_lookups():
     client = "paperless_connector.connector.PaperlessClient"
     with (
         patch(f"{client}.list_users", new_callable=AsyncMock, return_value=[]),
+        patch(f"{client}.load_lookups", new_callable=AsyncMock),
         patch(
             f"{client}.list_document_access", new_callable=AsyncMock, return_value={}
         ),

@@ -10,6 +10,7 @@ import httpx
 
 from .config import (
     ACCESS_PAGE_SIZE,
+    ACCESS_TIMEOUT_SECONDS,
     INITIAL_BACKOFF_SECONDS,
     MAX_RETRIES,
     PAGE_SIZE,
@@ -58,7 +59,17 @@ class PaperlessClient:
         """Send a request with retry on rate-limit and transient server errors."""
         backoff = INITIAL_BACKOFF_SECONDS
         for attempt in range(MAX_RETRIES + 1):
-            resp = await self._client.request(method, path, **kwargs)
+            try:
+                resp = await self._client.request(method, path, **kwargs)
+            except httpx.TransportError as exc:
+                if attempt == MAX_RETRIES:
+                    raise PaperlessError(
+                        f"Request to {path} failed: {type(exc).__name__} {exc}"
+                    ) from exc
+                logger.warning("%s, retrying in %.1fs", type(exc).__name__, backoff)
+                await asyncio.sleep(backoff)
+                backoff *= 2
+                continue
 
             if resp.status_code == 429:
                 try:
@@ -98,7 +109,10 @@ class PaperlessClient:
         raise PaperlessError("Max retries exceeded")
 
     async def _iter_pages(
-        self, path: str, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield individual items from a paginated endpoint, one page at a time."""
         page = 1
@@ -106,7 +120,7 @@ class PaperlessClient:
         query.setdefault("page_size", PAGE_SIZE)
         while True:
             query["page"] = page
-            data = await self._request("GET", path, params=query)
+            data = await self._request("GET", path, params=query, **kwargs)
             for item in data.get("results", []):
                 yield item
             if not data.get("next"):
@@ -151,6 +165,20 @@ class PaperlessClient:
             items = await self._list_all("/api/custom_fields/")
             self._custom_field_defs = {item["id"]: item["name"] for item in items}
         return self._custom_field_defs
+
+    async def load_lookups(self) -> None:
+        """Load the names that documents refer to by id."""
+        try:
+            await self.get_tags()
+            await self.get_correspondents()
+            await self.get_document_types()
+            await self.get_storage_paths()
+            await self.get_custom_field_definitions()
+        except AuthenticationError as exc:
+            raise PaperlessError(
+                "The API token's user needs the permissions to view tags, "
+                "correspondents, document types, storage paths and custom fields."
+            ) from exc
 
     # ── Document listing ────────────────────────────────────────────
 
@@ -212,7 +240,9 @@ class PaperlessClient:
         return {
             raw["id"]: parse_document_access(raw)
             for query in pages
-            async for raw in self._iter_pages("/api/documents/", query)
+            async for raw in self._iter_pages(
+                "/api/documents/", query, timeout=ACCESS_TIMEOUT_SECONDS
+            )
         }
 
     # ── Document parsing ────────────────────────────────────────────

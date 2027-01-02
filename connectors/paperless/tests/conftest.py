@@ -60,6 +60,7 @@ class MockPaperlessAPI:
         self.should_fail_auth: bool = False
         self.users: list[dict[str, Any]] = []
         self.can_read_users: bool = True
+        self.can_read_tags: bool = True
         # Documents that the next listing of permissions leaves out.
         self.skipped_once: set[int] = set()
 
@@ -72,6 +73,7 @@ class MockPaperlessAPI:
             self.user(3, "root", is_superuser=True, permissions=[]),
         ]
         self.can_read_users = True
+        self.can_read_tags = True
         self.skipped_once = set()
 
     @staticmethod
@@ -151,12 +153,15 @@ class MockPaperlessAPI:
             return None
 
         def _paginated(items: list[dict[str, Any]], request: Request) -> JSONResponse:
+            # Small pages, so that every list has several.
+            size = min(int(request.query_params.get("page_size", "25")), 2)
+            start = (int(request.query_params.get("page", "1")) - 1) * size
             return JSONResponse(
                 {
                     "count": len(items),
-                    "next": None,
+                    "next": "next page" if start + size < len(items) else None,
                     "previous": None,
-                    "results": items,
+                    "results": items[start : start + size],
                 }
             )
 
@@ -202,6 +207,8 @@ class MockPaperlessAPI:
             err = _check_auth(request)
             if err:
                 return err
+            if not mock.can_read_tags:
+                return JSONResponse({"detail": "No permission."}, status_code=403)
             return _paginated(MOCK_TAGS, request)
 
         async def list_correspondents(request: Request) -> JSONResponse:
