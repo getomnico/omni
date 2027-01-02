@@ -1,8 +1,12 @@
-use anyhow::{Result, anyhow};
-use chrono::Utc;
+use anyhow::{Context, Result, anyhow};
+use async_trait::async_trait;
 use reqwest::Client;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tracing::{debug, info, warn};
+
+use crate::client::response_error;
 
 /// Atlassian service-account credentials. We use Bearer auth against the
 /// Atlassian API gateway exclusively — direct site URLs with Basic auth (the
@@ -10,8 +14,7 @@ use tracing::{debug, info, warn};
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AtlassianCredentials {
     /// Site domain, e.g. "company.atlassian.net". Used to fetch the cloud_id
-    /// and to register webhooks (the webhook v1 API is site-scoped, not
-    /// gateway-scoped).
+    /// and in links to documents.
     pub domain: String,
     /// Cloud ID for this site, fetched once at validation from
     /// `https://{domain}/_edge/tenant_info`.
@@ -19,7 +22,6 @@ pub struct AtlassianCredentials {
     /// Service-account API token. Issued at admin.atlassian.com →
     /// Service accounts. Tokens conventionally start with `ATSTT`.
     pub sa_token: String,
-    pub validated_at: i64,
     /// Account ID of the service account itself (populated during validation).
     /// Used to filter the SA out of page/issue restriction lists — the SA is
     /// always present because Atlassian requires the API caller to have access,
@@ -43,7 +45,6 @@ impl AtlassianCredentials {
             domain,
             cloud_id,
             sa_token,
-            validated_at: Utc::now().timestamp_millis(),
             sa_account_id: None,
             org_id: None,
             org_admin_api_key: None,
@@ -65,14 +66,6 @@ impl AtlassianCredentials {
         self.org_id.is_some() && self.org_admin_api_key.is_some()
     }
 
-    pub fn is_valid(&self) -> bool {
-        // SA tokens don't expire (until revoked), but we re-validate every
-        // 24 hours to catch revocation / scope changes early.
-        let now = Utc::now().timestamp_millis();
-        let one_day_ms = 24 * 60 * 60 * 1000;
-        (now - self.validated_at) < one_day_ms
-    }
-
     /// Gateway base for all Jira REST calls.
     /// e.g. `https://api.atlassian.com/ex/jira/{cloud_id}`
     pub fn jira_base(&self) -> String {
@@ -89,8 +82,7 @@ impl AtlassianCredentials {
         )
     }
 
-    /// Direct site URL. Used only for cloud_id discovery and webhook
-    /// registration (the legacy `/rest/webhooks/1.0/` API is site-scoped).
+    /// Direct site URL, for links to documents.
     pub fn site_base(&self) -> String {
         format!("https://{}", self.domain)
     }
@@ -147,44 +139,52 @@ pub struct AuthManager {
 impl AuthManager {
     pub fn new() -> Self {
         Self {
-            client: Client::new(),
+            client: Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .expect("Failed to create HTTP client"),
         }
+    }
+
+    async fn get<T: DeserializeOwned>(&self, url: &str, auth_header: Option<&str>) -> Result<T> {
+        let mut request = self.client.get(url).header("Accept", "application/json");
+        if let Some(auth_header) = auth_header {
+            request = request.header("Authorization", auth_header);
+        }
+        let response = request.send().await?;
+        if !response.status().is_success() {
+            return Err(response_error(&response));
+        }
+        Ok(response.json().await?)
     }
 
     /// Fetch the cloud_id for an Atlassian site. The `_edge/tenant_info`
     /// endpoint is unauthenticated and exposes only the cloud_id.
     pub async fn fetch_cloud_id(&self, domain: &str) -> Result<String> {
         let url = format!("https://{}/_edge/tenant_info", domain);
-        let response = self.client.get(&url).send().await.map_err(|e| {
-            anyhow!(
-                "Failed to reach Atlassian site {} for cloud_id discovery: {}",
-                domain,
-                e
-            )
-        })?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow!(
-                "tenant_info lookup failed for {}: HTTP {} — {}",
-                domain,
-                status,
-                body
-            ));
-        }
-
-        let info: TenantInfoResponse = response.json().await.map_err(|e| {
-            anyhow!(
-                "tenant_info response for {} did not parse as JSON: {}",
-                domain,
-                e
-            )
-        })?;
+        let info: TenantInfoResponse = self
+            .get(&url, None)
+            .await
+            .with_context(|| format!("Failed to look up the Atlassian site {}", domain))?;
         Ok(info.cloud_id)
     }
+}
 
-    pub async fn validate_credentials(
+#[async_trait]
+pub trait CredentialValidator: Send + Sync {
+    /// The error is `Refused` or `NotFound` if Atlassian doesn't accept the
+    /// token for the app or doesn't know the site.
+    async fn validate_credentials(
+        &self,
+        domain: &str,
+        sa_token: &str,
+        source_type: Option<&str>,
+    ) -> Result<AtlassianCredentials>;
+}
+
+#[async_trait]
+impl CredentialValidator for AuthManager {
+    async fn validate_credentials(
         &self,
         domain: &str,
         sa_token: &str,
@@ -216,25 +216,10 @@ impl AuthManager {
         let mut sa_account_id = None;
         if validate_jira {
             let jira_url = format!("{}/rest/api/3/myself", creds.jira_base());
-            let jira_response = self
-                .client
-                .get(&jira_url)
-                .header("Authorization", &auth_header)
-                .header("Accept", "application/json")
-                .send()
-                .await?;
-
-            if !jira_response.status().is_success() {
-                let status = jira_response.status();
-                let error_text = jira_response.text().await?;
-                return Err(anyhow!(
-                    "Failed to validate Jira credentials via gateway: HTTP {} - {}",
-                    status,
-                    error_text
-                ));
-            }
-
-            let jira_user: AtlassianUserResponse = jira_response.json().await?;
+            let jira_user: AtlassianUserResponse = self
+                .get(&jira_url, Some(&auth_header))
+                .await
+                .context("Failed to validate the Jira credentials")?;
             debug!(
                 "Jira validation successful for account: {} ({})",
                 jira_user.display_name, jira_user.account_id
@@ -251,25 +236,10 @@ impl AuthManager {
 
         if validate_confluence {
             let confluence_url = format!("{}/rest/api/user/current", creds.confluence_base());
-            let confluence_response = self
-                .client
-                .get(&confluence_url)
-                .header("Authorization", &auth_header)
-                .header("Accept", "application/json")
-                .send()
-                .await?;
-
-            if !confluence_response.status().is_success() {
-                let status = confluence_response.status();
-                let error_text = confluence_response.text().await?;
-                return Err(anyhow!(
-                    "Failed to validate Confluence credentials via gateway: HTTP {} - {}",
-                    status,
-                    error_text
-                ));
-            }
-
-            let confluence_user: ConfluenceUserInfo = confluence_response.json().await?;
+            let confluence_user: ConfluenceUserInfo = self
+                .get(&confluence_url, Some(&auth_header))
+                .await
+                .context("Failed to validate the Confluence credentials")?;
             debug!(
                 "Confluence validation successful for account: {} ({})",
                 confluence_user.display_name, confluence_user.account_id
@@ -298,102 +268,5 @@ impl AuthManager {
         }
 
         Ok(creds)
-    }
-
-    pub async fn ensure_valid_credentials(
-        &self,
-        creds: &mut AtlassianCredentials,
-        source_type: Option<&str>,
-    ) -> Result<()> {
-        if !creds.is_valid() {
-            debug!("Re-validating SA token");
-            let new_creds = self
-                .validate_credentials(&creds.domain, &creds.sa_token, source_type)
-                .await?;
-            // Preserve any org-admin creds and sa_account_id that were
-            // attached after validation.
-            let sa_account_id = creds.sa_account_id.clone();
-            *creds = match (creds.org_id.clone(), creds.org_admin_api_key.clone()) {
-                (Some(org), Some(key)) => new_creds.with_org_admin(org, key),
-                _ => new_creds,
-            };
-            if let Some(id) = sa_account_id {
-                creds.sa_account_id = Some(id);
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn test_jira_permissions(&self, creds: &AtlassianCredentials) -> Result<Vec<String>> {
-        let auth_header = creds.get_bearer_auth_header();
-        let url = format!("{}/rest/api/3/project", creds.jira_base());
-
-        let response = self
-            .client
-            .get(&url)
-            .header("Authorization", &auth_header)
-            .header("Accept", "application/json")
-            .send()
-            .await?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await?;
-            return Err(anyhow!(
-                "Failed to fetch Jira projects: HTTP {} - {}",
-                status,
-                error_text
-            ));
-        }
-
-        let projects: Vec<serde_json::Value> = response.json().await?;
-        let project_keys: Vec<String> = projects
-            .iter()
-            .filter_map(|p| p.get("key").and_then(|k| k.as_str().map(String::from)))
-            .collect();
-
-        debug!("Found {} accessible Jira projects", project_keys.len());
-        Ok(project_keys)
-    }
-
-    pub async fn test_confluence_permissions(
-        &self,
-        creds: &AtlassianCredentials,
-    ) -> Result<Vec<String>> {
-        let auth_header = creds.get_bearer_auth_header();
-        let url = format!("{}/rest/api/space?limit=100", creds.confluence_base());
-
-        let response = self
-            .client
-            .get(&url)
-            .header("Authorization", &auth_header)
-            .header("Accept", "application/json")
-            .send()
-            .await?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await?;
-            return Err(anyhow!(
-                "Failed to fetch Confluence spaces: HTTP {} - {}",
-                status,
-                error_text
-            ));
-        }
-
-        let response_data: serde_json::Value = response.json().await?;
-        let empty_vec = vec![];
-        let spaces = response_data
-            .get("results")
-            .and_then(|r| r.as_array())
-            .unwrap_or(&empty_vec);
-
-        let space_keys: Vec<String> = spaces
-            .iter()
-            .filter_map(|s| s.get("key").and_then(|k| k.as_str().map(String::from)))
-            .collect();
-
-        debug!("Found {} accessible Confluence spaces", space_keys.len());
-        Ok(space_keys)
     }
 }
