@@ -149,7 +149,7 @@
     guide="imap"
     title="Add IMAP mailbox"
     logo={imapLogo}
-    description="Indexes email from any IMAP mailbox, such as Gmail, Outlook or Fastmail. Credentials are stored encrypted and never leave the server."
+    description="Sync email from an IMAP mailbox, for example Gmail or Fastmail. Outlook.com and Microsoft 365 do not work. Omni encrypts your password."
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}

@@ -1,6 +1,9 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::client::MailFolder;
+use crate::models::decode_folder_name;
+
 /// IMAP credentials stored in `ServiceCredential.credentials`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ImapCredentials {
@@ -72,21 +75,36 @@ impl ImapAccountConfig {
     }
 
     /// Returns true if the given folder should be indexed.
-    pub fn should_index_folder(&self, folder: &str) -> bool {
-        // Denylist takes priority.
+    pub fn should_index_folder(&self, folder: &MailFolder) -> bool {
+        let name = decode_folder_name(&folder.name).to_lowercase();
+        // A configured name matches the folder as listed or as the mail client shows it.
+        let matches = |configured: &String, candidate: &str| {
+            decode_folder_name(configured).to_lowercase() == candidate
+        };
+
+        // Denylist takes priority, and covers the folders inside a denied one.
+        let mut ancestors = vec![name.as_str()];
+        if let Some(delimiter) = &folder.delimiter {
+            // Some servers list every folder under INBOX, as in `INBOX.Trash`.
+            let under_inbox = name.strip_prefix(&format!("inbox{delimiter}"));
+            for path in std::iter::once(name.as_str()).chain(under_inbox) {
+                ancestors.push(path);
+                ancestors.extend(
+                    path.match_indices(delimiter.as_str())
+                        .map(|(end, _)| &path[..end]),
+                );
+            }
+        }
         if self
             .folder_denylist
             .iter()
-            .any(|d| d.eq_ignore_ascii_case(folder))
+            .any(|d| ancestors.iter().any(|a| matches(d, a)))
         {
             return false;
         }
         // If allowlist is non-empty, only listed folders are indexed.
         if !self.folder_allowlist.is_empty() {
-            return self
-                .folder_allowlist
-                .iter()
-                .any(|a| a.eq_ignore_ascii_case(folder));
+            return self.folder_allowlist.iter().any(|a| matches(a, &name));
         }
         true
     }
@@ -96,6 +114,13 @@ impl ImapAccountConfig {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn folder(name: &str) -> MailFolder {
+        MailFolder {
+            name: name.to_string(),
+            delimiter: Some("/".to_string()),
+        }
+    }
 
     #[test]
     fn test_config_from_json_defaults() {
@@ -128,10 +153,10 @@ mod tests {
             max_message_size: 0,
             sync_enabled: true,
         };
-        assert!(cfg.should_index_folder("INBOX"));
-        assert!(cfg.should_index_folder("Sent"));
-        assert!(!cfg.should_index_folder("Drafts"));
-        assert!(!cfg.should_index_folder("Trash"));
+        assert!(cfg.should_index_folder(&folder("INBOX")));
+        assert!(cfg.should_index_folder(&folder("Sent")));
+        assert!(!cfg.should_index_folder(&folder("Drafts")));
+        assert!(!cfg.should_index_folder(&folder("Trash")));
     }
 
     #[test]
@@ -147,10 +172,10 @@ mod tests {
             webmail_url_template: None,
             sync_enabled: true,
         };
-        assert!(cfg.should_index_folder("INBOX"));
-        assert!(cfg.should_index_folder("Sent"));
-        assert!(!cfg.should_index_folder("Spam"));
-        assert!(!cfg.should_index_folder("Trash"));
+        assert!(cfg.should_index_folder(&folder("INBOX")));
+        assert!(cfg.should_index_folder(&folder("Sent")));
+        assert!(!cfg.should_index_folder(&folder("Spam")));
+        assert!(!cfg.should_index_folder(&folder("Trash")));
     }
 
     #[test]
@@ -166,7 +191,25 @@ mod tests {
             webmail_url_template: None,
             sync_enabled: true,
         };
-        assert!(!cfg.should_index_folder("INBOX"));
+        assert!(!cfg.should_index_folder(&folder("INBOX")));
+    }
+
+    #[test]
+    fn test_folder_filtering_denylist_covers_subfolders_and_inbox_namespace() {
+        let cfg: ImapAccountConfig = serde_json::from_value(json!({
+            "host": "mail.example.com",
+            "port": 993,
+        }))
+        .unwrap();
+        let dotted = |name: &str| MailFolder {
+            name: name.to_string(),
+            delimiter: Some(".".to_string()),
+        };
+        assert!(!cfg.should_index_folder(&folder("Trash/Receipts")));
+        assert!(!cfg.should_index_folder(&dotted("INBOX.Trash")));
+        assert!(!cfg.should_index_folder(&dotted("INBOX.Spam.Old")));
+        assert!(cfg.should_index_folder(&dotted("INBOX.Projects")));
+        assert!(cfg.should_index_folder(&dotted("INBOX")));
     }
 
     #[test]
@@ -182,8 +225,8 @@ mod tests {
             max_message_size: 0,
             sync_enabled: true,
         };
-        assert!(cfg.should_index_folder("INBOX"));
-        assert!(cfg.should_index_folder("inbox"));
-        assert!(cfg.should_index_folder("Inbox"));
+        assert!(cfg.should_index_folder(&folder("INBOX")));
+        assert!(cfg.should_index_folder(&folder("inbox")));
+        assert!(cfg.should_index_folder(&folder("Inbox")));
     }
 }

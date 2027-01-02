@@ -35,7 +35,7 @@ impl ImapConnector {
             "list_folders" => session
                 .list_folders()
                 .await
-                .map(|f| json!({ "folders": f })),
+                .map(|f| json!({ "folders": f.into_iter().map(|f| f.name).collect::<Vec<_>>() })),
             other => Err(anyhow!("Action not supported: {}", other)),
         };
         session.logout().await;
