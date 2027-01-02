@@ -1,15 +1,23 @@
 """Main HubSpotConnector class."""
 
 import logging
+import time
 from typing import Any
 
-from omni_connector import Connector, Document, SyncContext
+from omni_connector import (
+    Connector,
+    Document,
+    SearchOperator,
+    SyncContext,
+    SyncMode,
+)
 
 from .access import HubSpotAccess, super_admins_group
+from .checkpoint import HubSpotCheckpoint
 from .client import AuthenticationError, ForbiddenError, HubSpotClient, HubSpotError
-from .config import HUBSPOT_OBJECT_TYPES
+from .config import HUBSPOT_OBJECT_TYPES, SEARCH_LAG_MS
 from .mappers import generate_content, map_hubspot_object_to_document
-from .pagination import paginate_all
+from .pagination import paginate_all, paginate_archived, paginate_modified
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +47,22 @@ class HubSpotConnector(Connector):
 
     @property
     def sync_modes(self) -> list[str]:
-        return ["full"]
+        return ["full", "incremental"]
+
+    @property
+    def search_operators(self) -> list[SearchOperator]:
+        return [
+            SearchOperator(
+                operator="owner", attribute_key="owner_email", value_type="person"
+            ),
+            SearchOperator(operator="stage", attribute_key="stage", value_type="text"),
+            SearchOperator(
+                operator="priority", attribute_key="priority", value_type="text"
+            ),
+            SearchOperator(
+                operator="status", attribute_key="status", value_type="text"
+            ),
+        ]
 
     async def sync(
         self,
@@ -49,12 +72,12 @@ class HubSpotConnector(Connector):
         ctx: SyncContext,
     ) -> None:
         """
-        Execute full sync of all HubSpot CRM objects.
+        Sync all HubSpot CRM objects, or those changed since the last sync.
 
         Args:
             source_config: Source configuration (may contain portal_id)
             credentials: Must contain 'access_token'
-            checkpoint: Previous checkpoint (unused for full sync)
+            checkpoint: Where the last successful sync got to
             ctx: Sync context with emit(), complete(), etc.
         """
         access_token = credentials.get("access_token")
@@ -82,17 +105,29 @@ class HubSpotConnector(Connector):
         try:
             access = await self._read_access(client, ctx)
 
+            progress = HubSpotCheckpoint.resume(
+                checkpoint if ctx.sync_mode == SyncMode.INCREMENTAL else None,
+                access.owners_digest(),
+            )
+            next_cursor = int(time.time() * 1000) - SEARCH_LAG_MS
+
             # Sync each object type sequentially
             for object_type in HUBSPOT_OBJECT_TYPES:
                 if ctx.is_cancelled():
                     await ctx.fail("Cancelled by user")
                     return
 
-                await self._sync_object_type(
-                    client, object_type, portal_id, access, ctx
-                )
+                since = progress.cursors.get(object_type)
+                if await self._sync_object_type(
+                    client, object_type, since, portal_id, access, ctx
+                ):
+                    progress.cursors[object_type] = next_cursor
 
-            await ctx.complete(checkpoint={})
+            if ctx.is_cancelled():
+                await ctx.fail("Cancelled by user")
+                return
+
+            await ctx.complete(checkpoint=progress.to_json())
             logger.info(
                 "Sync completed: %d scanned, %d emitted",
                 ctx.documents_scanned,
@@ -130,28 +165,39 @@ class HubSpotConnector(Connector):
         self,
         client: HubSpotClient,
         object_type: str,
+        since_ms: int | None,
         portal_id: str | None,
         access: HubSpotAccess,
         ctx: SyncContext,
-    ) -> None:
+    ) -> bool:
         """
-        Sync all objects of a specific type.
+        Sync the objects of one type and remove the deleted ones.
 
         Args:
             client: HubSpot API client
             object_type: Type of object to sync
+            since_ms: Only sync objects modified since then
             portal_id: HubSpot portal ID for URL generation
             access: Who can view records
             ctx: Sync context
+
+        Returns:
+            Whether everything was synced
         """
         logger.info("Syncing %s objects", object_type)
         count = 0
+        complete = True
+        objects = (
+            paginate_all(client, object_type)
+            if since_ms is None
+            else paginate_modified(client, object_type, since_ms)
+        )
 
         try:
-            async for obj in paginate_all(client, object_type):
+            async for obj in objects:
                 if ctx.is_cancelled():
                     logger.info("Sync cancelled during %s sync", object_type)
-                    return
+                    return False
 
                 await ctx.increment_scanned()
                 count += 1
@@ -166,6 +212,12 @@ class HubSpotConnector(Connector):
                     external_id = f"{object_type}:{obj.get('id', 'unknown')}"
                     logger.warning("Error processing %s: %s", external_id, e)
                     await ctx.emit_error(external_id, str(e))
+                    complete = False
+
+            async for obj in paginate_archived(client, object_type):
+                deleted_at = obj["archived_at"]
+                if since_ms is None or deleted_at.timestamp() * 1000 >= since_ms:
+                    await ctx.emit_deleted(f"{object_type}:{obj['id']}")
         except HubSpotError as e:
             logger.error("Error fetching %s objects: %s", object_type, e)
             # Report the failure so user knows this object type was skipped
@@ -173,8 +225,10 @@ class HubSpotConnector(Connector):
                 f"{object_type}:*",
                 f"Failed to fetch {object_type}: {e}",
             )
+            complete = False
 
         logger.info("Finished syncing %s: %d objects processed", object_type, count)
+        return complete
 
     async def _process_object(
         self,
@@ -200,11 +254,13 @@ class HubSpotConnector(Connector):
         # Generate content from object properties
         content = generate_content(object_type, obj)
         content_id = await ctx.content_storage.save(content, "text/plain")
+        owner_id = obj["properties"].get("hubspot_owner_id")
 
         return map_hubspot_object_to_document(
             object_type=object_type,
             obj=obj,
             content_id=content_id,
-            permissions=access.permissions(obj["properties"].get("hubspot_owner_id")),
+            permissions=access.permissions(owner_id),
+            owner_email=access.owner_email(owner_id),
             portal_id=portal_id,
         )

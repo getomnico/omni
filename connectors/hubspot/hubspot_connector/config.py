@@ -3,6 +3,18 @@
 # Batch size for pagination (HubSpot max is 100)
 BATCH_SIZE = 100
 
+# A search can't page past this many results.
+SEARCH_RESULT_LIMIT = 10_000
+
+# How far an incremental sync reaches back before the previous one started, as
+# HubSpot's search index lags behind changes.
+SEARCH_LAG_MS = 10 * 60 * 1000
+
+
+def last_modified_property(object_type: str) -> str:
+    return "lastmodifieddate" if object_type == "contacts" else "hs_lastmodifieddate"
+
+
 # Object types to sync
 HUBSPOT_OBJECT_TYPES = [
     # CRM Core Objects
@@ -31,6 +43,7 @@ HUBSPOT_OBJECT_CONFIGS: dict[str, dict[str, list[str]]] = {
             "jobtitle",
             "lifecyclestage",
             "createdate",
+            "lastmodifieddate",
             "hs_lastmodifieddate",
             "hubspot_owner_id",
         ],

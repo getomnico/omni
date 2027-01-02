@@ -13,6 +13,7 @@ def map_hubspot_object_to_document(
     obj: dict[str, Any],
     content_id: str,
     permissions: DocumentPermissions,
+    owner_email: str | None = None,
     portal_id: str | None = None,
 ) -> Document:
     """
@@ -31,6 +32,7 @@ def map_hubspot_object_to_document(
         obj: HubSpot object data as dict
         content_id: ID from content storage
         permissions: Who can find the document
+        owner_email: The record's owner, if they are an active user
         portal_id: Optional HubSpot portal ID for URL generation
 
     Returns:
@@ -57,12 +59,26 @@ def map_hubspot_object_to_document(
     # Build HubSpot URL
     url = _build_hubspot_url(object_type, hubspot_id, portal_id)
 
+    attributes = {
+        "source_type": "hubspot",
+        "object_type": object_type,
+        "hubspot_id": hubspot_id,
+    }
+    optional = {
+        "owner_email": owner_email,
+        "stage": properties.get("dealstage") or properties.get("hs_pipeline_stage"),
+        "priority": properties.get("hs_ticket_priority")
+        or properties.get("hs_task_priority"),
+        "status": properties.get("hs_task_status"),
+    }
+    attributes.update({key: value for key, value in optional.items() if value})
+
     return Document(
         external_id=external_id,
         title=title,
         content_id=content_id,
         metadata=DocumentMetadata(
-            author=properties.get("hubspot_owner_id"),
+            author=owner_email,
             created_at=created_at,
             updated_at=updated_at,
             url=url,
@@ -71,11 +87,7 @@ def map_hubspot_object_to_document(
             extra=None,
         ),
         permissions=permissions,
-        attributes={
-            "source_type": "hubspot",
-            "object_type": object_type,
-            "hubspot_id": hubspot_id,
-        },
+        attributes=attributes,
     )
 
 

@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from omni_connector import SyncMode
 
 from hubspot_connector import HubSpotConnector
 from tests.conftest import MockHubSpotAPI
@@ -21,12 +22,14 @@ def sync(hubspot: MockHubSpotAPI, mock_hubspot_server: str):
     async def run() -> MagicMock:
         ctx = MagicMock(spec=[])
         ctx.source_id = "src"
+        ctx.sync_mode = SyncMode.FULL
         ctx.documents_scanned = ctx.documents_emitted = 0
         ctx.is_cancelled = lambda: False
         ctx.content_storage = MagicMock()
         ctx.content_storage.save = AsyncMock(return_value="content")
         for method in (
             "emit",
+            "emit_deleted",
             "emit_error",
             "emit_group_membership",
             "increment_scanned",

@@ -8,7 +8,7 @@ from typing import Any
 from hubspot import HubSpot
 
 from .access import HubSpotAccess
-from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS
+from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS, last_modified_property
 
 logger = logging.getLogger(__name__)
 
@@ -124,14 +124,8 @@ class HubSpotClient:
 
     def __init__(self, access_token: str, base_url: str | None = None):
         """
-        Initialize with OAuth access token or private app token.
-
-        The token should have these scopes:
-        - crm.objects.contacts.read (contacts + engagements)
-        - crm.objects.companies.read
-        - crm.objects.deals.read
-        - tickets
-        - crm.objects.owners.read and crm.objects.users.read (permissions)
+        Initialize with a service key or access token. The README lists the
+        scopes it needs.
         """
         self._client = HubSpot(access_token=access_token)
         self._access_token = access_token
@@ -164,6 +158,46 @@ class HubSpotClient:
             limit=BATCH_SIZE,
             properties=properties,
             after=after,
+        )
+
+    @with_retry(max_retries=3)
+    async def search_modified(
+        self,
+        object_type: str,
+        since_ms: int,
+        after: str | None = None,
+    ) -> Any:
+        """Get a page of objects modified since `since_ms`, oldest first."""
+        modified = last_modified_property(object_type)
+        request = {
+            "filterGroups": [
+                {
+                    "filters": [
+                        {
+                            "propertyName": modified,
+                            "operator": "GTE",
+                            "value": str(since_ms),
+                        }
+                    ]
+                }
+            ],
+            "sorts": [{"propertyName": modified, "direction": "ASCENDING"}],
+            "properties": HUBSPOT_OBJECT_CONFIGS[object_type]["properties"],
+            "limit": BATCH_SIZE,
+        }
+        if after:
+            request["after"] = after
+        api = self._get_api_for_type(object_type, "search_api")
+        return await asyncio.to_thread(
+            api.do_search, public_object_search_request=request
+        )
+
+    @with_retry(max_retries=3)
+    async def get_archived(self, object_type: str, after: str | None = None) -> Any:
+        """Get a page of deleted objects that HubSpot can still restore."""
+        api = self._get_api_for_type(object_type)
+        return await asyncio.to_thread(
+            api.get_page, limit=BATCH_SIZE, after=after, archived=True
         )
 
     @with_retry(max_retries=3)
@@ -210,23 +244,24 @@ class HubSpotClient:
             owner_emails={owner.id: owner.email.lower() for owner in active},
         )
 
-    def _get_api_for_type(self, object_type: str) -> Any:
+    def _get_api_for_type(self, object_type: str, kind: str = "basic_api") -> Any:
         """Get the appropriate API client for the object type."""
         api_map = {
-            "contacts": self._client.crm.contacts.basic_api,
-            "companies": self._client.crm.companies.basic_api,
-            "deals": self._client.crm.deals.basic_api,
-            "tickets": self._client.crm.tickets.basic_api,
-            "calls": self._client.crm.objects.calls.basic_api,
-            "emails": self._client.crm.objects.emails.basic_api,
-            "meetings": self._client.crm.objects.meetings.basic_api,
-            "notes": self._client.crm.objects.notes.basic_api,
-            "tasks": self._client.crm.objects.tasks.basic_api,
+            "contacts": self._client.crm.contacts,
+            "companies": self._client.crm.companies,
+            "deals": self._client.crm.deals,
+            "tickets": self._client.crm.tickets,
+            "calls": self._client.crm.objects.calls,
+            "emails": self._client.crm.objects.emails,
+            "meetings": self._client.crm.objects.meetings,
+            "notes": self._client.crm.objects.notes,
+            "tasks": self._client.crm.objects.tasks,
         }
 
-        api = api_map.get(object_type)
-        if not api:
+        resource = api_map.get(object_type)
+        if not resource:
             raise HubSpotError(f"Unsupported object type: {object_type}")
+        api = getattr(resource, kind)
 
         if self._base_url:
             api.api_client.configuration.host = self._base_url

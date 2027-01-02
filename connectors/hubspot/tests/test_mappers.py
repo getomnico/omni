@@ -21,6 +21,7 @@ class TestMapHubSpotObjectToDocument:
             mock_hubspot_contact,
             "content-id-123",
             PERMISSIONS,
+            owner_email="ann@example.com",
             portal_id="12345",
         )
 
@@ -31,7 +32,7 @@ class TestMapHubSpotObjectToDocument:
         assert doc.attributes["source_type"] == "hubspot"
         assert doc.attributes["hubspot_id"] == "123"
         assert doc.permissions == PERMISSIONS
-        assert doc.metadata.author == "owner-456"
+        assert doc.metadata.author == "ann@example.com"
         assert doc.metadata.mime_type == "text/plain"
 
     def test_mapping_without_portal_id(self, mock_hubspot_contact):
