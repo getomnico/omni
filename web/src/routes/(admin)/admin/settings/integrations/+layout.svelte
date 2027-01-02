@@ -18,7 +18,6 @@
     import SyncRunHistory from '$lib/components/sources/sync-run-history.svelte'
     import SourceWriteToolsCard from '$lib/components/sources/source-write-tools-card.svelte'
     import ToolsSection from '$lib/components/sources/tools-section.svelte'
-    import { page } from '$app/state'
     import { Button } from '$lib/components/ui/button'
     import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
     import { MoreHorizontal } from '@lucide/svelte'
@@ -227,7 +226,6 @@
                 <ToolsSection
                     tools={data.tools}
                     oauthApp={data.oauthApp}
-                    returnTo={page.url.pathname}
                     ownOAuthApp={data.ownOAuthApp}
                     writeSetting={data.hasWriteTools ? writeSetting : undefined} />
             {:else if data.hasWriteTools}

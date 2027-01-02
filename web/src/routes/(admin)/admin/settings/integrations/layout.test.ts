@@ -6,7 +6,9 @@ vi.mock('$lib/server/config', () => ({
 vi.mock('$lib/server/connector-catalog', () => ({ fetchConnectorRunState: vi.fn() }))
 vi.mock('$lib/server/connector-setup', () => ({ loadConnectorSetupForSourceType: vi.fn() }))
 vi.mock('$lib/server/oauth/appStatus', () => ({ getOAuthApp: vi.fn() }))
-vi.mock('$lib/server/oauth/connectorOAuth', () => ({ getOAuthConfigForSource: vi.fn() }))
+vi.mock('$lib/server/oauth/connectorOAuth', () => ({
+    getOAuthConfigForSource: vi.fn(),
+}))
 vi.mock('$lib/server/sources/tools', () => ({
     fetchToolConnectors: vi.fn(),
     getSourceTools: vi.fn(),
