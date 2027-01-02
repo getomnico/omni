@@ -13,6 +13,16 @@
 
     let { open = false, onSuccess, onCancel }: Props = $props()
 
+    const scopes = [
+        'crm.objects.contacts.read',
+        'crm.objects.companies.read',
+        'crm.objects.deals.read',
+        'crm.objects.tickets.read',
+        'sales-email-read',
+        'crm.objects.owners.read',
+        'crm.objects.users.read',
+    ]
+
     let accessToken = $state('')
     let isSubmitting = $state(false)
 
@@ -20,11 +30,11 @@
         isSubmitting = true
         try {
             if (!accessToken.trim()) {
-                throw new Error('Access token is required')
+                throw new Error('Service key is required')
             }
 
             if (!accessToken.startsWith('pat-')) {
-                throw new Error('Access token must start with pat-')
+                throw new Error('Service key must start with pat-')
             }
 
             const sourceResponse = await fetch('/api/sources', {
@@ -87,25 +97,24 @@
     {open}
     title="Add HubSpot"
     logo={hubspotLogo}
-    description="Uses a private app access token."
+    description="Uses a HubSpot service key."
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
     onCancel={handleCancel}>
-    <Section title="1. Create a private app">
+    <Section title="1. Create a service key">
         <p class="text-muted-foreground text-sm">
-            Create a private app and copy its access token in <a
-                href="https://app.hubspot.com/private-apps/"
-                target="_blank"
-                rel="noreferrer"
-                class="text-link hover:underline">HubSpot private apps settings</a
-            >. Besides read access to the records you want to sync, it needs the scopes
-            <code>crm.objects.owners.read</code> and <code>crm.objects.users.read</code>, to find
-            out who can see them.
+            In HubSpot, open Development, then Keys, then Service keys, and create a key with these
+            read-only scopes. Omni uses it only to sync.
         </p>
+        <ul class="text-muted-foreground list-disc pl-5 text-sm">
+            {#each scopes as scope}
+                <li><code>{scope}</code></li>
+            {/each}
+        </ul>
     </Section>
     <Section title="2. Paste credentials">
-        <Field label="Access token" id="access-token">
+        <Field label="Service key" id="access-token">
             {#snippet children({ describedBy })}
                 <Input
                     id="access-token"
