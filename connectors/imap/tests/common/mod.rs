@@ -1,14 +1,17 @@
 //! A real IMAP server (Dovecot) and a real connector manager for sync tests.
 
 use anyhow::{Context, Result};
+use axum::body::to_bytes;
 use futures::StreamExt;
 use omni_connector_manager::connector_auth::ConnectorSecrets;
 use omni_connector_manager::{
     AppState as CMAppState, config::ConnectorManagerConfig, create_app as create_cm_app,
     remote_mcp::gateway::RemoteMcpGateway, sync_manager::SyncManager as CMSyncManager,
 };
+use omni_connector_sdk::{Connector, ServiceCredential, Source};
 use omni_connector_sdk::{SdkClient, SyncContext, SyncType};
 use omni_imap_connector::config::{ImapAccountConfig, ImapCredentials};
+use omni_imap_connector::connector::ImapConnector;
 use omni_imap_connector::models::ImapConnectorState;
 use omni_imap_connector::sync::SyncManager;
 use shared::AIClient;
@@ -28,7 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_native_tls::TlsStream;
 
 pub const OWNER: &str = "owner@imaptest.local";
-const MAIL_PASSWORD: &str = "imaptest-password";
+pub const MAIL_PASSWORD: &str = "imaptest-password";
 
 const DOVECOT_CONF: &str = r#"
 protocols = imap
@@ -268,6 +271,47 @@ impl Fixture {
             .login(username, MAIL_PASSWORD)
             .await
             .map_err(|(error, _)| error.into())
+    }
+
+    /// The setup check of a login, as the connector manager asks for it.
+    pub async fn check_login(&self, password: &str) -> Result<serde_json::Value> {
+        let now = "2026-01-01T00:00:00Z";
+        let source: Source = serde_json::from_value(serde_json::json!({
+            "id": self.source_id,
+            "name": "Mail",
+            "source_type": "imap",
+            "config": { "host": "localhost", "port": self.mail_port },
+            "is_active": true,
+            "is_deleted": false,
+            "scope": "org",
+            "user_filter_mode": "all",
+            "created_at": now,
+            "updated_at": now,
+            "created_by": "user-1",
+        }))?;
+        let credential: ServiceCredential = serde_json::from_value(serde_json::json!({
+            "id": "cred-1",
+            "source_id": self.source_id,
+            "provider": "imap",
+            "auth_type": "basic_auth",
+            "credentials": { "username": OWNER, "password": password },
+            "config": {},
+            "expires_at": null,
+            "last_validated_at": null,
+            "created_at": now,
+            "updated_at": now,
+        }))?;
+        let response = ImapConnector::new(Arc::new(SyncManager::new()))
+            .execute_action(
+                "validate_credentials",
+                serde_json::json!({}),
+                Some(credential),
+                Some(source),
+                None,
+            )
+            .await?;
+        let body = to_bytes(response.into_body(), usize::MAX).await?;
+        Ok(serde_json::from_slice::<serde_json::Value>(&body)?["result"].take())
     }
 
     /// Runs one sync, as the connector does when the connector manager asks for it.

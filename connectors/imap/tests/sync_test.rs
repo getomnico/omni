@@ -5,7 +5,8 @@ mod common;
 
 use anyhow::Result;
 use common::{
-    Fixture, OWNER, append, expunge, mark_deleted, reply_with_references, reply_without_references,
+    Fixture, MAIL_PASSWORD, OWNER, append, expunge, mark_deleted, reply_with_references,
+    reply_without_references,
 };
 use omni_connector_sdk::SyncType;
 use std::collections::BTreeMap;
@@ -205,6 +206,15 @@ async fn index_follows_the_mailbox() -> Result<()> {
         &fixture.sync(other, &deny, SyncType::Incremental).await?,
     );
     assert_eq!(documents(&index), ["INBOX/<elsewhere>x1"]);
+
+    assert_eq!(
+        fixture.check_login(MAIL_PASSWORD).await?,
+        serde_json::json!({ "authenticated": true })
+    );
+    assert_eq!(
+        fixture.check_login("wrong").await?,
+        serde_json::json!({ "authenticated": false, "reason": "login" })
+    );
 
     Ok(())
 }

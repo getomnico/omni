@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, anyhow};
+use async_imap::error::Error as ImapError;
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -8,6 +9,7 @@ use omni_connector_sdk::{
 };
 use serde_json::{Value as JsonValue, json};
 use std::sync::Arc;
+use tracing::warn;
 
 use crate::client::ImapSession;
 use crate::config::{ImapAccountConfig, ImapCredentials};
@@ -28,8 +30,22 @@ impl ImapConnector {
         config: &ImapAccountConfig,
         credentials: &ImapCredentials,
     ) -> Result<JsonValue> {
-        let mut session =
-            ImapSession::connect(config, &credentials.username, &credentials.password).await?;
+        let connected =
+            ImapSession::connect(config, &credentials.username, &credentials.password).await;
+        let mut session = match connected {
+            Ok(session) => session,
+            // The check itself worked, so its answer is a result and not a failed action.
+            Err(e) if action == "validate_credentials" => {
+                warn!("IMAP credentials check failed: {:#}", e);
+                let refused = matches!(
+                    e.downcast_ref::<ImapError>(),
+                    Some(ImapError::No(_) | ImapError::Bad(_))
+                );
+                let reason = if refused { "login" } else { "server" };
+                return Ok(json!({ "authenticated": false, "reason": reason }));
+            }
+            Err(e) => return Err(e),
+        };
         let result = match action {
             "validate_credentials" => Ok(json!({ "authenticated": true })),
             "list_folders" => session

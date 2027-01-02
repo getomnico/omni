@@ -110,6 +110,32 @@
                 throw new Error(`Failed to save IMAP credentials: ${text}`)
             }
 
+            // A check that can't run keeps the source, which is already saved. The first
+            // sync reports the problem.
+            let rejection: string | null = null
+            try {
+                const checkResponse = await fetch(`/api/sources/${source.id}/action`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'validate_credentials', params: {} }),
+                })
+                if (checkResponse.ok) {
+                    const { result } = await checkResponse.json()
+                    if (result?.authenticated === false) {
+                        rejection =
+                            result.reason === 'login'
+                                ? 'The server did not accept this username or password.'
+                                : 'Omni could not connect. Check the server and port.'
+                    }
+                }
+            } catch (error) {
+                console.warn('Could not check the IMAP login:', error)
+            }
+            if (rejection) {
+                await fetch(`/api/sources/${source.id}`, { method: 'DELETE' })
+                throw new Error(rejection)
+            }
+
             toast.success('IMAP added')
             resetForm()
 

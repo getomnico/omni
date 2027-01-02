@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::to_bytes;
 use omni_connector_sdk::{Connector, ServiceCredential, Source};
 use omni_imap_connector::connector::ImapConnector;
 use omni_imap_connector::sync::SyncManager;
@@ -74,4 +75,30 @@ async fn actions_only_contact_the_saved_host() {
             "{action} contacted the caller's host"
         );
     }
+}
+
+#[tokio::test]
+async fn credentials_check_reports_an_unreachable_server() {
+    let saved = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = saved.local_addr().unwrap().port();
+    drop(saved);
+
+    let connector = ImapConnector::new(Arc::new(SyncManager::new()));
+    let response = connector
+        .execute_action(
+            "validate_credentials",
+            json!({}),
+            Some(credential()),
+            Some(source(port)),
+            None,
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(
+        body["result"],
+        json!({ "authenticated": false, "reason": "server" })
+    );
 }
