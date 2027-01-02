@@ -19,6 +19,8 @@
         ToolCase,
         Globe,
         Folder,
+        History,
+        Settings,
     } from '@lucide/svelte'
     import type { ToolMessageContent, ToolName } from '$lib/types/message'
     import { ToolApprovalStatus } from '$lib/types/message'
@@ -86,6 +88,11 @@
         skill_search: { loading: 'Searching skills', loaded: 'Searched skills' },
         load_skill: { loading: 'Loading skill', loaded: 'Loaded skill' },
         send_email: { loading: 'Sending email', loaded: 'Sent email' },
+        get_settings: { loading: 'Checking settings', loaded: 'Checked settings' },
+        get_sync_history: {
+            loading: 'Checking sync history',
+            loaded: 'Checked sync history',
+        },
         list_scheduled_tasks: {
             loading: 'Checking scheduled tasks',
             loaded: 'Checked scheduled tasks',
@@ -222,6 +229,8 @@
         if (toolName === 'load_tool_set') {
             return summarizeValue(inputValue(message, 'source_type'))
         }
+        // Its only input is an id, which says nothing to the user.
+        if (toolName === 'get_sync_history') return null
         const directValue = summarizeValue(inputValue(message, toolInputKey))
         if (directValue) return directValue
 
@@ -462,6 +471,10 @@
                         <BookOpen class="size-4 shrink-0" />
                     {:else if toolName.endsWith('_scheduled_task') || toolName === 'list_scheduled_tasks'}
                         <Clock class="size-4 shrink-0" />
+                    {:else if toolName === 'get_settings'}
+                        <Settings class="size-4 shrink-0" />
+                    {:else if toolName === 'get_sync_history'}
+                        <History class="size-4 shrink-0" />
                     {:else if toolName === 'send_email'}
                         <Mail class="size-4 shrink-0" />
                     {:else if toolName === 'tool_search'}
