@@ -99,10 +99,6 @@
                 class="text-link hover:underline">Settings, Apps</a
             >.
         </p>
-        <p class="text-muted-foreground text-sm">
-            ClickUp has no read-only tokens. Omni only reads with this one. For the least access,
-            use the token of a separate user with view-only access to the spaces you want to sync.
-        </p>
     </Section>
     <Section title="2. Paste credentials">
         <div class="space-y-4">
@@ -123,9 +119,7 @@
                 <div class="flex flex-col gap-1">
                     <label for="include-docs" class="text-sm font-medium">Include docs</label>
                     <p class="text-muted-foreground text-sm">
-                        Also index ClickUp docs in addition to tasks. ClickUp doesn't tell Omni who
-                        can open a doc, so only its creator and the owner of this API token can find
-                        it.
+                        Only the doc's creator and the token owner can find it.
                     </p>
                 </div>
             </div>
