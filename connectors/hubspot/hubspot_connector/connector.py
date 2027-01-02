@@ -64,7 +64,16 @@ class HubSpotConnector(Connector):
 
     @property
     def mcp_tool_policy(self) -> McpToolPolicy:
-        return McpToolPolicy(allowed_tools=HUBSPOT_MCP_TOOLS)
+        # Reading must not depend on how HubSpot annotates its tools.
+        return McpToolPolicy(
+            allowed_tools=HUBSPOT_MCP_TOOLS,
+            mode_overrides={
+                name: "read" for name in HUBSPOT_MCP_TOOLS - {"manage_crm_objects"}
+            },
+        )
+
+    def mcp_authentication_error(self, message: str) -> bool:
+        return "401" in message or "unauthorized" in message.lower()
 
     def oauth_config(self) -> OAuthManifestConfig:
         # The admin creates an MCP connector in HubSpot and enters its client
@@ -256,6 +265,8 @@ class HubSpotConnector(Connector):
                 deleted_at = obj["archived_at"]
                 if since_ms is None or deleted_at.timestamp() * 1000 >= since_ms:
                     await ctx.emit_deleted(f"{object_type}:{obj['id']}")
+        except AuthenticationError:
+            raise
         except HubSpotError as e:
             logger.error("Error fetching %s objects: %s", object_type, e)
             # Report the failure so user knows this object type was skipped

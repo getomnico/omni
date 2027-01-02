@@ -112,3 +112,22 @@ async def test_attributes_for_search_filters(hubspot, sync) -> None:
     assert document.attributes["priority"] == "HIGH"
     assert document.attributes["stage"] == "1"
     assert document.metadata.author == "carl@example.com"
+
+
+async def test_a_revoked_key_fails_the_sync(hubspot, mock_hubspot_server) -> None:
+    ctx = MagicMock(spec=[])
+    ctx.source_id, ctx.sync_mode = "src", SyncMode.FULL
+    ctx.is_cancelled = lambda: False
+    for method in ("emit_error", "emit_group_membership", "complete", "fail"):
+        setattr(ctx, method, AsyncMock())
+
+    async def revoke(**_: object) -> None:
+        hubspot.should_fail_auth = True
+
+    ctx.emit_group_membership.side_effect = revoke
+    await HubSpotConnector().sync(
+        {"api_url": mock_hubspot_server}, {"access_token": "token"}, None, ctx
+    )
+
+    ctx.complete.assert_not_awaited()
+    assert "Authentication failed" in ctx.fail.await_args.args[0]

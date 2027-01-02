@@ -38,6 +38,7 @@ To let people work with HubSpot from chat, Omni uses [HubSpot's MCP server](http
 
 1. In HubSpot, open Development, then MCP Connectors, and create an MCP connector. Set its redirect URL to `<your Omni address>/api/oauth/callback`.
 2. In Omni, add the client ID and secret for HubSpot under Settings, Integrations, OAuth apps.
+3. Open the HubSpot source and select **Sign in to HubSpot**. The tools appear in chat after the first person signs in.
 
 ## Syncing
 

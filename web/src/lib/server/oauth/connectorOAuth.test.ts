@@ -357,7 +357,11 @@ describe('OAuth connector helpers', () => {
             ...baseManifest,
             scopes: { hubspot: { read: [], write: [] } },
         }
-        const creds = { clientId: 'id', clientSecret: 'secret' }
+        const creds = {
+            clientId: 'id',
+            clientSecret: 'secret',
+            tokenEndpointAuthMethod: 'client_secret_post' as const,
+        }
 
         expect(takesNoScopes(config, 'hubspot')).toBe(true)
         expect(takesNoScopes(config, 'unknown')).toBe(false)
