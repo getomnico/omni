@@ -81,6 +81,7 @@ fn test_incremental_sync_flow_builds_thread_correctly() {
         messages: HashMap::from([(1, email_root.clone())]),
         skipped_uids: Default::default(),
         full_sync_run: None,
+        folder_name_decoded: true,
     };
 
     let mut by_message_id: HashMap<String, u32> =
@@ -262,6 +263,7 @@ fn test_connector_state_persistence_across_restarts() {
             messages: HashMap::from([(100, email1.clone()), (101, email2.clone())]),
             skipped_uids: [102].into_iter().collect(), // One message skipped due to size
             full_sync_run: None,
+            folder_name_decoded: true,
         },
     );
 
@@ -357,6 +359,7 @@ fn test_uidvalidity_change_clears_state() {
         },
         skipped_uids: [99].into_iter().collect(),
         full_sync_run: None,
+        folder_name_decoded: true,
     };
 
     // Server now reports different UIDVALIDITY

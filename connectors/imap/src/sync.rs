@@ -9,8 +9,8 @@ use crate::client::{ImapSession, MailFolder};
 use crate::config::{ImapAccountConfig, ImapCredentials};
 use crate::models::{
     FolderSyncState, ImapConnectorState, ParsedEmail, build_thread_connector_event,
-    generate_thread_content, parse_raw_email, resolve_new_email_thread_root, resolve_thread_root,
-    thread_document_id,
+    decode_folder_name, generate_thread_content, parse_raw_email, resolve_new_email_thread_root,
+    resolve_thread_root, thread_document_id,
 };
 
 const FETCH_BATCH_SIZE: usize = 50;
@@ -532,6 +532,7 @@ impl SyncManager {
                     messages: HashMap::new(),
                     skipped_uids: HashSet::new(),
                     full_sync_run: None,
+                    folder_name_decoded: true,
                 });
 
         // If UIDVALIDITY changed, all previously stored UIDs are invalid, so what was
@@ -580,6 +581,14 @@ impl SyncManager {
             folder_state.indexed_uids.clear();
             folder_state.skipped_uids.clear();
             folder_state.full_sync_run = Some(sync_run_id.to_string());
+        }
+
+        // Documents indexed before folder names were decoded carry the name as the server
+        // lists it, where the folder filter can't find them. They are indexed once more.
+        if !folder_state.folder_name_decoded && decode_folder_name(folder) != folder {
+            info!("Folder '{}': indexing again under its decoded name", folder);
+            folder_state.indexed_uids.clear();
+            folder_state.folder_name_decoded = true;
         }
 
         // Per-folder cache of UIDs whose body is currently loaded in
