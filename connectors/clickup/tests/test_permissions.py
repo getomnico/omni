@@ -8,7 +8,7 @@ from omni_connector.testing import count_events, get_events, wait_for_sync
 pytestmark = pytest.mark.integration
 
 
-async def test_workspace_group_membership_emitted(
+async def test_open_list_group_has_the_workspace_members(
     harness, seed, source_id, mock_clickup_api, cm_client: httpx.AsyncClient
 ):
     mock_clickup_api.add_workspace(
@@ -56,17 +56,30 @@ async def test_workspace_group_membership_emitted(
     workspace_events = [
         e
         for e in group_events
-        if e["payload"]["group_email"] == "clickup:workspace:team_1"
+        if e["payload"]["group_email"] == f"clickup:{source_id}:list:list_1"
     ]
     assert len(workspace_events) == 1
     payload = workspace_events[0]["payload"]
     assert set(payload["member_emails"]) == {"alice@test.com", "bob@test.com"}
 
 
-async def test_private_space_group_membership_emitted(
+async def test_private_list_group_has_its_readers(
     harness, seed, source_id, mock_clickup_api, cm_client: httpx.AsyncClient
 ):
-    mock_clickup_api.add_workspace("team_1", "Test Workspace")
+    mock_clickup_api.add_workspace(
+        "team_1",
+        "Test Workspace",
+        members=[
+            {
+                "user": {"id": 1, "username": "alice", "email": "alice@test.com"},
+                "role": 1,
+            },
+            {
+                "user": {"id": 10, "username": "carol", "email": "carol@test.com"},
+                "role": 3,
+            },
+        ],
+    )
     mock_clickup_api.add_space(
         "team_1",
         "space_priv",
@@ -80,6 +93,7 @@ async def test_private_space_group_membership_emitted(
         ],
     )
     mock_clickup_api.add_folderless_list("space_priv", "list_p", "Private List")
+    mock_clickup_api.set_private("list/list_p", [10], itself=False)
     mock_clickup_api.add_task(
         "team_1", task_id="task_p", name="Private task", list_id="list_p"
     )
@@ -99,13 +113,13 @@ async def test_private_space_group_membership_emitted(
     space_events = [
         e
         for e in group_events
-        if e["payload"]["group_email"] == "clickup:space:space_priv"
+        if e["payload"]["group_email"] == f"clickup:{source_id}:list:list_p"
     ]
     assert len(space_events) == 1
     assert space_events[0]["payload"]["member_emails"] == ["carol@test.com"]
 
 
-async def test_task_in_public_space_gets_workspace_group(
+async def test_task_in_open_list_gets_the_list_group(
     harness, seed, source_id, mock_clickup_api, cm_client: httpx.AsyncClient
 ):
     mock_clickup_api.add_workspace("team_1", "Test Workspace")
@@ -127,13 +141,26 @@ async def test_task_in_public_space_gets_workspace_group(
     assert len(doc_events) >= 1
 
     payload = doc_events[0]["payload"]
-    assert payload["permissions"]["groups"] == ["clickup:workspace:team_1"]
+    assert payload["permissions"]["groups"] == [f"clickup:{source_id}:list:list_pub"]
 
 
-async def test_task_in_private_space_gets_space_group(
+async def test_task_in_private_list_gets_the_list_group(
     harness, seed, source_id, mock_clickup_api, cm_client: httpx.AsyncClient
 ):
-    mock_clickup_api.add_workspace("team_1", "Test Workspace")
+    mock_clickup_api.add_workspace(
+        "team_1",
+        "Test Workspace",
+        members=[
+            {
+                "user": {"id": 1, "username": "alice", "email": "alice@test.com"},
+                "role": 1,
+            },
+            {
+                "user": {"id": 10, "username": "carol", "email": "carol@test.com"},
+                "role": 3,
+            },
+        ],
+    )
     mock_clickup_api.add_space(
         "team_1",
         "space_sec",
@@ -147,6 +174,7 @@ async def test_task_in_private_space_gets_space_group(
         ],
     )
     mock_clickup_api.add_folderless_list("space_sec", "list_sec", "Secret List")
+    mock_clickup_api.set_private("list/list_sec", [10], itself=False)
     mock_clickup_api.add_task(
         "team_1", task_id="task_sec", name="Secret task", list_id="list_sec"
     )
@@ -163,7 +191,7 @@ async def test_task_in_private_space_gets_space_group(
     assert len(doc_events) >= 1
 
     payload = doc_events[0]["payload"]
-    assert payload["permissions"]["groups"] == ["clickup:space:space_sec"]
+    assert payload["permissions"]["groups"] == [f"clickup:{source_id}:list:list_sec"]
 
 
 async def test_member_without_email_skipped(
@@ -198,7 +226,7 @@ async def test_member_without_email_skipped(
     workspace_events = [
         e
         for e in group_events
-        if e["payload"]["group_email"] == "clickup:workspace:team_1"
+        if e["payload"]["group_email"] == f"clickup:{source_id}:list:list_1"
     ]
     assert len(workspace_events) == 1
     assert workspace_events[0]["payload"]["member_emails"] == ["alice@test.com"]

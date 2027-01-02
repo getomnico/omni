@@ -1,32 +1,51 @@
 """Main ClickUpConnector class."""
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Mapping
 
 from omni_connector import (
-    SourceTypeAliases,
     ActionDefinition,
     ActionResponse,
     Connector,
+    DocumentPermissions,
     HttpMcpServer,
     OAuthManifestConfig,
     OAuthScopeSet,
     SearchOperator,
     Source,
+    SourceTypeAliases,
     SyncContext,
     SyncMode,
 )
-from .client import AuthenticationError, ClickUpClient, ClickUpError
+
+from .access import (
+    AccessReader,
+    SentState,
+    TaskGroups,
+    fingerprint,
+    remove_docs,
+    send_group,
+)
+from .client import (
+    AuthenticationError,
+    ClickUpClient,
+    ClickUpError,
+    NotAuthorizedError,
+    NotFoundError,
+)
 from .config import (
     CHECKPOINT_INTERVAL,
-    TASKS_PER_PAGE,
+    CLOCK_TOLERANCE_MS,
     CLICKUP_MCP_URL,
     CLICKUP_OAUTH_AUTH_ENDPOINT,
     CLICKUP_OAUTH_REGISTRATION_ENDPOINT,
     CLICKUP_OAUTH_RESOURCE,
     CLICKUP_OAUTH_SCOPES,
     CLICKUP_OAUTH_TOKEN_ENDPOINT,
+    READ_ALL_TASKS_INTERVAL_MS,
+    TASKS_PER_PAGE,
 )
 from .mappers import (
     HierarchyLookup,
@@ -36,14 +55,13 @@ from .mappers import (
     map_task_to_document,
 )
 from .models import (
-    ROLE_GUEST,
+    ClickUpApiDoc,
+    ClickUpApiTask,
     ClickUpSourceConfig,
-    ClickUpSpace,
     ClickUpSyncCheckpoint,
     WorkspaceProgress,
     WorkspaceSyncPhase,
     WorkspaceSyncState,
-    parse_member,
     parse_space,
 )
 
@@ -55,6 +73,7 @@ class WorkspaceTaskSyncResult:
     checkpoint: ClickUpSyncCheckpoint
     latest_task_updated_ts: int
     emitted_since_checkpoint: int
+    tasks_read_at: int | None
 
 
 @dataclass(frozen=True)
@@ -340,6 +359,15 @@ class ClickUpConnector(Connector):
             # incremental checkpoint if the connector dies before the first page.
             await ctx.save_checkpoint(sync_checkpoint.to_json())
 
+            indexed_docs = SentState(ctx, "indexed_docs")
+            task_groups = SentState(ctx, "task_groups")
+            unsent_tasks = SentState(ctx, "unsent_tasks")
+            indexed_tasks = SentState(ctx, "indexed_tasks")
+            emptied_groups = SentState(ctx, "emptied_groups")
+            token_owner_email = (
+                await client.get_token_owner_email() if config.include_docs else None
+            )
+
             for workspace in workspaces:
                 if ctx.is_cancelled():
                     await ctx.fail("Cancelled by user")
@@ -354,10 +382,19 @@ class ClickUpConnector(Connector):
                 logger.info("Syncing workspace '%s' (id=%s)", team_name, team_id)
 
                 # Build hierarchy lookup for space/folder/list names.
-                hierarchy, spaces = await self._build_hierarchy(client, team_id)
+                hierarchy = await self._build_hierarchy(client, team_id)
 
                 # Sync group memberships before documents.
-                await self._sync_group_memberships(workspace, spaces, ctx)
+                reader = AccessReader(client, workspace)
+                if not emptied_groups.is_current(team_id, "old", "empty"):
+                    await emptied_groups.prepare(team_id, ["old"])
+                    await self._empty_old_groups(ctx, team_id, hierarchy)
+                    emptied_groups.sent(team_id, "old", "empty")
+                groups = TaskGroups(ctx, task_groups, reader)
+                await groups.refresh(hierarchy.list_ids(config.space_filters))
+                if ctx.is_cancelled():
+                    await ctx.fail("Cancelled by user")
+                    return
 
                 task_result = await self._sync_workspace_tasks(
                     client=client,
@@ -366,6 +403,9 @@ class ClickUpConnector(Connector):
                     allowed_space_ids=config.space_filters,
                     base_state=base_state,
                     checkpoint=sync_checkpoint,
+                    groups=groups,
+                    unsent_tasks=unsent_tasks,
+                    indexed_tasks=indexed_tasks,
                     ctx=ctx,
                     emitted_since_checkpoint=emitted_since_checkpoint,
                 )
@@ -374,7 +414,7 @@ class ClickUpConnector(Connector):
                 if ctx.is_cancelled():
                     return
 
-                if config.include_docs:
+                if token_owner_email is not None:
                     doc_result = await self._sync_workspace_docs(
                         client=client,
                         team_id=team_id,
@@ -383,6 +423,13 @@ class ClickUpConnector(Connector):
                         base_state=base_state,
                         checkpoint=sync_checkpoint,
                         latest_task_updated_ts=task_result.latest_task_updated_ts,
+                        tasks_read_at=task_result.tasks_read_at,
+                        reader=reader,
+                        token_owner_email=token_owner_email,
+                        indexed_docs=indexed_docs,
+                        # ClickUp doesn't change a doc's `date_updated` when a
+                        # page is edited, so read all docs when all tasks are.
+                        read_all=task_result.tasks_read_at != base_state.tasks_read_at,
                         ctx=ctx,
                         emitted_since_checkpoint=emitted_since_checkpoint,
                     )
@@ -392,11 +439,13 @@ class ClickUpConnector(Connector):
                     if ctx.is_cancelled():
                         return
                 else:
+                    await remove_docs(ctx, indexed_docs, team_id, set())
                     latest_doc_updated_ts = base_state.last_doc_updated_ts
 
                 completed_state = base_state.completed(
                     latest_task_updated_ts=task_result.latest_task_updated_ts,
                     latest_doc_updated_ts=latest_doc_updated_ts,
+                    tasks_read_at=task_result.tasks_read_at,
                 )
                 sync_checkpoint = sync_checkpoint.with_workspace(
                     team_id, completed_state
@@ -404,7 +453,28 @@ class ClickUpConnector(Connector):
                 await ctx.save_checkpoint(sync_checkpoint.to_json())
                 emitted_since_checkpoint = 0
 
+            team_ids = {str(workspace["id"]) for workspace in workspaces}
+            for team_id in sorted(indexed_docs.teams() - team_ids):
+                await remove_docs(ctx, indexed_docs, team_id, set())
+            for team_id in sorted(task_groups.teams() - team_ids):
+                for key in sorted(task_groups.keys(team_id)):
+                    await send_group(ctx, task_groups, team_id, key, None)
+            for team_id in sorted(indexed_tasks.teams() - team_ids):
+                for task_id in sorted(indexed_tasks.keys(team_id)):
+                    await ctx.emit_deleted(f"clickup:task:{task_id}")
+                    indexed_tasks.sent(team_id, task_id, None)
+            for team_id in sorted(unsent_tasks.teams() - team_ids):
+                for task_id in unsent_tasks.keys(team_id):
+                    unsent_tasks.sent(team_id, task_id, None)
             await ctx.complete(checkpoint=sync_checkpoint.to_json())
+            for state in (
+                indexed_docs,
+                task_groups,
+                unsent_tasks,
+                indexed_tasks,
+                emptied_groups,
+            ):
+                await state.confirm()
             logger.info(
                 "Sync completed: %d scanned, %d emitted",
                 ctx.documents_scanned,
@@ -419,6 +489,18 @@ class ClickUpConnector(Connector):
         finally:
             await client.close()
 
+    async def _empty_old_groups(
+        self, ctx: SyncContext, team_id: str, hierarchy: HierarchyLookup
+    ) -> None:
+        """Empty the workspace and space groups used by earlier releases. Their
+        documents move to the new groups as this sync sends them."""
+        groups = [f"clickup:workspace:{team_id}"]
+        groups += [f"clickup:space:{space_id}" for space_id in hierarchy.space_ids()]
+        for group in groups:
+            await ctx.emit_group_membership(
+                group_email=group, member_emails=[], group_name=group
+            )
+
     async def _sync_workspace_tasks(
         self,
         *,
@@ -428,6 +510,9 @@ class ClickUpConnector(Connector):
         allowed_space_ids: set[str],
         base_state: WorkspaceSyncState,
         checkpoint: ClickUpSyncCheckpoint,
+        groups: TaskGroups,
+        unsent_tasks: SentState,
+        indexed_tasks: SentState,
         ctx: SyncContext,
         emitted_since_checkpoint: int,
     ) -> WorkspaceTaskSyncResult:
@@ -440,6 +525,7 @@ class ClickUpConnector(Connector):
                 checkpoint=checkpoint,
                 latest_task_updated_ts=progress.latest_task_updated_ts,
                 emitted_since_checkpoint=emitted_since_checkpoint,
+                tasks_read_at=progress.tasks_read_at,
             )
 
         resume_tasks = (
@@ -452,11 +538,56 @@ class ClickUpConnector(Connector):
             if resume_tasks
             else base_state.last_task_updated_ts
         )
-        date_updated_gt = (
-            base_state.last_task_updated_ts
-            if ctx.sync_mode == SyncMode.INCREMENTAL
-            else None
-        )
+        now = int(time.time() * 1000)
+        last_read_at = base_state.tasks_read_at
+        if resume_tasks:
+            tasks_read_at = progress.tasks_read_at
+        elif (
+            ctx.sync_mode == SyncMode.INCREMENTAL
+            and last_read_at is not None
+            and now - last_read_at < READ_ALL_TASKS_INTERVAL_MS
+        ):
+            tasks_read_at = last_read_at
+        else:
+            tasks_read_at = now
+        read_all = tasks_read_at is None or tasks_read_at != last_read_at
+        date_updated_gt = None if read_all else base_state.last_task_updated_ts
+
+        # A task can change after it was read, so the next sync has to look again
+        # for what changed since this one began.
+        if not resume_tasks:
+            latest_allowed_ts = now - CLOCK_TOLERANCE_MS
+        elif read_all and tasks_read_at is not None:
+            latest_allowed_ts = tasks_read_at - CLOCK_TOLERANCE_MS
+        else:
+            latest_allowed_ts = progress.latest_task_updated_ts
+
+        async def reread(task_ids: set[str]) -> None:
+            for task_id in sorted(task_ids):
+                if ctx.is_cancelled():
+                    return
+                await ctx.heartbeat()
+                try:
+                    task = await self._find_task(
+                        client, task_id, hierarchy, allowed_space_ids
+                    )
+                    if task is None:
+                        await ctx.emit_deleted(f"clickup:task:{task_id}")
+                        if task_id in indexed_tasks.keys(team_id):
+                            indexed_tasks.sent(team_id, task_id, None)
+                    else:
+                        await indexed_tasks.prepare(team_id, [task_id])
+                        await self._send_task(client, task, hierarchy, groups, ctx)
+                    if task_id in unsent_tasks.keys(team_id):
+                        unsent_tasks.sent(team_id, task_id, None)
+                except AuthenticationError:
+                    raise
+                except Exception as e:
+                    await ctx.emit_error(f"clickup:task:{task_id}", str(e))
+                    await unsent_tasks.prepare(team_id, [task_id])
+
+        await reread(unsent_tasks.keys(team_id))
+        listed: set[str] = set()
 
         while True:
             tasks = await client.list_tasks_page(
@@ -464,6 +595,14 @@ class ClickUpConnector(Connector):
             )
             if not tasks:
                 break
+            to_send = [
+                task["id"]
+                for task in tasks
+                if not allowed_space_ids
+                or self._task_in_allowed_space(task, hierarchy, allowed_space_ids)
+            ]
+            listed.update(to_send)
+            await indexed_tasks.prepare(team_id, to_send)
 
             offset = (
                 start_offset
@@ -477,28 +616,21 @@ class ClickUpConnector(Connector):
                         checkpoint=checkpoint,
                         latest_task_updated_ts=latest_task_updated_ts,
                         emitted_since_checkpoint=emitted_since_checkpoint,
+                        tasks_read_at=tasks_read_at,
                     )
 
                 task = tasks[index]
-                if allowed_space_ids and not self._task_in_allowed_space(
-                    task, hierarchy, allowed_space_ids
-                ):
+                if task["id"] not in listed:
                     continue
 
                 await ctx.increment_scanned()
                 try:
-                    comments = await client.get_task_comments(task["id"])
-                    content = generate_task_content(task, comments, hierarchy)
-                    content_id = await ctx.content_storage.save(content, "text/plain")
-                    doc = map_task_to_document(
-                        task, comments, content_id, team_id, hierarchy
-                    )
-                    await ctx.emit(doc)
+                    await self._send_task(client, task, hierarchy, groups, ctx)
                     emitted_since_checkpoint += 1
 
                     latest_task_updated_ts = max(
                         latest_task_updated_ts,
-                        _timestamp_ms(task.get("date_updated")),
+                        min(_timestamp_ms(task.get("date_updated")), latest_allowed_ts),
                     )
                     if emitted_since_checkpoint >= CHECKPOINT_INTERVAL:
                         checkpoint = await self._save_workspace_progress(
@@ -512,13 +644,18 @@ class ClickUpConnector(Connector):
                                 task_offset=index + 1,
                                 latest_task_updated_ts=latest_task_updated_ts,
                                 latest_doc_updated_ts=base_state.last_doc_updated_ts,
+                                tasks_read_at=tasks_read_at,
                             ),
                         )
                         emitted_since_checkpoint = 0
+                except AuthenticationError:
+                    raise
                 except Exception as e:
                     eid = f"clickup:task:{task.get('id', '?')}"
                     logger.warning("Error processing %s: %s", eid, e)
                     await ctx.emit_error(eid, str(e))
+                    # The next sync tries again, also if the task doesn't change.
+                    await unsent_tasks.prepare(team_id, [task["id"]])
 
             next_page = page + 1
             checkpoint = await self._save_workspace_progress(
@@ -532,6 +669,7 @@ class ClickUpConnector(Connector):
                     task_offset=0,
                     latest_task_updated_ts=latest_task_updated_ts,
                     latest_doc_updated_ts=base_state.last_doc_updated_ts,
+                    tasks_read_at=tasks_read_at,
                 ),
             )
             emitted_since_checkpoint = 0
@@ -540,11 +678,62 @@ class ClickUpConnector(Connector):
             page = next_page
             start_offset = 0
 
+        # A resumed sync didn't list the tasks before its checkpoint, so it can't
+        # tell which are gone. The next sync has to read all tasks again.
+        if read_all:
+            if resume_tasks:
+                tasks_read_at = last_read_at
+            else:
+                await reread(indexed_tasks.keys(team_id) - listed)
+
         return WorkspaceTaskSyncResult(
             checkpoint=checkpoint,
             latest_task_updated_ts=latest_task_updated_ts,
             emitted_since_checkpoint=emitted_since_checkpoint,
+            tasks_read_at=tasks_read_at,
         )
+
+    async def _find_task(
+        self,
+        client: ClickUpClient,
+        task_id: str,
+        hierarchy: HierarchyLookup,
+        allowed_space_ids: set[str],
+    ) -> ClickUpApiTask | None:
+        """Return the task, or None if it's gone the token's owner can't open
+        it, or its space isn't synced."""
+        try:
+            task = await client.get_task(task_id)
+        except (NotFoundError, NotAuthorizedError):
+            return None
+        if allowed_space_ids and not self._task_in_allowed_space(
+            task, hierarchy, allowed_space_ids
+        ):
+            return None
+        return task
+
+    async def _send_task(
+        self,
+        client: ClickUpClient,
+        task: ClickUpApiTask,
+        hierarchy: HierarchyLookup,
+        groups: TaskGroups,
+        ctx: SyncContext,
+    ) -> None:
+        own_access = await client.has_own_access(groups.team_id, task)
+        try:
+            group = await groups.group_for(task, own_access)
+            comments = await client.get_task_comments(task["id"])
+            content = generate_task_content(task, comments, hierarchy)
+            content_id = await ctx.content_storage.save(content, "text/plain")
+            await ctx.emit(
+                map_task_to_document(task, comments, content_id, group, hierarchy)
+            )
+        except Exception:
+            # The task may have moved or changed access since it was indexed, so the
+            # old copy can't stay until the task can be sent again.
+            await ctx.emit_deleted(f"clickup:task:{task['id']}")
+            raise
 
     async def _sync_workspace_docs(
         self,
@@ -555,7 +744,12 @@ class ClickUpConnector(Connector):
         allowed_space_ids: set[str],
         base_state: WorkspaceSyncState,
         checkpoint: ClickUpSyncCheckpoint,
+        tasks_read_at: int | None,
         latest_task_updated_ts: int,
+        reader: AccessReader,
+        token_owner_email: str,
+        indexed_docs: SentState,
+        read_all: bool,
         ctx: SyncContext,
         emitted_since_checkpoint: int,
     ) -> WorkspaceDocSyncResult:
@@ -570,14 +764,49 @@ class ClickUpConnector(Connector):
         )
         date_updated_gt = (
             base_state.last_doc_updated_ts
-            if ctx.sync_mode == SyncMode.INCREMENTAL
+            if ctx.sync_mode == SyncMode.INCREMENTAL and not read_all
             else None
         )
 
+        # A doc can change while the sync runs, after it was listed.
+        latest_allowed_ts = int(time.time() * 1000) - CLOCK_TOLERANCE_MS
+        listed: set[str] = set()
         while True:
             docs, next_cursor = await client.list_docs_page(team_id, cursor)
-            if not docs:
-                break
+            if allowed_space_ids:
+                docs = [
+                    doc
+                    for doc in docs
+                    if hierarchy.get_doc_space_id(doc) in allowed_space_ids
+                ]
+            listed.update(doc["id"] for doc in docs)
+            permissions = await self._read_doc_permissions(
+                docs, reader, token_owner_email, ctx
+            )
+            # Docs whose access couldn't be read keep what they have until the next
+            # sync, which tries again.
+            to_send = {
+                doc["id"]
+                for doc in docs
+                if doc["id"] in permissions
+                and (
+                    date_updated_gt is None
+                    or _timestamp_ms(doc.get("date_updated")) > date_updated_gt
+                    or not indexed_docs.is_current(
+                        team_id,
+                        doc["id"],
+                        fingerprint(permissions[doc["id"]].users),
+                    )
+                )
+            }
+            await indexed_docs.prepare(
+                team_id,
+                (
+                    doc["id"]
+                    for doc in docs
+                    if doc["id"] in to_send or doc["id"] not in permissions
+                ),
+            )
 
             offset = (
                 start_offset
@@ -594,24 +823,28 @@ class ClickUpConnector(Connector):
                     )
 
                 clickup_doc = docs[index]
-                if allowed_space_ids and not self._doc_in_allowed_space(
-                    clickup_doc, hierarchy, allowed_space_ids
-                ):
+                doc_id = clickup_doc["id"]
+                if doc_id not in to_send:
                     continue
-
                 doc_updated_ts = _timestamp_ms(clickup_doc.get("date_updated"))
-                if date_updated_gt is not None and doc_updated_ts <= date_updated_gt:
-                    continue
 
                 await ctx.increment_scanned()
                 try:
-                    pages = await client.get_doc_pages(team_id, clickup_doc["id"])
+                    pages = await client.get_doc_pages(team_id, doc_id)
                     content = generate_doc_content(clickup_doc, pages)
                     content_id = await ctx.content_storage.save(content, "text/plain")
-                    doc = map_doc_to_document(clickup_doc, content, content_id, team_id)
+                    doc = map_doc_to_document(
+                        clickup_doc, content, content_id, team_id, permissions[doc_id]
+                    )
                     await ctx.emit(doc)
+                    indexed_docs.sent(
+                        team_id, doc_id, fingerprint(permissions[doc_id].users)
+                    )
                     emitted_since_checkpoint += 1
-                    latest_doc_updated_ts = max(latest_doc_updated_ts, doc_updated_ts)
+                    latest_doc_updated_ts = max(
+                        latest_doc_updated_ts,
+                        min(doc_updated_ts, latest_allowed_ts),
+                    )
 
                     if emitted_since_checkpoint >= CHECKPOINT_INTERVAL:
                         checkpoint = await self._save_workspace_progress(
@@ -627,6 +860,7 @@ class ClickUpConnector(Connector):
                                 doc_offset=index + 1,
                                 latest_task_updated_ts=latest_task_updated_ts,
                                 latest_doc_updated_ts=latest_doc_updated_ts,
+                                tasks_read_at=tasks_read_at,
                             ),
                         )
                         emitted_since_checkpoint = 0
@@ -646,6 +880,7 @@ class ClickUpConnector(Connector):
                     doc_offset=0,
                     latest_task_updated_ts=latest_task_updated_ts,
                     latest_doc_updated_ts=latest_doc_updated_ts,
+                    tasks_read_at=tasks_read_at,
                 ),
             )
             emitted_since_checkpoint = 0
@@ -654,11 +889,32 @@ class ClickUpConnector(Connector):
             cursor = next_cursor
             start_offset = 0
 
+        # A resumed listing starts halfway. The next sync sees all docs again.
+        if not resume_docs:
+            await remove_docs(ctx, indexed_docs, team_id, listed)
+
         return WorkspaceDocSyncResult(
             checkpoint=checkpoint,
             latest_doc_updated_ts=latest_doc_updated_ts,
             emitted_since_checkpoint=emitted_since_checkpoint,
         )
+
+    async def _read_doc_permissions(
+        self,
+        docs: list[ClickUpApiDoc],
+        reader: AccessReader,
+        token_owner_email: str,
+        ctx: SyncContext,
+    ) -> dict[str, DocumentPermissions]:
+        permissions: dict[str, DocumentPermissions] = {}
+        for doc in docs:
+            try:
+                permissions[doc["id"]] = await reader.doc_permissions(
+                    doc, token_owner_email
+                )
+            except ClickUpError as e:
+                await ctx.emit_error(f"clickup:doc:{doc['id']}", str(e))
+        return permissions
 
     async def _save_workspace_progress(
         self,
@@ -686,130 +942,40 @@ class ClickUpConnector(Connector):
         space_id = hierarchy.get(list_id).get("space_id", "")
         return bool(space_id and space_id in allowed_space_ids)
 
-    def _doc_in_allowed_space(
-        self,
-        clickup_doc: Mapping[str, object],
-        hierarchy: HierarchyLookup,
-        allowed_space_ids: set[str],
-    ) -> bool:
-        parent = clickup_doc.get("parent")
-        if not isinstance(parent, dict):
-            return False
-
-        parent_id = str(parent.get("id", ""))
-        parent_type = str(parent.get("type", ""))
-        if not parent_id:
-            return False
-
-        # ClickUp Docs parent types: 4=Space, 5=Folder, 6=List, 12=Workspace.
-        if parent_type == "4":
-            space_id = parent_id
-        elif parent_type == "5":
-            space_id = hierarchy.get_folder_space_id(parent_id)
-        elif parent_type == "6":
-            space_id = hierarchy.get(parent_id).get("space_id", "")
-        else:
-            space_id = ""
-
-        return bool(space_id and space_id in allowed_space_ids)
-
     async def _build_hierarchy(
         self, client: ClickUpClient, team_id: str
-    ) -> tuple[HierarchyLookup, list[ClickUpSpace]]:
+    ) -> HierarchyLookup:
         """Pre-fetch workspace hierarchy to build a list_id → names lookup."""
         hierarchy = HierarchyLookup()
-        parsed_spaces: list[ClickUpSpace] = []
-        try:
-            raw_spaces = await client.list_spaces(team_id)
-            for raw_space in raw_spaces:
-                space = parse_space(raw_space)
-                parsed_spaces.append(space)
-                hierarchy.register_space(space.id, space.private, team_id)
+        raw_spaces = await client.list_spaces(team_id)
+        for raw_space in raw_spaces:
+            space = parse_space(raw_space)
+            hierarchy.register_space(space.id)
 
-                # Lists inside folders
-                folders = await client.list_folders(space.id)
-                for folder in folders:
-                    folder_id = str(folder["id"])
-                    hierarchy.register_folder(folder_id, space.id)
-                    folder_name = folder.get("name", "")
-                    lists = await client.list_lists_in_folder(folder_id)
-                    for lst in lists:
-                        hierarchy.register_list(
-                            lst["id"],
-                            lst.get("name", ""),
-                            space.name,
-                            folder_name,
-                            space_id=space.id,
-                        )
-
-                # Folderless lists
-                folderless = await client.list_folderless_lists(space.id)
-                for lst in folderless:
+            # Lists inside folders
+            folders = await client.list_folders(space.id)
+            for folder in folders:
+                folder_id = str(folder["id"])
+                hierarchy.register_folder(folder_id, space.id)
+                folder_name = folder.get("name", "")
+                lists = await client.list_lists_in_folder(folder_id)
+                for lst in lists:
                     hierarchy.register_list(
                         lst["id"],
                         lst.get("name", ""),
                         space.name,
+                        folder_name,
                         space_id=space.id,
                     )
-        except ClickUpError as e:
-            logger.warning(
-                "Failed to build full hierarchy for workspace %s: %s", team_id, e
-            )
 
-        return hierarchy, parsed_spaces
-
-    async def _sync_group_memberships(
-        self,
-        workspace: Mapping[str, object],
-        spaces: list[ClickUpSpace],
-        ctx: SyncContext,
-    ) -> None:
-        """Emit group membership events for workspace and private spaces."""
-        team_id = str(workspace["id"])
-        team_name = workspace.get("name", team_id)
-
-        # Workspace-level group: all non-guest members
-        workspace_emails: list[str] = []
-        for raw_member in workspace.get("members", []):
-            member = parse_member(raw_member)
-            if member.role == ROLE_GUEST:
-                continue
-            if not member.email:
-                logger.warning(
-                    "Workspace member %s (id=%s) has no email, skipping",
-                    member.username,
-                    member.user_id,
+            # Folderless lists
+            folderless = await client.list_folderless_lists(space.id)
+            for lst in folderless:
+                hierarchy.register_list(
+                    lst["id"],
+                    lst.get("name", ""),
+                    space.name,
+                    space_id=space.id,
                 )
-                continue
-            workspace_emails.append(member.email.lower())
 
-        if workspace_emails:
-            await ctx.emit_group_membership(
-                group_email=f"clickup:workspace:{team_id}",
-                member_emails=workspace_emails,
-                group_name=team_name,
-            )
-
-        # Private space groups
-        for space in spaces:
-            if not space.private:
-                continue
-
-            space_emails: list[str] = []
-            for member in space.members:
-                if not member.email:
-                    logger.warning(
-                        "Space '%s' member %s (id=%s) has no email, skipping",
-                        space.name,
-                        member.username,
-                        member.user_id,
-                    )
-                    continue
-                space_emails.append(member.email.lower())
-
-            if space_emails:
-                await ctx.emit_group_membership(
-                    group_email=f"clickup:space:{space.id}",
-                    member_emails=space_emails,
-                    group_name=space.name,
-                )
+        return hierarchy

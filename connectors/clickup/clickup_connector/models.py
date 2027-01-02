@@ -4,11 +4,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Mapping, TypedDict
+from typing import Mapping, TypedDict
 
-
-ROLE_GUEST = 4
+MEMBER_ROLES = {1, 2, 3}  # Owner, admin and member
 CHECKPOINT_VERSION = 2
+
+DOC_PARENT_SPACE = 4
+DOC_PARENT_FOLDER = 5
+DOC_PARENT_LIST = 6
+
+# What a doc's parent is called in the access API. Everything (7) and the
+# workspace itself (12) are open to all its members.
+DOC_PARENT_KINDS: dict[int, str | None] = {
+    1: "task",
+    DOC_PARENT_SPACE: "space",
+    DOC_PARENT_FOLDER: "folder",
+    DOC_PARENT_LIST: "list",
+    7: None,
+    12: None,
+}
 
 
 @dataclass(frozen=True)
@@ -23,8 +37,6 @@ class ClickUpMember:
 class ClickUpSpace:
     id: str
     name: str
-    private: bool
-    members: list[ClickUpMember] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,7 @@ class WorkspaceProgress:
     doc_offset: int = 0
     latest_task_updated_ts: int = 0
     latest_doc_updated_ts: int = 0
+    tasks_read_at: int | None = None
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "WorkspaceProgress | None":
@@ -82,6 +95,7 @@ class WorkspaceProgress:
             doc_offset=_int_value(raw.get("doc_offset")),
             latest_task_updated_ts=_int_value(raw.get("latest_task_updated_ts")),
             latest_doc_updated_ts=_int_value(raw.get("latest_doc_updated_ts")),
+            tasks_read_at=_optional_int(raw.get("tasks_read_at")),
         )
 
     def to_json(self) -> dict[str, object]:
@@ -92,6 +106,7 @@ class WorkspaceProgress:
             "doc_offset": self.doc_offset,
             "latest_task_updated_ts": self.latest_task_updated_ts,
             "latest_doc_updated_ts": self.latest_doc_updated_ts,
+            "tasks_read_at": self.tasks_read_at,
         }
         if self.doc_cursor is not None:
             data["doc_cursor"] = self.doc_cursor
@@ -103,6 +118,8 @@ class WorkspaceSyncState:
     last_task_updated_ts: int = 0
     last_doc_updated_ts: int = 0
     in_progress: WorkspaceProgress | None = None
+    # When all tasks were last read, or None if an older release did it.
+    tasks_read_at: int | None = None
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "WorkspaceSyncState":
@@ -119,6 +136,7 @@ class WorkspaceSyncState:
             or old_last_updated,
             last_doc_updated_ts=_int_value(raw.get("last_doc_updated_ts")),
             in_progress=progress,
+            tasks_read_at=_optional_int(raw.get("tasks_read_at")),
         )
 
     def with_progress(self, progress: WorkspaceProgress) -> "WorkspaceSyncState":
@@ -126,17 +144,20 @@ class WorkspaceSyncState:
             last_task_updated_ts=self.last_task_updated_ts,
             last_doc_updated_ts=self.last_doc_updated_ts,
             in_progress=progress,
+            tasks_read_at=self.tasks_read_at,
         )
 
     def completed(
         self,
         latest_task_updated_ts: int,
         latest_doc_updated_ts: int,
+        tasks_read_at: int | None,
     ) -> "WorkspaceSyncState":
         return WorkspaceSyncState(
             last_task_updated_ts=max(self.last_task_updated_ts, latest_task_updated_ts),
             last_doc_updated_ts=max(self.last_doc_updated_ts, latest_doc_updated_ts),
             in_progress=None,
+            tasks_read_at=tasks_read_at,
         )
 
     def to_json(self) -> dict[str, object]:
@@ -145,6 +166,7 @@ class WorkspaceSyncState:
             "last_doc_updated_ts": self.last_doc_updated_ts,
             # Keep the legacy key populated for compatibility with older code/tests.
             "last_updated_ts": self.last_task_updated_ts,
+            "tasks_read_at": self.tasks_read_at,
         }
         if self.in_progress is not None:
             data["in_progress"] = self.in_progress.to_json()
@@ -219,19 +241,15 @@ def parse_member(raw: Mapping[str, object]) -> ClickUpMember:
         user_id=str(user.get("id", "")),
         username=str(user.get("username", "")),
         email=_optional_str(user.get("email")),
-        role=_int_value(raw.get("role")),
+        role=_int_value(user.get("role", raw.get("role"))),
     )
 
 
 def parse_space(raw: Mapping[str, object]) -> ClickUpSpace:
     """Parse a raw ClickUp API space dict into a ClickUpSpace."""
-    members_value = raw.get("members")
-    members = members_value if isinstance(members_value, list) else []
     return ClickUpSpace(
         id=str(raw["id"]),
         name=str(raw.get("name", "")),
-        private=raw.get("private") is True,
-        members=[parse_member(m) for m in members if isinstance(m, Mapping)],
     )
 
 
@@ -331,8 +349,15 @@ class ClickUpApiComment(TypedDict, total=False):
     date: int
 
 
+class ClickUpApiDocParent(TypedDict):
+    id: str
+    type: int
+
+
 class ClickUpApiDoc(TypedDict, total=False):
     id: str
+    creator: int
+    parent: ClickUpApiDocParent
     name: str
     date_created: int
     date_updated: int
@@ -343,6 +368,10 @@ class ClickUpApiDocPage(TypedDict, total=False):
     name: str
     content: str
     pages: list["ClickUpApiDocPage"]
+
+
+def _optional_int(value: object) -> int | None:
+    return value if isinstance(value, int) else None
 
 
 def _int_value(value: object) -> int:
