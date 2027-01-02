@@ -47,6 +47,10 @@ pub struct FolderSyncState {
     /// The sync run of the last full sync that reached this folder.
     #[serde(default)]
     pub full_sync_run: Option<String>,
+    /// Whether the folder's documents carry its decoded name. Checkpoints from before
+    /// names were decoded don't have this.
+    #[serde(default)]
+    pub folder_name_decoded: bool,
 }
 
 impl ImapConnectorState {
