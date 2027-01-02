@@ -15,7 +15,11 @@ describe('POST /api/v1/search admin API-key authorization', () => {
             request: new Request('http://localhost/api/v1/search', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query: 'all docs', admin_access: false }),
+                body: JSON.stringify({
+                    query: 'all docs',
+                    admin_access: false,
+                    admin_user_id: 'other',
+                }),
             }),
             fetch,
             locals: {
@@ -30,6 +34,7 @@ describe('POST /api/v1/search admin API-key authorization', () => {
         const [, init] = fetch.mock.calls[0]
         expect(JSON.parse(String(init.body))).toMatchObject({
             admin_access: true,
+            admin_user_id: 'key-user',
             source_types: ['google_drive'],
             include_facets: false,
         })

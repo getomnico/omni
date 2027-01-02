@@ -5,6 +5,7 @@ import { error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { logger } from '$lib/server/logger.js'
 import { onSyncRunUpdate } from '$lib/server/sync-run-updates.js'
+import { USER_LOGIN_MARKER } from '$lib/user-login'
 
 type SourceId = string
 
@@ -126,7 +127,11 @@ export const GET: RequestHandler = async ({ url, locals }) => {
                             sr.documents_updated AS "documentsUpdated",
                             sr.started_at AS "startedAt",
                             sr.completed_at AS "completedAt",
-                            sr.error_message AS "errorMessage"
+                            CASE
+                                WHEN s.config ? ${USER_LOGIN_MARKER}::text AND s.created_by <> ${userId}
+                                THEN NULL
+                                ELSE sr.error_message
+                            END AS "errorMessage"
                         FROM sources s
                         LEFT JOIN LATERAL (
                             SELECT *

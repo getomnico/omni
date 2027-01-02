@@ -1,6 +1,7 @@
 //! A caller must not be able to choose the server that the stored login is sent to.
 
-use omni_connector_sdk::{Connector, ServiceCredential, Source};
+use omni_connector_sdk::{Connector, ServiceCredential, Source, SourceScope};
+use omni_nextcloud_connector::client::NextcloudClient;
 use omni_nextcloud_connector::connector::NextcloudConnector;
 use serde_json::{Value as JsonValue, json};
 use wiremock::matchers::{method, path};
@@ -101,4 +102,43 @@ async fn an_action_without_a_saved_source_is_refused() {
 
     assert!(result.is_err());
     assert!(caller.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_users_own_login_never_goes_to_this_machine() {
+    let server = MockServer::start().await;
+    let mut personal = source(&server.uri());
+    personal.scope = SourceScope::User;
+    let saved = run("validate_credentials", json!({}), Some(personal)).await;
+    assert!(saved.is_err());
+
+    // Before the source exists, the server comes with the login.
+    let mut login = credential();
+    login.config = json!({ "server_url": server.uri() });
+    let check = NextcloudConnector::new()
+        .execute_action("validate_credentials", json!({}), Some(login), None, None)
+        .await;
+    assert!(check.is_err());
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_a_refusal_counts_as_a_wrong_login() {
+    for (status, accepted) in [
+        (207, Some(true)),
+        (401, Some(false)),
+        (404, Some(false)),
+        (429, None),
+        (503, None),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("PROPFIND"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let client = NextcloudClient::new("alice", "secret");
+        let result = client.validate_credentials(&server.uri()).await;
+        assert_eq!(result.ok(), accepted, "{status}");
+    }
 }

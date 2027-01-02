@@ -17,7 +17,7 @@ use shared::db::repositories::{
     ConnectorOrigin, ConnectorRegistration, ConnectorRegistryRepository, DeliveryMode,
     RegisteredConnector, SourceTypeRegistration,
 };
-use shared::models::{AccessMode, IntegrationType, SourceTypeAliases};
+use shared::models::{AccessMode, IntegrationType, SourceTypeAliases, UserLogin};
 use tracing::{info, warn};
 
 use crate::models::ConnectorManifest;
@@ -39,6 +39,8 @@ pub struct CatalogConnector {
     /// reads its fields.
     #[serde(default)]
     pub oauth: Option<JsonValue>,
+    #[serde(default)]
+    pub user_login: Option<UserLogin>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,6 +70,7 @@ pub struct ConnectorSetupManifest {
     pub source_type_aliases: Vec<SourceTypeAliases>,
     pub access_modes: Vec<AccessMode>,
     pub oauth: Option<JsonValue>,
+    pub user_login: Option<UserLogin>,
 }
 
 /// The `/connectors/catalog` response.
@@ -98,6 +101,7 @@ impl From<&ConnectorManifest> for ConnectorSetupManifest {
             source_type_aliases: manifest.source_type_aliases.clone(),
             access_modes: manifest.access_modes.clone(),
             oauth: manifest.oauth.clone(),
+            user_login: manifest.user_login.clone(),
         }
     }
 }
@@ -125,6 +129,7 @@ impl From<&CatalogConnector> for ConnectorSetupManifest {
                 .collect(),
             access_modes: connector.access_modes.clone(),
             oauth: connector.oauth.clone(),
+            user_login: connector.user_login.clone(),
         }
     }
 }
@@ -140,6 +145,7 @@ impl From<&RegisteredConnector> for ConnectorSetupManifest {
             source_type_aliases: Vec::new(),
             access_modes: Vec::new(),
             oauth: None,
+            user_login: None,
         }
     }
 }

@@ -418,6 +418,40 @@ class ConnectorSourceCapabilities(BaseModel):
     skills: list[ConnectorSkillDefinition] = Field(default_factory=list)
 
 
+class UserLoginServer(BaseModel):
+    # The source setting that holds the server's URL.
+    key: str
+    placeholder: str
+
+
+class UserLoginField(BaseModel):
+    key: str
+    label: str
+    # Hidden while the user types it, and the only kind that can be changed later.
+    secret: bool = False
+    help: str | None = None
+
+
+class UserLogin(BaseModel):
+    """Lets users connect their own account with a login of the app.
+
+    An admin turns it on and lists the servers that users may connect to. Only the owner can
+    find the documents of such a source, whatever the connector sends.
+    """
+
+    provider: str
+    auth_type: str
+    server: UserLoginServer
+    # What the user enters, as keys of the stored credentials.
+    fields: list[UserLoginField]
+    # A read action that checks the login before it is stored, and returns `authenticated`. It
+    # gets the server in the credential's `config`, because there is no source yet.
+    check_action: str
+    docs_url: str | None = None
+    # Whether an organization-wide source already covers what a user would connect.
+    replaced_by_org_source: bool = False
+
+
 class ConnectorManifest(BaseModel):
     name: str
     display_name: str
@@ -447,6 +481,7 @@ class ConnectorManifest(BaseModel):
     oauth: OAuthManifestConfig | None = None
     # Ways this deployment lets users grant access to data. Empty means unrestricted.
     access_modes: list[AccessMode] = Field(default_factory=list)
+    user_login: UserLogin | None = None
 
 
 class ManifestSourceContext(BaseModel):

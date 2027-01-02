@@ -9,6 +9,7 @@ pub mod manifest_registry;
 pub mod models;
 pub mod remote_mcp;
 pub mod scheduler;
+pub mod sole_reader;
 pub mod source_cleanup;
 pub mod sync_circuit_breaker;
 pub mod sync_manager;

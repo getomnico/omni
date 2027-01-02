@@ -7,7 +7,9 @@ pub use crate::models::TriggerType;
 use dashmap::DashMap;
 use redis::Client as RedisClient;
 use shared::db::error::DatabaseError;
-use shared::db::repositories::{ConnectorRegistryRepository, DeliveryMode, SyncRunRepository};
+use shared::db::repositories::{
+    ConnectorRegistryRepository, DeliveryMode, SourceReaders, SyncRunRepository,
+};
 use shared::models::{IntegrationType, SyncSlotClass, SyncStatus, SyncType};
 use shared::{DatabasePool, Repository, SourceRepository};
 use sqlx::PgPool;
@@ -96,6 +98,16 @@ impl SyncManager {
         }
 
         if source.integration_type == IntegrationType::RemoteMcp {
+            return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
+        }
+
+        // Its events would be refused, so the login isn't used either.
+        let readers = source_repo
+            .find_readers(source_id)
+            .await
+            .map_err(|e| SyncError::DatabaseError(e.to_string()))?;
+        if readers == SourceReaders::Unknown {
+            warn!("Source {source_id} has a user's login, but not the setting that goes with it");
             return Err(SyncError::SourceDoesNotSync(source_id.to_string()));
         }
 

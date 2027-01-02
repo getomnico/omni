@@ -841,6 +841,49 @@ pub struct ConnectorSkillDefinition {
     pub mcp_prompt: Option<String>,
 }
 
+/// Lets users connect their own account with a login of the app, such as a username and a
+/// password. An admin turns it on and lists the servers that users may connect to.
+///
+/// Only the owner can find the documents of such a source, whatever the connector sends.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserLogin {
+    /// Provider and type of the stored credentials.
+    pub provider: ServiceProvider,
+    pub auth_type: AuthType,
+    pub server: UserLoginServer,
+    /// What the user enters, as keys of the stored credentials.
+    pub fields: Vec<UserLoginField>,
+    /// A read action that checks the login before it is stored, and returns `authenticated`. It
+    /// gets the server in the credential's `config`, because there is no source yet.
+    pub check_action: String,
+    #[serde(default)]
+    pub docs_url: Option<String>,
+    /// Whether an organization-wide source already covers what a user would connect.
+    #[serde(default)]
+    pub replaced_by_org_source: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserLoginServer {
+    /// The source setting that holds the server's URL.
+    pub key: String,
+    pub placeholder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserLoginField {
+    pub key: String,
+    pub label: String,
+    /// Hidden while the user types it, and the only kind that can be changed later.
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub help: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorManifest {
     pub name: String,
@@ -898,6 +941,8 @@ pub struct ConnectorManifest {
     /// connector doesn't restrict them.
     #[serde(default)]
     pub access_modes: Vec<AccessMode>,
+    #[serde(default)]
+    pub user_login: Option<UserLogin>,
     /// Keys of the source's admin credential settings (its non-secret
     /// `config`) that connector-manager sends with each action, in
     /// `ActionRequest::credential_settings`. A connector may only read the

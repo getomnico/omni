@@ -25,6 +25,8 @@
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
     import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
     import ConnectorNotEnabledDialog from '$lib/components/connectors/connector-not-enabled-dialog.svelte'
+    import UserLoginDialog from '$lib/components/connectors/user-login-dialog.svelte'
+    import { changeLoginLabel, hasUserLogin, type UserLoginForm } from '$lib/user-login'
     import { needsEnabling } from '$lib/connector-enablement'
     import { getSourceIconPath } from '$lib/utils/icons'
     import { getSourceNoun } from '$lib/utils/sources'
@@ -248,6 +250,14 @@
 
     type AvailableConnector = (typeof data.availableToConnect)[number]
 
+    let activeLogin = $state<{ form: UserLoginForm; sourceId: string | null } | null>(null)
+
+    async function loginDone() {
+        toast.success(activeLogin?.sourceId ? 'Saved' : `${activeLogin?.form.name} connected`)
+        activeLogin = null
+        await invalidateAll()
+    }
+
     let notEnabled = $state<{ id: string; name: string } | null>(null)
 
     function startConnect(connector: AvailableConnector) {
@@ -255,7 +265,9 @@
             notEnabled = connector
             return
         }
-        if (connector.id === 'google') {
+        if (connector.userLogin) {
+            activeLogin = { form: connector.userLogin, sourceId: null }
+        } else if (connector.id === 'google') {
             showGoogleOAuthSetup = true
         } else if (connector.id === 'windshift') {
             showWindshiftSetup = true
@@ -368,6 +380,9 @@
                         {@const isDrivePending =
                             source.sourceType === 'google_drive' &&
                             (source.config as GoogleDriveSourceConfig).index_scope === 'pending'}
+                        {@const loginForm = hasUserLogin(source)
+                            ? data.userLoginForms[source.sourceType]
+                            : undefined}
                         {@const isDuplicate = data.duplicateSourceIds.includes(source.id)}
                         {@const state = sourceRowState({
                             isActive: source.isActive,
@@ -442,6 +457,17 @@
                                                 {isDrivePending
                                                     ? 'Choose folders'
                                                     : 'Manage folders'}
+                                            </DropdownMenu.Item>
+                                            <DropdownMenu.Separator />
+                                        {/if}
+                                        {#if loginForm}
+                                            <DropdownMenu.Item
+                                                onSelect={() =>
+                                                    (activeLogin = {
+                                                        form: loginForm,
+                                                        sourceId: source.id,
+                                                    })}>
+                                                {changeLoginLabel(loginForm.fields)}
                                             </DropdownMenu.Item>
                                             <DropdownMenu.Separator />
                                         {/if}
@@ -654,6 +680,14 @@
         deployment={data.connectorDeployment}
         isAdmin={data.user.role === 'admin'}
         onClose={() => (notEnabled = null)} />
+{/if}
+
+{#if activeLogin}
+    <UserLoginDialog
+        form={activeLogin.form}
+        sourceId={activeLogin.sourceId}
+        onDone={loginDone}
+        onClose={() => (activeLogin = null)} />
 {/if}
 
 <GoogleOAuthSetup

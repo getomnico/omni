@@ -7,6 +7,7 @@ import { logger } from '$lib/server/logger'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { supportsDataSync } from '$lib/types'
 import { isSyncDisabledConfig } from '$lib/utils/sources'
+import { requireOwnerOfUserLogin } from '$lib/server/sources/user-login-guard'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
 
 type SyncMode = 'incremental' | 'full'
@@ -51,6 +52,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
         if (!source || source.isDeleted) {
             throw error(404, 'Source not found')
         }
+        requireOwnerOfUserLogin(locals.user, source)
         if (
             locals.user.role !== 'admin' &&
             (source.scope !== 'user' || source.createdBy !== locals.user.id)

@@ -4,6 +4,7 @@ import { getConfig } from '$lib/server/config'
 import { getConnectorConfigPublic } from '$lib/server/db/connector-configs'
 import type { OAuthManifestConfig } from '$lib/server/oauth/connectorOAuth'
 import type { AccessMode, IntegrationType } from '$lib/types'
+import type { UserLogin } from '$lib/user-login'
 
 /// Every pull connector the connector manager knows, whether or not its
 /// container runs. A running connector's entry comes from its live manifest;
@@ -23,6 +24,7 @@ export interface ConnectorSetupManifest {
     source_types: string[]
     access_modes: AccessMode[]
     oauth: OAuthManifestConfig | null
+    user_login: UserLogin | null
 }
 
 /// A catalog OAuth block may name `{base_url}` where the endpoints depend on

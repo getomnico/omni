@@ -2,7 +2,8 @@ use crate::AppState;
 use crate::people_extractor;
 use anyhow::{Context, Result};
 use shared::db::repositories::{
-    DocumentRepository, GroupRepository, PersonRepository, SyncRunRepository,
+    DocumentRepository, GroupRepository, PersonRepository, SourceReaders, SourceRepository,
+    SyncRunRepository,
 };
 use shared::embedding_queue::EmbeddingQueue;
 use shared::models::{
@@ -1246,6 +1247,9 @@ impl QueueProcessor {
 
         let mut manifest_cache: HashMap<String, shared::models::ConnectorManifest> = HashMap::new();
         let mut seen: HashMap<String, shared::PersonUpsert> = HashMap::new();
+        // Names and addresses in documents that only their owner may read stay out of the directory.
+        let source_repo = SourceRepository::new(self.state.db_pool.pool());
+        let mut feeds_directory: HashMap<String, bool> = HashMap::new();
 
         for event_item in events {
             let event: ConnectorEvent = match serde_json::from_value(event_item.payload.clone()) {
@@ -1254,6 +1258,20 @@ impl QueueProcessor {
             };
 
             let source_id = event.source_id().to_string();
+
+            if !feeds_directory.contains_key(&source_id) {
+                let feeds = match source_repo.find_readers(&source_id).await {
+                    Ok(readers) => readers == SourceReaders::AsSent,
+                    Err(e) => {
+                        warn!("Leaving source {source_id} out of the people directory: {e}");
+                        false
+                    }
+                };
+                feeds_directory.insert(source_id.clone(), feeds);
+            }
+            if !feeds_directory[&source_id] {
+                continue;
+            }
 
             // Look up manifest for this source's connector (cached per batch)
             if !manifest_cache.contains_key(&source_id) {

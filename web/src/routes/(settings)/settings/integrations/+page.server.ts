@@ -13,7 +13,6 @@ import {
 import { SourceType, supportsDataSync } from '$lib/types'
 import type { FolderPathFilter } from '$lib/components/google-drive-folder-selector.types'
 import { getConfig } from '$lib/server/config'
-import { orgSourceCoversUser } from '$lib/connector-setup'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
 import { orgConnectionRows } from '$lib/server/sources/org-connections'
 import { fetchToolConnectors, type ToolConnector } from '$lib/server/sources/tools'
@@ -94,6 +93,8 @@ export const load: PageServerLoad = async ({ locals }) => {
         missingOAuthApps,
         providedByOrg,
         connectorNameBySourceType,
+        userLoginForms,
+        duplicateSourceIds,
     } = await loadPersonalConnectorOffers({ email, userSources, logger: locals.logger })
     const connectorRunState = await fetchConnectorRunState().catch(
         (error): ConnectorRunState | null => {
@@ -115,18 +116,6 @@ export const load: PageServerLoad = async ({ locals }) => {
         locals.user.id,
     )
 
-    // An admin can widen the org filter after someone connected their own
-    // account. Nothing is removed for them; they are asked to disconnect.
-    const duplicateSourceIds = userSources
-        .filter((source) =>
-            orgSources.some(
-                (orgSource) =>
-                    orgSource.sourceType === source.sourceType &&
-                    orgSourceCoversUser(orgSource, email),
-            ),
-        )
-        .map((source) => source.id)
-
     const connectorDeployment = await fetchConnectorDeployment().catch(
         (error): ConnectorDeployment | null => {
             locals.logger.warn('Failed to read how connectors are deployed', error)
@@ -145,6 +134,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         missingOAuthApps,
         orgRows,
         duplicateSourceIds,
+        userLoginForms: Object.fromEntries(userLoginForms),
         skipApprovalsEnabled: await skipApprovalsEnabled(),
         alwaysAllowedActions: (await listAlwaysAllowedActions(locals.user.id)).map(
             (action): AlwaysAllowedActionView => ({

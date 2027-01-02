@@ -82,8 +82,8 @@
                     <ListRow title={offer.name} meta={offer.description}>
                         {#snippet icon()}<ConnectorLogo connectorId={offer.id} />{/snippet}
                         {#snippet trailing()}
-                            {#if offer.id === 'windshift'}
-                                <!-- Windshift asks for its server address first, which its Connections page handles. -->
+                            {#if offer.id === 'windshift' || offer.userLogin}
+                                <!-- These ask for a server or a login first, which the Connections page handles. -->
                                 <Button
                                     href={connectionsHref}
                                     variant="outline"

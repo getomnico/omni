@@ -9,8 +9,10 @@ const NO_FILTER: &str = "TRUE";
 pub enum DocumentAccess<'a> {
     /// Only what the user with this email address can read.
     User(&'a str),
-    /// Everything. For admin API keys.
-    Unrestricted,
+    /// Everything except what other users connected with a login of their own. For admin API
+    /// keys. `user_id` is the owner of the key, who still gets their own connections until
+    /// they remove them.
+    Admin { user_id: Option<&'a str> },
 }
 
 /// A transaction for reading documents, limited to what `access` allows.
@@ -34,7 +36,22 @@ impl DocumentRead {
     pub async fn begin(pool: &PgPool, access: DocumentAccess<'_>) -> Result<Self, DatabaseError> {
         let mut tx = pool.begin().await?;
         let (filter, enforced_by_postgres) = match access {
-            DocumentAccess::Unrestricted => (NO_FILTER.to_string(), false),
+            DocumentAccess::Admin { user_id } => {
+                let hidden: Vec<String> = sqlx::query_scalar(
+                    "SELECT quote_literal(id) FROM sources
+                     WHERE config ? 'user_login'
+                       AND (is_deleted OR created_by IS DISTINCT FROM $1)",
+                )
+                .bind(user_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                let filter = if hidden.is_empty() {
+                    NO_FILTER.to_string()
+                } else {
+                    format!("source_id <> ALL (ARRAY[{}]::text[])", hidden.join(", "))
+                };
+                (filter, false)
+            }
             DocumentAccess::User(email) => {
                 let filter: String = sqlx::query_scalar("SELECT begin_document_read($1)")
                     .bind(email)

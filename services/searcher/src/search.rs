@@ -1095,6 +1095,7 @@ impl SearchEngine {
         request.is_generated_query.hash(&mut hasher);
         request.user_id.hash(&mut hasher);
         request.admin_access.hash(&mut hasher);
+        request.admin_user_id.hash(&mut hasher);
         user_groups.hash(&mut hasher);
         request.search_mode().hash(&mut hasher);
         request.limit().hash(&mut hasher);

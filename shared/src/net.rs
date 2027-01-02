@@ -18,6 +18,16 @@ pub async fn refuse_outbound(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// Whether the operator set `ALLOW_PRIVATE_ADDRESSES` to `false`, because Omni's admins mustn't
+/// reach the server's private network.
+pub fn private_addresses_refused() -> bool {
+    std::env::var("ALLOW_PRIVATE_ADDRESSES").is_ok_and(|value| is_off(&value))
+}
+
+fn is_off(value: &str) -> bool {
+    ["false", "0", "no", "off"].contains(&value.trim().to_ascii_lowercase().as_str())
+}
+
 /// Azure's host service, which every Azure virtual machine can reach.
 const AZURE_HOST_SERVICE: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
@@ -156,6 +166,16 @@ mod tests {
         ] {
             assert!(!is_private_network_ip(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn operator_values_that_refuse_private_addresses() {
+        assert!(
+            ["false", " False ", "0", "no", "off"]
+                .into_iter()
+                .all(is_off)
+        );
+        assert!(!["", "true", "1"].into_iter().any(is_off));
     }
 
     #[test]

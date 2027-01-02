@@ -385,6 +385,100 @@ impl Orchard {
     }
 }
 
+/// Admin keys don't see what others connected with a login of their own.
+#[tokio::test]
+async fn admin_access_leaves_out_what_other_users_connected_themselves() -> Result<()> {
+    let orchard = Orchard::new(true).await?;
+    let pool = orchard.fixture.test_env.db_pool.pool();
+    let own_source = Ulid::new().to_string();
+    sqlx::query(
+        r#"INSERT INTO sources (id, name, source_type, scope, config, created_by, is_active)
+           VALUES ($1, 'Nextcloud', 'nextcloud', 'user', '{"user_login": true}', $2, true)"#,
+    )
+    .bind(&own_source)
+    .bind(&orchard.user_ids[BOB])
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE documents SET source_id = $1 WHERE external_id = 'bobonly'")
+        .bind(&own_source)
+        .execute(pool)
+        .await?;
+    let bobs = orchard
+        .names
+        .iter()
+        .find_map(|(id, name)| (*name == "bobonly").then_some(id))
+        .unwrap();
+
+    // The same searches in a row, so that a cached result of someone else would show up.
+    for (admin, sees_it) in [(Some(BOB), true), (Some(ANN), false), (None, false)] {
+        let mut expected: BTreeSet<_> = DOCUMENTS.iter().map(|(name, _, _)| *name).collect();
+        if !sees_it {
+            expected.remove("bobonly");
+        }
+        let admin_id = admin.map(|email| orchard.user_ids[email].clone());
+        let identity = json!({"admin_access": true, "admin_user_id": admin_id, "limit": 50});
+        let search = |extra: Value| {
+            let mut body = identity.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            orchard.request(Method::POST, "/search", Some(body))
+        };
+
+        let query = "orchard harvest notes";
+        for extra in [
+            json!({"query": query, "mode": "fulltext"}),
+            json!({"query": query, "mode": "semantic"}),
+            json!({"query": query, "mode": "hybrid"}),
+            json!({"query": "", "content_types": ["document"], "mode": "fulltext"}),
+        ] {
+            let (status, text) = search(extra.clone()).await?;
+            assert_eq!(status, StatusCode::OK, "{extra}: {text}");
+            let found: Value = serde_json::from_str(&text)?;
+            assert_eq!(
+                orchard.names_in(&found["results"]),
+                expected,
+                "{extra}, {admin:?}"
+            );
+            assert_eq!(found["total_count"], json!(expected.len()), "{extra}");
+            let counted: i64 = found["facets"][0]["values"]
+                .as_array()
+                .expect("facet values")
+                .iter()
+                .map(|value| value["count"].as_i64().unwrap())
+                .sum();
+            assert_eq!(counted, expected.len() as i64, "{extra}, {admin:?}");
+        }
+
+        for extra in [
+            json!({"query": "", "document_id": bobs}),
+            json!({"query": "harvest", "mode": "hybrid", "document_id": bobs}),
+        ] {
+            let (status, text) = search(extra).await?;
+            assert_eq!(status == StatusCode::OK, sees_it, "{admin:?}: {text}");
+            assert_eq!(text.contains("harvest"), sees_it, "{admin:?}: {text}");
+        }
+
+        let owner = admin_id.map_or(String::new(), |id| format!("&admin_user_id={id}"));
+        let uri = format!("/attributes/values?keys=status&admin_access=true{owner}");
+        let (_, text) = orchard.request(Method::GET, &uri, None).await?;
+        assert_eq!(text.contains("bobonly"), sees_it, "{admin:?}: {text}");
+    }
+
+    // The documents of a removed connection stay until the cleanup, but nobody gets them.
+    sqlx::query("UPDATE sources SET is_deleted = true, is_active = false WHERE id = $1")
+        .bind(&own_source)
+        .execute(pool)
+        .await?;
+    let open = json!({
+        "query": "", "document_id": bobs, "admin_access": true,
+        "admin_user_id": orchard.user_ids[BOB],
+    });
+    let (status, text) = orchard.request(Method::POST, "/search", Some(open)).await?;
+    assert_ne!(status, StatusCode::OK, "{text}");
+    Ok(())
+}
+
 /// Joining or leaving a group applies to the very next request.
 async fn check_group_changes(checked_by_postgres: bool) -> Result<()> {
     let orchard = Orchard::new(checked_by_postgres).await?;

@@ -2,7 +2,7 @@ import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
-import { sources, syncRuns, serviceCredentials } from '$lib/server/db/schema'
+import { sources, syncRuns, serviceCredentials, user } from '$lib/server/db/schema'
 import { eq, and } from 'drizzle-orm'
 import { getConfig } from '$lib/server/config'
 import {
@@ -19,6 +19,7 @@ import {
     MAX_SYNC_INTERVAL_SECONDS,
     MIN_SYNC_INTERVAL_SECONDS,
 } from '$lib/utils/sync-interval'
+import { requireOwnerOfUserLogin } from '$lib/server/sources/user-login-guard'
 import { emitSourceEvent, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const PATCH: RequestHandler = async (event) => {
@@ -40,6 +41,7 @@ export const PATCH: RequestHandler = async (event) => {
     if (!source) {
         throw error(404, 'Source not found')
     }
+    requireOwnerOfUserLogin(locals.user, source)
 
     if (isSyncDisabledConfig(source.config)) {
         throw error(400, 'Sync interval cannot be configured for this source')
@@ -91,6 +93,11 @@ export const DELETE: RequestHandler = async (event) => {
 
     if (!source) {
         throw error(404, 'Source not found')
+    }
+    // An admin can only clean up after a user who no longer has access.
+    const owner = await db.query.user.findFirst({ where: eq(user.id, source.createdBy) })
+    if (locals.user.role !== 'admin' || owner?.isActive !== false) {
+        requireOwnerOfUserLogin(locals.user, source)
     }
 
     if (locals.user.role !== 'admin' && source.createdBy !== locals.user.id) {
