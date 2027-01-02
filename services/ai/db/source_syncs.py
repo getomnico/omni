@@ -66,7 +66,18 @@ _SOURCE_STATUS = f"""
     SELECT s.id, s.name, s.source_type, s.scope, s.is_active, s.sync_interval_seconds,
            s.integration_type = 'connector'
                AND s.config->'sync_enabled' IS DISTINCT FROM 'false'::jsonb AS syncs_data,
-           s.config->'read_only' IS NOT DISTINCT FROM 'false'::jsonb AS allows_writes,
+           s.config->'read_only' IS NOT DISTINCT FROM 'false'::jsonb
+               AND NOT (
+                   -- Connector-manager keeps the tools of these servers to reading.
+                   s.integration_type = 'remote_mcp'
+                   AND s.config->>'auth_type' IS DISTINCT FROM 'oauth'
+                   AND COALESCE(
+                       s.connector_state->'oauth_check' @> jsonb_build_object(
+                           'endpoint_url', s.config->'endpoint_url', 'offered', true
+                       ),
+                       false
+                   )
+               ) AS allows_writes,
            (
                SELECT MAX(completed_at) FROM sync_runs
                WHERE source_id = s.id AND status = 'completed'

@@ -172,12 +172,18 @@ describe('remote MCP probe network behavior', () => {
             body: '',
             headers: { 'www-authenticate': 'Bearer resource_metadata="https://meta.example.com/"' },
         })
-        enqueueJsonResponse({ authorization_servers: ['https://auth.example.com'] })
+        const metadata = { authorization_servers: ['https://auth.example.com/realms/acme'] }
+        enqueueJsonResponse(metadata)
+        enqueueJsonResponse(metadata)
+        responseQueue.push(notFound, notFound)
         enqueueJsonResponse({
             authorization_endpoint: 'https://auth.example.com/authorize',
             token_endpoint: 'https://auth.example.com/token',
         })
         expect(await remoteMcpOffersOAuth(url)).toBe(true)
+        expect(String(requestMock.mock.lastCall?.[0])).toBe(
+            'https://auth.example.com/realms/acme/.well-known/openid-configuration',
+        )
 
         responseQueue.push(notFound, webPage, notFound)
         expect(await remoteMcpOffersOAuth(url)).toBe(false)

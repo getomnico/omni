@@ -1,4 +1,4 @@
-use crate::credential_service::CredentialService;
+use crate::credential_service::{CredentialService, credential_needs_refresh};
 use crate::models::ConnectorManifest;
 use crate::remote_mcp::oauth::parse_oauth_config;
 use crate::remote_mcp::oauth_discovery::{PinnedHttp, discover_oauth_metadata};
@@ -17,6 +17,8 @@ use shared::{DatabasePool, net::is_public_ip, traits::Repository};
 use std::net::SocketAddr;
 use std::time::Duration;
 use thiserror::Error;
+use time::OffsetDateTime;
+use tokio::time::timeout;
 use tracing::warn;
 
 pub const REMOTE_MCP_CONNECTOR_ID_PREFIX: &str = "remote_mcp:";
@@ -24,6 +26,8 @@ pub const REMOTE_MCP_MANIFEST_TTL_SECONDS: u64 = 300;
 const REMOTE_MCP_CONNECT_TIMEOUT_SECONDS: u64 = 5;
 const REMOTE_MCP_READ_TIMEOUT_SECONDS: u64 = 20;
 const REMOTE_MCP_OVERALL_TIMEOUT_SECONDS: u64 = 30;
+/// Refreshes run one after another, and a manifest only lives for a few minutes.
+const OAUTH_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MCP_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_MCP_CATALOG_ITEMS: usize = 200;
 const MAX_MCP_SCHEMA_BYTES: usize = 64 * 1024;
@@ -267,12 +271,11 @@ impl RemoteMcpGateway {
         source: &mut Source,
         config: &RemoteMcpConfig,
     ) -> Result<Option<JsonValue>, GatewayError> {
-        let oauth = match discover_oauth_metadata(
-            &PinnedHttp,
-            &config.endpoint_url,
-            &source.source_type,
-        )
-        .await
+        let discovery =
+            discover_oauth_metadata(&PinnedHttp, &config.endpoint_url, &source.source_type);
+        let oauth = match timeout(OAUTH_CHECK_TIMEOUT, discovery)
+            .await
+            .unwrap_or_else(|_| Err(GatewayError::Protocol("OAuth check timed out".to_string())))
         {
             Ok(oauth) => oauth,
             Err(e) => {
@@ -548,7 +551,9 @@ impl RemoteMcpGateway {
             _ => None,
         };
         if config.auth_type == Some(AuthType::OAuth) {
-            if let Some(credential) = user_credential.take() {
+            if let Some(credential) = user_credential.take_if(|credential| {
+                credential_needs_refresh(credential, OffsetDateTime::now_utc())
+            }) {
                 let oauth_value =
                     discover_oauth_metadata(&PinnedHttp, &config.endpoint_url, &source.source_type)
                         .await?
@@ -1171,7 +1176,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use shared::models::{SourceScope, UserFilterMode};
-    use time::OffsetDateTime;
 
     fn credential(
         user_id: Option<&str>,

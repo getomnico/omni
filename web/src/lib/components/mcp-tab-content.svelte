@@ -86,7 +86,7 @@
             sourceType: sourceType.trim(),
             authType: authType || null,
             bearerToken: includeSecret ? bearerToken : undefined,
-            writeToolsEnabled,
+            writeToolsEnabled: writeToolsEnabled && !needsUserSignIn,
         }
     }
 
@@ -108,7 +108,7 @@
         if (addOpen) resetForm()
     })
 
-    async function testConnection() {
+    async function testConnection(retested = false) {
         isTesting = true
         probe = null
         probeError = null
@@ -121,9 +121,10 @@
             })
             const body = (await response.json().catch(() => null)) as ProbeResult | null
             oauthEndpointUrl = body?.offersOAuth ? tested.endpointUrl : null
-            if (body?.offersOAuth && !authTypeChosen && authType !== AuthType.OAUTH) {
-                authType = AuthType.OAUTH
-                return await testConnection()
+            const suggested = body?.offersOAuth ? AuthType.OAUTH : ''
+            if (!retested && !authTypeChosen && authType !== suggested) {
+                authType = suggested
+                return await testConnection(true)
             }
             if (!response.ok || !body?.ok) {
                 throw new Error(body?.error || 'Remote MCP probe failed')
@@ -229,7 +230,11 @@
         resetForm()
     }}>
     {#snippet secondary()}
-        <Button type="button" variant="outline" loading={isTesting} onclick={testConnection}>
+        <Button
+            type="button"
+            variant="outline"
+            loading={isTesting}
+            onclick={() => testConnection()}>
             Test connection
         </Button>
     {/snippet}

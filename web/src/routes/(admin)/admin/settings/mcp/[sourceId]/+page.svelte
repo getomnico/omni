@@ -116,6 +116,7 @@
             const body = await response.json().catch(() => null)
             if (!response.ok) throw new Error(body?.message || body?.error || 'Save failed')
             bearerToken = ''
+            endpointUrl = body.config.endpoint_url
             toast.success('MCP server updated')
             await invalidateAll()
             probeSummary = null

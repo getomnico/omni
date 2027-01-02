@@ -236,7 +236,8 @@ export async function readRemoteMcpLimitedJson(response: Response): Promise<any>
 function resourceMetadataUrlFromChallenge(response: Response): string | null {
     const challenge = response.headers.get('www-authenticate')
     if (!challenge) return null
-    return /resource_metadata="([^"]+)"/.exec(challenge)?.[1] ?? null
+    const match = /(?:^|[\s,])resource_metadata\s*=\s*(?:"([^"]+)"|([^\s,"]+))/.exec(challenge)
+    return match?.[1] ?? match?.[2] ?? null
 }
 
 function oauthFromChallenge(response: Response): Record<string, unknown> | null {
@@ -442,7 +443,7 @@ async function protectedResourceMetadataUrl(endpointUrl: string): Promise<string
         },
     }).catch(() => null)
     const challenged = init ? resourceMetadataUrlFromChallenge(init.response) : null
-    if (challenged) return challenged
+    if (challenged && (await fetchAllowedJson(challenged).catch(() => null))) return challenged
 
     for (const candidate of wellKnownProtectedResourceUrls(endpointUrl)) {
         if (await fetchAllowedJson(candidate)) return candidate
@@ -455,9 +456,13 @@ function authServerMetadataUrls(issuerOrMetadata: string): string[] {
     if (url.pathname.includes('/.well-known/oauth-authorization-server')) {
         return [url.toString()]
     }
+    const path = url.pathname.replace(/\/+$/, '')
     return [
-        `${url.origin}/.well-known/oauth-authorization-server${url.pathname === '/' ? '' : url.pathname}`,
-        `${url.origin}/.well-known/openid-configuration${url.pathname === '/' ? '' : url.pathname}`,
+        ...new Set([
+            `${url.origin}/.well-known/oauth-authorization-server${path}`,
+            `${url.origin}/.well-known/openid-configuration${path}`,
+            `${url.origin}${path}/.well-known/openid-configuration`,
+        ]),
     ]
 }
 

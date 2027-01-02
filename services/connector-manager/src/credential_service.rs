@@ -443,7 +443,10 @@ fn credential_refresh_config(
     config
 }
 
-fn credential_needs_refresh(credential: &ServiceCredential, now: OffsetDateTime) -> bool {
+pub(crate) fn credential_needs_refresh(
+    credential: &ServiceCredential,
+    now: OffsetDateTime,
+) -> bool {
     match credential.expires_at {
         Some(expires_at) => expires_at <= now + time::Duration::seconds(REFRESH_SKEW_SECONDS),
         None => false,

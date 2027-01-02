@@ -40,7 +40,7 @@ impl DiscoveryHttp for PinnedHttp {
             .send()
             .await?;
         let status = response.status();
-        if is_temporary_failure(status) {
+        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
             return Err(GatewayError::Protocol(format!(
                 "MCP HTTP request failed with status {status}"
             )));
@@ -65,13 +65,19 @@ impl DiscoveryHttp for PinnedHttp {
             .send()
             .await?;
         let status = response.status();
-        if is_temporary_failure(status) {
+        if matches!(
+            status,
+            StatusCode::BAD_REQUEST
+                | StatusCode::NOT_FOUND
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::GONE
+        ) {
+            return Ok(None);
+        }
+        if !status.is_success() {
             return Err(GatewayError::Protocol(format!(
                 "OAuth metadata request failed with status {status}"
             )));
-        }
-        if !status.is_success() {
-            return Ok(None);
         }
         // Some servers answer every path with a web page.
         Ok(serde_json::from_str(&read_limited_response_text(response).await?).ok())
@@ -80,10 +86,6 @@ impl DiscoveryHttp for PinnedHttp {
     async fn check_address(&self, url: &str) -> Result<(), GatewayError> {
         validate_endpoint_for_gateway(url).await
     }
-}
-
-fn is_temporary_failure(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 /// The `resource_metadata` parameter of a `WWW-Authenticate` header.
@@ -113,10 +115,16 @@ pub(super) async fn discover_oauth_metadata(
     let endpoint = Url::parse(endpoint_url)
         .map_err(|e| GatewayError::Protocol(format!("invalid endpoint URL: {e}")))?;
     let origin = endpoint.origin().ascii_serialization();
-    let mut failure = None;
+    let mut failure;
     let mut candidates = Vec::new();
     match http.challenge(endpoint_url).await {
-        Ok(url) => candidates.extend(url),
+        Ok(url) => {
+            // The server has OAuth metadata, so not finding it is no answer either.
+            failure = url
+                .as_ref()
+                .map(|url| GatewayError::Protocol(format!("no usable OAuth metadata at {url}")));
+            candidates.extend(url);
+        }
         Err(e) => failure = Some(e),
     }
     if endpoint.path() != "/" {
@@ -161,25 +169,25 @@ async fn read_metadata(
         })?;
     let auth_url = Url::parse(auth_server)
         .map_err(|e| GatewayError::Protocol(format!("invalid authorization server URL: {e}")))?;
-    let well_known = |name: &str| {
-        format!(
-            "{}/.well-known/{name}{}",
-            auth_url.origin().ascii_serialization(),
-            if auth_url.path() == "/" {
-                ""
-            } else {
-                auth_url.path()
-            }
-        )
-    };
-    let mut auth_metadata_url = well_known("oauth-authorization-server");
-    let mut as_metadata = http.document(&auth_metadata_url).await?;
-    if as_metadata.is_none() {
-        auth_metadata_url = well_known("openid-configuration");
-        as_metadata = http.document(&auth_metadata_url).await?;
+    let auth_origin = auth_url.origin().ascii_serialization();
+    let auth_path = auth_url.path().trim_end_matches('/');
+    let mut auth_metadata_urls = vec![
+        format!("{auth_origin}/.well-known/oauth-authorization-server{auth_path}"),
+        format!("{auth_origin}/.well-known/openid-configuration{auth_path}"),
+        format!("{auth_origin}{auth_path}/.well-known/openid-configuration"),
+    ];
+    auth_metadata_urls.dedup();
+    let mut found = None;
+    for url in auth_metadata_urls {
+        if let Some(document) = http.document(&url).await? {
+            found = Some((url, document));
+            break;
+        }
     }
-    let Some(as_metadata) = as_metadata else {
-        return Ok(None);
+    let Some((auth_metadata_url, as_metadata)) = found else {
+        return Err(GatewayError::Protocol(format!(
+            "no metadata for authorization server {auth_server}"
+        )));
     };
     let auth_endpoint = as_metadata
         .get("authorization_endpoint")
@@ -360,8 +368,20 @@ mod tests {
         let document = server.documents.remove(AUTH_SERVER).unwrap();
         server.documents.insert(
             "https://auth.example.com/.well-known/openid-configuration".to_string(),
-            document,
+            document.clone(),
         );
+        assert!(metadata_url(&server).await.unwrap().is_some());
+
+        server.documents = HashMap::from([
+            (
+                WELL_KNOWN.to_string(),
+                json!({"authorization_servers": ["https://auth.example.com/realms/acme"]}),
+            ),
+            (
+                "https://auth.example.com/realms/acme/.well-known/openid-configuration".to_string(),
+                document,
+            ),
+        ]);
         assert!(metadata_url(&server).await.unwrap().is_some());
     }
 
@@ -378,6 +398,21 @@ mod tests {
             metadata_url(&server).await.unwrap().as_deref(),
             Some(WELL_KNOWN)
         );
+    }
+
+    #[tokio::test]
+    async fn metadata_that_the_server_names_but_does_not_give_is_no_answer() {
+        let mut server = FakeServer {
+            challenge: Some(WELL_KNOWN),
+            ..FakeServer::default()
+        };
+        assert!(metadata_url(&server).await.is_err());
+
+        server = FakeServer::with_oauth_at(WELL_KNOWN);
+        server.documents.remove(AUTH_SERVER);
+        assert!(metadata_url(&server).await.is_err());
+
+        assert_eq!(metadata_url(&FakeServer::default()).await.unwrap(), None);
     }
 
     #[test]

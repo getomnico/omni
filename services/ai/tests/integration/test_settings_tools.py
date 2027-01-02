@@ -240,6 +240,38 @@ async def test_source_list_shows_its_state_without_its_config(db_pool, user_id):
     assert sources[tools_only]["allows_write_tools"] is False
 
 
+async def test_mcp_server_needs_user_sign_in_for_write_tools(db_pool, user_id):
+    url = "https://mcp.example.com/mcp"
+    source = await add_source(db_pool, user_id, read_only=False, endpoint_url=url)
+    for auth_type, check, allowed in [
+        ("bearer_token", {"endpoint_url": url, "offered": True}, False),
+        (None, {"endpoint_url": url, "offered": True}, False),
+        ("oauth", {"endpoint_url": url, "offered": True}, True),
+        ("bearer_token", {"endpoint_url": url, "offered": False}, True),
+        (
+            "bearer_token",
+            {"endpoint_url": "https://old.example", "offered": True},
+            True,
+        ),
+        ("bearer_token", None, True),
+    ]:
+        await db_pool.execute(
+            """
+            UPDATE sources
+            SET integration_type = 'remote_mcp', connector_state = $2::jsonb,
+                config = config || $3::jsonb
+            WHERE id = $1
+            """,
+            source,
+            json.dumps({"oauth_check": check}) if check else None,
+            json.dumps({"auth_type": auth_type}),
+        )
+        result = await call("get_settings", {"area": "sources"}, user_id, is_admin=True)
+        sources = {entry["id"]: entry for entry in answer(result)["sources"]}
+        assert sources[source]["allows_write_tools"] is allowed, (auth_type, check)
+    await db_pool.execute("DELETE FROM sources WHERE id = $1", source)
+
+
 async def test_personal_settings(user_id):
     personal = answer(
         await call("get_settings", {"area": "personal"}, user_id, is_admin=False)
