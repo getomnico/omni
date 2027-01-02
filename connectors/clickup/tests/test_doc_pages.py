@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from omni_connector import DocumentPermissions
 
 from clickup_connector.client import ClickUpClient, ClickUpError
 from clickup_connector.mappers import generate_doc_content, map_doc_to_document
@@ -54,6 +55,8 @@ async def test_unexpected_response_fails():
 
 
 def test_doc_links_to_clickup():
-    doc = map_doc_to_document({"id": "abc-1", "name": "Plan"}, "", "content_1", "901")
+    doc = map_doc_to_document(
+        {"id": "abc-1", "name": "Plan"}, "", "content_1", "901", DocumentPermissions()
+    )
 
     assert doc.metadata.url == "https://app.clickup.com/901/v/dc/abc-1"

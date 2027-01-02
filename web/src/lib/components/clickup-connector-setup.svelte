@@ -119,7 +119,7 @@
                 <div class="flex flex-col gap-1">
                     <label for="include-docs" class="text-sm font-medium">Include docs</label>
                     <p class="text-muted-foreground text-sm">
-                        Also index ClickUp docs in addition to tasks.
+                        Only the doc's creator and the token owner can find it.
                     </p>
                 </div>
             </div>

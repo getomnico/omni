@@ -7,29 +7,31 @@ from omni_connector import Document, DocumentMetadata, DocumentPermissions
 
 from .config import MAX_CONTENT_LENGTH
 from .models import (
+    DOC_PARENT_FOLDER,
+    DOC_PARENT_LIST,
+    DOC_PARENT_SPACE,
     ClickUpApiComment,
     ClickUpApiDoc,
     ClickUpApiDocPage,
     ClickUpApiTask,
 )
 
-
 # ── Hierarchy lookup ────────────────────────────────────────────────
 
 
 class HierarchyLookup:
-    """Resolves list_id to space/folder/list names and permission groups."""
+    """Resolves list_id to space/folder/list names."""
 
     def __init__(self) -> None:
         self._lists: dict[str, dict[str, str]] = {}
         self._folders: dict[str, str] = {}
-        self._space_groups: dict[str, str] = {}
+        self._spaces: set[str] = set()
 
-    def register_space(self, space_id: str, private: bool, team_id: str) -> None:
-        if private:
-            self._space_groups[space_id] = f"clickup:space:{space_id}"
-        else:
-            self._space_groups[space_id] = f"clickup:workspace:{team_id}"
+    def register_space(self, space_id: str) -> None:
+        self._spaces.add(space_id)
+
+    def space_ids(self) -> list[str]:
+        return sorted(self._spaces)
 
     def register_folder(self, folder_id: str, space_id: str) -> None:
         self._folders[folder_id] = space_id
@@ -60,15 +62,26 @@ class HierarchyLookup:
             },
         )
 
-    def get_folder_space_id(self, folder_id: str) -> str:
-        return self._folders.get(folder_id, "")
+    def list_ids(self, space_ids: set[str]) -> list[str]:
+        """Return the lists in these spaces, or all lists if there are none."""
+        return [
+            list_id
+            for list_id, info in self._lists.items()
+            if not space_ids or info["space_id"] in space_ids
+        ]
 
-    def get_permission_group(self, list_id: str, team_id: str) -> str:
-        list_info = self.get(list_id)
-        space_id = list_info["space_id"]
-        if space_id and space_id in self._space_groups:
-            return self._space_groups[space_id]
-        return f"clickup:workspace:{team_id}"
+    def get_doc_space_id(self, doc: ClickUpApiDoc) -> str | None:
+        """Return the space a doc is in, or None if it isn't known."""
+        parent = doc["parent"]
+        parent_id = str(parent["id"])
+        parent_type = int(parent["type"])
+        if parent_type == DOC_PARENT_SPACE:
+            return parent_id if parent_id in self._spaces else None
+        if parent_type == DOC_PARENT_FOLDER:
+            return self._folders.get(parent_id)
+        if parent_type == DOC_PARENT_LIST:
+            return self.get(parent_id)["space_id"] or None
+        return None
 
 
 # ── Task → Document ────────────────────────────────────────────────
@@ -78,7 +91,7 @@ def map_task_to_document(
     task: ClickUpApiTask,
     comments: list[ClickUpApiComment],
     content_id: str,
-    team_id: str,
+    group: str,
     hierarchy: HierarchyLookup,
 ) -> Document:
     list_info = hierarchy.get(task.get("list", {}).get("id", ""))
@@ -125,11 +138,7 @@ def map_task_to_document(
         ),
         permissions=DocumentPermissions(
             public=False,
-            groups=[
-                hierarchy.get_permission_group(
-                    task.get("list", {}).get("id", ""), team_id
-                )
-            ],
+            groups=[group],
         ),
         attributes={
             "source_type": "clickup",
@@ -167,7 +176,7 @@ def generate_task_content(
 
     assignees = task.get("assignees", [])
     if assignees:
-        names = ", ".join(a.get("username", a.get("email", "")) for a in assignees)
+        names = ", ".join(a.get("username") or a.get("email") or "" for a in assignees)
         lines.append(f"Assignee: {names}")
 
     path_parts = [
@@ -225,6 +234,7 @@ def map_doc_to_document(
     pages_content: str,
     content_id: str,
     team_id: str,
+    permissions: DocumentPermissions,
 ) -> Document:
     return Document(
         external_id=f"clickup:doc:{doc['id']}",
@@ -238,10 +248,7 @@ def map_doc_to_document(
             mime_type="text/plain",
             url=f"https://app.clickup.com/{team_id}/v/dc/{doc['id']}",
         ),
-        permissions=DocumentPermissions(
-            public=False,
-            groups=[f"clickup:workspace:{team_id}"],
-        ),
+        permissions=permissions,
         attributes={
             "source_type": "clickup",
         },
