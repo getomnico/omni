@@ -1,4 +1,5 @@
 import { eq, inArray, and, desc, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { db } from './index'
 import { sources, type Source } from './schema'
 import type {
@@ -14,6 +15,23 @@ import type {
 } from '$lib/types'
 
 export type UserFilterMode = 'all' | 'whitelist' | 'blacklist'
+
+const atlassianReadersSchema = z.object({
+    total: z.number().int(),
+    hidden_emails: z.number().int(),
+    organization_key_refused: z.boolean().default(false),
+})
+
+export type AtlassianReaders = z.infer<typeof atlassianReadersSchema>
+
+/** How many users the last Atlassian sync couldn't match. Null before the first sync. */
+export async function getAtlassianReaders(sourceId: string): Promise<AtlassianReaders | null> {
+    const [row] = await db
+        .select({ readers: sql<unknown>`connector_state -> 'readers'` })
+        .from(sources)
+        .where(eq(sources.id, sourceId))
+    return atlassianReadersSchema.nullable().parse(row?.readers ?? null)
+}
 
 // Generic function to get all sources of given type(s)
 export async function getSourcesByType(...sourceTypes: string[]): Promise<Source[]> {

@@ -3902,7 +3902,6 @@ dependencies = [
  "futures",
  "omni-connector-manager",
  "omni-connector-sdk",
- "rand 0.8.6",
  "redis",
  "regex",
  "reqwest 0.12.28",

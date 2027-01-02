@@ -67,6 +67,7 @@ async fn index_follows_the_mailbox() -> Result<()> {
     append(&mut mail, "Old", "old", &[]).await?;
     append(&mut mail, "Trash/Sub", "trashed", &[]).await?;
     append(&mut mail, "Entw&APw-rfe", "draft", &[]).await?;
+    append(&mut mail, "Entw&APw-rfe", "draft-reply", &["draft"]).await?;
 
     let events = fixture.sync(OWNER, &deny, SyncType::Full).await?;
     assert!(
@@ -78,13 +79,37 @@ async fn index_follows_the_mailbox() -> Result<()> {
     assert_eq!(
         documents(&index),
         [
-            "Entwürfe/<draft>x1",
+            "Entwürfe/<draft>x2",
             "INBOX/<marked>x1",
             "INBOX/<root>x3",
             "Old/<old>x1",
             "Projects/<project>x1",
         ]
     );
+
+    // Checkpoints from before folder names were decoded don't say so. Only the folder
+    // whose name was encoded is indexed again, and only once.
+    sqlx::query(
+        "UPDATE sources SET checkpoint = jsonb_set(checkpoint, '{folders}', \
+           (SELECT jsonb_object_agg(key, value - 'folder_name_decoded') \
+            FROM jsonb_each(checkpoint->'folders'))) \
+         WHERE id = $1",
+    )
+    .bind(&fixture.source_id)
+    .execute(fixture.test_env.db_pool.pool())
+    .await?;
+    let before = index.clone();
+    let events = fixture.sync(OWNER, &deny, SyncType::Incremental).await?;
+    assert_eq!(events.len(), 2, "one for each message: {events:?}");
+    for event in &events {
+        let id = event["document_id"].as_str().expect("document_id");
+        assert_eq!(event["type"], "document_updated");
+        assert_eq!(event["attributes"], before[id]["attributes"]);
+        // The same content means that no embeddings are made again.
+        assert_eq!(event["content_id"], before[id]["content_id"]);
+    }
+    let events = fixture.sync(OWNER, &deny, SyncType::Incremental).await?;
+    assert!(events.is_empty(), "{events:?}");
 
     // Two messages of one thread go at once, another is marked but not yet removed, and
     // folders are renamed, deleted and excluded.

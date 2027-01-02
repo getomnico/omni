@@ -33,7 +33,6 @@ async-stream = "0.3"
 futures = { workspace = true }
 dashmap = { workspace = true }
 async-trait = { workspace = true }
-rand = { workspace = true }
 sha2 = "0.10"
 
 [dev-dependencies]

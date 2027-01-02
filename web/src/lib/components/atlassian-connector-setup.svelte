@@ -4,6 +4,30 @@
     import { Input } from '$lib/components/ui/input'
     import { AuthType, type ConfluenceSourceConfig, type JiraSourceConfig } from '$lib/types'
     import { toast } from 'svelte-sonner'
+    import { z } from 'zod'
+
+    const credentialCheckSchema = z.object({
+        result: z.discriminatedUnion('authenticated', [
+            z.object({ authenticated: z.literal(true) }),
+            z.object({
+                authenticated: z.literal(false),
+                rejected: z.enum([
+                    'service_account_token',
+                    'organization_key',
+                    'jira_administration',
+                ]),
+            }),
+        ]),
+    })
+
+    const rejectionMessages = {
+        service_account_token:
+            "Atlassian didn't accept the service account token. Check the domain and the token.",
+        organization_key:
+            "Atlassian didn't accept the organization API key. Check the ID, the key and its scope.",
+        jira_administration:
+            "The service account can't read who uses Jira. Make it a Jira administrator and check the token's scopes.",
+    }
 
     interface Props {
         open: boolean
@@ -31,6 +55,25 @@
         let d = domain.trim()
         d = d.replace(/^https?:\/\//, '').replace(/\/+$/, '')
         return d
+    }
+
+    /** Returns what is wrong with the credentials, or null if Atlassian accepts them. */
+    async function findCredentialProblem(sourceId: string): Promise<string | null> {
+        const unclear =
+            "Omni couldn't check these credentials with Atlassian. Check the domain, then try again."
+        try {
+            const response = await fetch(`/api/sources/${sourceId}/action`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'validate_credentials', params: {} }),
+            })
+            if (!response.ok) return unclear
+            const check = credentialCheckSchema.parse(await response.json()).result
+            if (check.authenticated) return null
+            return rejectionMessages[check.rejected]
+        } catch {
+            return unclear
+        }
     }
 
     async function handleSubmit() {
@@ -101,6 +144,18 @@
                 throw new Error('Failed to create Confluence service credentials')
             }
 
+            const problem = await findCredentialProblem(confluenceSource.id)
+            if (problem) {
+                const removed = await fetch(`/api/sources/${confluenceSource.id}`, {
+                    method: 'DELETE',
+                })
+                throw new Error(
+                    removed.ok
+                        ? problem
+                        : `${problem} Remove the Confluence source before you try again.`,
+                )
+            }
+
             const jiraConfig: JiraSourceConfig = {}
             const jiraSourceResponse = await fetch('/api/sources', {
                 method: 'POST',
@@ -162,7 +217,7 @@
     {open}
     title="Add Atlassian"
     logo={atlassianLogo}
-    description="Adds Confluence and Jira using an Atlassian service account."
+    guide="atlassian"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -173,17 +228,13 @@
                 href="https://admin.atlassian.com/"
                 target="_blank"
                 rel="noreferrer"
-                class="text-link hover:underline">admin.atlassian.com</a> under Service accounts. Free
-            orgs include 5. Grant it Confluence and Jira product access, and issue a token with read scopes
-            for both products.
+                class="text-link hover:underline">admin.atlassian.com</a
+            >. Make it a Jira administrator and give its token read scopes only.
         </p>
     </Section>
     <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <Field
-                label="Atlassian domain"
-                id="domain"
-                help="Your Atlassian site, such as company.atlassian.net.">
+            <Field label="Atlassian domain" id="domain">
                 {#snippet children({ describedBy })}
                     <Input
                         id="domain"
@@ -210,7 +261,7 @@
                 label="Organization ID"
                 id="org-id"
                 optional
-                help="Improves coverage for users with private email visibility. Requires Atlassian Guard. Provide it together with the organization API key.">
+                help="Needed to match users who hide their email in Atlassian.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="org-id"
@@ -224,7 +275,7 @@
                 label="Organization API key"
                 id="org-admin-api-key"
                 optional
-                help="Bearer token from admin.atlassian.com under API keys.">
+                help="Needs the scope read:directories:admin.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="org-admin-api-key"

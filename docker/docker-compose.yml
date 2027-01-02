@@ -1114,7 +1114,6 @@ services:
       WEB_PORT: ${WEB_PORT}
       GOOGLE_CONNECTOR_PORT: ${GOOGLE_CONNECTOR_PORT}
       SLACK_CONNECTOR_PORT: ${SLACK_CONNECTOR_PORT}
-      ATLASSIAN_CONNECTOR_PORT: ${ATLASSIAN_CONNECTOR_PORT}
     networks:
       - omni-network
       - connector-net

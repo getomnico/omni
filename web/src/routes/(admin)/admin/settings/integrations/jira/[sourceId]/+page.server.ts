@@ -2,7 +2,7 @@ import { serviceFetch } from '$lib/server/service-secret'
 import { error, redirect } from '@sveltejs/kit'
 import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
-import { getSourceById, updateSourceById } from '$lib/server/db/sources'
+import { getAtlassianReaders, getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
 import { SourceType, type JiraSourceConfig } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
@@ -22,6 +22,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
     return {
         source,
+        readers: await getAtlassianReaders(source.id),
     }
 }
 
