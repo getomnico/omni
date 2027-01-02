@@ -63,11 +63,15 @@
                 onSubmit()
             }}>
             <Sheet.Body>
-                {#if description}
-                    <p class="text-muted-foreground text-sm">{description}</p>
-                {/if}
-                {#if guide}
-                    <SetupGuideLink page={guide} />
+                {#if description || guide}
+                    <div class="space-y-2">
+                        {#if description}
+                            <p class="text-muted-foreground text-sm">{description}</p>
+                        {/if}
+                        {#if guide}
+                            <SetupGuideLink page={guide} />
+                        {/if}
+                    </div>
                 {/if}
                 {@render children()}
             </Sheet.Body>

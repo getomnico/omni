@@ -8,4 +8,4 @@
     href={`https://docs.getomni.co/connectors/${page}`}
     target="_blank"
     rel="noopener noreferrer"
-    class="text-link text-sm hover:underline">Setup guide</a>
+    class="text-link block w-fit text-sm hover:underline">Setup guide</a>
