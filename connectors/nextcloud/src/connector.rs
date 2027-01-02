@@ -237,8 +237,11 @@ impl Connector for NextcloudConnector {
                 let href = if key.starts_with('/') {
                     key
                 } else {
-                    // Numeric oc:fileid — resolve to path via PROPFIND meta endpoint.
-                    client.get_href_by_file_id(&config.server_url, &key).await?
+                    // Numeric oc:fileid — find its current path.
+                    let scope = config.dav_scope(&nextcloud_creds.username);
+                    client
+                        .get_href_by_file_id(&config.server_url, &scope, &key)
+                        .await?
                 };
 
                 // build_download_url handles both relative paths and absolute URLs
