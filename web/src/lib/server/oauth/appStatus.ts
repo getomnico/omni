@@ -23,7 +23,10 @@ export async function getOAuthAppStatus(source: Source): Promise<OAuthAppStatus>
     try {
         const manifest = await getOAuthConfigForSource(source)
         // A catalog that cannot be read also gives no manifest, so this is not "no app".
-        if (!manifest) return { state: 'check_failed' }
+        if (!manifest) {
+            logger.warn(`No OAuth manifest for source ${source.id}`)
+            return { state: 'check_failed' }
+        }
 
         const stored = await loadStoredClientConfig(manifest.provider, manifest)
         const complete = isClientConfigComplete(
