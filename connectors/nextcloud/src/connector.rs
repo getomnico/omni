@@ -55,7 +55,7 @@ fn guess_mime_type(filename: &str) -> &'static str {
 
 use crate::client::NextcloudClient;
 use crate::config::NextcloudConfig;
-use crate::models::NextcloudConnectorState;
+use crate::models::{NextcloudConnectorState, SourceState};
 use crate::sync::{build_download_url, run_sync};
 
 /// The login goes to the server in this config, so it never comes from the caller's params.
@@ -176,7 +176,13 @@ impl Connector for NextcloudConnector {
         let source_config = NextcloudConfig::from_source_config(&source.config)?;
         let creds = credentials.ok_or_else(|| anyhow!("Nextcloud credentials are required"))?;
         let nextcloud_creds: NextcloudCredentials = serde_json::from_value(creds.credentials)?;
-        run_sync(source_config, nextcloud_creds, state, ctx).await
+        let pending = match source.connector_state {
+            Some(value) if !value.is_null() => {
+                serde_json::from_value::<SourceState>(value)?.pending
+            }
+            _ => None,
+        };
+        run_sync(source_config, nextcloud_creds, state, pending, ctx).await
     }
 
     async fn cancel(&self, _sync_run_id: &str) -> bool {
