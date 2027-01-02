@@ -135,11 +135,11 @@ fn oauth_config() -> OAuthManifestConfig {
         identity_scopes: vec!["profile".to_string(), "email".to_string()],
         scopes: HashMap::from([(
             "fireflies".to_string(),
+            // Omni offers a sign-in only for a tool mode that has a scope, and
+            // Fireflies has no scope for reading meetings. meetings.upload is
+            // its only one for changing them.
             OAuthScopeSet {
-                read: Vec::new(),
-                // Omni needs a scope here to offer the sign-in for tools that
-                // change something. This is the only such scope Fireflies has for
-                // meetings.
+                read: vec!["email".to_string()],
                 write: vec!["meetings.upload".to_string()],
             },
         )]),
@@ -192,7 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn people_can_sign_in_for_tools_that_write() {
-        assert!(!oauth_config().scopes["fireflies"].write.is_empty());
+    fn people_can_sign_in_to_read_and_to_write() {
+        let scopes = &oauth_config().scopes["fireflies"];
+        assert!(!scopes.read.is_empty());
+        assert!(!scopes.write.is_empty());
     }
 }
