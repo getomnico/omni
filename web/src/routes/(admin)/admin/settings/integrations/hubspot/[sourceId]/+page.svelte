@@ -63,7 +63,7 @@
         <p class="text-muted-foreground mb-3 text-sm">
             {data.authorizedAccount
                 ? `Authorized for ${data.authorizedAccount}`
-                : 'You have not signed in to HubSpot yet. Add the HubSpot OAuth app under OAuth apps first.'}
+                : 'You have not signed in to HubSpot yet. Signing in needs the HubSpot OAuth app under OAuth apps.'}
         </p>
         <Button
             class="cursor-pointer"
