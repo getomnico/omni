@@ -175,49 +175,56 @@ impl NextcloudClient {
         Ok(bytes.to_vec())
     }
 
-    /// Resolve a Nextcloud file ID (oc:fileid) to its WebDAV href via the meta
-    /// endpoint (`/remote.php/dav/meta/{fileId}/`). Returns the path component
-    /// that can be appended to server_url for a direct download.
-    pub async fn get_href_by_file_id(&self, server_url: &str, file_id: &str) -> Result<String> {
-        let meta_url = format!(
-            "{}/remote.php/dav/meta/{}/",
-            server_url.trim_end_matches('/'),
-            file_id
+    /// Find a file's href by its `oc:fileid` with a WebDAV SEARCH under `scope`, a path
+    /// below `/remote.php/dav` such as `/files/alice/Documents`.
+    pub async fn get_href_by_file_id(
+        &self,
+        server_url: &str,
+        scope: &str,
+        file_id: &str,
+    ) -> Result<String> {
+        if file_id.is_empty() || !file_id.bytes().all(|b| b.is_ascii_digit()) {
+            anyhow::bail!("Invalid Nextcloud file id: {}", file_id);
+        }
+        let body = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+  <d:basicsearch>
+    <d:select><d:prop><oc:fileid/></d:prop></d:select>
+    <d:from><d:scope><d:href>{scope}</d:href><d:depth>infinity</d:depth></d:scope></d:from>
+    <d:where><d:eq><d:prop><oc:fileid/></d:prop><d:literal>{file_id}</d:literal></d:eq></d:where>
+  </d:basicsearch>
+</d:searchrequest>"#,
+            scope = quick_xml::escape::escape(scope),
         );
         let response = self
             .client
-            .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), &meta_url)
+            .request(
+                reqwest::Method::from_bytes(b"SEARCH")?,
+                format!("{}/remote.php/dav/", server_url.trim_end_matches('/')),
+            )
             .basic_auth(&self.username, Some(&self.password))
-            .header("Depth", "0")
-            .header("Content-Type", "application/xml")
-            .body(PROPFIND_BODY)
+            .header("Content-Type", "text/xml")
+            .body(body)
             .send()
             .await
-            .context("PROPFIND meta request failed")?;
+            .context("File id SEARCH request failed")?;
 
         if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            anyhow::bail!("PROPFIND meta failed with status {}: {}", status, body);
+            anyhow::bail!("File id SEARCH failed with status {}", response.status());
         }
 
         let xml = response
             .text()
             .await
-            .context("Failed to read PROPFIND meta response")?;
+            .context("Failed to read SEARCH response")?;
 
-        let entries = parse_multistatus(&xml)?;
-        entries
+        parse_multistatus(&xml)?
             .into_iter()
             .next()
-            .map(|e| e.href)
-            .filter(|h| !h.is_empty())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "No href found in PROPFIND meta response for file_id {}",
-                    file_id
-                )
-            })
+            .map(|entry| entry.href)
+            .filter(|href| !href.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("No file with id {} found", file_id))
     }
 
     /// Validate credentials by issuing a PROPFIND Depth:0 on the user's root.

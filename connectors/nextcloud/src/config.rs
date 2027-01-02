@@ -58,6 +58,14 @@ impl NextcloudConfig {
         }
     }
 
+    /// The synced folder as a WebDAV SEARCH scope, which takes unencoded paths.
+    pub fn dav_scope(&self, username: &str) -> String {
+        match self.base_path.trim_matches('/') {
+            "" => format!("/files/{}", username),
+            path => format!("/files/{}/{}", username, path),
+        }
+    }
+
     /// Whether a given filename should be indexed based on extension filters.
     pub fn should_index_file(&self, filename: &str) -> bool {
         let ext = match filename.rfind('.') {

@@ -170,17 +170,25 @@ async fn sync_once(
     source_id: &str,
     prior: NextcloudConnectorState,
 ) -> (String, NextcloudConnectorState) {
-    let run_id = fixture
-        .new_run(source_id, SyncType::Incremental)
-        .await
-        .unwrap();
-    let ctx = fixture.context(source_id, &run_id, SyncType::Incremental);
+    sync_as(fixture, server, source_id, prior, SyncType::Incremental, 0).await
+}
+
+async fn sync_as(
+    fixture: &Fixture,
+    server: &MockServer,
+    source_id: &str,
+    prior: NextcloudConnectorState,
+    sync_type: SyncType,
+    max_file_size: u64,
+) -> (String, NextcloudConnectorState) {
+    let run_id = fixture.new_run(source_id, sync_type).await.unwrap();
+    let ctx = fixture.context(source_id, &run_id, sync_type);
     let config = NextcloudConfig {
         server_url: server.uri(),
         base_path: "/".to_string(),
         extension_allowlist: vec![],
         extension_denylist: vec![],
-        max_file_size: 0,
+        max_file_size,
         sync_enabled: true,
     };
     let credentials = NextcloudCredentials {
@@ -236,6 +244,7 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
             DRAFT.file_id.to_string(),
             GONE_KEY.to_string(),
         ],
+        ..Default::default()
     };
 
     mount_listing(&server).await;
@@ -393,6 +402,7 @@ async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServ
             (REPORT.file_id.to_string(), REPORT.etag.to_string()),
         ]),
         known_files: vec![NOTES.file_id.to_string(), REPORT.file_id.to_string()],
+        ..Default::default()
     };
 
     let error = run_sync(config, credentials, Some(prior), ctx)
@@ -456,4 +466,101 @@ async fn unlistable_subfolder_fails_the_sync() {
         mount_propfind(&server, &format!("{docs}/"), "1", failure.response()).await;
         assert_sync_fails_without_deleting(&fixture, &server).await;
     }
+}
+
+/// A state as the previous sync left it for `notes.txt`, plus a file that is gone.
+fn synced_notes(href: &str) -> NextcloudConnectorState {
+    NextcloudConnectorState {
+        etags: HashMap::from([(NOTES.file_id.to_string(), NOTES.etag.to_string())]),
+        known_files: vec![NOTES.file_id.to_string(), GONE_KEY.to_string()],
+        paths: HashMap::from([(NOTES.file_id.to_string(), href.to_string())]),
+    }
+}
+
+async fn mount_notes_only(server: &MockServer) {
+    let body = format!(
+        r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">{}</d:multistatus>"#,
+        propfind_entry(&NOTES)
+    );
+    Mock::given(method("PROPFIND"))
+        .and(path(DAV_ROOT))
+        .respond_with(ResponseTemplate::new(207).set_body_string(body))
+        .mount(server)
+        .await;
+    mount_download(server, &NOTES, b"notes".to_vec()).await;
+}
+
+#[tokio::test]
+async fn full_sync_rereads_files_and_removes_deleted_ones() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_notes_only(&server).await;
+
+    let href = format!("{DAV_ROOT}/{}", NOTES.name);
+    let (run_id, state) = sync_as(
+        &fixture,
+        &server,
+        &source_id,
+        synced_notes(&href),
+        SyncType::Full,
+        0,
+    )
+    .await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            ("document_created".to_string(), doc_id(&source_id, "1")),
+            ("document_deleted".to_string(), doc_id(&source_id, GONE_KEY)),
+        ]
+    );
+    assert_eq!(sorted_known_files(&state), vec!["1"]);
+}
+
+#[tokio::test]
+async fn moved_file_is_sent_again_although_its_etag_is_unchanged() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_notes_only(&server).await;
+
+    let old_href = format!("{DAV_ROOT}/old-name.txt");
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, synced_notes(&old_href)).await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(
+        event_for(&events, &doc_id(&source_id, "1"))["metadata"]["path"],
+        format!("/{}", NOTES.name)
+    );
+    assert_eq!(state.paths["1"], format!("{DAV_ROOT}/{}", NOTES.name));
+}
+
+#[tokio::test]
+async fn file_over_the_size_limit_is_removed() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_notes_only(&server).await;
+
+    let prior = synced_notes("elsewhere");
+    let (run_id, state) = sync_as(
+        &fixture,
+        &server,
+        &source_id,
+        prior,
+        SyncType::Incremental,
+        10,
+    )
+    .await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            ("document_deleted".to_string(), doc_id(&source_id, "1")),
+            ("document_deleted".to_string(), doc_id(&source_id, GONE_KEY)),
+        ]
+    );
+    assert!(state.known_files.is_empty());
 }
