@@ -6,12 +6,12 @@
 //! as they would in a real sync.
 
 use omni_connector_sdk::ConnectorEvent;
-use omni_nextcloud_connector::client::parse_multistatus;
+use omni_nextcloud_connector::client::{NextcloudClient, parse_multistatus};
 use omni_nextcloud_connector::config::NextcloudConfig;
 use omni_nextcloud_connector::models::{DavEntry, NextcloudConnectorState};
 use omni_nextcloud_connector::sync::build_file_event;
 use std::collections::{HashMap, HashSet};
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 // ---------------------------------------------------------------------------
@@ -222,6 +222,7 @@ fn test_incremental_sync_etag_detection() {
     let mut state = NextcloudConnectorState {
         etags: HashMap::from([("42".into(), "etag-v1".into())]),
         known_files: vec!["42".into()],
+        ..Default::default()
     };
 
     // Current listing from server: file 42 has new etag, file 43 is new
@@ -289,6 +290,7 @@ fn test_deletion_detection() {
             ("30".into(), "e3".into()),
         ]),
         known_files: vec!["10".into(), "20".into(), "30".into()],
+        ..Default::default()
     };
 
     // Server now only has file 10 and 30 — file 20 was deleted
@@ -298,23 +300,6 @@ fn test_deletion_detection() {
 
     assert_eq!(deleted.len(), 1);
     assert_eq!(deleted[0], "20");
-}
-
-/// Full sync resets connector state.
-#[test]
-fn test_full_sync_resets_state() {
-    let state = NextcloudConnectorState {
-        etags: HashMap::from([("42".into(), "abc".into())]),
-        known_files: vec!["42".into()],
-    };
-
-    // Simulate "full" sync mode
-    let reset_state = NextcloudConnectorState::default();
-    assert!(reset_state.etags.is_empty());
-    assert!(reset_state.known_files.is_empty());
-
-    // Confirm original wasn't mutated (just checking our logic)
-    assert!(!state.etags.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -715,7 +700,7 @@ async fn test_list_files_via_wiremock() {
         .mount(&server)
         .await;
 
-    let client = omni_nextcloud_connector::client::NextcloudClient::new("alice", "secret");
+    let client = NextcloudClient::new("alice", "secret");
     let url = format!("{}/remote.php/dav/files/alice/", server.uri());
     let entries = client.list_files(&url).await.unwrap();
 
@@ -771,7 +756,7 @@ async fn test_list_files_fallback_to_depth_1() {
         .mount(&server)
         .await;
 
-    let client = omni_nextcloud_connector::client::NextcloudClient::new("alice", "secret");
+    let client = NextcloudClient::new("alice", "secret");
     let url = format!("{}/remote.php/dav/files/alice/", server.uri());
     let entries = client.list_files(&url).await.unwrap();
 
@@ -791,7 +776,7 @@ async fn test_download_file_via_wiremock() {
         .mount(&server)
         .await;
 
-    let client = omni_nextcloud_connector::client::NextcloudClient::new("alice", "pass");
+    let client = NextcloudClient::new("alice", "pass");
     let url = format!("{}/remote.php/dav/files/alice/hello.txt", server.uri());
     let data = client.download_file(&url).await.unwrap();
     assert_eq!(String::from_utf8(data).unwrap(), "Hello, Nextcloud!");
@@ -819,7 +804,7 @@ async fn test_validate_credentials_success() {
         .mount(&server)
         .await;
 
-    let client = omni_nextcloud_connector::client::NextcloudClient::new("alice", "pass");
+    let client = NextcloudClient::new("alice", "pass");
     let url = format!("{}/remote.php/dav/files/alice/", server.uri());
     assert!(client.validate_credentials(&url).await.unwrap());
 }
@@ -836,7 +821,7 @@ async fn test_validate_credentials_unauthorized() {
         .mount(&server)
         .await;
 
-    let client = omni_nextcloud_connector::client::NextcloudClient::new("alice", "wrong");
+    let client = NextcloudClient::new("alice", "wrong");
     let url = format!("{}/remote.php/dav/files/alice/", server.uri());
     assert!(!client.validate_credentials(&url).await.unwrap());
 }
@@ -875,4 +860,40 @@ fn test_filename_from_encoded_href() {
     };
 
     assert_eq!(entry.filename(), "Résumé.pdf");
+}
+
+#[tokio::test]
+async fn test_get_href_by_file_id_searches_the_synced_folder() {
+    let server = MockServer::start().await;
+    let body = multistatus_xml(
+        "<d:response><d:href>/remote.php/dav/files/alice/Docs%20A/a.pdf</d:href></d:response>",
+    );
+    Mock::given(method("SEARCH"))
+        .and(path("/remote.php/dav/"))
+        .and(body_string_contains(
+            "<d:href>/files/alice/Docs &amp; Notes</d:href>",
+        ))
+        .and(body_string_contains("<d:literal>42</d:literal>"))
+        .respond_with(ResponseTemplate::new(207).set_body_string(body))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let config = NextcloudConfig {
+        base_path: "/Docs & Notes".to_string(),
+        ..make_config(&server.uri())
+    };
+    let client = NextcloudClient::new("alice", "secret");
+    let href = client
+        .get_href_by_file_id(&server.uri(), &config.dav_scope("alice"), "42")
+        .await
+        .unwrap();
+    assert_eq!(href, "/remote.php/dav/files/alice/Docs%20A/a.pdf");
+
+    assert!(
+        client
+            .get_href_by_file_id(&server.uri(), "/files/alice", "1</d:literal>")
+            .await
+            .is_err()
+    );
 }

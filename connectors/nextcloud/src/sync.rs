@@ -33,17 +33,16 @@ pub async fn run_sync(
         return Ok(());
     }
 
-    // Full sync resets etag/known_files; incremental resumes state.
-    let mut state = match ctx.sync_mode() {
-        SyncType::Full => {
-            info!(
-                "Full sync requested, resetting connector state for source {}",
-                source_id
-            );
-            NextcloudConnectorState::default()
-        }
-        _ => state.unwrap_or_default(),
-    };
+    let mut state = state.unwrap_or_default();
+    if ctx.sync_mode() == SyncType::Full {
+        // Everything is read again, but the known files are still needed to find deletions.
+        info!(
+            "Full sync requested, rereading every file of source {}",
+            source_id
+        );
+        state.etags.clear();
+        state.paths.clear();
+    }
 
     let user_email = ctx.get_user_email_for_source().await.ok();
 
@@ -215,10 +214,12 @@ async fn execute_sync(
     if !ctx.is_cancelled() {
         let known_set: HashSet<String> = state.known_files.iter().cloned().collect();
         let deleted_keys: Vec<String> = known_set.difference(&current_keys).cloned().collect();
+        let mut unsent_deletions = Vec::new();
 
         for key in &deleted_keys {
             if ctx.is_cancelled() {
-                break;
+                unsent_deletions.push(key.clone());
+                continue;
             }
             let doc_id = format!("nextcloud:{}:{}", ctx.source_id(), urlencoding::encode(key));
             let event = ConnectorEvent::DocumentDeleted {
@@ -228,6 +229,7 @@ async fn execute_sync(
             };
             if let Err(e) = ctx.emit_event(event).await {
                 warn!("Failed to emit deletion event for {}: {}", key, e);
+                unsent_deletions.push(key.clone());
             }
         }
 
@@ -241,13 +243,17 @@ async fn execute_sync(
                 || (v.starts_with("skipped:") && skipped_server_keys.contains(k))
         });
 
+        state
+            .paths
+            .retain(|k, _| current_keys.contains(k) || skipped_server_keys.contains(k));
+
         // Only update known_files when the scan completed in full. A cancelled
         // paginated scan produces a partial current_keys (only directories visited
         // so far), and persisting that would silently drop unvisited files from
         // known_files. On the next complete sync, any of those files that were
         // deleted from Nextcloud during the gap would never appear in deleted_keys
         // and their documents would linger in the RAG index forever.
-        state.known_files = current_keys.into_iter().collect();
+        state.known_files = current_keys.into_iter().chain(unsent_deletions).collect();
     }
 
     Ok((total_scanned, total_processed))
@@ -280,6 +286,20 @@ async fn process_file_batch(
             scanned += 1;
             let key = entry.file_key();
 
+            // Checked before the etag skip, so that lowering the limit also removes
+            // files that were indexed earlier and haven't changed since.
+            let file_size = entry.content_length.or(entry.oc_size).unwrap_or(0);
+            if config.max_file_size > 0 && file_size > config.max_file_size {
+                warn!(
+                    "Skipping file '{}': size {} exceeds limit {}",
+                    entry.filename(),
+                    file_size,
+                    config.max_file_size
+                );
+                unsupported_keys.push(key);
+                continue;
+            }
+
             // Skip unchanged files (compare effective etag — real or synthetic).
             // Etags prefixed with "skipped:" were stored for unsupported-format files;
             // strip the prefix before comparing, and re-add to unsupported_keys so they
@@ -300,7 +320,13 @@ async fn process_file_batch(
                     None => stored_etag.is_empty(),
                     Some(e) => e == stored_etag,
                 };
-                if etags_match {
+                // State written before paths were recorded has none.
+                let moved = state
+                    .paths
+                    .get(&key)
+                    .is_some_and(|href| href != &entry.href);
+                if etags_match && !moved {
+                    state.paths.insert(key.clone(), entry.href.clone());
                     if was_skipped {
                         unsupported_keys.push(key.clone());
                     }
@@ -315,18 +341,6 @@ async fn process_file_batch(
                 .get(&key)
                 .map(|e| !e.starts_with("skipped:"))
                 .unwrap_or(false);
-
-            // Enforce file size limit
-            let file_size = entry.content_length.or(entry.oc_size).unwrap_or(0);
-            if config.max_file_size > 0 && file_size > config.max_file_size {
-                warn!(
-                    "Skipping file '{}': size {} exceeds limit {}",
-                    entry.filename(),
-                    file_size,
-                    config.max_file_size
-                );
-                continue;
-            }
 
             let download_url = build_download_url(&config.server_url, &entry.href);
 
@@ -355,6 +369,7 @@ async fn process_file_batch(
                 );
                 let marker = format!("skipped:{}", effective.as_deref().unwrap_or(""));
                 state.etags.insert(key.clone(), marker);
+                state.paths.insert(key.clone(), entry.href.clone());
                 unsupported_keys.push(key.clone());
                 continue;
             }
@@ -387,8 +402,9 @@ async fn process_file_batch(
 
             // Store effective etag (real or synthetic)
             if let Some(etag) = effective {
-                state.etags.insert(key, etag);
+                state.etags.insert(key.clone(), etag);
             }
+            state.paths.insert(key, entry.href.clone());
             processed += 1;
         }
 
@@ -405,13 +421,10 @@ fn parse_datetime(s: &str) -> Option<time::OffsetDateTime> {
         .ok()
 }
 
-/// Build an absolute download URL from server_url and the entry href.
+/// Build an absolute download URL from server_url and the entry href. The href is a full
+/// path, so it replaces any path in server_url (Nextcloud installed in a subdirectory).
 pub(crate) fn build_download_url(server_url: &str, href: &str) -> String {
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return href.to_string();
-    }
-    let base = server_url.trim_end_matches('/');
-    format!("{}{}", base, href)
+    crate::client::build_child_url(server_url.trim_end_matches('/'), href)
 }
 
 /// Download a file and extract its text content via the connector manager.
@@ -552,6 +565,17 @@ mod tests {
                 "/remote.php/dav/files/alice/doc.pdf"
             ),
             "https://cloud.example.com/remote.php/dav/files/alice/doc.pdf"
+        );
+    }
+
+    #[test]
+    fn test_build_download_url_subdirectory_install() {
+        assert_eq!(
+            build_download_url(
+                "https://example.com/nextcloud",
+                "/nextcloud/remote.php/dav/files/alice/doc.pdf"
+            ),
+            "https://example.com/nextcloud/remote.php/dav/files/alice/doc.pdf"
         );
     }
 
