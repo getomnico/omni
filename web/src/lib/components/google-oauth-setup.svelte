@@ -67,7 +67,7 @@
     {open}
     title="Add Google"
     logo={googleLogo}
-    description="Choose which Google services to connect. You will be sent to Google to authorize read-only access to your own data."
+    description="Omni gets read-only access to your data."
     submitLabel="Continue to Google"
     submitting={isSubmitting}
     submitDisabled={(!driveSelected && !gmailSelected) ||
@@ -95,8 +95,7 @@
                         {/if}
                     </div>
                     <div class="text-muted-foreground text-sm">
-                        Index your Drive documents, spreadsheets and presentations. You will choose
-                        the folders after connecting.
+                        You choose the folders after you connect.
                     </div>
                 </div>
             </label>
@@ -117,9 +116,6 @@
                         {:else if gmailAlreadyConnected}
                             <StatusBadge tone="info" label="Already connected" />
                         {/if}
-                    </div>
-                    <div class="text-muted-foreground text-sm">
-                        Index your email threads and conversations.
                     </div>
                 </div>
             </label>

@@ -133,7 +133,7 @@
     </Section>
 
     <p class="text-muted-foreground text-sm">
-        People can also connect their own Gmail, Drive and other accounts after they sign in. Only
+        Users can also connect their own Gmail, Drive and other accounts after they sign in. Only
         they see what Omni finds in them.
     </p>
 </div>

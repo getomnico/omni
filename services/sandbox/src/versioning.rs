@@ -17,7 +17,7 @@ use tokio::fs::File;
 use tokio::sync::{Mutex, Semaphore};
 use tracing::debug;
 
-use crate::executor::{bounded_output, sandboxed_command, write_new_file};
+use crate::executor::{bounded_output, chat_temp_dir, sandboxed_command, write_new_file};
 use crate::{SandboxConfig, SandboxError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -74,7 +74,9 @@ async fn run_git(
     command.extend_from_slice(args);
 
     let output = tokio::time::timeout(GIT_TIMEOUT, async {
-        let mut git = sandboxed_command(config, chat_dir, &command);
+        let mut git =
+            sandboxed_command(config, chat_dir, &chat_temp_dir(config, chat_dir), &command)
+                .map_err(|e| format!("cannot prepare git: {e}"))?;
         git.env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0")

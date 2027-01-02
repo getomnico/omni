@@ -182,12 +182,13 @@ class ScheduledTaskToolHandler:
             _Tool(
                 _definition(
                     PAUSE_TASK,
-                    "Pause a scheduled task. It keeps everything but doesn't run.",
+                    "Pause a scheduled task. It keeps everything but doesn't run. The "
+                    "user approves it first.",
                     {"id": _ID},
                     required=["id"],
                 ),
                 self._pause,
-                asks=False,
+                asks=True,
             ),
             _Tool(
                 _definition(

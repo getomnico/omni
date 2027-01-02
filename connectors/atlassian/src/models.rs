@@ -819,6 +819,10 @@ impl ConfluenceCqlPage {
 pub struct AtlassianConnectorState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webhook_id: Option<u64>,
+    /// SHA-256 of the token in the registered webhook's address. Missing for
+    /// webhooks registered before they had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub webhook_token_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -221,15 +221,10 @@
             description="Connected via OAuth{data.principalEmail
                 ? ` as ${data.principalEmail}`
                 : ''}.">
-            <InlineAlert
-                tone="info"
-                title="Managed by the connecting user"
-                description="This source was set up via Google OAuth. To reconnect or change the authenticated account, the owner must manage it from their own integrations settings." />
+            <InlineAlert tone="info" title="You cannot change the account here" />
         </Section>
     {:else if isJwt}
-        <Section
-            title="Credentials"
-            description="Service account credentials used to impersonate Workspace users.">
+        <Section title="Credentials">
             <div class="space-y-4">
                 <GoogleServiceAccountForm
                     bind:serviceAccountJson
@@ -239,9 +234,7 @@
             </div>
         </Section>
 
-        <Section
-            title="User access"
-            description="Control which Workspace users are considered for Google Chat discovery and access.">
+        <Section title="User access" description="Choose whose Google Chat spaces Omni indexes.">
             <div class="space-y-4">
                 <RadioGroup.Root
                     bind:value={userFilterMode}
@@ -249,38 +242,17 @@
                     disabled={!enabled}>
                     <div class="flex items-start space-x-3">
                         <RadioGroup.Item value="all" id="all" />
-                        <Label for="all">
-                            <div>
-                                <div class="text-sm font-medium">All users</div>
-                                <div class="text-muted-foreground text-sm">
-                                    Index Google Chat spaces visible to all Google Workspace users
-                                </div>
-                            </div>
-                        </Label>
+                        <Label for="all">All users</Label>
                     </div>
 
                     <div class="flex items-start space-x-3">
                         <RadioGroup.Item value="whitelist" id="whitelist" />
-                        <Label for="whitelist">
-                            <div>
-                                <div class="text-sm font-medium">Specific users</div>
-                                <div class="text-muted-foreground text-sm">
-                                    Only discover and index spaces visible to selected users
-                                </div>
-                            </div>
-                        </Label>
+                        <Label for="whitelist">Specific users</Label>
                     </div>
 
                     <div class="flex items-start space-x-3">
                         <RadioGroup.Item value="blacklist" id="blacklist" />
-                        <Label for="blacklist">
-                            <div>
-                                <div class="text-sm font-medium">Exclude users</div>
-                                <div class="text-muted-foreground text-sm">
-                                    Index all users except selected ones
-                                </div>
-                            </div>
-                        </Label>
+                        <Label for="blacklist">Exclude users</Label>
                     </div>
                 </RadioGroup.Root>
 

@@ -979,6 +979,47 @@ async fn test_chat_isolation() {
 }
 
 #[tokio::test]
+async fn test_chats_do_not_share_temporary_files() {
+    let f = SandboxTestFixture::shared().await;
+
+    let dir = bash(&f, "temp-a", "echo hidden > $TMPDIR/note; echo $TMPDIR").await;
+    let dir = dir.trim();
+    assert_eq!(bash(&f, "temp-a", "cat $TMPDIR/note").await, "hidden\n");
+    let read = format!("cat {dir}/note; ls {dir} /tmp /scratch/.tmp; echo x > {dir}/new; true");
+    assert_eq!(bash(&f, "temp-b", &read).await, "");
+    assert_eq!(bash(&f, "temp-a", "ls $TMPDIR").await, "note\n");
+
+    for shared in ["/tmp", "/dev/shm", "/dev"] {
+        let write = format!("echo hidden > {shared}/temp-a-note; true");
+        bash(&f, "temp-a", &write).await;
+        let read = format!("cat {shared}/temp-a-note; true");
+        assert_eq!(bash(&f, "temp-a", &read).await, "", "{shared}");
+        assert_eq!(bash(&f, "temp-b", &read).await, "", "{shared}");
+    }
+}
+
+#[tokio::test]
+async fn test_programs_work_with_their_own_temp_folder() {
+    let f = SandboxTestFixture::shared().await;
+    for command in [
+        "cat <<< ok",
+        "cat <(echo ok)",
+        "echo ok | tee /dev/null",
+        "head -c 4 /dev/urandom > /dev/null && echo ok",
+        "python3 -c 'import tempfile; tempfile.NamedTemporaryFile().write(b\"x\"); print(\"ok\")'",
+        "python3 -c 'import matplotlib.pyplot as p; p.plot([1]); p.savefig(\"a.png\"); print(\"ok\")'",
+        "node -e 'require(\"fs\").mkdtempSync(require(\"os\").tmpdir() + \"/x\"); console.log(\"ok\")'",
+        "echo hi > a.txt && soffice --headless --convert-to pdf a.txt > /dev/null && test -s a.pdf && echo ok",
+    ] {
+        assert_eq!(
+            bash(&f, "temp-programs", command).await,
+            "ok\n",
+            "{command}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_landlock_blocks_write_to_readonly_paths() {
     let f = SandboxTestFixture::shared().await;
 

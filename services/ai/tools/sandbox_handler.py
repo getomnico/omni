@@ -84,7 +84,7 @@ SANDBOX_TOOLS: list[ToolParam] = [
     },
     {
         "name": "run_bash",
-        "description": "Run a bash command in the scratch workspace. The `excel` CLI is available for spreadsheet operations (run `excel --help` for usage). Use for file operations, data processing with standard unix tools, etc.",
+        "description": "Run a bash command in the scratch workspace. The `excel` CLI is available for spreadsheet operations (run `excel --help` for usage). Use for file operations, data processing with standard unix tools, etc. Put temporary files in $TMPDIR; /tmp can't be used.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -98,7 +98,7 @@ SANDBOX_TOOLS: list[ToolParam] = [
     },
     {
         "name": "run_python",
-        "description": "Run Python code in the scratch workspace. Pre-installed libraries: pandas, numpy, openpyxl, xlsxwriter, matplotlib, seaborn, python-docx, python-pptx, reportlab, pypdf, json, csv. Use for data analysis, processing, transformation, visualization, and creating office files (docx via python-docx, pptx via python-pptx, xlsx via openpyxl/xlsxwriter) and PDFs (via reportlab).",
+        "description": "Run Python code in the scratch workspace. Pre-installed libraries: pandas, numpy, openpyxl, xlsxwriter, matplotlib, seaborn, python-docx, python-pptx, reportlab, pypdf, json, csv. Use for data analysis, processing, transformation, visualization, and creating office files (docx via python-docx, pptx via python-pptx, xlsx via openpyxl/xlsxwriter) and PDFs (via reportlab). For temporary files use the tempfile module; /tmp can't be used. Use threads, because multiprocessing pools don't work.",
         "input_schema": {
             "type": "object",
             "properties": {

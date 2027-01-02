@@ -3,9 +3,10 @@
 </script>
 
 <script lang="ts">
-    import { untrack } from 'svelte'
+    import { untrack, type Component } from 'svelte'
     import { SvelteMap, SvelteSet } from 'svelte/reactivity'
     import {
+        Brain,
         ChevronDown,
         ChevronRight,
         Clock,
@@ -23,8 +24,15 @@
         compactApproval,
         startsOpen,
         type ApprovalInputDisplayField,
+        type CompactApproval,
     } from '$lib/utils/approval-display'
     import { getSourceIconPath } from '$lib/utils/icons'
+    import {
+        approvalMemoryId,
+        describeMemoryApproval,
+        isMemoryApproval,
+        type MemoryInApproval,
+    } from '$lib/utils/memory-approval'
     import {
         describeTaskApproval,
         isScheduledTaskTool,
@@ -48,29 +56,53 @@
         canAlwaysAllow && approvals.every((approval) => approval.can_always_allow),
     )
 
-    // Calls name a scheduled task by its id. Its name has to come from us, since the model
-    // could give a wrong one.
+    // Calls name a scheduled task or a memory by its id. What it is has to come from us, since
+    // the model could say something wrong.
     const tasks = new SvelteMap<string, TaskInApproval>()
+    const memories = new SvelteMap<string, MemoryInApproval>()
     $effect(() => {
         for (const approval of approvals) {
             const id = scheduledTaskId(approval)
             if (id && !untrack(() => tasks.has(id))) void loadTask(id)
+            const memoryId = approvalMemoryId(approval)
+            if (memoryId && !untrack(() => memories.has(memoryId))) void loadMemory(memoryId)
         }
     })
     async function loadTask(id: string) {
         const response = await fetch(`/api/scheduled-tasks/${encodeURIComponent(id)}`)
         if (response.ok) tasks.set(id, (await response.json()) as TaskInApproval)
     }
+    async function loadMemory(id: string) {
+        const response = await fetch(`/api/memories/${encodeURIComponent(id)}`)
+        if (response.ok) memories.set(id, (await response.json()) as MemoryInApproval)
+    }
+
+    type Item = {
+        approval: ApprovalRequiredItem
+        details: CompactApproval
+        action: string
+        icon: string | null
+        glyph: Component<{ class?: string }>
+    }
 
     const items = $derived(
-        approvals.map((approval) => {
+        approvals.map((approval): Item => {
             if (isScheduledTaskTool(approval.tool_name)) {
                 const task = tasks.get(scheduledTaskId(approval) ?? '') ?? null
                 return {
                     approval,
                     ...describeTaskApproval(approval, task, timezone),
                     icon: null,
-                    scheduled: true,
+                    glyph: Clock,
+                }
+            }
+            if (isMemoryApproval(approval)) {
+                const entry = memories.get(approvalMemoryId(approval) ?? '') ?? null
+                return {
+                    approval,
+                    ...describeMemoryApproval(approval, entry),
+                    icon: null,
+                    glyph: Brain,
                 }
             }
             const sourceType = approvalSourceType(approval)
@@ -79,7 +111,7 @@
                 details: compactApproval(approval.tool_input),
                 action: approvalActionLabel(approval.tool_name),
                 icon: sourceType ? getSourceIconPath(sourceType) : null,
-                scheduled: false,
+                glyph: Plug,
             }
         }),
     )
@@ -108,7 +140,7 @@
     // Several at once are rows that open on a click. A task's instructions have to be seen
     // before they are approved, so its row starts open.
     const toggledRows = new SvelteSet<string>()
-    const isExpanded = (item: (typeof items)[number]) =>
+    const isExpanded = (item: Item) =>
         toggledRows.has(item.approval.approval_id) !==
         item.details.long.some((field) => field.alwaysOpen)
     function toggleRow(key: string) {
@@ -138,13 +170,11 @@
     {/if}
 {/snippet}
 
-{#snippet appIcon(icon: string | null, size: string, scheduled: boolean)}
-    {#if scheduled}
-        <Clock class="{size} text-muted-foreground shrink-0" />
-    {:else if icon}
-        <img src={icon} alt="" class="{size} shrink-0" />
+{#snippet appIcon(item: Item, size: string)}
+    {#if item.icon}
+        <img src={item.icon} alt="" class="{size} shrink-0" />
     {:else}
-        <Plug class="{size} text-muted-foreground shrink-0" />
+        <item.glyph class="{size} text-muted-foreground shrink-0" />
     {/if}
 {/snippet}
 
@@ -194,8 +224,8 @@
                                         ? 'Always allow actions like this'
                                         : 'Always allow actions like these'}</span>
                                 <span class="text-muted-foreground text-xs">
-                                    Omni won't ask before the same kind of action in your chats or
-                                    scheduled tasks
+                                    Omni won't ask again when you want the same kind of action in
+                                    your chats or scheduled tasks
                                 </span>
                             </span>
                         </DropdownMenu.Item>
@@ -259,7 +289,7 @@
     {#if items.length === 1}
         {@const item = items[0]}
         <div class="flex items-start gap-2.5 py-[9px] pr-2.5 pl-3">
-            <div class="mt-0.5">{@render appIcon(item.icon, 'size-4', item.scheduled)}</div>
+            <div class="mt-0.5">{@render appIcon(item, 'size-4')}</div>
             <div class="min-w-0 flex-1">
                 <div class="truncate text-sm leading-5 font-medium">
                     {@render who()}
@@ -295,7 +325,7 @@
                     class="hover:bg-muted flex h-[30px] w-full cursor-pointer items-center gap-2.5 px-3 text-left text-[13px]"
                     aria-expanded={expanded}
                     onclick={() => toggleRow(key)}>
-                    {@render appIcon(item.icon, 'size-3.5', item.scheduled)}
+                    {@render appIcon(item, 'size-3.5')}
                     <span class="shrink-0 font-medium first-letter:uppercase">{item.action}</span>
                     <span class="text-muted-foreground min-w-0 flex-1 truncate text-[12.5px]"
                         >{item.details.inline.map((field) => field.value).join(' · ')}</span>

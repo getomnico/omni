@@ -172,7 +172,7 @@
     {open}
     title="Add Zendesk"
     logo={zendeskLogo}
-    description="Indexes Zendesk Support tickets and Help Center articles, read-only. Credentials are stored encrypted."
+    guide="zendesk"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -259,10 +259,7 @@
                             required />
                     {/snippet}
                 </Field>
-                <Field
-                    label="API token"
-                    id="zd-token"
-                    help="In Admin Center, go to Apps and integrations, APIs, Zendesk API. Enable token access and add an API token. An admin user must create it.">
+                <Field label="API token" id="zd-token" help="An admin must create it.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="zd-token"
@@ -279,7 +276,7 @@
                 <Field
                     label="Access token"
                     id="zd-access-token"
-                    help="An OAuth access token with read access, belonging to an admin. Omni cannot refresh it: when it expires, syncs fail until you save a new token on the settings page.">
+                    help="Must belong to an admin. When it expires, syncs fail until you save a new one.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="zd-access-token"

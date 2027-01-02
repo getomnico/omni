@@ -302,32 +302,20 @@
             description="Connected via OAuth{data.principalEmail
                 ? ` as ${data.principalEmail}`
                 : ''}.">
-            <div class="space-y-3">
-                <InlineAlert
-                    tone="info"
-                    title="Managed by the connecting user"
-                    description="This source was set up via Google OAuth. To reconnect or change the authenticated account, the owner must manage it from their own integrations settings." />
-                <InlineAlert
-                    tone="info"
-                    title="Folder filtering is managed by the owner"
-                    description="This org-source admin screen does not edit OAuth folder scope. Personal OAuth Drive owners can choose folders from their personal integrations page; this org-wide OAuth source continues to index all accessible files." />
-            </div>
+            <InlineAlert
+                tone="info"
+                title="You cannot change the account here"
+                description="Omni indexes all files that this account can open." />
         </Section>
     {:else if isJwt}
         {#if isSaDirect}
             <Section title="Credentials">
                 <div class="space-y-4">
-                    <InlineAlert
-                        tone="info"
-                        title="Shared drive sync"
-                        description="This source syncs selected shared drives as the service account itself. Permissions come from each drive's members." />
-
                     <GoogleServiceAccountForm
                         bind:serviceAccountJson
                         bind:domain
                         mode="sa-direct"
                         hasStoredKey={data.hasStoredKey}
-                        showSaDirectInfo={false}
                         showDomain
                         onCredentialsChange={handleCredentialChange}
                         onAccountDetailsChange={handleAccountDetailsChange}
@@ -345,7 +333,7 @@
                             {serviceAccountJson}
                             authMode="service_account_direct"
                             label="Shared drives to index"
-                            description="Select one or more whole shared drives to index."
+                            description="Select at least one. Omni indexes the whole drive."
                             disabled={!enabled} />
                     {/key}
                     <input
@@ -356,7 +344,7 @@
                         <InlineAlert
                             tone="info"
                             title="Folder selection changed"
-                            description="Saving starts a full sync. Files removed from the selection may remain searchable until a later cleanup." />
+                            description="Saving starts a full sync. Files you removed can stay in search until a later cleanup." />
                     {/if}
                 </div>
             </Section>
@@ -377,7 +365,7 @@
                         <InlineAlert
                             tone="info"
                             title="Gmail uses a separate credential copy"
-                            description="Updating the service account key here only rotates it for Google Drive. If you want to rotate the key for Gmail too, open the Gmail source settings and replace it there as well." />
+                            description="If you replace the key here, replace it in the Gmail source too." />
                     {/if}
                 </div>
             </Section>
@@ -392,7 +380,7 @@
                             {principalEmail}
                             {domain}
                             label="Drive folder filters"
-                            description="Optionally restrict indexing to specific shared drives or any accessible folder. All sub-folders within a selected item are included."
+                            description="Leave empty to index everything. Subfolders are included."
                             disabled={!enabled} />
                     {/key}
                     <input
@@ -403,14 +391,12 @@
                         <InlineAlert
                             tone="info"
                             title="Folder selection changed"
-                            description="Saving starts a full sync. Files removed from the selection may remain searchable until a later cleanup." />
+                            description="Saving starts a full sync. Files you removed can stay in search until a later cleanup." />
                     {/if}
                 </div>
             </Section>
 
-            <Section
-                title="User access"
-                description="Control which Workspace users get their Drive files indexed.">
+            <Section title="User access" description="Choose whose Drive files Omni indexes.">
                 <div class="space-y-4">
                     <RadioGroup.Root
                         bind:value={userFilterMode}
@@ -418,38 +404,17 @@
                         disabled={!enabled}>
                         <div class="flex items-start space-x-3">
                             <RadioGroup.Item value="all" id="all" />
-                            <Label for="all">
-                                <div>
-                                    <div class="text-sm font-medium">All users</div>
-                                    <div class="text-muted-foreground text-sm">
-                                        Index Drive files for all Google Workspace users
-                                    </div>
-                                </div>
-                            </Label>
+                            <Label for="all">All users</Label>
                         </div>
 
                         <div class="flex items-start space-x-3">
                             <RadioGroup.Item value="whitelist" id="whitelist" />
-                            <Label for="whitelist">
-                                <div>
-                                    <div class="text-sm font-medium">Specific users</div>
-                                    <div class="text-muted-foreground text-sm">
-                                        Only index Drive files from selected users
-                                    </div>
-                                </div>
-                            </Label>
+                            <Label for="whitelist">Specific users</Label>
                         </div>
 
                         <div class="flex items-start space-x-3">
                             <RadioGroup.Item value="blacklist" id="blacklist" />
-                            <Label for="blacklist">
-                                <div>
-                                    <div class="text-sm font-medium">Exclude users</div>
-                                    <div class="text-muted-foreground text-sm">
-                                        Index all users except selected ones
-                                    </div>
-                                </div>
-                            </Label>
+                            <Label for="blacklist">Exclude users</Label>
                         </div>
                     </RadioGroup.Root>
 

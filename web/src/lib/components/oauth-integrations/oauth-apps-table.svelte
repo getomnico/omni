@@ -48,7 +48,7 @@
 <div class="space-y-10">
     <Section
         title="OAuth apps"
-        description="Client credentials that let people connect their own accounts.">
+        description="Client credentials that let users connect their own accounts.">
         <DataTable
             label="OAuth apps"
             {columns}
