@@ -256,11 +256,12 @@ impl DocumentRepository {
             FROM documents d
             WHERE d.content_id IS NOT NULL
                 {}
-                AND NOT EXISTS (
+                AND EXISTS (
                     SELECT 1
                     FROM sources s
                     WHERE s.id = d.source_id
-                        AND s.source_type = ANY($2)
+                        AND NOT s.is_deleted
+                        AND s.source_type <> ALL($2)
                 )
                 AND {}
             ORDER BY RANDOM()

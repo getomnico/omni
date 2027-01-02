@@ -150,6 +150,32 @@ pub struct SearchEngine {
     operator_registry: Arc<OperatorRegistry>,
 }
 
+/// Whether every saved result is still there, in an active source, and readable for this request.
+async fn still_current(
+    repo: &DocumentRepository,
+    active_sources: &[(String, String)],
+    request: &SearchRequest,
+    results: &[SearchResult],
+) -> Result<bool> {
+    let in_active_source = |result: &SearchResult| {
+        active_sources
+            .iter()
+            .any(|(id, _)| *id == result.document.source_id)
+    };
+    if !results.iter().all(in_active_source) {
+        return Ok(false);
+    }
+    let ids: HashSet<String> = results
+        .iter()
+        .map(|result| result.document.id.clone())
+        .collect();
+    let ids: Vec<String> = ids.into_iter().collect();
+    let readable = repo
+        .find_readable_by_ids(&ids, request.document_access())
+        .await?;
+    Ok(readable.len() == ids.len())
+}
+
 /// Combines the caller's source types with those from `in:` in the query text.
 ///
 /// The caller's list can be an access limit, such as an API key's, so the query
@@ -388,19 +414,24 @@ impl SearchEngine {
         // Generate cache key based on request parameters
         let cache_key = Self::generate_cache_key(&request, &user_groups)?;
 
+        let repo = DocumentRepository::new(self.db_pool.pool());
+        let all_sources = repo.fetch_active_sources().await?;
+
         // Summaries expand matching passages and need fresh document context.
         if !expand_context
             && let Ok(mut conn) = self.redis_client.get_multiplexed_async_connection().await
         {
             if let Ok(cached_response) = conn.get::<_, String>(&cache_key).await {
                 if let Ok(response) = serde_json::from_str::<SearchResponse>(&cached_response) {
-                    info!("Cache hit for request: {:?}", request);
-                    return Ok(response);
+                    // Searching again, rather than dropping results, keeps the counts and pages right.
+                    if still_current(&repo, &all_sources, &request, &response.results).await? {
+                        info!("Cache hit for request: {:?}", request);
+                        return Ok(response);
+                    }
                 }
             }
         }
 
-        let repo = DocumentRepository::new(self.db_pool.pool());
         let search_repo = SearchDocumentRepository::new(self.db_pool.pool());
 
         // Empty query is allowed ONLY if some narrowing filter will scope the
@@ -424,7 +455,6 @@ impl SearchEngine {
             return Err(anyhow::anyhow!("Search query cannot be empty"));
         }
 
-        let all_sources = repo.fetch_active_sources().await?;
         let all_source_ids: Vec<String> = all_sources.iter().map(|(id, _)| id.clone()).collect();
         let filtered_source_ids: Vec<String> = if let Some(st) = request
             .source_types

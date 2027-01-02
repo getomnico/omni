@@ -14,9 +14,11 @@ use tracing::{debug, error, info, warn};
 
 // Bump the version suffix whenever the generation prompt or validation changes
 // so previously cached (and now undesirable) suggestions are invalidated.
-const REDIS_CACHE_KEY: &str = "suggested_questions:v3";
+pub const REDIS_CACHE_KEY: &str = "suggested_questions:v3";
 const CACHE_TTL_SECONDS: u64 = 86400; // 24 hours
 const MAX_RETRIES: usize = 5;
+/// How many questions the home page shows.
+const SHOWN_QUESTIONS: usize = 3;
 /// Source types whose documents are predominantly code or technical material and
 /// therefore make poor "Try asking" suggestions (e.g. a GitHub repo yields queries
 /// like "Git repository object storage documentation"). They are excluded from the
@@ -89,14 +91,19 @@ impl SuggestedQuestionsGenerator {
     ) -> SearcherResult<SuggestedQuestionsResponse> {
         let mut redis = self.redis_client.get_multiplexed_async_connection().await?;
 
+        let mut questions = Vec::new();
         if let Ok(cached) = redis
             .get::<_, String>(format!("{}:{}", REDIS_CACHE_KEY, user_email))
             .await
         {
-            info!("Cache hit for suggested questions");
-            let response: SuggestedQuestionsResponse =
+            let SuggestedQuestionsResponse { questions: saved } =
                 serde_json::from_str(&cached).map_err(|e| SearcherError::Serialization(e))?;
-            return Ok(response);
+            let saved_count = saved.len();
+            questions = self.still_readable(saved, user_email).await?;
+            if questions.len() == saved_count || questions.len() >= SHOWN_QUESTIONS {
+                info!("Cache hit for suggested questions");
+                return Ok(SuggestedQuestionsResponse { questions });
+            }
         }
 
         // Check for existing in-flight suggested question generation tasks
@@ -108,7 +115,7 @@ impl SuggestedQuestionsGenerator {
                 "Suggested questions generation already in progress for user {}",
                 user_email
             );
-            return Ok(SuggestedQuestionsResponse { questions: vec![] });
+            return Ok(SuggestedQuestionsResponse { questions });
         }
 
         info!(
@@ -161,7 +168,21 @@ impl SuggestedQuestionsGenerator {
             }
         });
 
-        Ok(SuggestedQuestionsResponse { questions: vec![] })
+        Ok(SuggestedQuestionsResponse { questions })
+    }
+
+    /// The questions whose document the user can still find in search.
+    async fn still_readable(
+        &self,
+        mut questions: Vec<SuggestedQuestion>,
+        user_email: &str,
+    ) -> Result<Vec<SuggestedQuestion>> {
+        let ids: Vec<String> = questions.iter().map(|q| q.document_id.clone()).collect();
+        let readable = DocumentRepository::new(self.db_pool.pool())
+            .filter_accessible_titles(&ids, user_email)
+            .await?;
+        questions.retain(|question| readable.contains(&question.document_id));
+        Ok(questions)
     }
 
     async fn generate_and_cache_questions(
