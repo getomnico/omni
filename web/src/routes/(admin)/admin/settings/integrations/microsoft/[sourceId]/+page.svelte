@@ -217,29 +217,17 @@
             <RadioGroup.Root bind:value={userFilterMode} name="userFilterMode" disabled={!enabled}>
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="all" id="all" />
-                    <Label for="all">
-                        <div>
-                            <div class="text-sm font-medium">All users</div>
-                        </div>
-                    </Label>
+                    <Label for="all">All users</Label>
                 </div>
 
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="whitelist" id="whitelist" />
-                    <Label for="whitelist">
-                        <div>
-                            <div class="text-sm font-medium">Specific users</div>
-                        </div>
-                    </Label>
+                    <Label for="whitelist">Specific users</Label>
                 </div>
 
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="blacklist" id="blacklist" />
-                    <Label for="blacklist">
-                        <div>
-                            <div class="text-sm font-medium">Exclude users</div>
-                        </div>
-                    </Label>
+                    <Label for="blacklist">Exclude users</Label>
                 </div>
             </RadioGroup.Root>
 

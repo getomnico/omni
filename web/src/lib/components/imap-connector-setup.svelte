@@ -146,10 +146,10 @@
 
 <ConnectorSheet
     {open}
+    guide="imap"
     title="Add IMAP mailbox"
     logo={imapLogo}
     description="Indexes email from any IMAP mailbox, such as Gmail, Outlook or Fastmail. Credentials are stored encrypted and never leave the server."
-    guide="imap"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
