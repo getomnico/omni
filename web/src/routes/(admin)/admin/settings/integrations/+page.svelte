@@ -53,6 +53,7 @@
         type SourceBadge,
     } from '$lib/utils/source-status'
     import { afterNavigate, goto, invalidateAll } from '$app/navigation'
+    import { resolve } from '$app/paths'
     import { page } from '$app/state'
     import { onMount, onDestroy } from 'svelte'
     import { SvelteMap } from 'svelte/reactivity'
@@ -239,7 +240,11 @@
     function closeOAuthDialog() {
         activeOAuthProvider = null
         if (page.url.searchParams.has('provider')) {
-            void goto('?tab=oauth', { replaceState: true, noScroll: true, keepFocus: true })
+            void goto(resolve('/admin/settings/integrations?tab=oauth'), {
+                replaceState: true,
+                noScroll: true,
+                keepFocus: true,
+            })
         }
     }
 
