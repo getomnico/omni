@@ -7,6 +7,9 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { startTestDb, startTestRedis, stopTestDb, getTestDb, createTestUser } from './db/test-setup'
 import type * as schema from './db/schema'
 
+process.env.ENCRYPTION_KEY ??= 'test-encryption-key-that-is-at-least-32-chars'
+process.env.ENCRYPTION_SALT ??= 'test-salt-16-chars-min'
+
 let redis: ReturnType<typeof createClient>
 
 // Repositories capture `db` when their module loads, before the test database exists.
@@ -16,7 +19,9 @@ vi.mock('$lib/server/db', () => ({
 vi.mock('$lib/server/redis', () => ({ getRedisClient: async () => redis }))
 
 const { handleDesktopDeviceAuth, isDesktopDeviceRequest } = await import('./desktop')
-const { validateSessionToken } = await import('./auth')
+const { createSession, generateSessionToken, validateSessionToken } = await import('./auth')
+const { afterFactorAdded, enableTotp, resetTwoFactor } = await import('./two-factor')
+const { generateTotpSecret } = await import('./two-factor/totp')
 const authorizePage = await import('../../routes/(public)/desktop/authorize/+page.server')
 const tokenRoute = await import('../../routes/api/desktop/token/+server')
 const sessionRoute = await import('../../routes/api/desktop/session/+server')
@@ -404,5 +409,56 @@ describe('desktop device tokens', () => {
         expect((await requestSession(device_token)).status).toBe(401)
         expect(await revokeSelf(device_token)).toBe(401)
         expect((await requestSession(other.device_token)).status).toBe(200)
+    })
+})
+
+describe('a first second factor', () => {
+    async function enrollFrom(deviceId: string | null) {
+        const session = await createSession(
+            generateSessionToken(),
+            userId,
+            { method: 'password', secondFactor: false, userAgent: null, ip: null },
+            deviceId,
+        )
+        await enableTotp(userId, generateTotpSecret())
+        await afterFactorAdded(userId, session, true)
+    }
+
+    it('signs out devices that were allowed before it', async () => {
+        const { device_token } = await connectDevice()
+        const { body } = await requestSession(device_token)
+
+        await enrollFrom(null)
+
+        expect((await requestSession(device_token)).status).toBe(401)
+        expect((await validateSessionToken(body.session_token)).session).toBeNull()
+    })
+
+    it('keeps the device it was added from', async () => {
+        const here = await connectDevice()
+        const other = await connectDevice()
+
+        await enrollFrom(here.device_id)
+
+        expect((await requestSession(here.device_token)).status).toBe(200)
+        expect((await requestSession(other.device_token)).status).toBe(401)
+    })
+
+    it('refuses a code that was handed out before it', async () => {
+        const { verifier, challenge } = pkcePair()
+        const code = (await allow(challenge)).searchParams.get('code')!
+
+        await enrollFrom(null)
+
+        expect(await exchange(code, verifier)).toEqual({
+            status: 400,
+            body: { error: 'invalid_grant' },
+        })
+    })
+
+    it('signs devices out again when an admin resets it', async () => {
+        const { device_token } = await connectDevice()
+        await resetTwoFactor(userId)
+        expect((await requestSession(device_token)).status).toBe(401)
     })
 })

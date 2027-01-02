@@ -138,7 +138,7 @@ async def test_nobody_is_asked_to_approve_a_call_that_cant_work(
     assert problem in tool_results(llm)[-1]
 
 
-async def test_listing_and_pausing_dont_ask(chat, redis_client):
+async def test_listing_doesnt_ask_and_pausing_does(chat, redis_client):
     chat_id, user_id, model_id = chat
     task = await add_task(user_id)
     llm = GatedRecordingLLM(
@@ -151,7 +151,16 @@ async def test_listing_and_pausing_dont_ask(chat, redis_client):
         model_id,
     )
 
-    await stream(_build_chat_app(llm, redis_client, model_id), chat_id)
+    app = _build_chat_app(llm, redis_client, model_id)
+    await stream(app, chat_id)
+
+    [approval] = await pending(chat_id)
+    assert approval.tool_name == "pause_scheduled_task"
+    assert (await ScheduledTasksRepository().get(task.id)).status is TaskStatus.ACTIVE
+    await ToolApprovalsRepository().update_status(
+        approval.id, ToolApprovalStatus.APPROVED, user_id
+    )
+    await stream(app, chat_id)
 
     listed, paused = (json.loads(text) for text in tool_results(llm)[-2:])
     assert [entry["id"] for entry in listed["tasks"]] == [task.id]

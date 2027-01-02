@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt } from 'drizzle-orm'
+import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { ulid } from 'ulid'
 import { db } from './index'
@@ -109,11 +109,20 @@ export class DeviceRepository {
     }
 
     /** Returns the ids of the devices it revoked. */
-    async revokeAllForUser(userId: string): Promise<string[]> {
+    async revokeAllForUser(
+        userId: string,
+        exceptDeviceId: string | null = null,
+    ): Promise<string[]> {
         const rows = await this.db
             .update(devices)
             .set({ revokedAt: new Date() })
-            .where(and(eq(devices.userId, userId), isNull(devices.revokedAt)))
+            .where(
+                and(
+                    eq(devices.userId, userId),
+                    isNull(devices.revokedAt),
+                    exceptDeviceId === null ? undefined : ne(devices.id, exceptDeviceId),
+                ),
+            )
             .returning({ id: devices.id })
         return rows.map((row) => row.id)
     }

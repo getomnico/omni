@@ -5,7 +5,7 @@
 //! and connector event creation — exercising multiple modules working together
 //! as they would in a real sync.
 
-use omni_connector_sdk::ConnectorEvent;
+use omni_connector_sdk::{ConnectorEvent, DocumentPermissions};
 use omni_nextcloud_connector::client::{NextcloudClient, parse_multistatus};
 use omni_nextcloud_connector::config::NextcloudConfig;
 use omni_nextcloud_connector::models::{DavEntry, NextcloudConnectorState};
@@ -31,6 +31,7 @@ fn make_config(server_url: &str) -> NextcloudConfig {
 
 fn sample_file_entry(name: &str, file_id: &str, etag: &str) -> DavEntry {
     DavEntry {
+        is_mount_root: false,
         href: format!("/remote.php/dav/files/alice/{}", name),
         is_collection: false,
         display_name: Some(name.to_string()),
@@ -338,11 +339,13 @@ fn test_max_file_size_filter() {
     config.max_file_size = 1000; // 1000 bytes
 
     let small = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/small.txt".into(),
         content_length: Some(500),
         ..Default::default()
     };
     let large = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/huge.bin".into(),
         content_length: Some(5000),
         ..Default::default()
@@ -365,6 +368,7 @@ fn test_max_file_size_filter() {
 #[test]
 fn test_markdown_generation_end_to_end() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/Documents/quarterly-report.pdf".into(),
         is_collection: false,
         display_name: Some("quarterly-report.pdf".into()),
@@ -407,6 +411,7 @@ fn test_markdown_generation_end_to_end() {
 #[test]
 fn test_markdown_no_content_section_when_empty() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/image.png".into(),
         display_name: Some("image.png".into()),
         content_type: Some("image/png".into()),
@@ -436,6 +441,7 @@ fn test_document_id_stability() {
 
     // Entry without file_id falls back to href-based key
     let no_id = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/file.txt".into(),
         file_id: None,
         ..Default::default()
@@ -454,6 +460,7 @@ fn test_document_id_stability() {
 #[test]
 fn test_build_file_event_created_integration() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/Documents/spec.docx".into(),
         is_collection: false,
         display_name: Some("spec.docx".into()),
@@ -477,7 +484,11 @@ fn test_build_file_event_created_integration() {
         "run-123",
         "src-456",
         "content-789",
-        Some("alice@example.com"),
+        DocumentPermissions {
+            public: false,
+            users: vec!["alice@example.com".into()],
+            groups: vec![],
+        },
         false, // new file
     );
 
@@ -535,7 +546,11 @@ fn test_build_file_event_updated_integration() {
         "run-1",
         "src-1",
         "cnt-1",
-        None, // no user email
+        DocumentPermissions {
+            public: false,
+            users: vec![],
+            groups: vec![],
+        },
         true, // update
     );
 
@@ -547,7 +562,7 @@ fn test_build_file_event_updated_integration() {
         } => {
             assert!(
                 permissions.unwrap().users.is_empty(),
-                "No user email → empty users"
+                "An update carries the access it was given"
             );
             assert_eq!(metadata.title.as_deref(), Some("notes.txt"));
         }
@@ -559,6 +574,7 @@ fn test_build_file_event_updated_integration() {
 #[test]
 fn test_build_file_event_no_file_id() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/bob/readme.md".into(),
         display_name: Some("readme.md".into()),
         ..Default::default()
@@ -571,7 +587,11 @@ fn test_build_file_event_no_file_id() {
         "run-1",
         "src-1",
         "cnt-1",
-        None,
+        DocumentPermissions {
+            public: false,
+            users: vec![],
+            groups: vec![],
+        },
         false,
     );
 
@@ -834,6 +854,7 @@ async fn test_validate_credentials_unauthorized() {
 #[test]
 fn test_special_characters_in_filenames() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/My%20Documents/Quarterly%20Report%20(Q1).pdf".into(),
         display_name: Some("Quarterly Report (Q1).pdf".into()),
         file_id: Some("77".into()),
@@ -854,6 +875,7 @@ fn test_special_characters_in_filenames() {
 #[test]
 fn test_filename_from_encoded_href() {
     let entry = DavEntry {
+        is_mount_root: false,
         href: "/remote.php/dav/files/alice/R%C3%A9sum%C3%A9.pdf".into(),
         display_name: None,
         ..Default::default()

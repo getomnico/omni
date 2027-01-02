@@ -7,6 +7,7 @@
     import {
         Chip,
         Field,
+        InlineAlert,
         SaveBar,
         Section,
         SettingRow,
@@ -32,7 +33,7 @@
     let isSubmitting = $state(false)
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
-    let includeWritePermissions = $state(false)
+    let includeWritePermissions = $state(data.actionAuth.access === 'read_write')
 
     let allSpaces: { id: string; name: string; workspace_name?: string }[] | null = null
     let suggestions = $state<{ id: string; name: string; workspace_name?: string }[]>([])
@@ -45,9 +46,7 @@
     const actionAuthLabel = $derived(
         data.actionAuth.access === 'read_write'
             ? 'Authorized with read and write permissions'
-            : data.actionAuth.access === 'read_only'
-              ? 'Authorized with read-only permissions'
-              : 'Not authorized',
+            : 'Authorized with read-only permissions',
     )
 
     const actionOAuthUrl = $derived.by(() => {
@@ -243,28 +242,28 @@
         {/each}
     </Section>
 
-    <Section
-        title="ClickUp AI actions"
-        description="Indexing uses the API token configured for this source. AI actions use your own ClickUp OAuth authorization, so actions run as you and only have the permissions you grant.">
+    <Section title="ClickUp AI actions" description="Use ClickUp in chat with your own account.">
         <div class="space-y-4">
-            <div class="rounded-md border p-3 text-sm">
-                <div class="font-medium">{actionAuthLabel}</div>
-                {#if data.actionAuth.principalEmail}
-                    <div class="text-muted-foreground mt-1">
-                        Authorized account: {data.actionAuth.principalEmail}
-                    </div>
-                {:else}
-                    <div class="text-muted-foreground mt-1">
-                        Authorize your ClickUp account to let Omni read ClickUp MCP resources and
-                        use ClickUp actions in chat and agents.
-                    </div>
-                {/if}
-            </div>
+            {#if data.actionAuth.authorized}
+                <div class="text-sm">
+                    <div class="font-medium">{actionAuthLabel}</div>
+                    {#if data.actionAuth.principalEmail}
+                        <div class="text-muted-foreground mt-1">
+                            Authorized account: {data.actionAuth.principalEmail}
+                        </div>
+                    {/if}
+                </div>
+            {:else}
+                <InlineAlert
+                    tone="warning"
+                    title="Not authorized"
+                    description="Authorize your account to use ClickUp in chat." />
+            {/if}
 
             <SettingRows>
                 <SettingRow
                     label="Include write permissions"
-                    description="Leave off for read-only access. Turn on to allow Omni to create or update ClickUp tasks, comments, docs, time entries, and other writable objects as you.">
+                    description="Let Omni create and change things in ClickUp as you. Applies when you authorize.">
                     <Switch
                         bind:checked={includeWritePermissions}
                         aria-label="Include write permissions" />

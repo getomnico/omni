@@ -151,7 +151,16 @@ class ClickUpConnector(Connector):
                 mode="read",
                 source_types=["clickup"],
                 admin_only=True,
-            )
+            ),
+            ActionDefinition(
+                name="validate_credentials",
+                description="Check that the ClickUp API token works",
+                mode="read",
+                credential_scope="org",
+                source_types=["clickup"],
+                admin_only=True,
+                hidden=True,
+            ),
         ]
 
     @property
@@ -245,6 +254,8 @@ class ClickUpConnector(Connector):
     ):
         if action == "search_spaces":
             return await self._search_spaces(params, credentials, source)
+        if action == "validate_credentials":
+            return await self._validate_credentials(credentials, source)
         return await super().execute_action(
             action,
             dict(params),
@@ -252,6 +263,32 @@ class ClickUpConnector(Connector):
             source=source,
             actor_email=actor_email,
         )
+
+    async def _validate_credentials(
+        self, credentials: Mapping[str, object], source: Source | None
+    ):
+        token = self._rest_api_token(credentials)
+        if not token:
+            return ActionResponse.failure("Missing ClickUp token").to_response(
+                status_code=400
+            )
+
+        api_url = (
+            ClickUpSourceConfig.from_mapping(source.config).api_url if source else None
+        )
+        client = ClickUpClient(token=token, base_url=api_url)
+        try:
+            authenticated = bool(await client.get_workspaces())
+        except AuthenticationError:
+            authenticated = False
+        except ClickUpError as e:
+            return ActionResponse.failure(
+                f"Failed to check the ClickUp token: {e}"
+            ).to_response(status_code=502)
+        finally:
+            await client.close()
+
+        return ActionResponse.success({"authenticated": authenticated}).to_response()
 
     async def _search_spaces(
         self,

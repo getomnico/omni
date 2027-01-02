@@ -15,6 +15,8 @@ use axum::routing::{get, post};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tower_http::trace::TraceLayer;
 
+use crate::executor::{sandboxed_command, temp_root};
+
 #[derive(Debug, Clone)]
 pub struct SandboxConfig {
     pub port: u16,
@@ -136,19 +138,9 @@ async fn landlock_smoke_test(config: &SandboxConfig) -> anyhow::Result<()> {
     let test_dir = config.scratch_dir.join("_landlock_test");
     tokio::fs::create_dir_all(&test_dir).await?;
 
-    let sandbox_exec = config
-        .sandbox_exec_path
-        .as_deref()
-        .unwrap_or("sandbox-exec");
-
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::process::Command::new(sandbox_exec)
-            .arg(test_dir.to_str().unwrap_or_default())
-            .arg("--")
-            .arg("echo")
-            .arg("ok")
-            .output(),
+        sandboxed_command(config, &test_dir, &test_dir, &["echo", "ok"])?.output(),
     )
     .await??;
 
@@ -187,6 +179,13 @@ pub async fn run_server() -> anyhow::Result<()> {
 
     // Ensure scratch directory exists
     tokio::fs::create_dir_all(&config.scratch_dir).await?;
+
+    match tokio::fs::remove_dir_all(temp_root(&config)).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(error = %e, "Cannot remove old temporary files");
+        }
+        _ => {}
+    }
 
     // User code runs as the same user. This stops it from attaching to the server with ptrace.
     #[cfg(target_os = "linux")]

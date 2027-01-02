@@ -1,6 +1,6 @@
 //! Sandbox executor — restricts filesystem and network access then exec's user command.
 //!
-//! Usage: sandbox-exec <chat_dir> -- <command...>
+//! Usage: sandbox-exec <chat_dir> <temp_dir> -- <command...>
 //!
 //! Uses Linux Landlock (kernel 5.13+) to restrict the calling process and all
 //! its children to a minimal set of filesystem paths before exec'ing the
@@ -28,25 +28,28 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
 
-    // Parse: sandbox-exec <chat_dir> -- <command...>
+    // Parse: sandbox-exec <chat_dir> <temp_dir> -- <command...>
     let sep = args
         .iter()
         .position(|a| a == "--")
-        .ok_or("Usage: sandbox-exec <chat_dir> -- <command...>")?;
+        .ok_or("Usage: sandbox-exec <chat_dir> <temp_dir> -- <command...>")?;
 
-    if sep < 2 {
-        return Err("Usage: sandbox-exec <chat_dir> -- <command...>".into());
+    if sep != 3 {
+        return Err("Usage: sandbox-exec <chat_dir> <temp_dir> -- <command...>".into());
     }
 
     let chat_dir = &args[1];
+    let temp_dir = &args[2];
     let command = &args[sep + 1..];
 
     if command.is_empty() {
         return Err("No command specified after --".into());
     }
 
-    if !Path::new(chat_dir).is_dir() {
-        return Err(format!("Chat directory does not exist: {chat_dir}").into());
+    for dir in [chat_dir, temp_dir] {
+        if !Path::new(dir).is_dir() {
+            return Err(format!("Directory does not exist: {dir}").into());
+        }
     }
 
     // 1. Set no-new-privileges (required by Landlock)
@@ -75,17 +78,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|p| Path::new(p).exists())
         .collect();
 
-        let rw_paths: Vec<&str> = [chat_dir.as_str(), "/tmp", "/dev"]
-            .iter()
-            .copied()
-            .filter(|p| Path::new(p).exists())
-            .collect();
+        // Every chat runs as the same user, so a path in this list is shared unless it belongs
+        // to one chat. That's why /tmp and /dev as a whole aren't here.
+        let rw_paths = [chat_dir.as_str(), temp_dir.as_str()];
+        let devices: Vec<&str> = [
+            "/dev/null",
+            "/dev/zero",
+            "/dev/full",
+            "/dev/random",
+            "/dev/urandom",
+            "/dev/tty",
+        ]
+        .into_iter()
+        .filter(|p| Path::new(p).exists())
+        .collect();
 
         Ruleset::default()
             .handle_access(all_access)?
             .create()?
             .add_rules(path_beneath_rules(&read_only_paths, read_access))?
-            .add_rules(path_beneath_rules(&rw_paths, all_access))?
+            .add_rules(path_beneath_rules(rw_paths, all_access))?
+            .add_rules(path_beneath_rules(
+                &devices,
+                AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate,
+            ))?
+            // LibreOffice always puts a socket in /tmp. These rights don't allow listing the
+            // folder, or keeping or reading files in it.
+            .add_rules(path_beneath_rules(
+                ["/tmp"],
+                AccessFs::MakeSock | AccessFs::RemoveFile,
+            ))?
             .restrict_self()?;
 
         // 3. Block network sockets
@@ -97,7 +119,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // TODO: Audit that the environment access only happens in single-threaded code.
     unsafe { std::env::set_var("HOME", chat_dir) };
     // TODO: Audit that the environment access only happens in single-threaded code.
-    unsafe { std::env::set_var("TMPDIR", "/tmp") };
+    unsafe { std::env::set_var("TMPDIR", temp_dir) };
     // TODO: Audit that the environment access only happens in single-threaded code.
     unsafe { std::env::set_var("PATH", "/usr/local/bin:/usr/bin:/bin") };
     // TODO: Audit that the environment access only happens in single-threaded code.

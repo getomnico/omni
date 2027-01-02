@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from ulid import ULID
 
 from db import ChatsRepository, MessagesRepository
 from db.memories import MemoriesRepository
+from db.tool_approvals import ToolApprovalsRepository, ToolApprovalStatus
 from memory import MemoryMode, resolve_memory_mode
 from memory.builtin import PostgresMemoryProvider
 from memory.types import (
@@ -195,11 +198,20 @@ async def test_a_project_chat_saves_to_its_project(seeded_chat, chat_app, db_poo
     }
     save = {"name": "save_memory", "input": entry, "id": "toolu_save"}
     llm.responses = [("tool_call", save), ("text", "Saved.")]
+    location = MemoryLocation.project(project_id)
+    provider = app.state.memory_provider
     async with _client(app) as client:
+        events = await collect_sse_events(client, chat_id)
+        [asked] = [
+            json.loads(data) for kind, data, _ in events if kind == "approval_required"
+        ]
+        assert await provider.list_entries(user_id, location) == []
+
+        await ToolApprovalsRepository().update_status(
+            asked["approval_id"], ToolApprovalStatus.APPROVED, user_id
+        )
         await collect_sse_events(client, chat_id)
-    saved = await app.state.memory_provider.list_entries(
-        user_id, MemoryLocation.project(project_id)
-    )
+    saved = await provider.list_entries(user_id, location)
     assert [m.subject for m in saved] == ["Codename"]
 
 

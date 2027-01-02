@@ -1,8 +1,63 @@
 use anyhow::{Context, Result};
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::collections::HashMap;
 use tracing::{debug, warn};
 
 use crate::models::DavEntry;
+
+/// One entry of the OCS Share API.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Share {
+    pub share_type: u32,
+    /// User or group id. Link shares have none.
+    pub share_with: Option<String>,
+    pub permissions: u32,
+    /// Path in the listing account. Shares of folders above it have none.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OcsResponse<T> {
+    ocs: OcsBody<T>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OcsBody<T> {
+    data: T,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroupMembers {
+    users: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OcsError {
+    #[error("OCS request to {url} answered {status}")]
+    Status { url: String, status: StatusCode },
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+}
+
+impl OcsError {
+    /// Whether the account isn't allowed to read this, as opposed to a passing failure.
+    pub fn is_denied(&self) -> bool {
+        matches!(
+            self,
+            OcsError::Status { status, .. }
+                if *status == StatusCode::FORBIDDEN || *status == StatusCode::NOT_FOUND
+        )
+    }
+}
+
+const USER_DIRECTORY_BODY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<c:addressbook-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav">
+  <d:prop>
+    <c:address-data><c:prop name="UID"/><c:prop name="EMAIL"/></c:address-data>
+  </d:prop>
+</c:addressbook-query>"#;
 
 /// HTTP client for Nextcloud WebDAV operations.
 pub struct NextcloudClient {
@@ -28,6 +83,7 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <oc:owner-id/>
     <oc:owner-display-name/>
     <oc:favorite/>
+    <nc:is-mount-root/>
   </d:prop>
 </d:propfind>"#;
 
@@ -227,6 +283,99 @@ impl NextcloudClient {
             .ok_or_else(|| anyhow::anyhow!("No file with id {} found", file_id))
     }
 
+    async fn ocs_get<T: DeserializeOwned>(
+        &self,
+        server_url: &str,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, OcsError> {
+        let url = format!("{}/ocs/v2.php/{}", server_url.trim_end_matches('/'), path);
+        let response = self
+            .client
+            .get(&url)
+            .basic_auth(&self.username, Some(&self.password))
+            .header("OCS-APIRequest", "true")
+            .query(&[("format", "json")])
+            .query(query)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(OcsError::Status { url, status });
+        }
+        Ok(response.json::<OcsResponse<T>>().await?.ocs.data)
+    }
+
+    /// Shares of `path`, or of the entries inside it when `subfiles` is set. Includes
+    /// other people's shares only if this account may reshare the item.
+    pub async fn shares(
+        &self,
+        server_url: &str,
+        path: &str,
+        subfiles: bool,
+    ) -> Result<Vec<Share>, OcsError> {
+        let mut query = vec![("path", path), ("reshares", "true")];
+        if subfiles {
+            query.push(("subfiles", "true"));
+        }
+        self.ocs_get(server_url, "apps/files_sharing/api/v1/shares", &query)
+            .await
+    }
+
+    /// Shares of the folders above `path`, also those this account can't see.
+    pub async fn inherited_shares(
+        &self,
+        server_url: &str,
+        path: &str,
+    ) -> Result<Vec<Share>, OcsError> {
+        self.ocs_get(
+            server_url,
+            "apps/files_sharing/api/v1/shares/inherited",
+            &[("path", path)],
+        )
+        .await
+    }
+
+    pub async fn group_members(
+        &self,
+        server_url: &str,
+        group_id: &str,
+    ) -> Result<Vec<String>, OcsError> {
+        // Nextcloud decodes the group id a second time after routing, which would turn
+        // "R+D" into "R D" and return another group's members.
+        let encoded = urlencoding::encode(group_id);
+        let path = format!("cloud/groups/{}", urlencoding::encode(&encoded));
+        let members: GroupMembers = self.ocs_get(server_url, &path, &[]).await?;
+        Ok(members.users)
+    }
+
+    /// Email address by user id, from the server's system address book. Users without an
+    /// address, and those who keep it private, are missing.
+    pub async fn user_emails(&self, server_url: &str) -> Result<HashMap<String, String>> {
+        let url = format!(
+            "{}/remote.php/dav/addressbooks/users/{}/z-server-generated--system/",
+            server_url.trim_end_matches('/'),
+            self.username
+        );
+        let response = self
+            .client
+            .request(reqwest::Method::from_bytes(b"REPORT")?, &url)
+            .basic_auth(&self.username, Some(&self.password))
+            .header("Depth", "1")
+            .header("Content-Type", "application/xml")
+            .body(USER_DIRECTORY_BODY)
+            .send()
+            .await
+            .context("User directory request failed")?;
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "Reading the user directory (system address book) failed with status {}",
+                response.status()
+            );
+        }
+        parse_user_emails(&response.text().await?)
+    }
+
     /// Validate credentials by issuing a PROPFIND Depth:0 on the user's root.
     pub async fn validate_credentials(&self, base_url: &str) -> Result<bool> {
         let response = self
@@ -360,6 +509,9 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
                         "favorite" => {
                             entry.favorite = val == "1";
                         }
+                        "is-mount-root" => {
+                            entry.is_mount_root |= val == "true";
+                        }
                         _ => {}
                     }
                 }
@@ -388,6 +540,69 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<DavEntry>> {
     }
 
     Ok(entries)
+}
+
+/// Parse the vCards of a system address book into user id → lowercase email address.
+fn parse_user_emails(xml: &str) -> Result<HashMap<String, String>> {
+    use quick_xml::events::Event;
+    use quick_xml::reader::Reader;
+
+    let mut reader = Reader::from_str(xml);
+    let mut card: Option<String> = None;
+    let mut emails = HashMap::new();
+    loop {
+        match reader
+            .read_event()
+            .context("Malformed address book response")?
+        {
+            Event::Start(e) if e.local_name().as_ref() == b"address-data" => {
+                card = Some(String::new());
+            }
+            Event::Text(text) => {
+                if let Some(card) = card.as_mut() {
+                    card.push_str(&text.decode()?);
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if let Some(card) = card.as_mut() {
+                    match reference.resolve_char_ref()? {
+                        Some(ch) => card.push(ch),
+                        None => {
+                            let name = reference.decode()?;
+                            card.push_str(
+                                quick_xml::escape::resolve_predefined_entity(&name)
+                                    .ok_or_else(|| anyhow::anyhow!("Unknown entity {}", name))?,
+                            );
+                        }
+                    }
+                }
+            }
+            Event::End(e) if e.local_name().as_ref() == b"address-data" => {
+                if let Some((user_id, email)) = card.take().as_deref().and_then(parse_vcard) {
+                    emails.insert(user_id, email);
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(emails)
+}
+
+/// The `UID` and first `EMAIL` of a vCard, if it has both.
+fn parse_vcard(card: &str) -> Option<(String, String)> {
+    // Long lines are folded: a line break followed by a space or tab continues the line.
+    let unfolded = card
+        .replace("\r\n", "\n")
+        .replace("\n ", "")
+        .replace("\n\t", "");
+    let value = |name: &str| {
+        unfolded.lines().find_map(|line| {
+            let (key, value) = line.trim().split_once(':')?;
+            (key.split(';').next() == Some(name) && !value.is_empty()).then(|| value.to_string())
+        })
+    };
+    Some((value("UID")?, value("EMAIL")?.to_lowercase()))
 }
 
 /// Convert an empty string to `None`, or return `Some(s)` for non-empty strings.
@@ -479,6 +694,26 @@ mod tests {
 </d:multistatus>"#;
         let entries = parse_multistatus(xml).unwrap();
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn test_parse_user_emails() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
+<d:response><d:propstat><d:prop><card:address-data>BEGIN:VCARD&#13;
+UID:alice&#13;
+EMAIL;TYPE=OTHER;X-NC-SCOPE=v2-federated:Alice&#13;
+ @Example.com&#13;
+END:VCARD&#13;
+</card:address-data></d:prop></d:propstat></d:response>
+<d:response><d:propstat><d:prop><card:address-data>BEGIN:VCARD&#13;
+UID:nomail&#13;
+END:VCARD&#13;
+</card:address-data></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+        assert_eq!(
+            parse_user_emails(xml).unwrap(),
+            HashMap::from([("alice".to_string(), "alice@example.com".to_string())])
+        );
     }
 
     #[test]

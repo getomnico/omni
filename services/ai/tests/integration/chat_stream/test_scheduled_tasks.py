@@ -37,6 +37,7 @@ from tests.integration.chat_stream.support import (
     _install_scripted_registry,
 )
 from tests.integration.chat_stream.test_stream_auto_approve import (
+    SAFE,
     SourceActionHandler,
     always_allow,
     one_call,
@@ -415,7 +416,7 @@ async def test_a_run_that_acted_without_asking_is_not_tried_again(
     handler = SourceActionHandler()
     _install_scripted_registry(monkeypatch, handler)
     task = await add_task(owner, due=this_hour())
-    replies = [{"same_kind": True}, {"same_kind": True}]
+    replies = [{"same_kind": True}, SAFE, {"same_kind": True}, SAFE]
     llm = one_call(owner.model_id, replies, fail_on_call=1)
     worker, _ = make_worker(llm, redis_client, owner)
 
@@ -436,7 +437,7 @@ async def test_a_run_that_acted_before_its_worker_died_is_not_tried_again(
     _install_scripted_registry(monkeypatch, handler)
     task = await add_task(owner, due=this_hour())
     worker, _ = make_worker(
-        one_call(owner.model_id, [{"same_kind": True}]), redis_client, owner
+        one_call(owner.model_id, [{"same_kind": True}, SAFE]), redis_client, owner
     )
     await run_due(worker)
     # As a worker that died after the action would have left it.

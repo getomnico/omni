@@ -12,6 +12,7 @@ export interface TaskInApproval {
 const ACTIONS: Record<string, string> = {
     create_scheduled_task: 'schedule',
     update_scheduled_task: 'change',
+    pause_scheduled_task: 'pause',
     resume_scheduled_task: 'resume',
     run_scheduled_task: 'run',
     delete_scheduled_task: 'delete',
