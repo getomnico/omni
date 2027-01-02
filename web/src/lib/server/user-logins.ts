@@ -6,7 +6,7 @@ import { db } from '$lib/server/db'
 import { USER_LOGIN_CONFIG_PREFIX } from '$lib/server/db/connector-configs'
 import { connectorConfigs, serviceCredentials, sources, type Source } from '$lib/server/db/schema'
 import { getConfig } from '$lib/server/config'
-import { listOfferedConnectors } from '$lib/server/connector-catalog'
+import { fetchConnectorCatalog, isOfferedConnector } from '$lib/server/connector-catalog'
 import { encryptConfig, decryptConfig } from '$lib/server/crypto/encryption'
 import { getSourceTypeOwner } from '$lib/server/db/connectors'
 import {
@@ -42,10 +42,14 @@ export interface UserLoginConnector {
     name: string
     sourceType: string
     login: UserLogin
+    offered: boolean
 }
 
-export async function listUserLoginConnectors(): Promise<UserLoginConnector[]> {
-    return groupConnectors(await listOfferedConnectors()).flatMap((connector) =>
+/** Also the hidden ones, so that connections from before can still be changed or removed. */
+async function listUserLoginConnectors(): Promise<UserLoginConnector[]> {
+    const catalog = await fetchConnectorCatalog()
+    const offered = new Set(catalog.filter(isOfferedConnector).map((e) => e.manifest.connector_id))
+    return groupConnectors(catalog).flatMap((connector) =>
         connector.userLogin
             ? [
                   {
@@ -53,6 +57,7 @@ export async function listUserLoginConnectors(): Promise<UserLoginConnector[]> {
                       name: connector.name,
                       sourceType: connector.sourceTypes[0],
                       login: connector.userLogin,
+                      offered: offered.has(connector.id),
                   },
               ]
             : [],
@@ -106,13 +111,13 @@ export type SaveSettingsResult = { saved: true } | { saved: false; affectedUsers
 
 /**
  * Saves what the admin chose. Connections that are no longer allowed are removed with their
- * documents, so without `removeConnections` nothing is saved while there are any.
+ * documents, so nothing is saved when that affects more users than the admin confirmed.
  */
 export async function saveUserLoginSettings(
     event: RequestEvent,
     connector: UserLoginConnector,
     next: UserLoginSettings,
-    removeConnections: boolean,
+    confirmedUsers: number,
 ): Promise<SaveSettingsResult> {
     const userId = event.locals.user!.id
     const provider = `${USER_LOGIN_CONFIG_PREFIX}${connector.id}`
@@ -136,7 +141,8 @@ export async function saveUserLoginSettings(
                 ),
             )
         const refused = connected.filter((source) => !allows(next, serverOf(connector, source)))
-        if (refused.length > 0 && !removeConnections) return { saved: false, before, refused }
+        const affectedUsers = new Set(refused.map((source) => source.createdBy)).size
+        if (affectedUsers > confirmedUsers) return { saved: false as const, affectedUsers }
 
         await tx
             .update(connectorConfigs)
@@ -151,12 +157,9 @@ export async function saveUserLoginSettings(
                 .set({ isActive: false, isDeleted: true, updatedAt: new Date() })
                 .where(inArray(sources.id, ids))
         }
-        return { saved: true, before, refused }
+        return { saved: true as const, before, refused }
     })
-    if (!outcome.saved) {
-        const users = new Set(outcome.refused.map((source) => source.createdBy))
-        return { saved: false, affectedUsers: users.size }
-    }
+    if (!outcome.saved) return outcome
 
     for (const source of outcome.refused) await emitSourceEvent(event, 'source.deleted', source)
     const changes = changedFields(configFields(outcome.before), configFields(next))

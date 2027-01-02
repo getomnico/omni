@@ -399,7 +399,12 @@ impl NextcloudClient {
             .await
             .context("Credential validation PROPFIND failed")?;
 
-        Ok(response.status().is_success())
+        match response.status() {
+            status if status.is_success() => Ok(true),
+            // 404: an email address instead of the username, which has no folder.
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => Ok(false),
+            status => anyhow::bail!("Checking the login failed with status {status}"),
+        }
     }
 }
 

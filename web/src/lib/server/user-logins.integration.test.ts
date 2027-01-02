@@ -8,6 +8,7 @@ import { decryptConfig } from '$lib/server/crypto/encryption'
 process.env.ENCRYPTION_KEY = 'test-encryption-key-that-is-at-least-32-chars'
 process.env.ENCRYPTION_SALT = 'test-salt-16-chars-min'
 
+const hiddenConnectors = vi.hoisted((): string[] => [])
 const counts = vi.hoisted(() => new Map<string, number>())
 
 vi.mock('$lib/server/db', () => ({
@@ -18,7 +19,7 @@ vi.mock('$lib/server/db', () => ({
 vi.mock('$lib/server/config', () => {
     const config = {
         services: { connectorManagerUrl: 'http://cm.test' },
-        connectors: { hidden: [], compose: null },
+        connectors: { hidden: hiddenConnectors, compose: null },
         app: { publicUrl: 'http://omni.test' },
     }
     return { getConfig: () => config, app: config.app, config }
@@ -39,7 +40,18 @@ vi.mock('$lib/server/rateLimit', () => ({
 import { PUT as changeLogin } from '../../routes/api/sources/[sourceId]/login/+server'
 import { GET as listSources, POST as createSource } from '../../routes/api/sources/+server'
 import { GET as listConfigs, POST as saveConfig } from '../../routes/api/connector-configs/+server'
-import { POST as saveCredentials } from '../../routes/api/service-credentials/+server'
+import {
+    DELETE as deleteCredentials,
+    PATCH as patchCredentials,
+    POST as saveCredentials,
+} from '../../routes/api/service-credentials/+server'
+import {
+    DELETE as deleteSource,
+    PATCH as changeInterval,
+} from '../../routes/api/sources/[sourceId]/+server'
+import { POST as disconnect } from '../../routes/api/sources/[sourceId]/disconnect/+server'
+import { POST as startSync } from '../../routes/api/sources/[sourceId]/sync/+server'
+import { PUT as allowWrites } from '../../routes/api/sources/[sourceId]/write-tools/+server'
 import {
     POST as connect,
     PUT as saveSettings,
@@ -132,8 +144,8 @@ async function statusOf(run: () => unknown): Promise<number> {
 const connectAs = (user: object, login: object = LOGIN, server = SERVER) =>
     statusOf(() => connect(request(user, { server, login })))
 
-const allow = (servers: string[], enabled = true, removeConnections = false) =>
-    saveSettings(request(admin, { enabled, servers, removeConnections }))
+const allow = (servers: string[], enabled = true, confirmedUsers = 0) =>
+    saveSettings(request(admin, { enabled, servers, confirmedUsers }))
 
 async function sourceOf(user: { id: string }) {
     return getTestDb().query.sources.findFirst({
@@ -303,14 +315,30 @@ describe('admin settings', () => {
         expect(await sourceOf(mia)).toBeDefined()
         expect(await connectAs(await insertUser('user'))).toBe(201)
 
-        expect((await allow([OTHER_SERVER], true, true)).status).toBe(200)
+        // One more user connected after the admin saw the number.
+        expect((await allow([OTHER_SERVER], true, 1)).status).toBe(409)
+        expect((await allow([OTHER_SERVER], true, 2)).status).toBe(200)
         expect(await sourceOf(mia)).toBeUndefined()
         expect(await credentialsOf(removed.id)).toBeUndefined()
         expect(await sourceOf(sam)).toBeDefined()
 
-        expect((await allow([OTHER_SERVER], false)).status).toBe(409)
-        expect((await allow([OTHER_SERVER], false, true)).status).toBe(200)
+        await connectAs(mia, LOGIN, OTHER_SERVER)
+        expect((await allow([OTHER_SERVER], false, 1)).status).toBe(409)
+        expect((await allow([OTHER_SERVER], false, 2)).status).toBe(200)
         expect(await sourceOf(sam)).toBeUndefined()
+    })
+
+    it('can still be turned off for a hidden connector', async () => {
+        await allow([SERVER])
+        await connectAs(mia)
+        hiddenConnectors.push('nextcloud')
+        try {
+            expect(await connectAs(sam)).toBe(404)
+            expect((await allow([SERVER], false, 1)).status).toBe(200)
+            expect(await sourceOf(mia)).toBeUndefined()
+        } finally {
+            hiddenConnectors.length = 0
+        }
     })
 
     it("leave the organization's own source alone", async () => {
@@ -380,9 +408,27 @@ describe('the owner-only setting', () => {
         }
         expect(await statusOf(() => saveCredentials(request(admin, credentials)))).toBe(403)
 
+        const byId = request(admin, {}, params)
+        byId.url.searchParams.set('sourceId', source.id)
+        expect(await statusOf(() => deleteCredentials(byId))).toBe(403)
+        expect(await statusOf(() => patchCredentials(request(admin, credentials)))).toBe(403)
+        const changes = [
+            [changeInterval, { syncIntervalSeconds: 600 }],
+            [allowWrites, { allowWriteTools: false }],
+            [startSync, {}],
+            [disconnect, {}],
+            [deleteSource, {}],
+        ] as const
+        for (const [handler, body] of changes) {
+            expect(await statusOf(() => handler(request(admin, body, params)))).toBe(403)
+        }
+        expect(await sourceOf(mia)).toEqual(source)
+        expect(await credentialsOf(source.id)).toBeDefined()
+
         const configSeenBy = async (user: object) =>
             (await (await listSources(request(user, {}))).json())[0].config
         expect(await configSeenBy(admin)).toEqual({})
         expect(await configSeenBy(mia)).toEqual(source.config)
+        expect(await statusOf(() => deleteSource(request(mia, {}, params)))).toBe(200)
     })
 })

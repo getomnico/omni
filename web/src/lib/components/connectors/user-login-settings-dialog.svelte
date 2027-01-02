@@ -21,7 +21,7 @@
     let affectedUsers = $state(0)
     let confirming = $state(false)
 
-    async function save(removeConnections: boolean) {
+    async function save(confirmedUsers: number) {
         const response = await fetch(`/api/user-logins/${connector.id}`, {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },
@@ -31,7 +31,7 @@
                     .split('\n')
                     .map((line) => line.trim())
                     .filter((line) => line !== ''),
-                removeConnections,
+                confirmedUsers,
             }),
         })
         if (response.ok) {
@@ -43,6 +43,7 @@
             .catch(() => null)
         if (response.status === 409 && body?.affectedUsers) {
             affectedUsers = body.affectedUsers
+            if (confirming) throw new Error('More users connected in the meantime.')
             confirming = true
             return
         }
@@ -54,7 +55,7 @@
         saving = true
         failure = null
         try {
-            await save(false)
+            await save(0)
         } catch (err) {
             failure = err instanceof Error ? err.message : String(err)
         } finally {
@@ -112,4 +113,4 @@
     description={`Omni deletes their ${connector.name} content. This can't be undone.`}
     confirmLabel="Remove connections"
     destructive
-    onConfirm={() => save(true)} />
+    onConfirm={() => save(affectedUsers)} />

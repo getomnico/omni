@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit'
 import { getSourceById, setSourceWritesAllowed } from '$lib/server/db/sources'
+import { requireOwnerOfUserLogin } from '$lib/server/sources/user-login-guard'
 import type { RequestHandler } from './$types'
 
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
@@ -8,6 +9,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 
     const source = await getSourceById(params.sourceId)
     if (!source || source.isDeleted) throw error(404, 'Source not found')
+    requireOwnerOfUserLogin(locals.user, source)
 
     let body: unknown
     try {

@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow};
 use omni_connector_sdk::{
-    ConnectorEvent, DocumentMetadata, DocumentPermissions, SyncContext, SyncType,
+    ConnectorEvent, DocumentMetadata, DocumentPermissions, SourceScope, SyncContext, SyncType,
 };
 use std::collections::{HashMap, HashSet};
 use time::format_description::well_known::{Rfc2822, Rfc3339};
@@ -18,6 +18,7 @@ pub async fn run_sync(
     config: NextcloudConfig,
     credentials: NextcloudCredentials,
     client: NextcloudClient,
+    scope: SourceScope,
     state: Option<NextcloudConnectorState>,
     pending: Option<PendingChanges>,
     ctx: SyncContext,
@@ -77,6 +78,7 @@ pub async fn run_sync(
         &config,
         &credentials,
         &client,
+        scope,
         &ctx,
         &mut pending,
         &mut state,
@@ -112,6 +114,7 @@ async fn execute_sync(
     config: &NextcloudConfig,
     credentials: &NextcloudCredentials,
     client: &NextcloudClient,
+    scope: SourceScope,
     ctx: &SyncContext,
     pending: &mut PendingChanges,
     state: &mut NextcloudConnectorState,
@@ -120,8 +123,13 @@ async fn execute_sync(
 
     info!("Listing files from {}", base_url);
 
-    let mut access =
-        AccessResolver::new(client, ctx, &config.server_url, &credentials.username).await?;
+    let mut access = match scope {
+        SourceScope::Org => {
+            Some(AccessResolver::new(client, ctx, &config.server_url, &credentials.username).await?)
+        }
+        // Only the owner may read these files, and Omni knows who that is.
+        SourceScope::User => None,
+    };
 
     let mut total_scanned = 0usize;
     let mut total_processed = 0usize;
@@ -361,7 +369,7 @@ async fn process_file_batch(
     config: &NextcloudConfig,
     username: &str,
     ctx: &SyncContext,
-    access: &mut AccessResolver<'_>,
+    access: &mut Option<AccessResolver<'_>>,
     pending: &mut PendingChanges,
     state: &mut NextcloudConnectorState,
 ) -> Result<(usize, usize, Vec<String>)> {
@@ -377,7 +385,14 @@ async fn process_file_batch(
         if ctx.is_cancelled() {
             break;
         }
-        let permissions = access.permissions(entry).await;
+        let permissions = match access {
+            Some(access) => access.permissions(entry).await,
+            None => Some(DocumentPermissions {
+                public: false,
+                users: Vec::new(),
+                groups: Vec::new(),
+            }),
+        };
         if let Some(permissions) = &permissions {
             let sent = state.access.get(&entry.file_key());
             // Files that end up without a document record no access.

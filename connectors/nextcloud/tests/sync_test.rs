@@ -7,7 +7,7 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 
 use common::{Fixture, MAX_EXTRACT_INPUT_BYTES};
-use omni_connector_sdk::SyncType;
+use omni_connector_sdk::{SourceScope, SyncType};
 use omni_nextcloud_connector::client::NextcloudClient;
 use omni_nextcloud_connector::config::NextcloudConfig;
 use omni_nextcloud_connector::connector::NextcloudCredentials;
@@ -206,6 +206,31 @@ async fn run(
     sync_type: SyncType,
     max_file_size: u64,
 ) -> (String, NextcloudConnectorState) {
+    let scope = SourceScope::Org;
+    run_scoped(
+        fixture,
+        server,
+        source_id,
+        scope,
+        prior,
+        pending,
+        sync_type,
+        max_file_size,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_scoped(
+    fixture: &Fixture,
+    server: &MockServer,
+    source_id: &str,
+    scope: SourceScope,
+    prior: NextcloudConnectorState,
+    pending: Option<PendingChanges>,
+    sync_type: SyncType,
+    max_file_size: u64,
+) -> (String, NextcloudConnectorState) {
     let run_id = fixture.new_run(source_id, sync_type).await.unwrap();
     let ctx = fixture.context(source_id, &run_id, sync_type);
     let config = NextcloudConfig {
@@ -221,9 +246,17 @@ async fn run(
         password: "secret".to_string(),
     };
     let client = NextcloudClient::new(&credentials.username, &credentials.password);
-    run_sync(config, credentials, client, Some(prior), pending, ctx)
-        .await
-        .unwrap();
+    run_sync(
+        config,
+        credentials,
+        client,
+        scope,
+        Some(prior),
+        pending,
+        ctx,
+    )
+    .await
+    .unwrap();
 
     let checkpoint = fixture
         .sdk_client
@@ -435,7 +468,8 @@ async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServ
     };
 
     let client = NextcloudClient::new(&credentials.username, &credentials.password);
-    let error = run_sync(config, credentials, client, Some(prior), None, ctx)
+    let scope = SourceScope::Org;
+    let error = run_sync(config, credentials, client, scope, Some(prior), None, ctx)
         .await
         .expect_err("an incomplete listing must fail the sync");
     assert!(
@@ -1124,5 +1158,41 @@ async fn a_document_indexed_without_access_is_removed_when_it_cannot_be_sent_aga
                 doc_id(&source_id, PLAN.file_id)
             ),
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_users_own_account_is_read_without_asking_who_else_has_access() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    for denied in ["REPORT", "GET"] {
+        Mock::given(method(denied))
+            .and(path_regex("^/(ocs|remote.php/dav/addressbooks)/"))
+            .respond_with(ResponseTemplate::new(403))
+            .with_priority(1)
+            .expect(0)
+            .mount(&server)
+            .await;
+    }
+    mount_notes_only(&server).await;
+
+    let (run_id, _) = run_scoped(
+        &fixture,
+        &server,
+        &source_id,
+        SourceScope::User,
+        Default::default(),
+        None,
+        SyncType::Incremental,
+        0,
+    )
+    .await;
+
+    let events = fixture.events(&run_id).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        document(&events, &source_id, &NOTES)["permissions"],
+        json!({ "public": false, "users": [], "groups": [] })
     );
 }

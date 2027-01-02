@@ -19,6 +19,7 @@ import {
     MAX_SYNC_INTERVAL_SECONDS,
     MIN_SYNC_INTERVAL_SECONDS,
 } from '$lib/utils/sync-interval'
+import { requireOwnerOfUserLogin } from '$lib/server/sources/user-login-guard'
 import { emitSourceEvent, emitSourceUpdated } from '$lib/server/extensions/admin-events'
 
 export const PATCH: RequestHandler = async (event) => {
@@ -40,6 +41,7 @@ export const PATCH: RequestHandler = async (event) => {
     if (!source) {
         throw error(404, 'Source not found')
     }
+    requireOwnerOfUserLogin(locals.user, source)
 
     if (isSyncDisabledConfig(source.config)) {
         throw error(400, 'Sync interval cannot be configured for this source')
@@ -92,6 +94,7 @@ export const DELETE: RequestHandler = async (event) => {
     if (!source) {
         throw error(404, 'Source not found')
     }
+    requireOwnerOfUserLogin(locals.user, source)
 
     if (locals.user.role !== 'admin' && source.createdBy !== locals.user.id) {
         throw error(403, 'Admin access required')

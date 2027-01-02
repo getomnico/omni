@@ -3457,6 +3457,20 @@ async fn who_may_read_depends_on_how_the_source_is_connected() {
         .await
         .unwrap();
     assert_eq!(readers(source_id).await, SourceReaders::AsSent);
+
+    // Signing in with OAuth shares what the connector says.
+    sqlx::query("UPDATE users SET email = 'first@example.com' WHERE email = $1")
+        .bind(OWNER_EMAIL)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (source_id, _) = seed_personal_source(pool, AuthType::OAuth).await;
+    sqlx::query("UPDATE sources SET config = '{}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(readers(source_id).await, SourceReaders::AsSent);
 }
 
 #[tokio::test]

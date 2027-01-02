@@ -285,6 +285,9 @@ export const PATCH: RequestHandler = async (event) => {
     if (!source) {
         throw error(404, 'Source not found')
     }
+    if (hasUserLogin(source)) {
+        throw error(403, 'Only its owner can change this login')
+    }
 
     const existing = await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)
     if (!existing) {
@@ -372,6 +375,10 @@ export const DELETE: RequestHandler = async (event) => {
 
     if (!sourceId) {
         throw error(400, 'Missing sourceId parameter')
+    }
+    const source = await getSourceById(sourceId)
+    if (source && hasUserLogin(source)) {
+        throw error(403, 'Only its owner can change this login')
     }
 
     try {

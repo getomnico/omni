@@ -13,7 +13,7 @@ const MAX_SERVERS = 50
 const settingsSchema = z.strictObject({
     enabled: z.boolean(),
     servers: z.array(z.string().max(2048)).max(MAX_SERVERS),
-    removeConnections: z.boolean().default(false),
+    confirmedUsers: z.int().min(0).default(0),
 })
 const connectSchema = z.strictObject({
     server: z.string(),
@@ -24,6 +24,7 @@ const connectSchema = z.strictObject({
 export const POST: RequestHandler = async (event) => {
     if (!event.locals.user) throw error(401, 'Unauthorized')
     const connector = await requireUserLoginConnector(event.params.connectorId)
+    if (!connector.offered) throw error(404, 'App not found')
     const body = connectSchema.safeParse(await event.request.json().catch(() => null))
     if (!body.success) throw error(400, 'Server and login are required')
 
@@ -50,7 +51,7 @@ export const PUT: RequestHandler = async (event) => {
         event,
         connector,
         { enabled: body.data.enabled, servers: [...new Set(servers)] },
-        body.data.removeConnections,
+        body.data.confirmedUsers,
     )
     return json(result, { status: result.saved ? 200 : 409 })
 }

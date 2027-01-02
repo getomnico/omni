@@ -244,8 +244,18 @@ impl Connector for NextcloudConnector {
             }
             _ => None,
         };
-        let client = client_for(source.scope, &source_config, &nextcloud_creds)?;
-        run_sync(source_config, nextcloud_creds, client, state, pending, ctx).await
+        let scope = source.scope;
+        let client = client_for(scope, &source_config, &nextcloud_creds)?;
+        run_sync(
+            source_config,
+            nextcloud_creds,
+            client,
+            scope,
+            state,
+            pending,
+            ctx,
+        )
+        .await
     }
 
     async fn cancel(&self, _sync_run_id: &str) -> bool {
