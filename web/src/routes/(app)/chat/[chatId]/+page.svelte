@@ -50,6 +50,7 @@
     import QuoteSelection from '$lib/components/quote-selection.svelte'
     import { OmniToolResultKind, tryParseOmniEnvelope } from '$lib/types/omni-tool-result'
     import type { ArtifactData } from '$lib/utils/artifacts'
+    import { approvalsOnGeneralCard, approvalsShownOnSteps } from '$lib/utils/approval-display'
     import { collectPanelArtifacts } from '$lib/utils/artifacts'
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
     import {
@@ -62,6 +63,7 @@
     import { fetchChatStreamStatus } from '$lib/utils/stream-status'
     import ChatSeekmap from '$lib/components/chat-seekmap.svelte'
     import ToolCallsGroup from '$lib/components/tool-calls-group.svelte'
+    import SettingChangeCard from '$lib/components/setting-change-card.svelte'
     import ToolApprovalCard, {
         type ApprovalDecision,
     } from '$lib/components/tool-approval-card.svelte'
@@ -78,6 +80,10 @@
     import ChatFolderStrip from '$lib/components/chat-folder-strip.svelte'
     import QuestionCard from '$lib/components/question-card.svelte'
     import { ASK_USER_TOOL_NAME, parseQuestion, type QuestionAnswer } from '$lib/types/question'
+    import {
+        CHANGE_SETTING_TOOL_NAME,
+        type SettingChangeCard as SettingChangeCardContent,
+    } from '$lib/types/setting-change'
     import { SubagentRunsState } from '$lib/stores/subagent-runs.svelte'
     import { SUBAGENT_EVENT_TYPES } from '$lib/types/subagent'
     import { artifactPaneState, type PaneContent } from '$lib/stores/artifact-pane.svelte'
@@ -570,6 +576,7 @@
         send_email: ['Sending email', 'Preparing email'],
         get_settings: ['Checking settings'],
         get_sync_history: ['Checking sync history'],
+        change_setting: ['Changing the setting'],
         list_scheduled_tasks: ['Checking scheduled tasks'],
         create_scheduled_task: ['Scheduling the task'],
         update_scheduled_task: ['Changing the task'],
@@ -1597,7 +1604,7 @@
 
         // A live approval_required event arrives before the paused tool call has a persisted
         // result, so without this its row reads as stopped while it waits.
-        for (const approval of actionApprovals()) {
+        for (const approval of approvalsShownOnSteps(pendingApprovals())) {
             updateApprovalRequired(approval.tool_call_id, approval.approval_id)
         }
 
@@ -2612,10 +2619,12 @@
 
     const deniedThisVisit = new SvelteMap<string, { toolCallId: string; approvalId: string }>()
 
+    function pendingApprovals(): ApprovalRequiredItem[] {
+        return pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+    }
+
     function actionApprovals(): ApprovalRequiredItem[] {
-        return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
-            (approval) => approval.tool_name !== ASK_USER_TOOL_NAME,
-        )
+        return approvalsOnGeneralCard(pendingApprovals())
     }
 
     function handleApproval(decision: ApprovalDecision) {
@@ -2656,11 +2665,21 @@
         return submitApprovals([approval], 'denied')
     }
 
+    /** `card` is what the user saw. Without one, they turned the change down. */
+    async function handleSettingChange(
+        approval: ApprovalRequiredItem,
+        card: SettingChangeCardContent | null,
+    ) {
+        if (card === null) await submitApprovals([approval], 'denied')
+        else await submitApprovals([approval], 'approved', undefined, false, card)
+    }
+
     async function submitApprovals(
         items: ApprovalRequiredItem[],
         decision: 'approved' | 'denied',
         answer?: QuestionAnswer,
         alwaysAllow = false,
+        card?: SettingChangeCardContent,
     ) {
         if (!pendingApproval || items.length === 0) {
             console.warn('Tool approval decision ignored because nothing is pending', { decision })
@@ -2680,6 +2699,7 @@
                     decision,
                     answer,
                     alwaysAllow,
+                    card,
                 }),
             })
 
@@ -2691,7 +2711,11 @@
                     status: response.status,
                     responseText,
                 })
-                toast.error("Couldn't send your decision. Try again.")
+                toast.error(
+                    response.status === 409 && card
+                        ? 'This changed in the meantime. Check the card again.'
+                        : "Couldn't send your decision. Try again.",
+                )
                 return
             }
 
@@ -3111,7 +3135,8 @@
 
 {#snippet pendingApprovalCards(pending: ApprovalRequiredEvent)}
     {@const all = pending.approvals ?? [pending]}
-    {@const actions = all.filter((approval) => approval.tool_name !== ASK_USER_TOOL_NAME)}
+    {@const actions = actionApprovals()}
+    {@const settingChange = all.find((approval) => approval.tool_name === CHANGE_SETTING_TOOL_NAME)}
     {@const asked = all.find((approval) => approval.tool_name === ASK_USER_TOOL_NAME)}
     {@const question = asked ? parseQuestion(asked.tool_input) : null}
     {#if asked && question}
@@ -3121,6 +3146,13 @@
             asker={asked.subagent_title}
             onAnswer={(answer) => handleQuestionAnswer(asked, answer)}
             onSkip={() => handleQuestionSkip(asked)} />
+    {:else if settingChange}
+        {#key settingChange.approval_id}
+            <SettingChangeCard
+                chatId={data.chat.id}
+                approvalId={settingChange.approval_id}
+                onDecide={(card) => handleSettingChange(settingChange, card)} />
+        {/key}
     {:else if actions.length > 0}
         <ToolApprovalCard
             approvals={actions}

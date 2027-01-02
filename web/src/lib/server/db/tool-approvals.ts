@@ -7,6 +7,7 @@ import type { ToolApproval } from './schema'
 import * as schema from './schema'
 import { ulid } from 'ulid'
 import type { QuestionAnswer } from '$lib/types/question'
+import type { SettingChangeOutcome } from '$lib/types/setting-change'
 import { parseAutomaticApprovalSource, type AutomaticApproval } from '$lib/types/approvals'
 
 type CreateToolApprovalOptions = {
@@ -192,6 +193,29 @@ export class ToolApprovalRepository {
             .returning()
 
         return approval || null
+    }
+
+    /** Decides an approval only if nobody has yet, so that what follows happens once. */
+    async resolvePending(
+        approvalId: string,
+        status: 'approved' | 'denied',
+        resolvedBy: string,
+    ): Promise<ToolApproval | null> {
+        const [approval] = await this.db
+            .update(toolApprovals)
+            .set({
+                status,
+                approvalSource: status === 'approved' ? 'person' : null,
+                resolvedAt: new Date(),
+                resolvedBy,
+            })
+            .where(and(eq(toolApprovals.id, approvalId), eq(toolApprovals.status, 'pending')))
+            .returning()
+        return approval ?? null
+    }
+
+    async recordOutcome(approvalId: string, answer: SettingChangeOutcome): Promise<void> {
+        await this.db.update(toolApprovals).set({ answer }).where(eq(toolApprovals.id, approvalId))
     }
 
     async resolveMany(

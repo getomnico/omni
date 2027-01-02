@@ -93,6 +93,7 @@
             loading: 'Checking sync history',
             loaded: 'Checked sync history',
         },
+        change_setting: { loading: 'Changing setting', loaded: 'Changed setting' },
         list_scheduled_tasks: {
             loading: 'Checking scheduled tasks',
             loaded: 'Checked scheduled tasks',
@@ -231,6 +232,9 @@
         }
         // Its only input is an id, which says nothing to the user.
         if (toolName === 'get_sync_history') return null
+        if (toolName === 'change_setting') {
+            return stringInput(message, 'setting')?.replaceAll('_', ' ') ?? null
+        }
         const directValue = summarizeValue(inputValue(message, toolInputKey))
         if (directValue) return directValue
 
@@ -471,7 +475,7 @@
                         <BookOpen class="size-4 shrink-0" />
                     {:else if toolName.endsWith('_scheduled_task') || toolName === 'list_scheduled_tasks'}
                         <Clock class="size-4 shrink-0" />
-                    {:else if toolName === 'get_settings'}
+                    {:else if toolName === 'get_settings' || toolName === 'change_setting'}
                         <Settings class="size-4 shrink-0" />
                     {:else if toolName === 'get_sync_history'}
                         <History class="size-4 shrink-0" />

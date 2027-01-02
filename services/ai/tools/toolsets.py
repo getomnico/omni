@@ -15,6 +15,7 @@ from anthropic.types import ToolParam
 from extensions import PEOPLE_TOOLSET, extension_toolset_handlers
 from memory import MemoryProvider
 from scheduled_tasks.service import ScheduledTaskService
+from tools.change_setting_handler import ChangeSettingHandler
 from tools.memory_handler import DELETE_MEMORY, SEARCH_MEMORY, MemoryToolHandler
 from tools.people_handler import PeopleSearchHandler
 from tools.registry import ToolContext, ToolHandler, ToolResult
@@ -171,7 +172,7 @@ def settings_toolset(
         name=SETTINGS_TOOLSET,
         summary=(
             "Omni's own settings, and the sync history of connected apps: read them, "
-            "and find out why an app isn't syncing"
+            "change a few of them, and find out why an app isn't syncing"
         ),
         keywords=frozenset(
             {
@@ -186,12 +187,16 @@ def settings_toolset(
                 "connector",
                 "connection",
                 "connections",
+                "timezone",
+                "pause",
+                "resume",
             }
         ),
         handlers=[
             SettingsToolHandler(
                 is_admin=is_admin, running_source_types=running_source_types
-            )
+            ),
+            ChangeSettingHandler(is_admin=is_admin),
         ],
     )
 

@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { approvalSourceType, compactApproval, exampleText, startsOpen } from './approval-display'
+import type { ApprovalRequiredItem } from '$lib/types/message'
+import {
+    approvalsOnGeneralCard,
+    approvalsShownOnSteps,
+    approvalSourceType,
+    compactApproval,
+    exampleText,
+    startsOpen,
+} from './approval-display'
+
+describe('pending approvals', () => {
+    const pending = (tool_name: string): ApprovalRequiredItem => ({
+        approval_id: `approval-${tool_name}`,
+        tool_name,
+        tool_input: {},
+        tool_call_id: `call-${tool_name}`,
+        review_reason: null,
+        can_always_allow: false,
+    })
+    const all = ['ask_user_question', 'change_setting', 'save_memory'].map(pending)
+    const names = (approvals: ApprovalRequiredItem[]) => approvals.map((a) => a.tool_name)
+
+    it('marks the step of a settings change as waiting, though it has its own card', () => {
+        expect(names(approvalsShownOnSteps(all))).toEqual(['change_setting', 'save_memory'])
+        expect(names(approvalsOnGeneralCard(all))).toEqual(['save_memory'])
+    })
+})
 
 describe('compactApproval', () => {
     it('keeps short inputs inline and the main text apart', () => {
