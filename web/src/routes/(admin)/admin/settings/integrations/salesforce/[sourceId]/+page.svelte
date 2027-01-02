@@ -64,7 +64,7 @@
                 {#if isNoSync}
                     <SettingRow
                         label="Actions enabled"
-                        description="Turns on Salesforce native read actions for this organization."
+                        description="Omni reads records live and does not index them."
                         for="enabled">
                         <Switch id="enabled" name="enabled" bind:checked={enabled} />
                     </SettingRow>
@@ -72,17 +72,6 @@
                     <SourcePauseRow bind:enabled />
                 {/if}
             </SettingRows>
-            <p class="text-muted-foreground mt-3 text-sm">
-                {#if isNoSync}
-                    Salesforce records are accessed live through agent actions using each user's
-                    Salesforce authorization. No Salesforce data is synced or indexed, so there is
-                    no sync schedule, manual sync, sync status, or indexed record store for this
-                    source.
-                {:else}
-                    All accessible CRM records will be indexed, including accounts, contacts,
-                    opportunities, leads, cases, and tasks.
-                {/if}
-            </p>
         </Section>
 
         <SaveBar

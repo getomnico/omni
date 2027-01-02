@@ -7,6 +7,7 @@
         SaveBar,
         Section,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -86,17 +87,14 @@
         <SettingRows>
             <SourcePauseRow bind:enabled />
         </SettingRows>
-        <p class="text-muted-foreground mt-3 text-sm">
-            Omni indexes every public channel the bot has been added to.
-        </p>
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="slack" />
+        {/snippet}
         <div class="space-y-4">
-            <Field
-                label="Bot token"
-                id="bot-token"
-                help="Create a Slack app and copy its bot token from api.slack.com/apps.">
+            <Field label="Bot token" id="bot-token">
                 {#snippet children({ describedBy })}
                     <MaskedCredentialInput
                         id="bot-token"
@@ -111,7 +109,7 @@
                 label="App-level token"
                 id="app-token"
                 optional
-                help="Turns on realtime updates through Socket Mode. Create it under Basic Information, with the connections:write scope.">
+                help="Turns on realtime updates.">
                 {#snippet children({ describedBy })}
                     <MaskedCredentialInput
                         id="app-token"

@@ -44,10 +44,6 @@
         <SettingRows>
             <SourcePauseRow bind:enabled />
         </SettingRows>
-        <p class="text-muted-foreground mt-3 text-sm">
-            All accessible issues, projects, documents, and project updates will be indexed from
-            your Linear workspace.
-        </p>
     </Section>
 
     <SaveBar

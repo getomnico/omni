@@ -83,38 +83,20 @@
     {open}
     title="Add Notion"
     logo={notionLogo}
+    guide="notion"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
     onCancel={handleCancel}>
     <Section title="1. Create an integration">
-        <div class="text-muted-foreground space-y-3 text-sm">
-            <p>
-                Create an internal integration at <a
-                    href="https://www.notion.so/profile/integrations"
-                    target="_blank"
-                    rel="noreferrer"
-                    class="text-link hover:underline">notion.so/profile/integrations</a
-                >.
-            </p>
-            <ul class="list-disc space-y-2 pl-5">
-                <li>
-                    Integrations only see pages you share with them. Open each top-level page or
-                    teamspace you want indexed and add the integration through
-                    <span class="text-foreground font-medium">Add connections</span>. Sharing
-                    carries over to child pages.
-                </li>
-                <li>
-                    On the integration's capabilities page, enable
-                    <span class="text-foreground font-medium">Read content</span> and, under
-                    <span class="text-foreground font-medium">User capabilities</span>, select
-                    <span class="text-foreground font-medium"
-                        >User information with email addresses</span
-                    >. Without it, listing workspace members returns 403 and group membership stays
-                    empty.
-                </li>
-            </ul>
-        </div>
+        <p class="text-muted-foreground text-sm">
+            Create an internal integration at <a
+                href="https://www.notion.so/profile/integrations"
+                target="_blank"
+                rel="noreferrer"
+                class="text-link hover:underline">notion.so/profile/integrations</a
+            >, then share your pages with it.
+        </p>
     </Section>
     <Section title="2. Paste credentials">
         <Field label="Integration token" id="notion-token">

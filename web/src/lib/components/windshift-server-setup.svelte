@@ -101,7 +101,7 @@
     {open}
     title="Configure Windshift server"
     logo={windshiftLogo}
-    description="Point Omni at your Windshift instance. Users can then connect Windshift from My integrations. The connector uses this URL for OAuth, sync and MCP actions."
+    guide="windshift"
     submitLabel="Save"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -111,7 +111,7 @@
             <Field
                 label="Windshift URL"
                 id="windshift-base-url"
-                help="Must be reachable from the user's browser for OAuth consent, resource binding and document links. Include a context path if Windshift is served under one.">
+                help="Must be a public address. Omni rejects private network addresses.">
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="windshift-base-url"
@@ -122,12 +122,6 @@
                         required />
                 {/snippet}
             </Field>
-            <p class="text-muted-foreground text-sm">
-                The URL is checked against SSRF: only publicly routable http(s) addresses are
-                accepted, and loopback and private-network addresses are rejected. To send
-                server-to-server traffic (token exchange, sync, MCP) over a private network instead,
-                set the WINDSHIFT_INTERNAL_BASE_URL environment variable on the connector container.
-            </p>
         </div>
     </Section>
 </ConnectorSheet>

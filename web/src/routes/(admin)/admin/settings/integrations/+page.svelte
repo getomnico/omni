@@ -210,7 +210,7 @@
         tone: 'warning',
         label: 'Delegation off',
         tooltip:
-            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or have people connect their own accounts.",
+            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or ask users to connect their own accounts.",
     }
 
     function usesDomainWideDelegation(sourceType: string): boolean {
@@ -311,9 +311,9 @@
         <div class="space-y-10">
             <SettingRows>
                 <SettingRow
-                    label="Let people skip approvals"
+                    label="Let users skip approvals"
                     for="skip-approvals"
-                    description="When on, people can use auto-approve mode and always allow actions they choose. It only applies to sources where you allow write tools.">
+                    description="When on, users can use auto-approve mode and always allow actions they choose. It only applies to sources where you allow write tools.">
                     <Switch
                         id="skip-approvals"
                         class="cursor-pointer"
