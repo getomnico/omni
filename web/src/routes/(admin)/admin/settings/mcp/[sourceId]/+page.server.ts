@@ -8,6 +8,9 @@ import {
     tokenEndpointAuthMethodForConfig,
 } from '$lib/server/oauth/connectorOAuth'
 import { IntegrationType } from '$lib/types'
+import { fetchToolConnectors, getSourceTools } from '$lib/server/sources/tools'
+import { getSourceById } from '$lib/server/db/sources'
+import type { SourceTools } from '$lib/types/source-tools'
 import type { PageServerLoad } from './$types'
 
 type RemoteMcpSourceResponse = {
@@ -30,7 +33,7 @@ type ConnectorInfo = {
 }
 
 export const load: PageServerLoad = async ({ locals, fetch, params }) => {
-    requireAdmin(locals)
+    const { user } = requireAdmin(locals)
 
     const sourceResponse = await fetch(`/api/remote-mcp/${params.sourceId}`)
     if (!sourceResponse.ok) {
@@ -66,6 +69,14 @@ export const load: PageServerLoad = async ({ locals, fetch, params }) => {
         locals.logger.warn('Failed to fetch remote MCP manifest status', err)
     }
 
+    let tools: SourceTools | null = null
+    try {
+        const record = await getSourceById(source.id)
+        if (record) tools = await getSourceTools(await fetchToolConnectors(), record, user.id)
+    } catch (err) {
+        locals.logger.warn('Failed to load the tools of this MCP server', err)
+    }
+
     const oauthClient = await getConnectorConfigPublic(oauthProvider)
     const tokenEndpointAuthMethod = tokenEndpointAuthMethodForConfig(
         oauthClient?.config,
@@ -74,6 +85,7 @@ export const load: PageServerLoad = async ({ locals, fetch, params }) => {
 
     return {
         source,
+        tools,
         manifest: { available: manifestAvailable, toolCount, resourceCount },
         oauth: {
             provider: oauthProvider,

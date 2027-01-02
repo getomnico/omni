@@ -15,6 +15,8 @@ import type { FolderPathFilter } from '$lib/components/google-drive-folder-selec
 import { getConfig } from '$lib/server/config'
 import { orgSourceCoversUser } from '$lib/connector-setup'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
+import { orgConnectionRows } from '$lib/server/sources/org-connections'
+import { fetchToolConnectors, type ToolConnector } from '$lib/server/sources/tools'
 import {
     fetchConnectorDeployment,
     fetchConnectorRunState,
@@ -101,6 +103,18 @@ export const load: PageServerLoad = async ({ locals }) => {
         },
     )
 
+    const toolConnectors = await fetchToolConnectors().catch((error): ToolConnector[] => {
+        // The page still works without it; rows just show no tools.
+        locals.logger.warn('Failed to load the tools of your organization sources', error)
+        return []
+    })
+    const orgRows = await orgConnectionRows(
+        providedByOrg,
+        orgSources,
+        toolConnectors,
+        locals.user.id,
+    )
+
     // An admin can widen the org filter after someone connected their own
     // account. Nothing is removed for them; they are asked to disconnect.
     const duplicateSourceIds = userSources
@@ -129,7 +143,7 @@ export const load: PageServerLoad = async ({ locals }) => {
         connectorRunState,
         availableToConnect,
         missingOAuthApps,
-        providedByOrg,
+        orgRows,
         duplicateSourceIds,
         skipApprovalsEnabled: await skipApprovalsEnabled(),
         alwaysAllowedActions: (await listAlwaysAllowedActions(locals.user.id)).map(

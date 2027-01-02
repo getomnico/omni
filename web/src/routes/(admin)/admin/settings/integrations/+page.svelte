@@ -46,6 +46,7 @@
     import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
+    import { toolCountText } from '$lib/types/source-tools'
     import { getSourceNoun } from '$lib/utils/sources'
     import {
         ENABLE_CONNECTORS_DOCS_URL,
@@ -356,9 +357,12 @@
                                 !isSyncDisabled &&
                                 !isPushed &&
                                 !state.connectorWait}
+                            {@const toolCount = data.toolCounts[source.id] ?? 0}
                             <ListRow
                                 title={source.name}
-                                meta={state.meta}
+                                meta={[state.meta, toolCount > 0 ? toolCountText(toolCount) : null]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 muted={state.muted}
                                 href={canConfigure
                                     ? getConfigureUrl(source.sourceType as SourceType, source.id)

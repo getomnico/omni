@@ -9,6 +9,7 @@
         Section,
         SourceLogo,
         StatusBadge,
+        InlineAlert,
     } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
@@ -29,6 +30,8 @@
     import { getSourceNoun } from '$lib/utils/sources'
     import { sourceRowState } from '$lib/utils/source-status'
     import { SourceType } from '$lib/types'
+    import { toolCountText, type OrgConnectionRow } from '$lib/types/source-tools'
+    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { invalidateAll } from '$app/navigation'
     import { postFormAction } from '$lib/utils/form-action'
     import { deserialize } from '$app/forms'
@@ -262,6 +265,44 @@
         }
     }
 
+    const needsSignIn = $derived(
+        data.orgRows.filter(
+            (row) => row.signIn && !row.signIn.signedIn && row.oauthApp?.state !== 'missing',
+        ),
+    )
+
+    // One warning for each app, and none for an app that "Available" already warns about.
+    const orgMissingApps = $derived.by(() => {
+        const listed = new Set(
+            data.missingOAuthApps.flatMap((app) =>
+                app.state === 'missing' ? [app.displayName] : [],
+            ),
+        )
+        return data.orgRows.flatMap((row) => {
+            const app = row.oauthApp
+            if (app?.state !== 'missing' || listed.has(app.displayName)) return []
+            listed.add(app.displayName)
+            return [app]
+        })
+    })
+
+    const appNames = new Intl.ListFormat('en')
+
+    function orgRowMeta(row: OrgConnectionRow): string | undefined {
+        const parts = [
+            row.signIn?.signedIn
+                ? `Signed in${row.signIn.account ? ` as ${row.signIn.account}` : ''}`
+                : null,
+            row.signIn?.writeAccessUrl ? 'Read access only' : null,
+            row.toolCount > 0 ? toolCountText(row.toolCount) : null,
+        ].filter((part) => part !== null)
+        return parts.length > 0 ? parts.join(' · ') : row.description
+    }
+
+    function signInUrl(url: string): string {
+        return `${url}&return_to=${encodeURIComponent('/settings/integrations?success=connected')}`
+    }
+
     function handleGoogleOAuthSetupSuccess() {
         showGoogleOAuthSetup = false
         invalidateAll()
@@ -287,6 +328,37 @@
         description="Your own accounts in other apps. Omni uses them to act as you." />
 
     <div class="space-y-10">
+        {#if needsSignIn.length > 0 || orgMissingApps.length > 0}
+            <div class="space-y-3">
+                {#each orgMissingApps as app (app.displayName)}
+                    <OAuthAppPrompt status={app} isAdmin={data.user.role === 'admin'} />
+                {/each}
+                {#if needsSignIn.length === 1 && needsSignIn[0].signIn}
+                    {@const url = signInUrl(needsSignIn[0].signIn.url)}
+                    {#snippet action()}
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            class="cursor-pointer"
+                            href={url}
+                            onclick={(event: MouseEvent) => connectorOAuthLinkClick(event, url)}>
+                            Sign in
+                        </Button>
+                    {/snippet}
+                    <InlineAlert
+                        tone="warning"
+                        title={`Sign in to ${needsSignIn[0].name}`}
+                        description={`Omni cannot use ${needsSignIn[0].name} for you until you sign in.`}
+                        {action} />
+                {:else if needsSignIn.length > 1}
+                    <InlineAlert
+                        tone="warning"
+                        title="Sign in to your apps"
+                        description={`Omni cannot use ${appNames.format(needsSignIn.map((row) => row.name))} for you until you sign in.`} />
+                {/if}
+            </div>
+        {/if}
+
         <Section title="Your connections">
             {#if data.userSources.length > 0}
                 <List label="Your connections">
@@ -431,19 +503,51 @@
             {/each}
         </Section>
 
-        {#if data.providedByOrg.length > 0}
+        {#if data.orgRows.length > 0}
             <Section
                 title="From your organization"
                 description="Connected by your admin and already available to you.">
                 <List label="Provided by your organization">
-                    {#each data.providedByOrg as connector (connector.id)}
-                        <ListRow title={connector.name} meta={connector.description}>
+                    {#each data.orgRows as row (row.id)}
+                        <ListRow title={row.name} meta={orgRowMeta(row)}>
                             {#snippet icon()}
                                 {@render connectorLogo(
-                                    (connector.id === 'google' ? googleLogo : null) ??
-                                        getSourceIconPath(connector.sourceType),
+                                    (row.id === 'google' ? googleLogo : null) ??
+                                        getSourceIconPath(row.sourceType),
                                     Plug,
                                 )}
+                            {/snippet}
+                            {#snippet status()}
+                                {#if row.signIn && !row.signIn.signedIn}
+                                    <StatusBadge tone="warning" label="Not signed in" />
+                                {/if}
+                            {/snippet}
+                            {#snippet trailing()}
+                                {#if row.oauthApp?.state === 'missing'}
+                                    <!-- The warning at the top of the page covers this. -->
+                                {:else if row.signIn && !row.signIn.signedIn}
+                                    {@const url = signInUrl(row.signIn.url)}
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        class="cursor-pointer"
+                                        aria-label={`Sign in to ${row.name}`}
+                                        href={url}
+                                        onclick={(event: MouseEvent) =>
+                                            connectorOAuthLinkClick(event, url)}>Sign in</Button>
+                                {:else if row.signIn?.writeAccessUrl}
+                                    {@const url = signInUrl(row.signIn.writeAccessUrl)}
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        class="cursor-pointer"
+                                        aria-label={`Allow write access to ${row.name}`}
+                                        href={url}
+                                        onclick={(event: MouseEvent) =>
+                                            connectorOAuthLinkClick(event, url)}>
+                                        Allow write access
+                                    </Button>
+                                {/if}
                             {/snippet}
                         </ListRow>
                     {/each}

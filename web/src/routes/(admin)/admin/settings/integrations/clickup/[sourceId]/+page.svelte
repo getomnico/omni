@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { Button } from '$lib/components/ui/button'
     import { Switch } from '$lib/components/ui/switch'
@@ -7,7 +6,6 @@
     import {
         Chip,
         Field,
-        InlineAlert,
         SaveBar,
         Section,
         SettingRow,
@@ -16,7 +14,6 @@
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Loader2 } from '@lucide/svelte'
-    import { page } from '$app/state'
     import type { PageProps } from './$types'
     import type { ClickUpSourceConfig } from '$lib/types'
 
@@ -33,7 +30,6 @@
     let isSubmitting = $state(false)
     let hasUnsavedChanges = $state(false)
     let skipUnsavedCheck = $state(false)
-    let includeWritePermissions = $state(data.actionAuth.access === 'read_write')
 
     let allSpaces: { id: string; name: string; workspace_name?: string }[] | null = null
     let suggestions = $state<{ id: string; name: string; workspace_name?: string }[]>([])
@@ -42,18 +38,6 @@
 
     let originalEnabled = data.source.isActive
     let originalSpaceFilters: string[] = [...spaceFilters]
-
-    const actionAuthLabel = $derived(
-        data.actionAuth.access === 'read_write'
-            ? 'Authorized with read and write permissions'
-            : 'Authorized with read-only permissions',
-    )
-
-    const actionOAuthUrl = $derived.by(() => {
-        const flow = includeWritePermissions ? 'user_write' : 'user_read'
-        const returnTo = encodeURIComponent(page.url.pathname)
-        return `/api/oauth/start?source_id=${data.source.id}&flow=${flow}&return_to=${returnTo}`
-    })
 
     function addSpace() {
         const space = spaceInput.trim()
@@ -240,44 +224,6 @@
         {#each spaceFilters as space}
             <input type="hidden" name="spaceFilters" value={space} />
         {/each}
-    </Section>
-
-    <Section title="ClickUp AI actions" description="Use ClickUp in chat with your own account.">
-        <div class="space-y-4">
-            {#if data.actionAuth.authorized}
-                <div class="text-sm">
-                    <div class="font-medium">{actionAuthLabel}</div>
-                    {#if data.actionAuth.principalEmail}
-                        <div class="text-muted-foreground mt-1">
-                            Authorized account: {data.actionAuth.principalEmail}
-                        </div>
-                    {/if}
-                </div>
-            {:else}
-                <InlineAlert
-                    tone="warning"
-                    title="Not authorized"
-                    description="Authorize your account to use ClickUp in chat." />
-            {/if}
-
-            <SettingRows>
-                <SettingRow
-                    label="Include write permissions"
-                    description="Let Omni create and change things in ClickUp as you. Applies when you authorize.">
-                    <Switch
-                        bind:checked={includeWritePermissions}
-                        aria-label="Include write permissions" />
-                </SettingRow>
-            </SettingRows>
-
-            <Button
-                href={actionOAuthUrl}
-                onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, actionOAuthUrl)}>
-                {data.actionAuth.authorized
-                    ? 'Update ClickUp authorization'
-                    : 'Authorize my ClickUp account'}
-            </Button>
-        </div>
     </Section>
 
     <SaveBar
