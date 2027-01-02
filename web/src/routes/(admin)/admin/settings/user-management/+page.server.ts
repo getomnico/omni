@@ -335,7 +335,7 @@ export const actions: Actions = {
             if (!result.deleted) {
                 const names = result.sharedSources.map((source) => source.name).join(', ')
                 return fail(409, {
-                    error: `This user set up connections for your organization: ${names}. Deactivate the user instead.`,
+                    error: `This user set up sources for your organization: ${names}. Deactivate the user instead.`,
                     field: 'general',
                 })
             }

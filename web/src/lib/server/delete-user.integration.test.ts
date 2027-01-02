@@ -44,6 +44,8 @@ vi.mock('$lib/server/extensions/admin-events', () => ({
         void emitted.push(`${name} ${source.id}`),
 }))
 
+import { DELETE as deleteSource } from '../../routes/api/sources/[sourceId]/+server'
+
 type Page = typeof import('../../routes/(admin)/admin/settings/user-management/+page.server')
 let actions: Page['actions']
 
@@ -56,7 +58,11 @@ async function insertUser(id = ulid(), role = 'user') {
     return id
 }
 
-async function insertSource(createdBy: string, values: object = {}) {
+async function insertSource(
+    createdBy: string,
+    values: object = {},
+    authType: string | null = 'oauth',
+) {
     const id = ulid()
     await getTestDb()
         .insert(schema.sources)
@@ -69,6 +75,7 @@ async function insertSource(createdBy: string, values: object = {}) {
             createdBy,
             ...values,
         })
+    if (authType === null) return id
     await getTestDb()
         .insert(schema.serviceCredentials)
         .values({
@@ -76,7 +83,7 @@ async function insertSource(createdBy: string, values: object = {}) {
             sourceId: id,
             userId: createdBy,
             provider: 'nextcloud',
-            authType: 'basic_auth',
+            authType,
             credentials: encryptConfig({ password: 'x' }),
             config: {},
         })
@@ -140,7 +147,11 @@ it('removes the connections of the user first', async () => {
     expect(await userExists(mia)).toBe(false)
     // The connector manager still needs the rows to remove the documents.
     for (const id of [connected, removedEarlier]) {
-        expect(await sourceRow(id)).toMatchObject({ isDeleted: true, isActive: false })
+        expect(await sourceRow(id)).toMatchObject({
+            isDeleted: true,
+            isActive: false,
+            createdBy: admin.id,
+        })
     }
     expect(await loginsOf(connected)).toEqual([])
     expect(managerCalls).toEqual([`http://cm.test/sync/${syncRunId}/cancel`])
@@ -176,4 +187,66 @@ it('changes nothing when the user set up connections for the organization', asyn
         expect(await loginsOf(id)).toHaveLength(1)
     }
     expect(emitted).toEqual([])
+})
+
+it.each([
+    ['without a login, such as a website', null],
+    ['with a login that is not a sign-in of the user', 'bot_token'],
+])('treats a source %s as shared, whatever its scope', async (_, authType) => {
+    const mia = await insertUser()
+    const source = await insertSource(mia, { name: 'Website' }, authType)
+
+    expect(await remove(mia)).toMatchObject({
+        status: 409,
+        data: { error: expect.stringContaining('Website') },
+    })
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: false, createdBy: mia })
+})
+
+it('keeps the settings that a former admin made', async () => {
+    const former = await insertUser()
+    await getTestDb()
+        .insert(schema.approvedDomains)
+        .values({ id: ulid(), domain: 'example.com', approvedBy: former })
+    await getTestDb()
+        .insert(schema.connectorConfigs)
+        .values({ provider: 'fake', config: {}, updatedBy: former })
+    await getTestDb()
+        .insert(schema.authProviders)
+        .values({ provider: 'google', enabled: false, config: {}, updatedBy: former })
+
+    expect(await remove(former)).toMatchObject({ success: true })
+
+    expect(await getTestDb().query.approvedDomains.findFirst()).toMatchObject({
+        domain: 'example.com',
+        approvedBy: admin.id,
+    })
+    expect(await getTestDb().query.connectorConfigs.findFirst()).toMatchObject({
+        provider: 'fake',
+        updatedBy: null,
+    })
+    expect(await getTestDb().query.authProviders.findFirst()).toMatchObject({
+        provider: 'google',
+        updatedBy: null,
+    })
+})
+
+it('deletes a single source the same way, but not while its provider does not answer', async () => {
+    const mia = await insertUser()
+    const source = await insertSource(mia)
+    const event = {
+        params: { sourceId: source },
+        url: new URL('http://omni.test/x'),
+        locals: { user: { id: mia, role: 'user' } },
+    } as unknown as Parameters<typeof deleteSource>[0]
+
+    revoke.mockRejectedValueOnce(new Error('unreachable'))
+    await expect(deleteSource(event)).rejects.toMatchObject({ status: 502 })
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: false })
+    expect(await loginsOf(source)).toHaveLength(1)
+
+    expect((await deleteSource(event)).status).toBe(200)
+    expect(await sourceRow(source)).toMatchObject({ isDeleted: true, isActive: false })
+    expect(await loginsOf(source)).toEqual([])
+    expect(emitted).toEqual([`source.deleted ${source}`])
 })
