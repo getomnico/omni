@@ -5,6 +5,7 @@ import type {
     ConfluenceSourceConfig,
     DarwinboxSourceConfig,
     FilesystemSourceConfig,
+    HubSpotSourceConfig,
     ImapSourceConfig,
     JiraSourceConfig,
     NextcloudSourceConfig,
@@ -36,6 +37,7 @@ export async function updateSourceById(
             | DarwinboxSourceConfig
             | JiraSourceConfig
             | FilesystemSourceConfig
+            | HubSpotSourceConfig
             | ImapSourceConfig
             | NextcloudSourceConfig
             | ZendeskSourceConfig

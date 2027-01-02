@@ -152,6 +152,11 @@ export interface PaperlessNgxSourceConfig {
     sync_enabled: boolean
 }
 
+export interface HubSpotSourceConfig {
+    /** Every HubSpot user can view all records, and may find them in Omni. */
+    users_view_all_records?: boolean
+}
+
 export interface ZendeskSourceConfig {
     subdomain: string
     sync_tickets: boolean
