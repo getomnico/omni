@@ -5,6 +5,10 @@ vi.mock('$lib/server/config', () => ({
 }))
 vi.mock('$lib/server/connector-catalog', () => ({ fetchConnectorRunState: vi.fn() }))
 vi.mock('$lib/server/connector-setup', () => ({ loadConnectorSetupForSourceType: vi.fn() }))
+vi.mock('$lib/server/oauth/appStatus', () => ({
+    getOAuthAppStatus: vi.fn(),
+    showsOAuthAppPrompt: () => false,
+}))
 vi.mock('$lib/server/repositories/sources', () => ({ sourcesRepository: {} }))
 
 import { load } from './+layout.server.js'

@@ -2,7 +2,6 @@
     import { enhance } from '$app/forms'
     import { page } from '$app/state'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
-    import OAuthAppPrompt from '$lib/components/oauth-integrations/oauth-app-prompt.svelte'
     import { Button } from '$lib/components/ui/button'
     import { SaveBar, Section, SettingRows, UnsavedChangesGuard } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -58,8 +57,8 @@
         </p>
     </Section>
 
-    <Section title="HubSpot tools">
-        <OAuthAppPrompt displayName="HubSpot" status={data.oauthApp} isAdmin={data.isAdmin}>
+    {#if data.oauthApp?.status.state === 'ready'}
+        <Section title="HubSpot tools">
             <p class="text-muted-foreground mb-3 text-sm">
                 {#if !data.signedIn}
                     Sign in to use HubSpot tools in chat.
@@ -75,8 +74,8 @@
                 onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, authorizeUrl)}>
                 {data.signedIn ? 'Sign in again' : 'Sign in to HubSpot'}
             </Button>
-        </OAuthAppPrompt>
-    </Section>
+        </Section>
+    {/if}
 
     <SaveBar
         dirty={hasUnsavedChanges}
