@@ -1,5 +1,7 @@
 import type { SourceType } from '$lib/types'
 import type { ApprovalRequiredItem } from '$lib/types/message'
+import { ASK_USER_TOOL_NAME } from '$lib/types/question'
+import { CHANGE_SETTING_TOOL_NAME } from '$lib/types/setting-change'
 import { getSourceDisplayName } from '$lib/utils/icons'
 
 export type ApprovalInputDisplayField = {
@@ -11,6 +13,18 @@ export type ApprovalInputDisplayField = {
 
 const CONTENT_KEYS = new Set(['body', 'comment', 'content', 'description', 'message', 'text'])
 const MAX_INLINE_LENGTH = 60
+
+/** The calls whose step says that it needs approval. A question has its own row. */
+export function approvalsShownOnSteps(pending: ApprovalRequiredItem[]): ApprovalRequiredItem[] {
+    return pending.filter((approval) => approval.tool_name !== ASK_USER_TOOL_NAME)
+}
+
+/** The calls that share the general approval card. A settings change has its own card. */
+export function approvalsOnGeneralCard(pending: ApprovalRequiredItem[]): ApprovalRequiredItem[] {
+    return approvalsShownOnSteps(pending).filter(
+        (approval) => approval.tool_name !== CHANGE_SETTING_TOOL_NAME,
+    )
+}
 
 export function humanizeApprovalToken(value: string): string {
     return value

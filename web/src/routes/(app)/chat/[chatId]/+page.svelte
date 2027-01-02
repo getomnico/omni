@@ -50,6 +50,7 @@
     import QuoteSelection from '$lib/components/quote-selection.svelte'
     import { OmniToolResultKind, tryParseOmniEnvelope } from '$lib/types/omni-tool-result'
     import type { ArtifactData } from '$lib/utils/artifacts'
+    import { approvalsOnGeneralCard, approvalsShownOnSteps } from '$lib/utils/approval-display'
     import { collectPanelArtifacts } from '$lib/utils/artifacts'
     import { parseFinalizedAssistantMessage } from '$lib/utils/chat-messages'
     import {
@@ -1603,7 +1604,7 @@
 
         // A live approval_required event arrives before the paused tool call has a persisted
         // result, so without this its row reads as stopped while it waits.
-        for (const approval of actionApprovals()) {
+        for (const approval of approvalsShownOnSteps(pendingApprovals())) {
             updateApprovalRequired(approval.tool_call_id, approval.approval_id)
         }
 
@@ -2618,12 +2619,12 @@
 
     const deniedThisVisit = new SvelteMap<string, { toolCallId: string; approvalId: string }>()
 
+    function pendingApprovals(): ApprovalRequiredItem[] {
+        return pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])
+    }
+
     function actionApprovals(): ApprovalRequiredItem[] {
-        return (pendingApproval?.approvals ?? (pendingApproval ? [pendingApproval] : [])).filter(
-            (approval) =>
-                approval.tool_name !== ASK_USER_TOOL_NAME &&
-                approval.tool_name !== CHANGE_SETTING_TOOL_NAME,
-        )
+        return approvalsOnGeneralCard(pendingApprovals())
     }
 
     function handleApproval(decision: ApprovalDecision) {
