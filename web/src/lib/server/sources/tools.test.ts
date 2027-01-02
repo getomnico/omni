@@ -120,6 +120,67 @@ describe('getSourceTools', () => {
         expect(tools?.signIn?.writeAccessUrl).toBeNull()
     })
 
+    it('asks for write access when a tool checks its own scopes and the sign-in only reads', async () => {
+        const connectors = connector({
+            actions: [action('workspace_call', { mode: 'write', required_scopes: [] })],
+            oauth: {
+                scopes: { clickup: { read: ['read'], write: ['read', 'docs', 'sheets'] } },
+            },
+        })
+        const writeAccessUrl = async (granted: string[]) => {
+            getByUserAndSource.mockResolvedValue({
+                principalEmail: null,
+                config: { granted_scopes: granted },
+            })
+            const tools = await getSourceTools(connectors, source({ read_only: false }), 'user-1')
+            return tools?.signIn?.writeAccessUrl
+        }
+
+        expect(await writeAccessUrl(['read'])).toContain('required_scopes=docs%2Csheets')
+        expect(await writeAccessUrl(['read', 'docs'])).toBeNull()
+    })
+
+    it('asks for write access after a read sign-in when the app has no separate scope for it', async () => {
+        const connectors = connector({
+            actions: [action('create_issue', { mode: 'write' })],
+            oauth: { scopes: { clickup: { read: ['api'], write: ['api'] } } },
+        })
+        const signIn = async (config: Record<string, unknown>) => {
+            getByUserAndSource.mockResolvedValue({ principalEmail: null, config })
+            return (await getSourceTools(connectors, source({ read_only: false }), 'user-1'))
+                ?.signIn
+        }
+
+        expect((await signIn({ access: 'read', granted_scopes: ['api'] }))?.writeAccessUrl).toBe(
+            '/api/oauth/start?source_id=source-1&flow=user_write',
+        )
+        expect(
+            (await signIn({ access: 'write', granted_scopes: ['api'] }))?.writeAccessUrl,
+        ).toBeNull()
+        expect((await signIn({ granted_scopes: ['api'] }))?.writeAccessUrl).toBeNull()
+    })
+
+    it.each([
+        ['the source is read only', { read_only: true }, ['read', 'docs']],
+        ['the source has no write scopes of its own', { read_only: false }, ['read']],
+    ])('does not ask for write access when %s', async (_, config, write) => {
+        getByUserAndSource.mockResolvedValue({
+            principalEmail: null,
+            config: { granted_scopes: ['read'] },
+        })
+
+        const tools = await getSourceTools(
+            connector({
+                actions: [action('workspace_call', { mode: 'write', required_scopes: [] })],
+                oauth: { scopes: { clickup: { read: ['read'], write } } },
+            }),
+            source(config),
+            'user-1',
+        )
+
+        expect(tools?.signIn?.writeAccessUrl).toBeNull()
+    })
+
     it('has no sign-in when every tool runs on the organization credential', async () => {
         const tools = await getSourceTools(
             connector({ actions: [action('export_report', { credential_scope: 'org' })] }),

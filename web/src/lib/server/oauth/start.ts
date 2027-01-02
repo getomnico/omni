@@ -42,6 +42,11 @@ function isSalesforceNoSyncSource(source: { sourceType: string; config: unknown 
     )
 }
 
+/// "Allow write tools", which an admin turns on for the source.
+function allowsWriteTools(source: { config: unknown }): boolean {
+    return (source.config as { read_only?: unknown } | null)?.read_only === false
+}
+
 function hasSourceBinding(config: unknown): boolean {
     if (typeof config !== 'object' || config === null || Array.isArray(config)) return false
     const binding = (config as Record<string, unknown>)[SOURCE_BINDING_CONFIG_KEY]
@@ -70,7 +75,7 @@ export async function checkConnectorOAuthStart(
     user: OAuthStartUser,
 ): Promise<() => Promise<OAuthAuthorization>> {
     const sourceId = params.get('source_id')
-    const flow = params.get('flow') ?? 'user_write'
+    const requestedFlow = params.get('flow') ?? 'user_write'
     const sourceTypesParam = params.get('source_types')
     const returnTo = params.get('return_to') ?? undefined
     const approvalId = params.get('approval_id') ?? undefined
@@ -81,12 +86,21 @@ export async function checkConnectorOAuthStart(
         .filter(Boolean)
 
     if (sourceId) {
-        if (flow !== 'org_source' && flow !== 'user_read' && flow !== 'user_write') {
+        if (
+            requestedFlow !== 'org_source' &&
+            requestedFlow !== 'user_read' &&
+            requestedFlow !== 'user_write'
+        ) {
             throw error(400, 'flow must be org_source, user_read, or user_write')
         }
 
         const source = await getSourceById(sourceId)
         if (!source || source.isDeleted) throw error(404, 'Source not found')
+        // While an admin keeps the write tools off, a sign-in has no use for write access.
+        const flow =
+            requestedFlow === 'user_write' && !allowsWriteTools(source)
+                ? 'user_read'
+                : requestedFlow
         if (
             isSalesforceNoSyncSource(source) &&
             !hasSourceBinding(source.config) &&
@@ -124,8 +138,8 @@ export async function checkConnectorOAuthStart(
             if (!approvalId || !approvalChatId) {
                 throw error(400, 'approval_id and chat_id must be provided together')
             }
-            if (flow !== 'user_write') {
-                throw error(400, 'OAuth approval requires user_write flow')
+            if (flow === 'org_source') {
+                throw error(400, "OAuth approval requires a user's own sign-in")
             }
             const approval = await toolApprovalRepository.getPendingOAuthForUserAndSource(
                 approvalId,

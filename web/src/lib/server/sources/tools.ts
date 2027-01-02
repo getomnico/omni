@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { serviceFetch } from '$lib/server/service-secret'
 import { getConfig } from '$lib/server/config'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
+import { signedInToReadOnly } from '$lib/server/oauth/signInAccess'
 import type { Source } from '$lib/server/db/schema'
 import { IntegrationType, SourceType } from '$lib/types'
 import type { SourceTools, ToolSignIn } from '$lib/types/source-tools'
@@ -147,38 +148,55 @@ async function signInFor(
     if (!pending && actions.every((action) => action.credential_scope === 'org')) return null
 
     const credential = await serviceCredentialsRepository.getByUserAndSource(source.id, userId)
-    const writeScopes = scopes[source.sourceType]?.write ?? []
-    const canWrite = writesAllowed && writeScopes.length > 0
+    const { read: readScopes = [], write: writeScopes = [] } = scopes[source.sourceType] ?? {}
+    const writeOnlyScopes = writeScopes.filter((scope) => !readScopes.includes(scope))
     const params = new URLSearchParams({
         source_id: source.id,
-        flow: canWrite ? 'user_write' : 'user_read',
+        flow: writesAllowed ? 'user_write' : 'user_read',
     })
     const missing =
-        writesAllowed && credential ? missingWriteScopes(actions, credential.config) : []
+        writesAllowed && credential
+            ? missingWriteScopes(actions, writeOnlyScopes, credential.config)
+            : []
+    const readOnly =
+        writesAllowed &&
+        credential !== null &&
+        signedInToReadOnly(credential.config) &&
+        actions.some((action) => action.mode === 'write' && action.credential_scope !== 'org')
     return {
         signedIn: credential !== null,
         account: credential?.principalEmail ?? null,
         url: `/api/oauth/start?${params}`,
         writeAccessUrl:
-            missing.length > 0
+            readOnly || missing.length > 0
                 ? `/api/oauth/start?${new URLSearchParams({
                       source_id: source.id,
                       flow: 'user_write',
-                      required_scopes: missing.join(','),
+                      ...(missing.length > 0 ? { required_scopes: missing.join(',') } : {}),
                   })}`
                 : null,
     }
 }
 
-/** Write scopes that the tools need and the user's sign-in did not give. */
-function missingWriteScopes(actions: Action[], credentialConfig: unknown): string[] {
+/**
+ * Write scopes that the tools need and the user's sign-in did not give. A tool with an empty list
+ * checks its scopes on each call, so it counts only when the sign-in gave no write access at all.
+ */
+function missingWriteScopes(
+    actions: Action[],
+    writeOnlyScopes: string[],
+    credentialConfig: unknown,
+): string[] {
     const granted = new Set(
         z.object({ granted_scopes: z.array(z.string()) }).safeParse(credentialConfig).data
             ?.granted_scopes,
     )
+    const readOnly = !writeOnlyScopes.some((scope) => granted.has(scope))
     const needed = actions
         .filter((action) => action.mode === 'write')
-        .flatMap((action) => action.required_scopes ?? [])
+        .flatMap(({ required_scopes: required }) =>
+            required?.length === 0 && readOnly ? writeOnlyScopes : (required ?? []),
+        )
     return [...new Set(needed)].filter((scope) => !granted.has(scope))
 }
 

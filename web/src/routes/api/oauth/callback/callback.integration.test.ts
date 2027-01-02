@@ -93,10 +93,28 @@ async function run(event: unknown): Promise<string | number> {
     throw new Error('The callback returned without redirecting')
 }
 
-function exchangeFor(flow: Record<string, unknown>) {
+interface GrantedScopes {
+    /** What the provider's token response says. Null leaves it out. */
+    scope?: string | null
+    requiredScopes?: string[]
+    requestedScopes?: string[]
+}
+
+function exchangeFor(
+    flow: Record<string, unknown>,
+    { scope = 'read write', requiredScopes = ['read'], requestedScopes }: GrantedScopes = {},
+) {
     oauth.exchange.mockResolvedValue({
-        tokens: { access_token: 'access', refresh_token: 'refresh', scope: 'read write' },
-        state: { user_id: admin.id, metadata: { flow, requiredScopes: ['read'] } },
+        tokens: { access_token: 'access', refresh_token: 'refresh', scope: scope ?? undefined },
+        state: {
+            user_id: admin.id,
+            metadata: {
+                flow,
+                requiredScopes,
+                requestedScopes,
+                strictScopeCheck: flow.type === 'user_write',
+            },
+        },
         principalEmail: 'me@example.com',
         config: { provider: 'fake', token_endpoint: 'http://token.test' },
         clientCreds: { clientId: 'client', clientSecret: 'secret' },
@@ -255,6 +273,124 @@ describe('an admin connecting an org source', () => {
     })
 })
 
+describe('a user signing in to an org source', () => {
+    async function recordedScopes(type: 'user_read' | 'user_write', scopes: GrantedScopes) {
+        const source = await insertSource()
+        exchangeFor({ type, sourceId: source.id }, scopes)
+        const location = await run(callback('?code=c&state=s'))
+        const [credential] = await getTestDb()
+            .select()
+            .from(schema.serviceCredentials)
+            .where(eq(schema.serviceCredentials.sourceId, source.id))
+        return { location, config: credential?.config }
+    }
+
+    it('records only the read scopes that the provider granted', async () => {
+        const { config } = await recordedScopes('user_read', {
+            scope: 'read write',
+            requiredScopes: ['read', 'search'],
+        })
+        expect(config).toEqual({ access: 'read', granted_scopes: ['read'] })
+    })
+
+    it('records the requested scopes when the provider leaves the scope out', async () => {
+        for (const type of ['user_read', 'user_write'] as const) {
+            const { config } = await recordedScopes(type, { scope: null })
+            expect(config).toEqual({
+                access: type === 'user_write' ? 'write' : 'read',
+                granted_scopes: ['read'],
+            })
+        }
+    })
+
+    it('saves a write sign-in when only an optional scope was refused', async () => {
+        const scopes = {
+            requiredScopes: ['read', 'sheets'],
+            requestedScopes: ['read', 'sheets', 'docs'],
+        }
+
+        const refused = await recordedScopes('user_write', { ...scopes, scope: 'read sheets' })
+        expect(refused.config).toEqual({ access: 'write', granted_scopes: ['read', 'sheets'] })
+
+        const leftOut = await recordedScopes('user_write', { ...scopes, scope: null })
+        expect(leftOut.config).toEqual({
+            access: 'write',
+            granted_scopes: ['read', 'sheets', 'docs'],
+        })
+    })
+
+    it('saves nothing when a requested write scope was refused', async () => {
+        const { location, config } = await recordedScopes('user_write', {
+            scope: 'read docs',
+            requiredScopes: ['read', 'write'],
+            requestedScopes: ['read', 'write', 'docs'],
+        })
+        expect(location).toContain('ok=false')
+        expect(config).toBeUndefined()
+    })
+
+    describe('again', () => {
+        // Like GitHub, this app uses the same scopes for reading and writing.
+        const scopes = { scope: 'api', requiredScopes: ['api'] }
+
+        async function signIn(
+            sourceId: string,
+            type: 'user_read' | 'user_write',
+            fields: Record<string, unknown> = {},
+        ) {
+            exchangeFor({ type, sourceId, ...fields }, scopes)
+            const location = await run(callback('?code=c&state=s&access=write&flow=user_write'))
+            const credentials = await getTestDb()
+                .select()
+                .from(schema.serviceCredentials)
+                .where(eq(schema.serviceCredentials.sourceId, sourceId))
+            expect(credentials).toHaveLength(1)
+            return { location, config: credentials[0].config }
+        }
+
+        it('to read only leaves no write access behind, and says so', async () => {
+            const source = await insertSource()
+            const write = await signIn(source.id, 'user_write')
+            expect(write.config).toEqual({ access: 'write', granted_scopes: ['api'] })
+
+            const read = await signIn(source.id, 'user_read')
+            expect(read.config).toEqual({ access: 'read', granted_scopes: ['api'] })
+            expect(read.location).toBe(`/oauth/done?ok=true&sourceId=${source.id}&notice=read_only`)
+        })
+
+        it('says so on the page that the sign-in returns to', async () => {
+            const source = await insertSource()
+            await signIn(source.id, 'user_write')
+
+            const { location } = await signIn(source.id, 'user_read', {
+                returnTo: '/settings/integrations?success=connected',
+            })
+            expect(location).toBe('/settings/integrations?success=connected&notice=read_only')
+        })
+
+        it('says nothing when no write access is lost', async () => {
+            const source = await insertSource()
+            await signIn(source.id, 'user_read')
+
+            expect((await signIn(source.id, 'user_read')).location).not.toContain('notice')
+            expect((await signIn(source.id, 'user_write')).location).not.toContain('notice')
+        })
+
+        it('keeps the earlier sign-in when the new one fails', async () => {
+            const source = await insertSource()
+            await signIn(source.id, 'user_write')
+
+            oauth.exchange.mockRejectedValue(new Error('invalid_grant'))
+            await run(callback('?code=c&state=s'))
+            const [credential] = await getTestDb()
+                .select()
+                .from(schema.serviceCredentials)
+                .where(eq(schema.serviceCredentials.sourceId, source.id))
+            expect(credential.config).toMatchObject({ access: 'write' })
+        })
+    })
+})
+
 describe('a person connecting their own account', () => {
     it('creates a personal source and starts its first sync', async () => {
         exchangeFor({ type: 'connect_source', sourceTypes: ['pullfiles'] })
@@ -267,6 +403,11 @@ describe('a person connecting their own account', () => {
             .from(schema.sources)
             .where(and(eq(schema.sources.scope, 'user'), eq(schema.sources.createdBy, admin.id)))
         expect(source.isActive).toBe(true)
+        const [credential] = await getTestDb()
+            .select()
+            .from(schema.serviceCredentials)
+            .where(eq(schema.serviceCredentials.sourceId, source.id))
+        expect(credential.config).toMatchObject({ access: 'read' })
         expect(calls.filter((c) => c.url.startsWith('http://cm.test/sync'))).toEqual([
             { url: `http://cm.test/sync/${source.id}`, body: null, secret: WEB_SECRET },
         ])
@@ -315,51 +456,56 @@ describe('a callback without a session', () => {
 })
 
 describe('authorizing a tool from a chat', () => {
-    it("approves the chat's pending sign-in and reports back to the chat", async () => {
-        const db = getTestDb()
-        const source = await insertSource()
-        const chatId = ulid()
-        await db.insert(schema.chats).values({ id: chatId, userId: admin.id })
-        const approvalId = ulid()
-        await db.insert(schema.toolApprovals).values({
-            id: approvalId,
-            chatId,
-            userId: admin.id,
-            toolName: 'pullfiles__write',
-            toolInput: {},
-            approvalType: 'oauth',
-            sourceId: source.id,
-            sourceType: 'pullfiles',
-            provider: 'fake',
-        })
-        exchangeFor({
-            type: 'user_write',
-            sourceId: source.id,
-            sourceType: 'pullfiles',
-            approvalId,
-            approvalChatId: chatId,
-            returnTo: `/chat/${chatId}`,
-        })
+    it.each(['user_read', 'user_write'])(
+        "approves the chat's pending %s sign-in and reports back",
+        async (type) => {
+            const db = getTestDb()
+            const source = await insertSource()
+            const chatId = ulid()
+            await db.insert(schema.chats).values({ id: chatId, userId: admin.id })
+            const approvalId = ulid()
+            await db.insert(schema.toolApprovals).values({
+                id: approvalId,
+                chatId,
+                userId: admin.id,
+                toolName: 'pullfiles__write',
+                toolInput: {},
+                approvalType: 'oauth',
+                sourceId: source.id,
+                sourceType: 'pullfiles',
+                provider: 'fake',
+            })
+            exchangeFor({
+                type,
+                sourceId: source.id,
+                sourceType: 'pullfiles',
+                approvalId,
+                approvalChatId: chatId,
+                returnTo: `/chat/${chatId}`,
+            })
 
-        const location = await run(callback('?code=c&state=s'))
+            const location = await run(callback('?code=c&state=s'))
 
-        expect(location).toBe(`/oauth/done?ok=true&sourceId=${source.id}&approvalId=${approvalId}`)
-        const [approval] = await db
-            .select()
-            .from(schema.toolApprovals)
-            .where(eq(schema.toolApprovals.id, approvalId))
-        expect(approval.status).toBe('approved')
-        const creds = await db
-            .select()
-            .from(schema.serviceCredentials)
-            .where(
-                and(
-                    eq(schema.serviceCredentials.sourceId, source.id),
-                    eq(schema.serviceCredentials.userId, admin.id),
-                ),
+            expect(location).toBe(
+                `/oauth/done?ok=true&sourceId=${source.id}&approvalId=${approvalId}`,
             )
-        expect(creds).toHaveLength(1)
-        expect(calls.some((c) => c.url === 'http://cm.test/oauth/credential-ready')).toBe(true)
-        expect(syncCalls()).toEqual([])
-    })
+            const [approval] = await db
+                .select()
+                .from(schema.toolApprovals)
+                .where(eq(schema.toolApprovals.id, approvalId))
+            expect(approval.status).toBe('approved')
+            const creds = await db
+                .select()
+                .from(schema.serviceCredentials)
+                .where(
+                    and(
+                        eq(schema.serviceCredentials.sourceId, source.id),
+                        eq(schema.serviceCredentials.userId, admin.id),
+                    ),
+                )
+            expect(creds).toHaveLength(1)
+            expect(calls.some((c) => c.url === 'http://cm.test/oauth/credential-ready')).toBe(true)
+            expect(syncCalls()).toEqual([])
+        },
+    )
 })

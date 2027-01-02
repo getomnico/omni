@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::action_scopes::{SignInShortfall, required_action_scopes, write_access_shortfall};
 use crate::catalog::{ConnectorCatalog, catalog_entries};
 use crate::connector_auth::SdkCaller;
 use crate::connector_client::{ClientError, ConnectorClient};
@@ -369,10 +370,32 @@ fn connector_infos_from_manifests(manifests: &[ConnectorManifest]) -> Vec<Connec
                     source_type: source_type.clone(),
                     url: manifest.connector_url.clone(),
                     healthy: None,
-                    manifest: Some(manifest.clone()),
+                    manifest: Some(manifest_with_required_scopes(manifest, source_type)),
                 })
         })
         .collect()
+}
+
+/// The manifest with `required_scopes` filled in for this source type.
+fn manifest_with_required_scopes(
+    manifest: &ConnectorManifest,
+    source_type: &str,
+) -> ConnectorManifest {
+    let mut resolved = manifest.clone();
+    let source_actions = resolved
+        .source_capabilities
+        .iter_mut()
+        .flat_map(|group| group.actions.iter_mut());
+    for action in resolved.actions.iter_mut().chain(source_actions) {
+        match required_action_scopes(manifest, source_type, action) {
+            Ok(scopes) => action.required_scopes = scopes,
+            Err(e) => warn!(
+                "Cannot read the OAuth scopes of connector '{}': {}",
+                manifest.connector_id, e
+            ),
+        }
+    }
+    resolved
 }
 
 fn allowed_action_origins(source_config: &Value) -> Result<Option<Vec<ActionOrigin>>, String> {
@@ -741,6 +764,22 @@ pub async fn execute_action(
             }
         };
 
+        let shortfall = write_access_shortfall(&manifest, &source_type, action_def, &creds)
+            .map_err(|e| {
+                ApiError::Internal(format!(
+                    "Cannot read the OAuth scopes of connector '{}': {e}",
+                    manifest.connector_id
+                ))
+            })?;
+        if let Some(shortfall) = shortfall {
+            return Err(ApiError::PreconditionFailedJson(missing_write_access_json(
+                &source_id,
+                &source_type,
+                creds.provider,
+                &shortfall,
+            )));
+        }
+
         credential_settings = org_credential_settings(
             &cred_service,
             &source_id,
@@ -909,26 +948,26 @@ pub async fn execute_action(
     Ok(builder.body(axum::body::Body::from(bytes)).unwrap())
 }
 
+/// The sign-in works, but not for this action.
+const MISSING_SCOPES_REASON: &str = "missing_scopes";
+
 fn should_invalidate_user_credential(
     credential_user_id: Option<&str>,
     status: StatusCode,
     body: &[u8],
 ) -> bool {
-    credential_user_id.is_some() && is_needs_user_auth_response(status, body)
+    credential_user_id.is_some() && is_rejected_credential_response(status, body)
 }
 
-fn is_needs_user_auth_response(status: StatusCode, body: &[u8]) -> bool {
+fn is_rejected_credential_response(status: StatusCode, body: &[u8]) -> bool {
     status == StatusCode::PRECONDITION_FAILED
         && serde_json::from_slice::<Value>(body)
             .ok()
-            .and_then(|value| {
-                value
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+            .is_some_and(|value| {
+                // A credential that only lacks write access or scopes still works for reads.
+                value.get("error").and_then(Value::as_str) == Some("needs_user_auth")
+                    && value.get("reason").and_then(Value::as_str) != Some(MISSING_SCOPES_REASON)
             })
-            .as_deref()
-            == Some("needs_user_auth")
 }
 
 async fn invalidate_native_mcp_catalog(
@@ -1320,6 +1359,35 @@ fn needs_user_auth_json(source_id: &str, source_type: &str, provider: ServicePro
     })
 }
 
+/// The user's sign-in works but doesn't allow this action, so the same 412
+/// starts a sign-in. It requires all of the action's scopes, because the new
+/// token replaces the old one. Without any, it asks for all of the write access
+/// that the connector declares.
+fn missing_write_access_json(
+    source_id: &str,
+    source_type: &str,
+    provider: impl serde::Serialize,
+    shortfall: &SignInShortfall,
+) -> Value {
+    let mut oauth_start_url = format!(
+        "/api/oauth/start?source_id={}&flow=user_write",
+        urlencoding::encode(source_id),
+    );
+    if !shortfall.required.is_empty() {
+        oauth_start_url.push_str("&required_scopes=");
+        oauth_start_url.push_str(&urlencoding::encode(&shortfall.required.join(",")));
+    }
+    json!({
+        "error": "needs_user_auth",
+        "reason": MISSING_SCOPES_REASON,
+        "source_id": source_id,
+        "source_type": source_type,
+        "provider": provider,
+        "oauth_start_url": oauth_start_url,
+        "missing_scopes": shortfall.missing,
+    })
+}
+
 fn remote_mcp_gateway_error_to_api_error(
     err: crate::remote_mcp::gateway::GatewayError,
 ) -> ApiError {
@@ -1332,6 +1400,15 @@ fn remote_mcp_gateway_error_to_api_error(
             &source_id,
             &source_type,
             provider,
+        )),
+        crate::remote_mcp::gateway::GatewayError::NeedsWriteAccess {
+            source_id,
+            source_type,
+        } => ApiError::PreconditionFailedJson(missing_write_access_json(
+            &source_id,
+            &source_type,
+            ServiceProvider::RemoteMcp,
+            &SignInShortfall::default(),
         )),
         crate::remote_mcp::gateway::GatewayError::MissingCredentials(source_id) => {
             ApiError::NotFound(format!("Credentials not found for source: {source_id}"))
@@ -4656,6 +4733,11 @@ mod tests {
             Some("user-1"),
             StatusCode::PRECONDITION_FAILED,
             br#"{"error":"Salesforce credential is not authorized for this source"}"#,
+        ));
+        assert!(!should_invalidate_user_credential(
+            Some("user-1"),
+            StatusCode::PRECONDITION_FAILED,
+            br#"{"error":"needs_user_auth","reason":"missing_scopes"}"#,
         ));
     }
 

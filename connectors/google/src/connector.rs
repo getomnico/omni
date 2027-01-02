@@ -392,9 +392,18 @@ fn missing_gws_call_scopes(
 fn missing_scope_response(
     credentials: &ServiceCredential,
     source_type: &str,
+    selected_source_type: Option<&str>,
     missing_scopes: Vec<String>,
 ) -> Result<Response> {
     use axum::http::StatusCode;
+
+    // A sign-in for this source can't grant the scopes of another app.
+    if let Some(selected) = selected_source_type.filter(|selected| *selected != source_type) {
+        return Ok(ActionResponse::failure(format!(
+            "This action needs a {source_type} source, but the selected source is {selected}"
+        ))
+        .into_response());
+    }
 
     let body = json!({
         "error": "needs_user_auth",
@@ -403,8 +412,9 @@ fn missing_scope_response(
         "source_type": source_type,
         "provider": credentials.provider,
         "oauth_start_url": format!(
-            "/api/oauth/start?source_id={}",
+            "/api/oauth/start?source_id={}&flow=user_write&required_scopes={}",
             urlencoding::encode(&credentials.source_id),
+            urlencoding::encode(&missing_scopes.join(",")),
         ),
         "missing_scopes": missing_scopes,
     });
@@ -581,6 +591,7 @@ impl GoogleConnector {
         &self,
         params: JsonValue,
         creds: &ServiceCredential,
+        source: Option<&Source>,
     ) -> Result<Response> {
         let request: GwsCallRequest =
             serde_json::from_value(params).context("Invalid google_workspace_call params")?;
@@ -588,7 +599,8 @@ impl GoogleConnector {
         let (source_type, _) = gws_required_action_scopes(&request.service)?;
         let missing_scopes = missing_gws_call_scopes(&request, creds)?;
         if !missing_scopes.is_empty() {
-            return missing_scope_response(creds, source_type, missing_scopes);
+            let selected = source.map(|source| source.source_type.as_str());
+            return missing_scope_response(creds, source_type, selected, missing_scopes);
         }
         self.execute_gws_args(args, creds).await
     }
@@ -1521,7 +1533,8 @@ impl Connector for GoogleConnector {
                     },
                     "required": ["service", "resource", "method"]
                 }),
-                required_scopes: None,
+                // Each service needs different scopes, so the call checks them itself.
+                required_scopes: Some(Vec::new()),
                 source_types: vec!["google_drive".to_string(), "gmail".to_string()],
                 admin_only: false,
                 actor_scoped: false,
@@ -1766,7 +1779,7 @@ impl Connector for GoogleConnector {
         action: &str,
         params: JsonValue,
         credentials: Option<ServiceCredential>,
-        _source: Option<Source>,
+        source: Option<Source>,
         _actor_email: Option<String>,
     ) -> Result<axum::response::Response> {
         let creds = match credentials {
@@ -1793,7 +1806,7 @@ impl Connector for GoogleConnector {
                     .await
             }
             "google_workspace_schema" => self.execute_gws_schema(params).await,
-            "google_workspace_call" => self.execute_gws_call(params, &creds).await,
+            "google_workspace_call" => self.execute_gws_call(params, &creds, source.as_ref()).await,
             _ => {
                 use axum::http::StatusCode;
                 Ok(ActionResponse::not_supported(action)
@@ -1827,7 +1840,8 @@ mod tests {
         GOOGLE_SLIDES_SCOPE, GoogleConnector, GwsCallRequest, GwsSchemaRequest,
         build_attachment_doc_id, build_discovery_folder_path, build_gws_call_args,
         build_gws_schema_args, file_name_with_extension, gws_action_response,
-        gws_required_action_scopes, missing_gws_call_scopes, parse_attachment_doc_id,
+        gws_required_action_scopes, missing_gws_call_scopes, missing_scope_response,
+        parse_attachment_doc_id,
     };
 
     fn test_connector() -> GoogleConnector {
@@ -2161,6 +2175,90 @@ mod tests {
         let missing = missing_gws_call_scopes(&request, &credential).unwrap();
 
         assert!(missing.is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_scope_response_asks_only_for_the_missing_scopes() {
+        let credential = test_service_credential(AuthType::OAuth, json!({}));
+
+        let response = missing_scope_response(
+            &credential,
+            "google_drive",
+            Some("google_drive"),
+            vec![GOOGLE_DOCS_SCOPE.to_string()],
+        )
+        .unwrap();
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(body["oauth_start_url"].as_str().unwrap().ends_with(
+            "&flow=user_write&required_scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdocuments"
+        ));
+    }
+
+    #[tokio::test]
+    async fn missing_scope_response_names_the_source_an_action_needs() {
+        let credential = test_service_credential(AuthType::OAuth, json!({}));
+
+        let response = missing_scope_response(
+            &credential,
+            "gmail",
+            Some("google_drive"),
+            vec![GMAIL_SEND_SCOPE.to_string()],
+        )
+        .unwrap();
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(body.get("oauth_start_url").is_none());
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("needs a gmail source")
+        );
+    }
+
+    #[tokio::test]
+    async fn workspace_call_for_another_app_offers_no_sign_in() {
+        let source = serde_json::from_value(json!({
+            "id": "source", "name": "Drive", "source_type": "google_drive", "config": {},
+            "is_active": true, "is_deleted": false, "scope": "org", "user_filter_mode": "all",
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+            "created_by": "user",
+        }))
+        .unwrap();
+        let credential = test_service_credential(
+            AuthType::OAuth,
+            json!({"granted_scopes": [GOOGLE_DRIVE_READ_SCOPE]}),
+        );
+
+        let response = test_connector()
+            .execute_action(
+                "google_workspace_call",
+                json!({"service": "gmail", "resource": "users", "method": "send"}),
+                Some(credential),
+                Some(source),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(body.get("oauth_start_url").is_none());
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("needs a gmail source")
+        );
     }
 
     #[test]

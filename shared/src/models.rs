@@ -754,8 +754,9 @@ pub struct ActionDefinition {
     pub credential_scope: ActionCredentialScope,
     /// OAuth scopes required to invoke this action, when declared by the
     /// connector or its upstream MCP tool metadata.
-    /// `None` means the connector has not declared action-level scopes and
-    /// Omni should fall back to the coarse credential-existence check.
+    /// An empty list means that the connector checks scopes itself. `None`
+    /// means it declared nothing; connector-manager then works out the scopes
+    /// for write actions and publishes them here in `/connectors`.
     #[serde(default)]
     pub required_scopes: Option<Vec<String>>,
     /// Restrict this action to a subset of the connector's `source_types`.

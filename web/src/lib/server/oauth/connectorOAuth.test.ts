@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OAuthStateManager } from './state'
 import {
     dynamicRegistrationPayload,
+    generateAuthUrlForUserWrite,
     isAutoManagedOAuthProvider,
     isClientConfigComplete,
     getOAuthConfigForSource,
@@ -19,6 +20,7 @@ import {
 const { redisMock } = vi.hoisted(() => ({
     redisMock: {
         getDel: vi.fn(),
+        setEx: vi.fn(),
     },
 }))
 
@@ -35,6 +37,18 @@ vi.mock('../mcp/client', async (importOriginal) => ({
     ...(await importOriginal()),
     validateRemoteMcpUrlForCredentialUse: validateRemoteMock,
     fetchWithPinnedRemoteMcpDns: fetchRemoteMock,
+}))
+
+const { storedCredential } = vi.hoisted(() => ({ storedCredential: vi.fn() }))
+
+vi.mock('../repositories/service-credentials', () => ({
+    serviceCredentialsRepository: { getByUserAndSource: storedCredential },
+}))
+vi.mock('../db/connector-configs', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    getConnectorConfig: vi.fn(async () => ({
+        config: { oauth_client_id: 'client', oauth_client_secret: 'secret' },
+    })),
 }))
 
 const baseManifest: OAuthManifestConfig = {
@@ -350,6 +364,17 @@ describe('OAuth connector helpers', () => {
         ).toEqual(['mcp:access', 'items:read', 'items:write'])
     })
 
+    it('accepts a read scope that an action needs', () => {
+        const config: OAuthManifestConfig = {
+            ...baseManifest,
+            scopes: { files: { read: ['read'], write: ['docs', 'sheets'] } },
+        }
+
+        expect(scopesForExistingSourceUserFlow(config, 'files', 'write', ['read'])).toEqual([
+            'read',
+        ])
+    })
+
     it('rejects requested scopes not declared by the connector', () => {
         expect(() =>
             scopesForExistingSourceUserFlow(baseManifest, 'example', 'write', ['unexpected:write']),
@@ -467,5 +492,41 @@ describe('revokeDynamicallyRegisteredClient', () => {
         expect(
             await revokeDynamicallyRegisteredClient('salesforce:src-1', registrationConfig),
         ).toBe(false)
+    })
+})
+
+describe('generateAuthUrlForUserWrite', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('asks again for write scopes the user allowed, without requiring them', async () => {
+        const oauth = {
+            ...baseManifest,
+            scopes: { files: { read: ['read'], write: ['docs', 'sheets', 'slides'] } },
+        }
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue({
+                ok: true,
+                json: async () => ({
+                    starts_on_demand: false,
+                    connectors: [{ running: true, source_type: 'files', manifest: { oauth } }],
+                }),
+            }),
+        )
+        storedCredential.mockResolvedValue({
+            config: { granted_scopes: ['read', 'docs', 'email'] },
+        })
+
+        const { url } = await generateAuthUrlForUserWrite({
+            sourceId: 'source-1',
+            sourceType: 'files',
+            userId: 'user-1',
+            requiredScopes: ['sheets'],
+        })
+
+        expect(new URL(url).searchParams.get('scope')).toBe('read sheets docs')
+        const { metadata } = JSON.parse(redisMock.setEx.mock.calls[0][2])
+        expect(metadata.requiredScopes).toEqual(['read', 'sheets'])
+        expect(metadata.requestedScopes).toEqual(['read', 'sheets', 'docs'])
     })
 })

@@ -1,3 +1,4 @@
+use crate::action_scopes::signed_in_to_read_only;
 use crate::credential_service::CredentialService;
 use crate::models::ConnectorManifest;
 use crate::remote_mcp::oauth::parse_oauth_config;
@@ -78,6 +79,11 @@ pub enum GatewayError {
         source_type: String,
         provider: ServiceProvider,
     },
+    #[error("the user signed in to remote MCP source {source_id} to read only")]
+    NeedsWriteAccess {
+        source_id: String,
+        source_type: String,
+    },
     #[error("missing runtime credentials for remote MCP source {0}")]
     MissingCredentials(String),
     #[error("remote MCP source is inactive or deleted: {0}")]
@@ -146,8 +152,11 @@ impl RemoteMcpGateway {
                 &config,
             )
             .await?;
-        if !can_run(&actions, action, read_only) {
+        let Some(definition) = runnable_action(&actions, action, read_only) else {
             return Err(GatewayError::ActionNotAvailable(action.to_string()));
+        };
+        if definition.mode == ActionMode::Write {
+            self.require_write_access(source, user_id).await?;
         }
         let response = self
             .json_rpc(
@@ -476,6 +485,28 @@ impl RemoteMcpGateway {
                 auth_type,
             }),
         }
+    }
+
+    /// Refuses a write when the user signed in to this server to read only.
+    pub async fn require_write_access(
+        &self,
+        source: &Source,
+        user_id: Option<&str>,
+    ) -> Result<(), GatewayError> {
+        let Some(user_id) = user_id else {
+            return Ok(());
+        };
+        let credential = CredentialService::new(self.db_pool.clone())
+            .raw_user_credential(&source.id, user_id)
+            .await
+            .map_err(|e| GatewayError::Protocol(format!("failed to load user credential: {e}")))?;
+        if credential.as_ref().is_some_and(signed_in_to_read_only) {
+            return Err(GatewayError::NeedsWriteAccess {
+                source_id: source.id.clone(),
+                source_type: source.source_type.clone(),
+            });
+        }
+        Ok(())
     }
 
     async fn runtime_auth_headers(
@@ -983,10 +1014,14 @@ pub fn build_manifest(
     }
 }
 
-fn can_run(actions: &[ActionDefinition], name: &str, read_only: bool) -> bool {
+fn runnable_action<'a>(
+    actions: &'a [ActionDefinition],
+    name: &str,
+    read_only: bool,
+) -> Option<&'a ActionDefinition> {
     actions
         .iter()
-        .any(|action| action.name == name && (!read_only || action.mode == ActionMode::Read))
+        .find(|action| action.name == name && (!read_only || action.mode == ActionMode::Read))
 }
 
 fn action_from_tool(tool: &JsonValue, config: &RemoteMcpConfig) -> Option<ActionDefinition> {
@@ -1477,10 +1512,10 @@ mod tests {
         .filter_map(|tool| action_from_tool(tool, &config))
         .collect();
 
-        assert!(can_run(&actions, "look", true));
-        assert!(!can_run(&actions, "change", true));
-        assert!(can_run(&actions, "change", false));
-        assert!(!can_run(&actions, "missing", false));
+        assert!(runnable_action(&actions, "look", true).is_some());
+        assert!(runnable_action(&actions, "change", true).is_none());
+        assert!(runnable_action(&actions, "change", false).is_some());
+        assert!(runnable_action(&actions, "missing", false).is_none());
     }
 
     #[test]

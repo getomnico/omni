@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient } from 'redis'
 import { createHash } from 'crypto'
+import { eq } from 'drizzle-orm'
 import { isHttpError, isRedirect, type RequestEvent } from '@sveltejs/kit'
 import { ulid } from 'ulid'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -367,6 +368,38 @@ describe('browser OAuth flow', () => {
         expect(isRedirect(done) && done.location).toBe(
             `/oauth/done?ok=true&sourceId=${aliceSource}`,
         )
+    })
+
+    it.each([
+        ['the write tools are on', { read_only: false }, {}, 'write'],
+        ['the write tools are off', { read_only: true }, {}, 'read'],
+        ['nobody turned the write tools on', {}, {}, 'read'],
+        ['the address asks to write with the write tools off', {}, { flow: 'user_write' }, 'read'],
+        ['the address names an access', {}, { access: 'write' }, 'read'],
+        [
+            'the address asks to read with the write tools on',
+            { read_only: false },
+            { flow: 'user_read', access: 'write' },
+            'read',
+        ],
+    ])('saves the access it asked for when %s', async (_, config, params, access) => {
+        await db.update(schema.sources).set({ config }).where(eq(schema.sources.id, aliceSource))
+        const query = new URLSearchParams({ source_id: aliceSource, ...params } as Record<
+            string,
+            string
+        >)
+        const started = await thrown(() =>
+            startRoute.GET(makeEvent({ url: `/api/oauth/start?${query}`, user: alice }) as never),
+        )
+        if (!isRedirect(started)) throw started
+        const state = new URL(started.location).searchParams.get('state')!
+
+        await callback({ code: 'code', state, flow: 'user_write' }, new CookieJar(), alice)
+        const [credential] = await db
+            .select()
+            .from(schema.serviceCredentials)
+            .where(eq(schema.serviceCredentials.sourceId, aliceSource))
+        expect(credential.config).toEqual({ access, granted_scopes: ['read'] })
     })
 
     it("still refuses another user's source", async () => {

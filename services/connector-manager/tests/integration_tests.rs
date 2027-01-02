@@ -4,6 +4,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum_test::{TestResponse, TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
 use omni_connector_manager::create_app;
+use omni_connector_manager::remote_mcp::gateway::GatewayError;
 use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
@@ -20,6 +21,7 @@ use shared::models::{
 };
 use shared::queue::EventQueue;
 use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
+use shared::{Repository, SourceRepository};
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
@@ -2118,6 +2120,305 @@ async fn test_action_sends_only_the_named_admin_credential_settings() {
     assert!(!connectors.contains("admin-secret-token"));
     assert!(!connectors.contains("user-oauth-token"));
     assert!(!connectors.contains("acme.atlassian.net"));
+}
+
+const SPLIT_SCOPES: &str = r#"{
+    "provider": "atlassian",
+    "scopes": {"jira": {"read": ["read"], "write": ["read", "write:a", "write:b"]}}
+}"#;
+
+/// Runs `test_action` with the user's own credential and returns the response
+/// and how many calls reached the connector.
+async fn run_with_user_credential(
+    oauth: serde_json::Value,
+    mode: ActionMode,
+    declared: Option<Vec<&str>>,
+    config: serde_json::Value,
+) -> (TestResponse, usize) {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    register_action_manifest(
+        &fixture,
+        "atlassian",
+        "jira",
+        Some(oauth),
+        ActionCredentialScope::User,
+        false,
+        mode,
+        false,
+    )
+    .await;
+    if let Some(declared) = declared {
+        let mut redis_conn = fixture
+            .state
+            .redis_client
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let key = "connector:manifest:atlassian";
+        let stored: String = redis_conn.get(key).await.unwrap();
+        let mut manifest: ConnectorManifest = serde_json::from_str(&stored).unwrap();
+        manifest.actions[0].required_scopes =
+            Some(declared.into_iter().map(str::to_string).collect());
+        let _: () = redis_conn
+            .set_ex(key, serde_json::to_string(&manifest).unwrap(), 600)
+            .await
+            .unwrap();
+    }
+    let source_id = seed_source(pool, "jira", true).await;
+    sqlx::query("UPDATE sources SET config = '{\"read_only\": false}' WHERE id = $1")
+        .bind(&source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    seed_atlassian_credential(
+        pool,
+        &source_id,
+        Some(ACTING_USER_ID),
+        AuthType::OAuth,
+        json!({"access_token": "user-oauth-token"}),
+        config,
+    )
+    .await;
+
+    let response = run_test_action(&server, &source_id).await;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM service_credentials WHERE source_id = $1 AND user_id = $2",
+    )
+    .bind(&source_id)
+    .bind(ACTING_USER_ID)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1, "the user's credential must stay");
+    (response, fixture.mock_connector.get_action_requests().len())
+}
+
+fn split_scopes() -> serde_json::Value {
+    serde_json::from_str(SPLIT_SCOPES).unwrap()
+}
+
+#[tokio::test]
+async fn test_write_action_asks_for_the_scopes_a_credential_lacks() {
+    for config in [json!({"granted_scopes": ["read"]}), json!({})] {
+        let (resp, calls) =
+            run_with_user_credential(split_scopes(), ActionMode::Write, None, config).await;
+        resp.assert_status(StatusCode::PRECONDITION_FAILED);
+        let body: serde_json::Value = resp.json();
+        assert_eq!(body["error"], "needs_user_auth");
+        assert_eq!(body["provider"], "atlassian");
+        assert_eq!(body["missing_scopes"], json!(["write:a", "write:b"]));
+        assert!(
+            body["oauth_start_url"]
+                .as_str()
+                .unwrap()
+                .ends_with("&flow=user_write&required_scopes=write%3Aa%2Cwrite%3Ab")
+        );
+        assert_eq!(calls, 0);
+    }
+}
+
+/// A new token replaces the old one, so the sign-in requires what the user already allowed too.
+#[tokio::test]
+async fn test_sign_in_for_more_scopes_requires_all_scopes_of_the_action() {
+    let config = json!({"granted_scopes": ["read", "write:a"]});
+    let (resp, _) = run_with_user_credential(split_scopes(), ActionMode::Write, None, config).await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["missing_scopes"], json!(["write:b"]));
+    assert!(
+        body["oauth_start_url"]
+            .as_str()
+            .unwrap()
+            .ends_with("&required_scopes=write%3Aa%2Cwrite%3Ab")
+    );
+}
+
+#[tokio::test]
+async fn test_write_action_runs_when_the_credential_has_the_scopes() {
+    let (resp, calls) = run_with_user_credential(
+        split_scopes(),
+        ActionMode::Write,
+        None,
+        json!({"granted_scopes": ["read", "write:a", "write:b"]}),
+    )
+    .await;
+    resp.assert_status(StatusCode::OK);
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn test_declared_scopes_narrow_what_a_write_action_needs() {
+    for (granted, status, expected_calls) in [
+        (json!(["read", "write:a"]), StatusCode::OK, 1),
+        (
+            json!(["read", "write:b"]),
+            StatusCode::PRECONDITION_FAILED,
+            0,
+        ),
+    ] {
+        let (resp, calls) = run_with_user_credential(
+            split_scopes(),
+            ActionMode::Write,
+            Some(vec!["write:a"]),
+            json!({"granted_scopes": granted}),
+        )
+        .await;
+        resp.assert_status(status);
+        assert_eq!(calls, expected_calls);
+    }
+
+    // An empty list leaves the check to the connector.
+    let (resp, calls) = run_with_user_credential(
+        split_scopes(),
+        ActionMode::Write,
+        Some(vec![]),
+        json!({"granted_scopes": ["read"]}),
+    )
+    .await;
+    resp.assert_status(StatusCode::OK);
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn test_write_action_needs_a_sign_in_that_allows_writing() {
+    let same_scopes = json!({
+        "provider": "atlassian",
+        "scopes": {"jira": {"read": ["api"], "write": ["api"]}}
+    });
+    let declared = [None, Some(vec![])];
+    for declared in declared {
+        let (resp, calls) = run_with_user_credential(
+            same_scopes.clone(),
+            ActionMode::Write,
+            declared,
+            json!({"access": "read", "granted_scopes": ["api"]}),
+        )
+        .await;
+        resp.assert_status(StatusCode::PRECONDITION_FAILED);
+        let body: serde_json::Value = resp.json();
+        assert_eq!(body["error"], "needs_user_auth");
+        assert!(
+            body["oauth_start_url"]
+                .as_str()
+                .unwrap()
+                .ends_with("&flow=user_write")
+        );
+        assert_eq!(calls, 0);
+    }
+
+    for (mode, config) in [
+        (
+            ActionMode::Read,
+            json!({"access": "read", "granted_scopes": ["api"]}),
+        ),
+        (
+            ActionMode::Write,
+            json!({"access": "write", "granted_scopes": ["api"]}),
+        ),
+        // A sign-in from before the access was saved.
+        (ActionMode::Write, json!({"granted_scopes": ["api"]})),
+    ] {
+        let (resp, calls) = run_with_user_credential(same_scopes.clone(), mode, None, config).await;
+        resp.assert_status(StatusCode::OK);
+        assert_eq!(calls, 1);
+    }
+
+    // Write access doesn't replace the scopes.
+    let (resp, calls) = run_with_user_credential(
+        split_scopes(),
+        ActionMode::Write,
+        None,
+        json!({"access": "write", "granted_scopes": ["read"]}),
+    )
+    .await;
+    resp.assert_status(StatusCode::PRECONDITION_FAILED);
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test]
+async fn test_mcp_server_writes_need_a_sign_in_that_allows_writing() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    let sources = SourceRepository::new(pool);
+    for (user_id, auth_type, access, allowed) in [
+        (Some(ACTING_USER_ID), AuthType::OAuth, "read", false),
+        (Some(ACTING_USER_ID), AuthType::OAuth, "write", true),
+        // One token for the whole organization has no user sign-in to check.
+        (None, AuthType::BearerToken, "read", true),
+    ] {
+        let source_id = seed_source(pool, "jira", true).await;
+        seed_atlassian_credential(
+            pool,
+            &source_id,
+            user_id,
+            auth_type,
+            json!({"access_token": "token"}),
+            json!({"access": access}),
+        )
+        .await;
+        let source = sources
+            .find_by_id(source_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let result = fixture
+            .state
+            .remote_mcp_gateway
+            .require_write_access(&source, Some(ACTING_USER_ID))
+            .await;
+        assert_eq!(result.is_ok(), allowed);
+        if !allowed {
+            assert!(matches!(result, Err(GatewayError::NeedsWriteAccess { .. })));
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_scope_check_skips_reads_and_sources_without_write_scopes() {
+    let same_scopes = json!({
+        "provider": "atlassian",
+        "scopes": {"jira": {"read": ["api", "org"], "write": ["api"]}}
+    });
+    for (oauth, mode) in [
+        (split_scopes(), ActionMode::Read),
+        (same_scopes, ActionMode::Write),
+        (json!({"provider": "atlassian"}), ActionMode::Write),
+    ] {
+        let (resp, calls) = run_with_user_credential(oauth, mode, None, json!({})).await;
+        resp.assert_status(StatusCode::OK);
+        assert_eq!(calls, 1);
+    }
+}
+
+#[tokio::test]
+async fn test_connector_list_carries_the_scopes_a_write_action_needs() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    register_action_manifest(
+        &fixture,
+        "atlassian",
+        "jira",
+        Some(split_scopes()),
+        ActionCredentialScope::User,
+        false,
+        ActionMode::Write,
+        false,
+    )
+    .await;
+
+    let connectors: serde_json::Value = server.get("/connectors").await.json();
+    let jira = connectors
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|connector| connector["source_type"] == "jira")
+        .unwrap();
+    assert_eq!(
+        jira["manifest"]["actions"][0]["required_scopes"],
+        json!(["write:a", "write:b"])
+    );
 }
 
 #[tokio::test]

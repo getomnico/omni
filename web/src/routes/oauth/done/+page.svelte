@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import { OAUTH_RETURN_KEY } from '$lib/utils/oauth-return'
+    import { OAUTH_RETURN_KEY, READ_ONLY_MESSAGE } from '$lib/utils/oauth-return'
 
     let { data } = $props()
 
@@ -29,6 +29,7 @@
                 return
             }
         }
+        if (data.readOnly) return
         setTimeout(() => {
             try {
                 window.close()
@@ -40,6 +41,7 @@
 <main class="flex min-h-screen items-center justify-center p-8 text-center">
     <p class="text-muted-foreground text-sm">
         {data.ok ? 'Connected.' : (data.message ?? 'Connection failed.')}
+        {data.readOnly ? READ_ONLY_MESSAGE : ''}
         {openedAsPopup ? 'You can close this window.' : 'You can go back to Omni.'}
     </p>
 </main>

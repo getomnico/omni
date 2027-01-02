@@ -33,6 +33,8 @@
     import { toolCountText, type OrgConnectionRow } from '$lib/types/source-tools'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { invalidateAll } from '$app/navigation'
+    import { page } from '$app/state'
+    import { READ_ONLY_MESSAGE, READ_ONLY_NOTICE } from '$lib/utils/oauth-return'
     import { postFormAction } from '$lib/utils/form-action'
     import { deserialize } from '$app/forms'
     import { toast } from 'svelte-sonner'
@@ -81,6 +83,9 @@
     })
 
     onMount(() => {
+        if (page.url.searchParams.get('notice') === READ_ONLY_NOTICE) {
+            toast.info(READ_ONLY_MESSAGE)
+        }
         const pendingDrive = data.userSources.find((source) => {
             if (source.sourceType !== 'google_drive') return false
             const config = source.config as GoogleDriveSourceConfig
