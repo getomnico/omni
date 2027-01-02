@@ -374,7 +374,7 @@ pub fn build_thread_connector_event(
 
     let url = webmail_url_template.map(|template| {
         template
-            .replace("{folder}", &encode(&folder_name))
+            .replace("{folder}", &encode(&first.folder))
             .replace("{uid}", &last.imap_uid.to_string())
             .replace(
                 "{message_id}",

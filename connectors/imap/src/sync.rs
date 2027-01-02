@@ -209,6 +209,20 @@ fn threads(folder_state: &FolderSyncState) -> HashMap<String, Vec<ParsedEmail>> 
     threads
 }
 
+/// The ID of the document that holds the indexed messages of a thread, if there are any.
+fn indexed_document_id(
+    messages: &HashMap<u32, ParsedEmail>,
+    thread_roots: &HashMap<u32, String>,
+    root: &String,
+) -> Option<String> {
+    let members: Vec<ParsedEmail> = messages
+        .values()
+        .filter(|m| thread_roots.get(&m.imap_uid) == Some(root))
+        .cloned()
+        .collect();
+    (!members.is_empty()).then(|| thread_document_id(&members))
+}
+
 async fn remove_folder_documents(ctx: &SyncContext, folder_state: &FolderSyncState) -> Result<()> {
     for messages in threads(folder_state).into_values() {
         emit_deleted(ctx, thread_document_id(&messages)).await?;
@@ -617,6 +631,9 @@ impl SyncManager {
             })
             .collect();
 
+        // Indexed earlier, but over the size limit now.
+        let mut too_large: HashSet<u32> = HashSet::new();
+
         for (batch, chunk) in new_uids.chunks(FETCH_BATCH_SIZE).enumerate() {
             if ctx.is_cancelled() {
                 info!("Sync cancelled during message fetch in folder '{}'", folder);
@@ -666,6 +683,7 @@ impl SyncManager {
                     );
                     // Record so we don't re-download the body on every subsequent sync.
                     folder_state.skipped_uids.insert(raw.uid);
+                    too_large.insert(raw.uid);
                     continue;
                 }
 
@@ -693,7 +711,33 @@ impl SyncManager {
                 // correctly under the thread's original root message.
                 let thread_root =
                     resolve_new_email_thread_root(&email, &folder_state.messages, &by_message_id);
-                let thread_existed = thread_root_map.values().any(|r| r == &thread_root);
+                // A message without References is threaded under a parent that had not
+                // been indexed yet. Now that the parent is here, it joins the parent's thread.
+                let mut replaced_ids = Vec::new();
+                if let Some(id) = email.message_id.as_ref().filter(|id| **id != thread_root) {
+                    let orphans: Vec<u32> = folder_state
+                        .messages
+                        .values()
+                        .filter(|m| {
+                            m.references.is_empty() && thread_root_map.get(&m.imap_uid) == Some(id)
+                        })
+                        .map(|m| m.imap_uid)
+                        .collect();
+                    if !orphans.is_empty() {
+                        replaced_ids.extend(indexed_document_id(
+                            &folder_state.messages,
+                            &thread_root_map,
+                            id,
+                        ));
+                        for uid in orphans {
+                            thread_root_map.insert(uid, thread_root.clone());
+                        }
+                    }
+                }
+                let previous_id =
+                    indexed_document_id(&folder_state.messages, &thread_root_map, &thread_root);
+                let thread_existed = previous_id.is_some();
+                replaced_ids.extend(previous_id);
 
                 // Already-indexed siblings of this thread, excluding the new
                 // message itself.
@@ -723,8 +767,6 @@ impl SyncManager {
                     .iter()
                     .filter_map(|uid| folder_state.messages.get(uid).cloned())
                     .collect();
-                let previous_id =
-                    (!thread_messages.is_empty()).then(|| thread_document_id(&thread_messages));
                 thread_messages.push(email.clone());
 
                 let content = generate_thread_content(&thread_messages);
@@ -758,10 +800,9 @@ impl SyncManager {
                     continue;
                 }
                 // A parent that arrives late can change which message names the thread.
-                if let Some(previous_id) = previous_id {
-                    if previous_id != thread_document_id(&thread_messages) {
-                        emit_deleted(ctx, previous_id).await?;
-                    }
+                let document_id = thread_document_id(&thread_messages);
+                for replaced_id in replaced_ids.into_iter().filter(|id| *id != document_id) {
+                    emit_deleted(ctx, replaced_id).await?;
                 }
 
                 // Update lookup structures before inserting into the messages map
@@ -789,6 +830,19 @@ impl SyncManager {
                     .context("Folder state disappeared during sync")?;
             }
         }
+
+        processed += remove_deleted_messages(
+            source,
+            session,
+            folder,
+            folder_state,
+            &mut bodies_loaded,
+            &too_large,
+        )
+        .await?;
+        folder_state
+            .indexed_uids
+            .retain(|uid| !too_large.contains(uid));
 
         // --- Flag-change detection -------------------------------------------
         // Fetch FLAGS (no body) for all already-indexed messages still present

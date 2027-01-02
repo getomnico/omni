@@ -85,10 +85,16 @@ impl ImapAccountConfig {
         // Denylist takes priority, and covers the folders inside a denied one.
         let mut ancestors = vec![name.as_str()];
         if let Some(delimiter) = &folder.delimiter {
-            ancestors.extend(
-                name.match_indices(delimiter.as_str())
-                    .map(|(end, _)| &name[..end]),
-            );
+            // Some servers list every folder under INBOX, as in `INBOX.Trash`.
+            let under_inbox = name.strip_prefix(&format!("inbox{delimiter}"));
+            for path in std::iter::once(name.as_str()).chain(under_inbox) {
+                ancestors.push(path);
+                ancestors.extend(
+                    path.match_indices(delimiter.as_str())
+                        .map(|(end, _)| &path[..end])
+                        .filter(|ancestor| *ancestor != "inbox"),
+                );
+            }
         }
         if self
             .folder_denylist
@@ -187,6 +193,24 @@ mod tests {
             sync_enabled: true,
         };
         assert!(!cfg.should_index_folder(&folder("INBOX")));
+    }
+
+    #[test]
+    fn test_folder_filtering_denylist_covers_subfolders_and_inbox_namespace() {
+        let cfg: ImapAccountConfig = serde_json::from_value(json!({
+            "host": "mail.example.com",
+            "port": 993,
+        }))
+        .unwrap();
+        let dotted = |name: &str| MailFolder {
+            name: name.to_string(),
+            delimiter: Some(".".to_string()),
+        };
+        assert!(!cfg.should_index_folder(&folder("Trash/Receipts")));
+        assert!(!cfg.should_index_folder(&dotted("INBOX.Trash")));
+        assert!(!cfg.should_index_folder(&dotted("INBOX.Spam.Old")));
+        assert!(cfg.should_index_folder(&dotted("INBOX.Projects")));
+        assert!(cfg.should_index_folder(&dotted("INBOX")));
     }
 
     #[test]

@@ -6,7 +6,7 @@ Indexes the mail of one mailbox over IMAP with TLS. **Read-only**: folders are o
 
 - One document for each email thread in each folder, with the subject, sender, recipients, dates, flags and body
 - Text from attachments
-- Every folder except those you exclude. Excluding a folder also excludes the folders inside it. Trash and Spam are excluded by default.
+- Every folder except those you exclude. Excluding a folder also excludes the folders inside it. The usual English names of the Trash and Spam folders are excluded by default. Add others, such as `[Gmail]/Bin`, to the list.
 
 ## Search
 

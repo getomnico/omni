@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::Result;
-use common::{Fixture, OWNER, append, expunge, mark_deleted};
+use common::{Fixture, OWNER, append, expunge, mark_deleted, reply_without_references};
 use omni_connector_sdk::SyncType;
 use std::collections::BTreeMap;
 
@@ -125,6 +125,25 @@ async fn index_follows_the_mailbox() -> Result<()> {
         &fixture.sync(OWNER, &deny, SyncType::Full).await?,
     );
     assert_eq!(documents(&index), ["INBOX/<root>x1", "Renamed/<fresh>x1"]);
+
+    // A reply is indexed before its parent, which is itself a reply to a message that
+    // is not there. Both end up in one document.
+    mail.create("Late").await?;
+    mail.append("Late", None, None, reply_without_references("b", "a"))
+        .await?;
+    apply(
+        &mut index,
+        &fixture.sync(OWNER, &deny, SyncType::Full).await?,
+    );
+    mail.append("Late", None, None, reply_without_references("a", "missing"))
+        .await?;
+    apply(
+        &mut index,
+        &fixture.sync(OWNER, &deny, SyncType::Incremental).await?,
+    );
+    assert!(documents(&index).contains(&"Late/<missing>x2".to_string()));
+    assert!(!documents(&index).contains(&"Late/<a>x1".to_string()));
+    mail.delete("Late").await?;
 
     // The source is pointed at another mailbox, whose UIDs overlap with the first.
     let other = "other@imaptest.local";
