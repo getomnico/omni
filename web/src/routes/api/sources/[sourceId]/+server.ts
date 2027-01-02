@@ -2,7 +2,7 @@ import { serviceFetch } from '$lib/server/service-secret'
 import { json, error } from '@sveltejs/kit'
 import type { RequestHandler } from './$types'
 import { db } from '$lib/server/db'
-import { sources, syncRuns, serviceCredentials } from '$lib/server/db/schema'
+import { sources, syncRuns, serviceCredentials, user } from '$lib/server/db/schema'
 import { eq, and } from 'drizzle-orm'
 import { getConfig } from '$lib/server/config'
 import {
@@ -94,7 +94,11 @@ export const DELETE: RequestHandler = async (event) => {
     if (!source) {
         throw error(404, 'Source not found')
     }
-    requireOwnerOfUserLogin(locals.user, source)
+    // An admin can only clean up after a user who no longer has access.
+    const owner = await db.query.user.findFirst({ where: eq(user.id, source.createdBy) })
+    if (locals.user.role !== 'admin' || owner?.isActive !== false) {
+        requireOwnerOfUserLogin(locals.user, source)
+    }
 
     if (locals.user.role !== 'admin' && source.createdBy !== locals.user.id) {
         throw error(403, 'Admin access required')

@@ -4,7 +4,7 @@ import { db } from '$lib/server/db'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import { serviceCredentials, syncRuns, documents } from '$lib/server/db/schema'
 import { eq, inArray, sql, count } from 'drizzle-orm'
-import { seesSourceDetails } from '$lib/user-login'
+import { hasUserLogin, seesSourceDetails } from '$lib/user-login'
 
 export const GET: RequestHandler = async ({ locals }) => {
     if (!locals.user) {
@@ -12,7 +12,10 @@ export const GET: RequestHandler = async ({ locals }) => {
     }
 
     const user = locals.user
-    let allSources = await sourcesRepository.getVisibleTo(user)
+    // Also leaves out what other users connected with a login of their own.
+    let allSources = (await sourcesRepository.getVisibleTo(user)).filter(
+        (source) => !hasUserLogin(source) || source.createdBy === user.id,
+    )
 
     // Filter by API key source scoping
     const allowedSources = locals.apiKeyAllowedSources

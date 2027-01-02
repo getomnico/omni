@@ -57,6 +57,7 @@ import {
     PUT as saveSettings,
 } from '../../routes/api/user-logins/[connectorId]/+server'
 import { actions as nextcloudPage } from '../../routes/(admin)/admin/settings/integrations/nextcloud/[sourceId]/+page.server'
+import { GET as listSourcesV1 } from '../../routes/api/v1/sources/+server'
 import { updateSourceById } from '$lib/server/db/sources'
 
 const SERVER = 'https://cloud.example.com'
@@ -429,6 +430,30 @@ describe('the owner-only setting', () => {
             (await (await listSources(request(user, {}))).json())[0].config
         expect(await configSeenBy(admin)).toEqual({})
         expect(await configSeenBy(mia)).toEqual(source.config)
+
+        const namesThroughKeyOf = async (user: object) =>
+            (await (await listSourcesV1(request(user, {}))).json()).sources.map(
+                (item: { id: string }) => item.id,
+            )
+        expect(await namesThroughKeyOf(admin)).toEqual([])
+        expect(await namesThroughKeyOf(mia)).toEqual([source.id])
         expect(await statusOf(() => deleteSource(request(mia, {}, params)))).toBe(200)
+    })
+
+    it('lets an admin remove the connection of a deactivated user', async () => {
+        await allow([SERVER])
+        await connectAs(mia)
+        const source = (await sourceOf(mia))!
+        const params = { sourceId: source.id }
+        await getTestDb()
+            .update(schema.user)
+            .set({ isActive: false })
+            .where(eq(schema.user.id, mia.id))
+
+        expect(await statusOf(() => deleteSource(request(sam, {}, params)))).toBe(403)
+        expect(await sourceOf(mia)).toBeDefined()
+        expect(await statusOf(() => deleteSource(request(admin, {}, params)))).toBe(200)
+        expect(await sourceOf(mia)).toBeUndefined()
+        expect(await credentialsOf(source.id)).toBeUndefined()
     })
 })

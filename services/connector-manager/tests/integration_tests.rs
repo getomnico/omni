@@ -6,6 +6,7 @@ use common::TEST_SOURCE_ID;
 use omni_connector_manager::create_app;
 use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
+use omni_connector_manager::sync_manager::{SyncError, TriggerType};
 use redis::AsyncCommands;
 use serde_json::json;
 use shared::callers::CALLER_SECRET_HEADER;
@@ -3428,6 +3429,49 @@ async fn nothing_is_stored_for_an_owners_login_without_its_setting() {
         .assert_status(StatusCode::FORBIDDEN);
 
     assert!(queued_events(pool, &source_id).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_user_login_without_its_setting_is_never_synced() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    let (source_id, _) = seed_personal_source(pool, AuthType::BasicAuth).await;
+    register_action_manifest(
+        &fixture,
+        "filesystem",
+        "local_files",
+        None,
+        ActionCredentialScope::Org,
+        true,
+        ActionMode::Read,
+        false,
+    )
+    .await;
+    let sync_with = |config: &'static str| {
+        let (state, source_id) = (&fixture.state, &source_id);
+        async move {
+            sqlx::query("UPDATE sources SET config = $2::jsonb WHERE id = $1")
+                .bind(source_id)
+                .bind(config)
+                .execute(pool)
+                .await
+                .unwrap();
+            state
+                .sync_manager
+                .trigger_sync(source_id, SyncType::Full, TriggerType::Manual)
+                .await
+        }
+    };
+
+    let refused = sync_with("{}").await;
+    assert!(
+        matches!(refused, Err(SyncError::SourceDoesNotSync(_))),
+        "{refused:?}"
+    );
+    assert!(fixture.mock_connector.get_sync_requests().is_empty());
+
+    sync_with(r#"{"user_login": true}"#).await.unwrap();
+    assert_eq!(fixture.mock_connector.get_sync_requests().len(), 1);
 }
 
 #[tokio::test]
