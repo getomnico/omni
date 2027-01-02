@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { json } from '@sveltejs/kit'
 import type { RequestHandler } from './$types.js'
 import { enforceLimit, LIMITS } from '$lib/server/limits.js'
@@ -8,6 +9,28 @@ import { skipApprovalsEnabled } from '$lib/server/db/configuration'
 import { addAlwaysAllowedActions, allowedActionFrom } from '$lib/server/db/always-allowed-actions'
 import { emitRequestEvent } from '$lib/server/extensions/events'
 import { ASK_USER_TOOL_NAME, parseQuestionAnswer } from '$lib/types/question.js'
+import { planSettingChange, type PlannedChange } from '$lib/server/setting-changes'
+import {
+    CHANGE_SETTING_TOOL_NAME,
+    settingChangeCardSchema,
+    type SettingChangeOutcome,
+} from '$lib/types/setting-change'
+
+async function saveChange(
+    change: PlannedChange,
+    logger: App.Locals['logger'],
+): Promise<SettingChangeOutcome> {
+    const { action, from, to } = change.card
+    const values = from !== null && to !== null ? ` from "${from}" to "${to}"` : ''
+    try {
+        await change.save()
+        return { status: 'saved', message: `Done: ${action}${values}.` }
+    } catch (error) {
+        logger.error('Failed to save a setting changed in chat', error as Error, { action })
+        const reason = error instanceof Error ? error.message : 'unknown error'
+        return { status: 'failed', message: `Couldn't ${action}: ${reason}` }
+    }
+}
 
 type ActiveToolCallContext = {
     toolCallIds: Set<string>
@@ -35,6 +58,10 @@ export const POST: RequestHandler = async (event) => {
     const { params, locals, request } = event
     const logger = locals.logger.child('chat-approve')
 
+    if (!locals.user) {
+        return json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     const chatId = params.chatId
     if (!chatId) {
         return json({ error: 'chatId parameter is required' }, { status: 400 })
@@ -55,12 +82,13 @@ export const POST: RequestHandler = async (event) => {
 
     try {
         const body = await request.json()
-        const { approvalId, approvalIds, decision, answer, alwaysAllow } = body as {
+        const { approvalId, approvalIds, decision, answer, alwaysAllow, card } = body as {
             approvalId?: string
             approvalIds?: string[]
             decision: 'approved' | 'denied'
             answer?: unknown
             alwaysAllow?: boolean
+            card?: unknown
         }
         const ids = approvalIds ?? (approvalId ? [approvalId] : [])
 
@@ -120,6 +148,47 @@ export const POST: RequestHandler = async (event) => {
             )
         }
 
+        // A settings change is saved here, and exactly as the card said, so it needs the card the
+        // user saw, and can only be decided once.
+        const isSettingChange = approvals.some((a) => a.toolName === CHANGE_SETTING_TOOL_NAME)
+        let change: PlannedChange | null = null
+        if (isSettingChange) {
+            if (approvals.length !== 1) {
+                return json({ error: 'A settings change is decided on its own' }, { status: 400 })
+            }
+            if (decision === 'approved') {
+                if (locals.user.apiKeyId) {
+                    return json(
+                        { error: 'A settings change needs your approval in the app' },
+                        { status: 403 },
+                    )
+                }
+                const shown = settingChangeCardSchema.safeParse(card)
+                if (!shown.success) {
+                    return json({ error: 'The card the user saw is required' }, { status: 400 })
+                }
+                const plan = await planSettingChange(approvals[0].toolInput, event)
+                if (!('card' in plan) || !isDeepStrictEqual(plan.card, shown.data)) {
+                    return json(
+                        { error: 'This setting has changed since you were asked' },
+                        { status: 409 },
+                    )
+                }
+                change = plan
+            }
+            const decided = await toolApprovalRepository.resolvePending(
+                ids[0],
+                decision,
+                locals.user.id,
+            )
+            if (!decided) {
+                return json({ error: 'This was already decided' }, { status: 409 })
+            }
+            if (change) {
+                await toolApprovalRepository.recordOutcome(ids[0], await saveChange(change, logger))
+            }
+        }
+
         // A sub-agent's denial is applied inside the sub-agent when its
         // `delegate` call runs again, so only the chat's own calls get a
         // denial result here.
@@ -168,12 +237,14 @@ export const POST: RequestHandler = async (event) => {
             denialMessageId = savedDenialMessage.id
         }
 
-        const resolvedApprovals = await toolApprovalRepository.resolveMany(
-            ids,
-            decision,
-            locals.user.id,
-            decision === 'approved' && questionAnswer ? questionAnswer : undefined,
-        )
+        const resolvedApprovals = isSettingChange
+            ? approvals
+            : await toolApprovalRepository.resolveMany(
+                  ids,
+                  decision,
+                  locals.user.id,
+                  decision === 'approved' && questionAnswer ? questionAnswer : undefined,
+              )
 
         if (alwaysAllow === true) {
             await addAlwaysAllowedActions(

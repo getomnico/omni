@@ -409,7 +409,7 @@ export const toolApprovals = pgTable('tool_approvals', {
     oauthStartUrl: text('oauth_start_url'),
     // Set when a sub-agent asked for the approval.
     agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
-    // The user's reply to an `ask_user_question` call.
+    // The user's reply to an `ask_user_question` call, or how a `change_setting` call went.
     answer: jsonb('answer'),
     // Null when only a person may approve the call.
     actionName: text('action_name'),

@@ -131,8 +131,8 @@ class SettingsToolHandler:
             {
                 "name": GET_SETTINGS,
                 "description": (
-                    "Read Omni's settings. It can't change them: the answer has links "
-                    "to the pages where the user can."
+                    "Read Omni's settings. The answer also has links to the pages "
+                    "where the user can change them."
                 ),
                 "input_schema": {
                     "type": "object",
@@ -310,6 +310,7 @@ async def _models() -> dict[str, object]:
     return {
         "models": [
             {
+                "id": model.id,
                 "name": model.display_name,
                 "provider": model.provider_type,
                 "default": model.is_default,

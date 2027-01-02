@@ -158,6 +158,7 @@ const GROUPED_TOOL_LABELS: Record<string, { loading: string; loaded: string; nou
     load_skill: { loading: 'Loading', loaded: 'Loaded', noun: 'skills' },
     get_settings: { loading: 'Checking', loaded: 'Checked', noun: 'settings areas' },
     get_sync_history: { loading: 'Checking', loaded: 'Checked', noun: 'sync histories' },
+    change_setting: { loading: 'Changing', loaded: 'Changed', noun: 'settings' },
     send_email: { loading: 'Sending', loaded: 'Sent', noun: 'emails' },
 }
 
