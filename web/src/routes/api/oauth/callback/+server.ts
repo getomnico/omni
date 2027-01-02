@@ -22,7 +22,7 @@ import {
     type StartLinkResult,
 } from '$lib/server/oauth/startLink'
 import { losesWriteAccess, type SignInConfig } from '$lib/server/oauth/signInAccess'
-import { READ_ONLY_NOTICE, withReadOnlyNotice } from '$lib/utils/oauth-return'
+import { READ_ONLY_MESSAGE, READ_ONLY_NOTICE, withReadOnlyNotice } from '$lib/utils/oauth-return'
 import { userRepository } from '$lib/server/db/users'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
@@ -119,7 +119,8 @@ export const GET: RequestHandler = async (event) => {
     const result = await completeLinkedCallback(event, stateToken)
     await recordStartLinkResult(linkId, result)
     const params = new URLSearchParams({ ok: String(result.ok) })
-    if (result.message) params.set('message', result.message)
+    if (result.ok && result.message === READ_ONLY_MESSAGE) params.set('notice', READ_ONLY_NOTICE)
+    else if (result.message) params.set('message', result.message)
     throw redirect(302, `/oauth/done?${params}`)
 }
 

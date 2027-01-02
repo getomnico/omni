@@ -31,7 +31,7 @@
             if (target.origin === window.location.origin) {
                 window.location.replace(
                     data.readOnly
-                        ? withReadOnlyNotice(target.pathname + target.search)
+                        ? withReadOnlyNotice(target.pathname + target.search) + target.hash
                         : target.href,
                 )
                 return
@@ -49,7 +49,7 @@
 <main class="flex min-h-screen items-center justify-center p-8 text-center">
     <p class="text-muted-foreground text-sm">
         {data.ok ? 'Connected.' : (data.message ?? 'Connection failed.')}
-        {data.ok ? (data.readOnly ? READ_ONLY_MESSAGE : data.message) : ''}
+        {data.ok && data.readOnly ? READ_ONLY_MESSAGE : ''}
         {openedAsPopup ? 'You can close this window.' : 'You can go back to Omni.'}
     </p>
 </main>

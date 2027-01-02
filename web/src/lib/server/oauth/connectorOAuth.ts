@@ -213,13 +213,13 @@ export interface OAuthManifestConfig {
     supports_org_oauth?: boolean
 }
 
-/// What flow we're driving — encoded into the OAuth state so the single
-/// callback route can dispatch correctly.
 /** The provider that Omni saves with a sign-in. Custom MCP servers share one. */
 export function savedProvider(config: OAuthManifestConfig): string {
     return config.credential_provider ?? config.provider
 }
 
+/// What flow we're driving — encoded into the OAuth state so the single
+/// callback route can dispatch correctly.
 export type OAuthFlow =
     /// Source admin/personal connect: triggers source creation or attaches
     /// per-user creds to an existing org source.
