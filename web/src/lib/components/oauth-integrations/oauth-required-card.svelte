@@ -1,7 +1,9 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import { Check, CornerDownRight, ExternalLink, LoaderCircle, Lock } from '@lucide/svelte'
+    import { Check, CornerDownRight, LoaderCircle } from '@lucide/svelte'
     import { Button } from '$lib/components/ui/button'
+    import OAuthAppPrompt from './oauth-app-prompt.svelte'
+    import { oauthAppStatusSchema, type OAuthAppStatus } from '$lib/types/oauth-app'
     import { getSourceIconPath, getSourceDisplayName } from '$lib/utils/icons.js'
     import { SourceType } from '$lib/types.js'
     import type { OAuthRequired } from '$lib/types/message.js'
@@ -25,25 +27,30 @@
         | { kind: 'failed'; message: string | null }
     let phase = $state<Phase>({ kind: 'idle' })
 
-    // Refresh path: the persisted envelope doesn't carry providerConfigured,
-    // so the +page.svelte loader defaults it to true. Re-check in the
-    // background so the admin-not-configured case still surfaces after a
-    // page refresh.
-    let effectiveProviderConfigured = $state(oauthRequired.providerConfigured)
-    $effect(() => {
-        effectiveProviderConfigured = oauthRequired.providerConfigured
-        if (oauthRequired.providerConfigured) {
-            void fetch(
-                `/api/oauth/provider-status?provider=${encodeURIComponent(oauthRequired.provider)}`,
+    // Undefined until the check finishes. The card shows no sign-in button before that.
+    let oauthApp = $state<OAuthAppStatus | null | undefined>(undefined)
+    const sourceId = $derived(oauthRequired.sourceId)
+
+    async function checkOAuthApp(id: string) {
+        oauthApp = undefined
+        const status = await fetchOAuthApp(id)
+        if (id === sourceId) oauthApp = status
+    }
+
+    async function fetchOAuthApp(id: string): Promise<OAuthAppStatus | null> {
+        try {
+            const response = await fetch(
+                `/api/oauth/app-status?source_id=${encodeURIComponent(id)}`,
             )
-                .then((r) => (r.ok ? r.json() : null))
-                .then((body) => {
-                    if (body && body.configured === false) {
-                        effectiveProviderConfigured = false
-                    }
-                })
-                .catch(() => {})
+            if (!response.ok) return { state: 'check_failed' }
+            return oauthAppStatusSchema.nullable().parse(await response.json())
+        } catch {
+            return { state: 'check_failed' }
         }
+    }
+
+    $effect(() => {
+        void checkOAuthApp(sourceId)
     })
 
     const actionLabel = $derived(approvalActionLabel(toolName))
@@ -177,24 +184,6 @@
         ? phase.message
         : `The sign-in was cancelled, or ${displayName} returned an error.`}
 {/snippet}
-{#snippet memberSub()}Ask an admin to finish setup.{/snippet}
-{#snippet memberActions()}
-    <span
-        class="bg-warning text-warning-foreground mt-px inline-flex items-center gap-1 rounded-full px-2 text-[11.5px] leading-5 font-medium">
-        <Lock class="size-3" />Admin only
-    </span>
-{/snippet}
-{#snippet adminSub()}Add an OAuth app so people can connect their own accounts.{/snippet}
-{#snippet adminActions()}
-    <Button
-        size="sm"
-        variant="outline"
-        class="bg-card h-7 cursor-pointer px-2.5 text-[12.5px]"
-        href="/admin/settings/integrations?tab=oauth">
-        Finish setup <ExternalLink class="size-3" />
-    </Button>
-{/snippet}
-
 {#if phase.kind === 'connected'}
     <div
         class="text-muted-foreground not-prose mt-3 flex h-[34px] items-center gap-2 rounded-[10px] border px-3 text-[13px]">
@@ -202,17 +191,15 @@
         <span class="truncate"
             ><span class="text-foreground font-medium">{displayName} connected</span> · continuing</span>
     </div>
+{:else if oauthApp && oauthApp.state !== 'ready'}
+    <div class="not-prose mt-3" data-testid="oauth-required">
+        <OAuthAppPrompt status={oauthApp} {isAdmin} onRetry={() => void checkOAuthApp(sourceId)} />
+    </div>
 {:else}
     <div
         class="bg-card not-prose mt-3 overflow-hidden rounded-[10px] border shadow-xs"
         data-testid="oauth-required">
-        {#if !effectiveProviderConfigured}
-            {@render row(
-                `${displayName} isn’t set up for personal accounts yet`,
-                isAdmin ? adminSub : memberSub,
-                isAdmin ? adminActions : memberActions,
-            )}
-        {:else if phase.kind === 'waiting'}
+        {#if phase.kind === 'waiting'}
             {@render row(
                 `Waiting for you to sign in to ${displayName}`,
                 waitingSub,
@@ -221,7 +208,11 @@
         {:else if phase.kind === 'failed'}
             {@render row(`${displayName} sign-in didn’t finish`, failedSub, retryActions)}
         {:else}
-            {@render row(`Connect ${displayName} to continue`, needSub, idleActions)}
+            {@render row(
+                `Connect ${displayName} to continue`,
+                needSub,
+                oauthApp === undefined ? undefined : idleActions,
+            )}
         {/if}
     </div>
 {/if}

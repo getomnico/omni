@@ -4,7 +4,6 @@ import type { Actions, PageServerLoad } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { getOAuthManifestForSourceType } from '$lib/server/oauth/connectorOAuth'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { AuthType, SourceType } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
@@ -64,8 +63,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
     const { user } = requireAdmin(locals)
     const source = await snowflakeSource(params.sourceId)
     const config = objectConfig(source.config)
-    const [manifest, credentials, orgCredentials, userCredentials] = await Promise.all([
-        getOAuthManifestForSourceType(SourceType.SNOWFLAKE),
+    const [credentials, orgCredentials, userCredentials] = await Promise.all([
         serviceCredentialsRepository.getByUserAndSource(source.id, user.id),
         serviceCredentialsRepository.getOrgCredsBySourceId(source.id),
         serviceCredentialsRepository.listUserCredentialsForSource(source.id),
@@ -107,10 +105,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
             authorized: Boolean(credentials),
             principalEmail: credentials?.principalEmail ?? null,
             grantedScopes,
-        },
-        oauth: {
-            registrationRequiresInitialAccessToken:
-                manifest?.registration_requires_initial_access_token === true,
         },
     }
 }

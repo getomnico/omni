@@ -4,7 +4,6 @@ import type { PageServerLoad, Actions } from './$types'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
-import { getOAuthManifestForSourceType } from '$lib/server/oauth/connectorOAuth'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { SourceType } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
@@ -22,10 +21,10 @@ export const load: PageServerLoad = async ({ params, locals }) => {
         throw error(400, 'Invalid source type for this page')
     }
 
-    const [oauthManifest, actionCredentials] = await Promise.all([
-        getOAuthManifestForSourceType(SourceType.SALESFORCE),
-        serviceCredentialsRepository.getByUserAndSource(source.id, user.id),
-    ])
+    const actionCredentials = await serviceCredentialsRepository.getByUserAndSource(
+        source.id,
+        user.id,
+    )
     const credentialConfig = (actionCredentials?.config ?? {}) as Record<string, unknown>
     const grantedScopes = Array.isArray(credentialConfig.granted_scopes)
         ? credentialConfig.granted_scopes.filter(
@@ -39,10 +38,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
             authorized: Boolean(actionCredentials),
             principalEmail: actionCredentials?.principalEmail ?? null,
             grantedScopes,
-        },
-        oauth: {
-            registrationRequiresInitialAccessToken:
-                oauthManifest?.registration_requires_initial_access_token === true,
         },
     }
 }

@@ -3,6 +3,7 @@ import { getSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
 import { SourceType } from '$lib/types'
 import { individualConnectBlock } from '$lib/connector-setup'
+import { askAdminToAddOAuthApp, registrationFailedMessage } from '$lib/oauth/app-message'
 import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import {
@@ -15,19 +16,20 @@ import {
     getOAuthManifestForSourceType,
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthAuthorization,
+    registersWithoutAdmin,
+    type OAuthManifestConfig,
 } from '$lib/server/oauth/connectorOAuth'
+
+function notConfiguredMessage(config: OAuthManifestConfig, displayName: string): string {
+    return registersWithoutAdmin(config)
+        ? registrationFailedMessage(displayName)
+        : askAdminToAddOAuthApp(displayName)
+}
 
 export interface OAuthStartUser {
     id: string
     role: string
     email: string
-}
-
-function oauthClientNotConfiguredMessage(provider: string): string {
-    return (
-        `OAuth client for ${provider} is not configured. Ask an admin to set it up under ` +
-        'Admin → Settings → Integrations → OAuth Apps.'
-    )
 }
 
 function isSalesforceNoSyncSource(source: { sourceType: string; config: unknown }): boolean {
@@ -114,7 +116,8 @@ export async function checkConnectorOAuthStart(
             throw error(400, 'This connector does not support OAuth for org sources')
         }
         if (!(await isProviderConfigured(config.provider, config))) {
-            throw error(412, oauthClientNotConfiguredMessage(config.provider))
+            const { info } = await loadConnectorSetupForSourceType(source.sourceType)
+            throw error(412, notConfiguredMessage(config, info?.name ?? source.name))
         }
 
         if (approvalId || approvalChatId) {
@@ -176,11 +179,11 @@ export async function checkConnectorOAuthStart(
         ) {
             throw error(501, `OAuth not implemented for source_type=${sourceTypes[0]}`)
         }
+        const { info } = await loadConnectorSetupForSourceType(sourceTypes[0])
         if (!(await isProviderConfigured(config.provider, config))) {
-            throw error(412, oauthClientNotConfiguredMessage(config.provider))
+            throw error(412, notConfiguredMessage(config, info?.name ?? config.provider))
         }
 
-        const { info } = await loadConnectorSetupForSourceType(sourceTypes[0])
         const block = individualConnectBlock({
             requestedSourceTypes: sourceTypes,
             info,

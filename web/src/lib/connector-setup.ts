@@ -1,3 +1,4 @@
+import { askAdminToAddOAuthApp } from '$lib/oauth/app-message'
 import { AccessMode } from '$lib/types'
 
 /// Rules for how a connector can be set up. A source is either
@@ -208,8 +209,7 @@ export function individualConnectBlock(params: {
     if (!oauthConfigured) {
         return {
             kind: 'not_configured',
-            message:
-                'Individual connections are not set up for this connector yet. Ask an admin to add the OAuth app.',
+            message: askAdminToAddOAuthApp(info.name),
         }
     }
     if (coveredSourceTypes(requestedSourceTypes, orgSources, email).length > 0) {

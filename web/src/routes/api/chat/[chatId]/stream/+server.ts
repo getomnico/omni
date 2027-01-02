@@ -5,7 +5,6 @@ import { json, error } from '@sveltejs/kit'
 import { env } from '$env/dynamic/private'
 import type { RequestHandler } from './$types.js'
 import { chatMessageRepository, chatRepository } from '$lib/server/db/chats.js'
-import { isProviderConfigured } from '$lib/server/oauth/connectorOAuth.js'
 import { getSourceDisplayName } from '$lib/utils/icons.js'
 import { SourceType } from '$lib/types.js'
 import type { OAuthRequiredAIEvent } from '$lib/types/message.js'
@@ -310,7 +309,7 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
         // update_message_content events, so they never reach this proxy.
         //
         // Transformations performed here:
-        // 1. oauth_required – enrich with provider_configured / source_display_name
+        // 1. oauth_required – enrich with source_display_name
         // 2. message (tool_result) – redact search highlights and truncate text
         // 3. Forward approval_required and all others as-is
         // 4. Trigger title generation after the initial connection
@@ -431,21 +430,16 @@ export const GET: RequestHandler = async ({ params, locals, cookies, request, ur
 
                             // Enrich and forward oauth_required events to client.
                             // The AI service knows source_id/source_type/provider/url
-                            // but only the web layer can answer "is the OAuth client
-                            // configured for this provider" and resolve a friendly
-                            // source display name — so we attach those fields here.
+                            // but only the web layer can resolve a friendly source
+                            // display name, so we attach it here.
                             if (eventType === 'oauth_required' && data) {
                                 try {
                                     const oauthData = JSON.parse(data) as OAuthRequiredAIEvent
-                                    const providerConfigured = await isProviderConfigured(
-                                        oauthData.provider,
-                                    )
                                     const sourceDisplayName =
                                         getSourceDisplayName(oauthData.source_type as SourceType) ??
                                         oauthData.source_type
                                     const enriched = {
                                         ...oauthData,
-                                        provider_configured: providerConfigured,
                                         source_display_name: sourceDisplayName,
                                     }
                                     const enrichedEvent = `${idPrefix}event: oauth_required\ndata: ${JSON.stringify(enriched)}\n\n`

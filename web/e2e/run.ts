@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { text } from 'node:stream/consumers'
@@ -33,6 +34,7 @@ async function main(): Promise<number> {
                 REDIS_URL: redisContainer.getConnectionUrl(),
                 AI_SERVICE_URL: services.url,
                 SEARCHER_URL: services.url,
+                CONNECTOR_MANAGER_URL: services.url,
                 SESSION_COOKIE_NAME: 'auth-session',
             })
         } finally {
@@ -52,10 +54,38 @@ async function finishSetup(sql: Sql): Promise<void> {
     `
 }
 
+const builtInConnectorsSchema = z.array(
+    z.looseObject({
+        connector_id: z.string(),
+        source_types: z.array(z.object({ slug: z.string() })),
+    }),
+)
+
+/** The connectors that have a test, as omni-connector-manager lists them. */
+function connectorCatalog() {
+    const file = new URL('../../services/connector-manager/catalog.json', import.meta.url)
+    return builtInConnectorsSchema
+        .parse(JSON.parse(readFileSync(file, 'utf-8')))
+        .filter((connector) => ['github', 'google_ads'].includes(connector.connector_id))
+        .flatMap((connector) =>
+            connector.source_types.map(({ slug }) => ({
+                source_type: slug,
+                running: true,
+                manifest: {
+                    access_modes: [],
+                    ...connector,
+                    integration_type: 'connector',
+                    source_types: [slug],
+                },
+            })),
+        )
+}
+
 const chatSearchSchema = z.object({ user_id: z.string(), query: z.string() })
 
 /**
- * Answers the calls that the chat pages make to omni-ai and omni-searcher.
+ * Answers the calls that the chat pages make to omni-ai and omni-searcher, and
+ * the sources pages to omni-connector-manager.
  * Response streams don't come from here: the web app replays them from fixtures.
  */
 async function startStandInServices(
@@ -87,6 +117,15 @@ async function startStandInServices(
             return { running: (await redis.get(`chat:runlock:${status[1]}`)) === 'open' }
         }
         if (path === '/models') return []
+        if (path === '/connectors/catalog') {
+            return { starts_on_demand: false, connectors: connectorCatalog() }
+        }
+        if (path === '/connectors' || path === '/sources') return []
+        const sourceId = path.match(/^\/sources\/([^/]+)$/)
+        if (sourceId) {
+            const [source] = await sql`SELECT * FROM sources WHERE id = ${sourceId[1]}`
+            return source && { source, health: 'healthy', sync_runs: [], has_write_tools: false }
+        }
         if (/^\/users\/[^/]+\/running-chats$/.test(path)) return { chat_ids: [] }
         return undefined
     }

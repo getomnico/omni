@@ -20,7 +20,8 @@ import {
 import { getConfig } from '$lib/server/config'
 import { userRepository } from '$lib/server/db/users'
 import { loadPersonalConnectorOffers } from '$lib/server/personal-connections'
-import { supportsDataSync } from '$lib/types'
+import { getOAuthAppForSourceType } from '$lib/server/oauth/appStatus'
+import { SourceType, supportsDataSync } from '$lib/types'
 import type { SetupStepContext, SetupStepDefinition } from './types'
 
 async function orgSyncSources(): Promise<Source[]> {
@@ -145,7 +146,7 @@ const appsStep: SetupStepDefinition = {
                     !isSyncDisabledConfig(source.config),
             })),
             googleDwdEnabled: google?.org.available ?? false,
-            googleAdsOAuthConfigured: catalog.configuredProviders.has('google_ads'),
+            googleAdsOAuthApp: await getOAuthAppForSourceType(SourceType.GOOGLE_ADS),
             oauthRedirectUri: callbackUrl(),
         }
     },
