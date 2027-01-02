@@ -482,7 +482,11 @@ struct NativeOAuthParams {
 
 #[derive(Debug, Deserialize)]
 struct RefreshResponse {
-    access_token: String,
+    access_token: Option<String>,
+    /// Slack answers failures with HTTP 200 and `ok: false`. Other providers
+    /// omit both fields.
+    ok: Option<bool>,
+    error: Option<String>,
     refresh_token: Option<String>,
     token_type: Option<String>,
     expires_in: Option<i64>,
@@ -672,10 +676,21 @@ async fn apply_refresh_response(
     }
     let refreshed: RefreshResponse = serde_json::from_str(&body)
         .map_err(|e| CredentialServiceError::RefreshFailed(e.to_string()))?;
+    if refreshed.ok == Some(false) {
+        let error = refreshed.error.as_deref().unwrap_or("unknown");
+        return Err(if is_reconnect_required_error(error) {
+            CredentialServiceError::ReconnectRequired
+        } else {
+            CredentialServiceError::RefreshFailed(format!("token endpoint reported {error}"))
+        });
+    }
+    let access_token = refreshed.access_token.ok_or_else(|| {
+        CredentialServiceError::RefreshFailed("token endpoint response has no access_token".into())
+    })?;
 
     let now = OffsetDateTime::now_utc();
 
-    credential.credentials["access_token"] = JsonValue::String(refreshed.access_token);
+    credential.credentials["access_token"] = JsonValue::String(access_token);
     if let Some(refresh_token) = refreshed.refresh_token {
         credential.credentials["refresh_token"] = JsonValue::String(refresh_token);
     }
@@ -712,9 +727,18 @@ fn is_reconnect_required_refresh_failure(status: u16, body: &str) -> bool {
         .get("error")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
+    is_reconnect_required_error(error)
+}
+
+fn is_reconnect_required_error(error: &str) -> bool {
     matches!(
         error,
-        "invalid_grant" | "invalid_client" | "unauthorized_client" | "access_denied"
+        "invalid_grant"
+            | "invalid_client"
+            | "unauthorized_client"
+            | "access_denied"
+            | "invalid_refresh_token"
+            | "token_revoked"
     )
 }
 
@@ -1044,6 +1068,52 @@ mod tests {
             Some("https://windshift.example/mcp")
         );
         assert!(!form.contains_key("client_secret"));
+    }
+
+    #[tokio::test]
+    async fn slack_style_ok_false_refresh_maps_to_reconnect_or_failure() {
+        use axum::{Json, Router, extract::Path, routing::post};
+
+        async fn token_endpoint(Path(error): Path<String>) -> Json<JsonValue> {
+            Json(json!({ "ok": false, "error": error }))
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new().route("/token/:error", post(token_endpoint));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        for (error, reconnect) in [("invalid_refresh_token", true), ("ratelimited", false)] {
+            let mut cred = credential(Some(OffsetDateTime::now_utc()));
+            cred.credentials = json!({
+                "access_token": "access-old",
+                "refresh_token": "refresh-old",
+                "client_id": "client-1",
+                "token_endpoint_auth_method": "none",
+            });
+            let endpoint = format!("http://{address}/token/{error}");
+            let params = NativeOAuthParams {
+                provider: "slack".to_string(),
+                credential_provider: String::new(),
+                token_endpoint: endpoint,
+                token_endpoint_auth_method: TokenEndpointAuthMethod::None,
+                resource: None,
+            };
+            let result = do_native_refresh(
+                &mut cred,
+                &json!({}),
+                &params,
+                "refresh-old",
+                Some(reqwest::Client::new()),
+            )
+            .await;
+            match (result, reconnect) {
+                (Err(CredentialServiceError::ReconnectRequired), true) => {}
+                (Err(CredentialServiceError::RefreshFailed(_)), false) => {}
+                (other, _) => panic!("{error}: unexpected {other:?}"),
+            }
+        }
+        server.abort();
     }
 
     #[tokio::test]
