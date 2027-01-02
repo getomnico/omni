@@ -2,6 +2,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Any
 
 from .client import SdkClient
@@ -37,6 +38,16 @@ def _thresholds_for(sync_mode: SyncMode) -> tuple[int, float | None]:
     if sync_mode == SyncMode.REALTIME:
         return (1, None)
     return (100, 60.0)  # Incremental (default)
+
+
+@dataclass
+class UnseenRemoval:
+    """What `SyncContext.remove_unseen()` did."""
+
+    removed: list[str] = field(default_factory=list)
+    # Whether nothing is waiting for a later sync. If False, documents of items that
+    # are gone from the app can still be in Omni.
+    complete: bool = False
 
 
 class SyncContext:
@@ -191,7 +202,7 @@ class SyncContext:
             permissions=doc.permissions,
             attributes=doc.attributes,
         )
-        self._seen.add(doc.external_id)
+        self.mark_seen([doc.external_id])
         await self._buffer_event(event)
         self._documents_emitted += 1
 
@@ -209,7 +220,7 @@ class SyncContext:
             permissions=doc.permissions,
             attributes=doc.attributes,
         )
-        self._seen.add(doc.external_id)
+        self.mark_seen([doc.external_id])
         await self._buffer_event(event)
         self._documents_emitted += 1
 
@@ -221,8 +232,9 @@ class SyncContext:
             source_id=self._source_id,
             document_id=external_id,
         )
-        self._seen.discard(external_id)
-        self._deleted.add(external_id)
+        if self._can_remove_unseen():
+            self._seen.discard(external_id)
+            self._deleted.add(external_id)
         await self._buffer_event(event)
 
     def mark_seen(self, external_ids: Iterable[str]) -> None:
@@ -231,26 +243,32 @@ class SyncContext:
         Such as unchanged ones and ones it couldn't read. Only needed before
         `remove_unseen()`. Emitted documents count by themselves.
         """
-        self._seen.update(external_ids)
+        if self._can_remove_unseen():
+            self._seen.update(external_ids)
 
-    async def remove_unseen(self) -> list[str]:
+    def _can_remove_unseen(self) -> bool:
+        """Whether this sync can have listed everything on its own.
+
+        Others don't need to remember the documents they dealt with, and a realtime
+        sync can run for weeks.
+        """
+        return not self._is_resume and self._sync_mode != SyncMode.REALTIME
+
+    async def remove_unseen(self) -> UnseenRemoval:
         """Remove the source's documents that this sync neither emitted nor marked as seen.
 
         Call it once, at the end of a sync that listed everything in the app. Don't
         call it when any listing failed or was cut short, or when the sync only asked
         for changes.
 
-        Returns the ids of the removed documents, so that the connector can forget
-        them. Others may stay for now: nothing is removed in a resumed, cancelled or
-        realtime sync or when the sync saw nothing, and a large drop waits for a later
-        sync to confirm it.
+        Nothing is removed in a resumed, cancelled or realtime sync. If very many
+        documents are gone, or all of them, they wait for a later sync to confirm it. So
+        forget the version of every item that is gone from the app, also of those whose
+        documents stay for now.
         """
-        if (
-            self._is_resume
-            or self._sync_mode == SyncMode.REALTIME
-            or self.is_cancelled()
-        ):
-            return []
+        result = UnseenRemoval()
+        if not self._can_remove_unseen() or self.is_cancelled():
+            return result
         await self.flush()
 
         run = self._sync_run_id
@@ -271,18 +289,18 @@ class SyncContext:
                 run, unseen[start : start + _UNSEEN_PAGE_SIZE]
             )
 
-        decision = await self._client.decide_unseen_documents(
+        response = await self._client.decide_unseen_documents(
             run, len(self._seen), len(unseen)
         )
-        removed: list[str] = []
-        if decision != UnseenDecision.REMOVE:
-            return removed
+        if response.decision != UnseenDecision.REMOVE:
+            return result
         while not self.is_cancelled():
             page = await self._client.remove_unseen_documents(run)
-            removed += page.document_ids
+            result.removed += page.document_ids
             if page.done:
+                result.complete = not response.waiting
                 break
-        return removed
+        return result
 
     async def emit_group_membership(
         self,

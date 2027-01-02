@@ -6,10 +6,11 @@ pub mod models;
 pub mod server;
 
 pub use client::{
-    DocumentIdsPage, SdkClient, SdkError, SdkResult, UnseenDecision, build_connector_url,
+    DocumentIdsPage, SdkClient, SdkError, SdkResult, UnseenDecision, UnseenDecisionResponse,
+    build_connector_url,
 };
 pub use connector::{Connector, SyncRequestValidationError};
-pub use context::SyncContext;
+pub use context::{SyncContext, UnseenRemoval};
 pub use mcp_adapter::{
     HttpMcpServer, MCP_AUTH_REQUIRED_MESSAGE, MCP_AUTH_STATUS_FILE_ENV, McpAdapter, McpServer,
     McpSession, McpToolPolicy, StdioMcpServer,

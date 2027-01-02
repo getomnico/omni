@@ -667,9 +667,9 @@ class UnseenDecision(str, Enum):
     REMOVE = "remove"
     # Too many at once, so a later complete sync decides.
     WAIT = "wait"
-    # The sync saw nothing at all, which looks like a fault.
-    NOTHING_SEEN = "nothing_seen"
 
 
 class UnseenDecisionResponse(BaseModel):
     decision: UnseenDecision
+    # Whether unseen documents stay for now.
+    waiting: bool

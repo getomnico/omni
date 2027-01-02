@@ -35,6 +35,7 @@ function startManager(documents: number, decision: string) {
     calls: [] as string[],
     unseen: [] as string[],
     largestRequest: 0,
+    waiting: false,
     decided: null as unknown,
     onRemove: () => {},
   };
@@ -57,7 +58,7 @@ function startManager(documents: number, decision: string) {
     http.post(`${RUN_URL}/unseen/decide`, async ({ request }) => {
       manager.calls.push('decide');
       manager.decided = await request.json();
-      return HttpResponse.json({ decision });
+      return HttpResponse.json({ decision, waiting: manager.waiting });
     }),
     http.post(`${RUN_URL}/unseen/remove`, () => {
       manager.calls.push('remove');
@@ -83,14 +84,14 @@ describe('removeUnseen', () => {
     await ctx.emitDeleted(ids[2]);
     ctx.markSeen(ids.slice(3, 1_500));
 
-    expect(await ctx.removeUnseen()).toEqual(ids.slice(1_500));
+    expect(await ctx.removeUnseen()).toEqual({ removed: ids.slice(1_500), complete: true });
     expect(manager.largestRequest).toBe(1_000);
     expect(manager.decided).toEqual({ seen: 1_499, unseen: 2_500 });
   });
 
-  it.each(['wait', 'nothing_seen'])('removes nothing when the manager says %s', async (decision) => {
-    const manager = startManager(10, decision);
-    expect(await context().removeUnseen()).toEqual([]);
+  it('removes nothing when the manager says wait', async () => {
+    const manager = startManager(10, 'wait');
+    expect(await context().removeUnseen()).toEqual({ removed: [], complete: false });
     expect(manager.calls).toEqual(['list', 'unseen', 'decide']);
   });
 
@@ -103,7 +104,7 @@ describe('removeUnseen', () => {
     const ctx = context(mode, isResume);
     ctx.markSeen(names(0, 1));
     if (cancelled) ctx._setCancelled();
-    expect(await ctx.removeUnseen()).toEqual([]);
+    expect(await ctx.removeUnseen()).toEqual({ removed: [], complete: false });
     expect(manager.calls).toEqual([]);
   });
 
@@ -112,6 +113,12 @@ describe('removeUnseen', () => {
     const ctx = context();
     ctx.markSeen(['another']);
     manager.onRemove = () => ctx._setCancelled();
-    expect(await ctx.removeUnseen()).toEqual(names(0, 1_000));
+    expect(await ctx.removeUnseen()).toEqual({ removed: names(0, 1_000), complete: false });
+  });
+
+  it('is not complete while documents wait', async () => {
+    const manager = startManager(10, 'remove');
+    manager.waiting = true;
+    expect(await context().removeUnseen()).toEqual({ removed: names(0, 10), complete: false });
   });
 });

@@ -58,13 +58,13 @@ pub enum UnseenDecision {
     Remove,
     /// Too many at once, so a later complete sync decides.
     Wait,
-    /// The sync saw nothing at all, which looks like a fault.
-    NothingSeen,
 }
 
 #[derive(Debug, Deserialize)]
-struct UnseenDecisionResponse {
-    decision: UnseenDecision,
+pub struct UnseenDecisionResponse {
+    pub decision: UnseenDecision,
+    /// Whether unseen documents stay for now.
+    pub waiting: bool,
 }
 
 /// Return the response if the status is 2xx, otherwise capture the body and
@@ -631,7 +631,7 @@ impl SdkClient {
         sync_run_id: &str,
         seen: usize,
         unseen: usize,
-    ) -> SdkResult<UnseenDecision> {
+    ) -> SdkResult<UnseenDecisionResponse> {
         let response = self
             .client
             .post(format!(
@@ -642,8 +642,7 @@ impl SdkClient {
             .send()
             .await?;
         let response = ensure_ok(response, "decide_unseen_documents").await?;
-        let result: UnseenDecisionResponse = response.json().await?;
-        Ok(result.decision)
+        Ok(response.json().await?)
     }
 
     /// Remove the next page of documents that the decision cleared.

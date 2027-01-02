@@ -1,7 +1,7 @@
 from .client import SdkClient
 from .config import SdkConfig
 from .connector import Connector
-from .context import SyncContext
+from .context import SyncContext, UnseenRemoval
 from .exceptions import (
     ConfigurationError,
     ConnectorError,
@@ -71,6 +71,7 @@ __all__ = [
     # Core classes
     "Connector",
     "SyncContext",
+    "UnseenRemoval",
     "ContentStorage",
     "SdkClient",
     "SdkConfig",

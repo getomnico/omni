@@ -175,11 +175,11 @@ Always branch on the **dispatched sync mode**, not on whether state/checkpoint e
 - Reconcile deletes, objects excluded by changed configuration, removed object types, and narrowed permissions; do not merely upsert the current live set.
 - Decide whether full sync resets provider cursors and rebuilds users/groups/permission inheritance.
 - If the provider cannot enumerate deletes, call `remove_unseen()` (Rust, Python) or `removeUnseen()` (TypeScript) at the end of a sync that listed everything. It removes the source's documents that the sync neither emitted nor marked as seen, including ones the connector has no record of. Don't build your own comparison.
-  - Call it only when every listing succeeded and was complete. Fail the sync on a listing error, or skip the call. Never call it in a sync that asked only for changes.
+  - Call it only when every listing succeeded and was complete. Fail the sync on a listing error, or skip the call. A refused sign-in, an expired token or an error must never look like an empty listing. Never call it in a sync that asked only for changes.
   - Call `mark_seen()` for everything in the app that the sync doesn't emit: unchanged items, and items whose content or permissions couldn't be read. In Rust, also for documents emitted through `ctx.sdk_client()`.
-  - Forget the ids it returns in the checkpoint, so that an item that comes back is sent again. A large drop stays until a second complete sync confirms it, so a file's document can still exist after the file is gone.
+  - Forget the version of every item the sync didn't list, also if its document stays for now, so that an item that comes back is sent again. After a large drop, or when the sync saw nothing at all, the documents stay until a second complete sync, at least 30 minutes later, confirms it. `complete` is false then. If such an item comes back but its permissions can't be read, emit `document_deleted` for it.
   - Note in `connector_state` which items are about to be removed. Removals count even if the sync fails later, but its checkpoint doesn't.
-  - Emit `document_deleted` yourself when the app says that an item was deleted.
+  - Emit `document_deleted` yourself when the app says that an item was deleted or is no longer shared. That is never delayed.
 - If a full listing isn't possible either, define a bounded inventory strategy or fail explicitly.
 - Detect provider history-retention gaps. Never mark a run successful if the connector cannot prove it covered the interval needed for tombstones.
 - For long crawls, checkpoint after each durable unit: user/mailbox, workspace, folder, channel, project, page-token range, etc.

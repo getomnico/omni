@@ -25,7 +25,7 @@ const LIST_PAGE_SIZE: i64 = 5_000;
 const REMOVE_PAGE_SIZE: usize = 1_000;
 
 /// Losing more than this many documents and this share of the source at once may be a fault in
-/// the app, so a later sync has to find the same ones missing.
+/// the app, and so may finding nothing at all. A later sync has to find the same ones missing.
 const LARGE_DROP_DOCUMENTS: usize = 50;
 const LARGE_DROP_PERCENT: usize = 20;
 const MIN_SECONDS_BEFORE_SECOND_SYNC: i64 = 30 * 60;
@@ -63,15 +63,15 @@ pub struct DecideUnseenRequest {
 #[serde(rename_all = "snake_case")]
 pub enum UnseenDecision {
     Remove,
-    /// Too many at once, so the next complete sync decides.
+    /// Too many at once, or everything, so a later complete sync decides.
     Wait,
-    /// The connector saw nothing at all, which looks like a fault.
-    NothingSeen,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DecideUnseenResponse {
     pub decision: UnseenDecision,
+    /// Whether unseen documents stay for now.
+    pub waiting: bool,
 }
 
 /// Redis sets of document ids.
@@ -206,33 +206,31 @@ pub async fn sdk_decide_unseen(
         )));
     }
 
-    let decision = if request.seen == 0 {
-        if unseen > 0 {
-            warn!(
-                source_id = %run.source_id,
-                unseen,
-                "The sync found nothing in the app, so its documents stay. Check the source's login and settings"
-            );
-        }
-        UnseenDecision::NothingSeen
-    } else {
-        let total = DocumentRepository::new(state.db_pool.pool())
-            .count_by_source(&run.source_id)
-            .await
-            .map_err(|e| internal("count documents", e))? as usize;
-        decide(&mut redis, &run, &keys, unseen, total).await?
-    };
-    Ok(Json(DecideUnseenResponse { decision }))
+    let total = DocumentRepository::new(state.db_pool.pool())
+        .count_by_source(&run.source_id)
+        .await
+        .map_err(|e| internal("count documents", e))? as usize;
+    let response = decide(&mut redis, &run, &keys, request.seen, unseen, total).await?;
+    Ok(Json(response))
 }
 
 async fn decide(
     redis: &mut redis::aio::MultiplexedConnection,
     run: &SyncRun,
     keys: &Keys,
+    seen: usize,
     unseen: usize,
     total: usize,
-) -> Result<UnseenDecision, ApiError> {
-    if !is_large_drop(unseen, total) {
+) -> Result<DecideUnseenResponse, ApiError> {
+    let nothing_found = seen == 0 && unseen > 0;
+    if nothing_found {
+        warn!(
+            source_id = %run.source_id,
+            unseen,
+            "The sync found nothing in the app. Check the source's login and settings"
+        );
+    }
+    if !nothing_found && !is_large_drop(unseen, total) {
         let mut pipe = redis::pipe();
         pipe.atomic().del(&[&keys.held, &keys.held_at]);
         if unseen > 0 {
@@ -241,7 +239,10 @@ async fn decide(
         pipe.query_async::<()>(redis)
             .await
             .map_err(|e| internal("clear documents for removal", e))?;
-        return Ok(UnseenDecision::Remove);
+        return Ok(DecideUnseenResponse {
+            decision: UnseenDecision::Remove,
+            waiting: false,
+        });
     }
 
     let held: usize = redis
@@ -269,20 +270,41 @@ async fn decide(
             if started_at(run)?.unix_timestamp() >= held_at + MIN_SECONDS_BEFORE_SECOND_SYNC =>
         {
             // What is missing for the first time now waits for the next sync in turn.
-            redis::pipe()
+            let (still_held,): (usize,) = redis::pipe()
                 .atomic()
                 .sinterstore(&keys.removable, &[&keys.unseen, &keys.held])
+                .ignore()
                 .expire(&keys.removable, RUN_TTL_SECONDS)
+                .ignore()
                 .sdiffstore(&keys.held, &[&keys.unseen, &keys.held])
                 .expire(&keys.held, HELD_TTL_SECONDS)
+                .ignore()
                 .set_ex(&keys.held_at, now, HELD_TTL_SECONDS as u64)
+                .ignore()
                 .del(&keys.unseen)
+                .ignore()
+                .query_async(redis)
+                .await
+                .map_err(|e| internal("compare with held documents", e))?;
+            return Ok(DecideUnseenResponse {
+                decision: UnseenDecision::Remove,
+                waiting: still_held > 0,
+            });
+        }
+        Some(_) => {
+            // What this sync did find is no longer missing.
+            redis::cmd("SINTERSTORE")
+                .arg(&keys.held)
+                .arg(&keys.held)
+                .arg(&keys.unseen)
                 .query_async::<()>(redis)
                 .await
                 .map_err(|e| internal("compare with held documents", e))?;
-            return Ok(UnseenDecision::Remove);
+            redis
+                .expire::<_, ()>(&keys.held, HELD_TTL_SECONDS)
+                .await
+                .map_err(|e| internal("compare with held documents", e))?;
         }
-        Some(_) => {}
     }
     warn!(
         source_id = %run.source_id,
@@ -290,7 +312,10 @@ async fn decide(
         total,
         "Many documents are missing in the app at once. They stay until a later sync misses them too"
     );
-    Ok(UnseenDecision::Wait)
+    Ok(DecideUnseenResponse {
+        decision: UnseenDecision::Wait,
+        waiting: true,
+    })
 }
 
 pub async fn sdk_remove_unseen(
@@ -305,7 +330,7 @@ pub async fn sdk_remove_unseen(
         .await
         .map_err(|e| internal("lock event source", e))?;
     lock_and_validate_sdk_event_source(&mut source_guard, &run.source_id).await?;
-    // Under the lock, so that a cancelled sync removes nothing more.
+    // Checked again after waiting for the lock. A cancel can still miss this one page.
     let run = running_sync(&state, &caller, &sync_run_id).await?;
 
     let keys = Keys::new(&run);
@@ -318,10 +343,18 @@ pub async fn sdk_remove_unseen(
         .map_err(|e| internal("read documents for removal", e))?;
     let done = candidates.len() < REMOVE_PAGE_SIZE;
 
-    let document_ids = DocumentRepository::new(pool)
+    let documents = DocumentRepository::new(pool);
+    let queue = EventQueue::new(pool.clone());
+    // A live update since the start may still be on its way to the index.
+    let updating = queue
+        .documents_queued_by_other_runs(&run, started_at(&run)?, &candidates)
+        .await
+        .map_err(|e| internal("check documents for removal", e))?;
+    let mut document_ids = documents
         .filter_external_ids_indexed_before(&run.source_id, started_at(&run)?, &candidates)
         .await
         .map_err(|e| internal("check documents for removal", e))?;
+    document_ids.retain(|id| !updating.contains(id));
     let events: Vec<ConnectorEvent> = document_ids
         .iter()
         .map(|document_id| ConnectorEvent::DocumentDeleted {
@@ -330,7 +363,7 @@ pub async fn sdk_remove_unseen(
             document_id: document_id.clone(),
         })
         .collect();
-    EventQueue::new(pool.clone())
+    queue
         .enqueue_batch(&run.source_id, &events)
         .await
         .map_err(|e| internal("queue removals", e))?;

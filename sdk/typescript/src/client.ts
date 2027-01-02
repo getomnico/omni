@@ -11,7 +11,7 @@ import {
   type ConnectorManifest,
   type DocumentIdsPage,
   type SdkSourceSyncData,
-  type UnseenDecision,
+  type UnseenDecisionResponse,
 } from './models.js';
 
 // Extraction can OCR a scanned file for minutes, and the AI service stops
@@ -281,7 +281,7 @@ export class SdkClient {
     syncRunId: string,
     seen: number,
     unseen: number
-  ): Promise<UnseenDecision> {
+  ): Promise<UnseenDecisionResponse> {
     const response = await this.post(`/sdk/sync/${syncRunId}/unseen/decide`, { seen, unseen });
     if (!response.ok) {
       const text = await response.text();
@@ -290,7 +290,7 @@ export class SdkClient {
         response.status
       );
     }
-    return UnseenDecisionResponseSchema.parse(await response.json()).decision;
+    return UnseenDecisionResponseSchema.parse(await response.json());
   }
 
   /** Remove the next page of documents that the decision cleared. */

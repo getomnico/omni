@@ -90,6 +90,7 @@ export {
   type ActionRequest,
   type ConnectorEventPayload,
   type SdkSourceSyncData,
+  type UnseenRemoval,
 } from './models.js';
 
 export {

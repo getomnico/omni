@@ -114,7 +114,7 @@ class SyncContext {
   emitUpdated(doc: Document): Promise<void>;
   emitDeleted(externalId: string): Promise<void>;
   markSeen(externalIds: Iterable<string>): void;
-  removeUnseen(): Promise<string[]>;
+  removeUnseen(): Promise<UnseenRemoval>;
   emitError(externalId: string, error: string): void;
   incrementScanned(): Promise<void>;
   saveState(state: Record<string, unknown>): Promise<void>;
@@ -126,33 +126,37 @@ class SyncContext {
 
 ### Remove documents that are gone
 
-If the app can't tell you what was deleted, call `removeUnseen()` at the end of a sync that listed everything. Omni then removes the source's documents that the sync didn't see.
+If the app tells you that an item was deleted, emit that, and it is removed at once. If it can't, call `removeUnseen()` at the end of a sync that listed everything. Omni then removes the source's documents that the sync didn't see.
 
 ```typescript
+const versions: Record<string, string> = {}; // only of items that are in the app now
 for (const item of await api.listEverything()) {
   if (item.version === knownVersions[item.id]) {
     ctx.markSeen([item.id]); // unchanged, so not emitted
-    continue;
+  } else {
+    await ctx.emit(toDocument(item));
   }
-  await ctx.emit(toDocument(item));
+  versions[item.id] = item.version;
 }
 
-for (const externalId of await ctx.removeUnseen()) {
-  delete knownVersions[externalId];
-}
-await ctx.complete({ versions: knownVersions });
+await ctx.removeUnseen();
+await ctx.complete({ versions });
 ```
 
 Call it only if all of these are true:
 
 - The sync listed every item that the source covers. A sync that asked only for changes did not.
-- No listing failed or was cut short. If one did, fail the sync or skip the call.
+- No listing failed or was cut short. If one did, fail the sync or skip the call. A refused sign-in or an expired token is a failure, not an empty listing.
 - Every item in the app was emitted or marked as seen. Also mark unchanged items and items you couldn't read.
 
-Forget the documents it returns, or they won't be sent again if they come back. Others may stay for now:
+Forget every item that the sync didn't list, as the example does, also if its document stays for now. Otherwise the item looks unchanged when it comes back, and its document isn't sent again. Removals count even if the sync fails later, but its checkpoint doesn't. So before the call, note the items that are gone in the connector state, and send them again if the sync didn't finish.
 
-- Nothing is removed in a resumed, cancelled or realtime sync, or when the sync saw nothing at all.
-- If more than 50 documents and more than 20% of the source are missing, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
+Some documents stay for now. `complete` in the result is false then.
+
+- Nothing is removed in a resumed, cancelled or realtime sync.
+- If more than 50 documents and more than 20% of the source are missing, or if the sync saw nothing at all, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
+
+This needs an Omni version that is at least as new as the SDK. Older versions answer with an error.
 
 ### ContentStorage
 

@@ -122,6 +122,10 @@ impl Manager {
     }
 
     async fn decide(&self, run: &str, seen: usize, unseen: usize) -> UnseenDecision {
+        self.decide_fully(run, seen, unseen).await.decision
+    }
+
+    async fn decide_fully(&self, run: &str, seen: usize, unseen: usize) -> DecideUnseenResponse {
         let response = self
             .post(
                 run,
@@ -130,7 +134,7 @@ impl Manager {
             )
             .await;
         response.assert_status_ok();
-        response.json::<DecideUnseenResponse>().decision
+        response.json()
     }
 
     async fn remove(&self, run: &str) -> Vec<String> {
@@ -317,16 +321,28 @@ async fn only_the_connector_running_the_sync_can_remove_documents() {
 }
 
 #[tokio::test]
-async fn nothing_is_removed_when_the_sync_saw_nothing() {
+async fn finding_nothing_waits_for_a_second_sync_that_started_later() {
     let manager = Manager::start().await;
     manager.add_documents(TEST_SOURCE_ID, 1, 3).await;
-    for minutes in [0, 60] {
+    for (minutes, removed) in [(0, vec![]), (29, vec![]), (40, names(1..=3))] {
         let run = manager.start_sync(minutes).await;
         manager.send_unseen(&run, &names(1..=3)).await;
-        assert_eq!(
-            manager.decide(&run, 0, 3).await,
-            UnseenDecision::NothingSeen
-        );
+        let response = manager.decide_fully(&run, 0, 3).await;
+        assert_eq!(response.waiting, removed.is_empty());
+        assert_eq!(manager.remove(&run).await, removed);
+        manager.end_sync(&run).await;
+    }
+}
+
+#[tokio::test]
+async fn a_sync_that_finds_documents_again_ends_the_wait_after_finding_nothing() {
+    let manager = Manager::start().await;
+    manager.add_documents(TEST_SOURCE_ID, 1, 3).await;
+    for (minutes, seen) in [(0, 0), (40, 3), (80, 0)] {
+        let run = manager.start_sync(minutes).await;
+        let unseen = 3 - seen;
+        manager.send_unseen(&run, &names(1..=unseen)).await;
+        manager.decide(&run, seen as usize, unseen as usize).await;
         assert!(manager.remove(&run).await.is_empty());
         manager.end_sync(&run).await;
     }
@@ -360,9 +376,64 @@ async fn a_large_drop_waits_for_a_second_sync_that_started_later() {
     assert_eq!((decision, removed.len()), (UnseenDecision::Wait, 0));
 
     // Documents 1 to 20 are back, and 101 to 120 are missing for the first time.
-    let (decision, removed) = manager.sync_without(40, 21..=120).await;
+    let run = manager.start_sync(40).await;
+    manager.send_unseen(&run, &names(21..=120)).await;
+    let response = manager.decide_fully(&run, 100, 100).await;
+    assert_eq!(response.decision, UnseenDecision::Remove);
+    assert!(response.waiting);
+    assert_eq!(manager.remove(&run).await, names(21..=100));
+}
+
+#[tokio::test]
+async fn a_document_seen_in_between_has_to_be_missing_twice_again() {
+    let manager = Manager::start().await;
+    manager.add_documents(TEST_SOURCE_ID, 1, 200).await;
+
+    for (minutes, missing) in [(0, 1..=100), (10, 11..=100)] {
+        let (decision, _) = manager.sync_without(minutes, missing).await;
+        assert_eq!(decision, UnseenDecision::Wait);
+    }
+    let (decision, removed) = manager.sync_without(40, 1..=100).await;
     assert_eq!(decision, UnseenDecision::Remove);
-    assert_eq!(removed, names(21..=100));
+    assert_eq!(removed, names(11..=100));
+}
+
+#[tokio::test]
+async fn documents_with_a_live_update_on_its_way_stay() {
+    let manager = Manager::start().await;
+    manager.add_documents(TEST_SOURCE_ID, 1, 10).await;
+    let run = manager.start_sync(-5).await;
+    let live = SyncRunRepository::new(manager.pool())
+        .create(TEST_SOURCE_ID, SyncType::Realtime, "webhook")
+        .await
+        .unwrap()
+        .id;
+    for (sync_run, id, age) in [
+        (&live, "doc-000001", "1 minute"),
+        (&live, "doc-000002", "10 minutes"),
+        (&run, "doc-000003", "1 minute"),
+    ] {
+        sqlx::query(
+            r#"
+            INSERT INTO connector_events_queue
+                (id, sync_run_id, source_id, event_type, payload, created_at)
+            VALUES ($1, $2, $3, 'document_updated', jsonb_build_object('document_id', $4::text),
+                    now() - $5::interval)
+            "#,
+        )
+        .bind(shared::utils::generate_ulid())
+        .bind(sync_run)
+        .bind(TEST_SOURCE_ID)
+        .bind(id)
+        .bind(age)
+        .execute(manager.pool())
+        .await
+        .unwrap();
+    }
+
+    manager.send_unseen(&run, &names(1..=3)).await;
+    assert_eq!(manager.decide(&run, 7, 3).await, UnseenDecision::Remove);
+    assert_eq!(manager.remove(&run).await, names(2..=3));
 }
 
 #[tokio::test]

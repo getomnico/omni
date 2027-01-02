@@ -14,6 +14,15 @@ struct HandledDocuments {
     deleted: HashSet<String>,
 }
 
+/// What [`SyncContext::remove_unseen`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UnseenRemoval {
+    pub removed: Vec<String>,
+    /// Whether nothing is waiting for a later sync. If false, documents of items that are gone
+    /// from the app can still be in Omni.
+    pub complete: bool,
+}
+
 #[derive(Clone)]
 pub struct SyncContext {
     sdk_client: SdkClient,
@@ -105,6 +114,7 @@ impl SyncContext {
     /// connector knows the event was not persisted before checkpointing.
     pub async fn emit_event(&self, event: ConnectorEvent) -> Result<()> {
         match &event {
+            _ if !self.can_remove_unseen() => {}
             ConnectorEvent::DocumentCreated { document_id, .. }
             | ConnectorEvent::DocumentUpdated { document_id, .. } => {
                 self.mark_seen([document_id.as_str()]);
@@ -122,6 +132,12 @@ impl SyncContext {
         Ok(())
     }
 
+    /// Whether this sync can have listed everything on its own. Others don't need to remember
+    /// the documents they dealt with, and a realtime sync can run for weeks.
+    fn can_remove_unseen(&self) -> bool {
+        !self.is_resume && self.sync_mode != SyncType::Realtime
+    }
+
     fn documents(&self) -> MutexGuard<'_, HandledDocuments> {
         self.documents
             .lock()
@@ -136,9 +152,11 @@ impl SyncContext {
         I: IntoIterator,
         I::Item: Into<String>,
     {
-        self.documents()
-            .seen
-            .extend(document_ids.into_iter().map(Into::into));
+        if self.can_remove_unseen() {
+            self.documents()
+                .seen
+                .extend(document_ids.into_iter().map(Into::into));
+        }
     }
 
     /// Remove the source's documents that this sync neither emitted nor marked as seen.
@@ -146,12 +164,13 @@ impl SyncContext {
     /// Call it once, at the end of a sync that listed everything in the app. Don't call it
     /// when any listing failed or was cut short, or when the sync only asked for changes.
     ///
-    /// Returns the ids of the removed documents, so that the connector can forget them. Others
-    /// may stay for now: nothing is removed in a resumed, cancelled or realtime sync or when
-    /// the sync saw nothing, and a large drop waits for a later sync to confirm it.
-    pub async fn remove_unseen(&self) -> Result<Vec<String>> {
-        if self.is_resume || self.sync_mode == SyncType::Realtime || self.is_cancelled() {
-            return Ok(Vec::new());
+    /// Nothing is removed in a resumed, cancelled or realtime sync. If very many documents are
+    /// gone, or all of them, they wait for a later sync to confirm it. So forget the version of
+    /// every item that is gone from the app, also of those whose documents stay for now.
+    pub async fn remove_unseen(&self) -> Result<UnseenRemoval> {
+        let mut result = UnseenRemoval::default();
+        if !self.can_remove_unseen() || self.is_cancelled() {
+            return Ok(result);
         }
         self.flush().await?;
 
@@ -181,22 +200,22 @@ impl SyncContext {
         }
 
         let seen = self.documents().seen.len();
-        let decision = self
+        let response = self
             .sdk_client
             .decide_unseen_documents(run, seen, unseen.len())
             .await?;
-        let mut removed = Vec::new();
-        if decision != UnseenDecision::Remove {
-            return Ok(removed);
+        if response.decision != UnseenDecision::Remove {
+            return Ok(result);
         }
         while !self.is_cancelled() {
             let page = self.sdk_client.remove_unseen_documents(run).await?;
-            removed.extend(page.document_ids);
+            result.removed.extend(page.document_ids);
             if page.done {
+                result.complete = !response.waiting;
                 break;
             }
         }
-        Ok(removed)
+        Ok(result)
     }
 
     pub async fn emit_person_sync(&self, person: PersonSyncRecord) -> Result<()> {

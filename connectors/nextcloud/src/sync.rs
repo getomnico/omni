@@ -243,37 +243,39 @@ async fn execute_sync(
             save_pending(ctx, pending).await?;
         }
 
-        let mut removed = HashSet::new();
-        // Still in Nextcloud, but too large or without text now.
-        for key in gone.iter().filter(|key| skipped_server_keys.contains(*key)) {
-            let event = ConnectorEvent::DocumentDeleted {
-                sync_run_id: ctx.sync_run_id().to_string(),
-                source_id: ctx.source_id().to_string(),
-                document_id: document_id(ctx.source_id(), key),
-            };
-            match ctx.emit_event(event).await {
-                Ok(()) => {
-                    removed.insert(document_id(ctx.source_id(), key));
-                }
-                Err(e) => warn!("Failed to emit deletion event for {}: {}", key, e),
+        // Nothing known about them counts any more, also if the run fails from here on.
+        for key in &gone {
+            if !skipped_server_keys.contains(key) {
+                state.etags.remove(key);
             }
+            state.access.insert(key.clone(), None);
         }
 
+        // Still in Nextcloud, but too large or without text now.
+        let (skipped, missing): (Vec<String>, Vec<String>) = gone
+            .into_iter()
+            .partition(|key| skipped_server_keys.contains(key));
+        let mut kept = delete_documents(ctx, &skipped).await;
         ctx.mark_seen(
             current_keys
                 .iter()
+                .chain(&skipped)
                 .map(|key| document_id(ctx.source_id(), key)),
         );
-        removed.extend(ctx.remove_unseen().await?);
 
-        // A document that stays for now keeps the access it was sent with. Its file is sent
-        // again, or the document removed, if the file comes back.
-        let kept: Vec<String> = gone
+        let removal = ctx.remove_unseen().await?;
+        let removed: HashSet<String> = removal.removed.into_iter().collect();
+        let left: Vec<String> = missing
             .into_iter()
             .filter(|key| !removed.contains(&document_id(ctx.source_id(), key)))
             .collect();
-        for key in &kept {
-            state.access.insert(key.clone(), None);
+        state.waiting.clear();
+        if removal.complete {
+            // Sent by an earlier sync and perhaps not in the index yet.
+            kept.extend(delete_documents(ctx, &left).await);
+        } else {
+            state.waiting = left.iter().cloned().collect();
+            kept.extend(left);
         }
 
         // Unsupported files that still exist keep their "skipped:" marker, so that they aren't
@@ -291,6 +293,23 @@ async fn execute_sync(
     }
 
     Ok((total_scanned, total_processed))
+}
+
+/// Returns the keys for which that failed.
+async fn delete_documents(ctx: &SyncContext, keys: &[String]) -> Vec<String> {
+    let mut failed = Vec::new();
+    for key in keys {
+        let event = ConnectorEvent::DocumentDeleted {
+            sync_run_id: ctx.sync_run_id().to_string(),
+            source_id: ctx.source_id().to_string(),
+            document_id: document_id(ctx.source_id(), key),
+        };
+        if let Err(e) = ctx.emit_event(event).await {
+            warn!("Failed to emit deletion event for {}: {}", key, e);
+            failed.push(key.clone());
+        }
+    }
+    failed
 }
 
 /// Whether the file can get a document in this sync: it is within the size limit and isn't
@@ -460,6 +479,14 @@ async fn process_file_batch(
             // Without its access a file isn't sent: a new one stays unindexed and an indexed
             // one stays as it is, until a sync can read its shares.
             let Some(permissions) = permissions else {
+                // Its document only stayed because it was gone together with many others.
+                if state.waiting.contains(&key)
+                    && !delete_documents(ctx, std::slice::from_ref(&key))
+                        .await
+                        .is_empty()
+                {
+                    return Err(anyhow!("Failed to remove the document of {}", key));
+                }
                 continue;
             };
 

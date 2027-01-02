@@ -608,11 +608,23 @@ export const DocumentIdsPageSchema = z.object({
 });
 export type DocumentIdsPage = z.infer<typeof DocumentIdsPageSchema>;
 
-/**
- * `wait`: too many at once, so a later complete sync decides.
- * `nothing_seen`: the sync saw nothing at all, which looks like a fault.
- */
-export const UnseenDecisionSchema = z.enum(['remove', 'wait', 'nothing_seen']);
+/** `wait`: too many at once, or everything, so a later complete sync decides. */
+export const UnseenDecisionSchema = z.enum(['remove', 'wait']);
 export type UnseenDecision = z.infer<typeof UnseenDecisionSchema>;
 
-export const UnseenDecisionResponseSchema = z.object({ decision: UnseenDecisionSchema });
+export const UnseenDecisionResponseSchema = z.object({
+  decision: UnseenDecisionSchema,
+  /** Whether unseen documents stay for now. */
+  waiting: z.boolean(),
+});
+export type UnseenDecisionResponse = z.infer<typeof UnseenDecisionResponseSchema>;
+
+/** What `SyncContext.removeUnseen()` did. */
+export interface UnseenRemoval {
+  removed: string[];
+  /**
+   * Whether nothing is waiting for a later sync. If false, documents of items that
+   * are gone from the app can still be in Omni.
+   */
+  complete: boolean;
+}

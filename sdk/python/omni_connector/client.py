@@ -11,7 +11,6 @@ from .models import (
     ConnectorEvent,
     DocumentIdsPage,
     SdkSourceSyncData,
-    UnseenDecision,
     UnseenDecisionResponse,
 )
 
@@ -366,7 +365,7 @@ class SdkClient:
 
     async def decide_unseen_documents(
         self, sync_run_id: str, seen: int, unseen: int
-    ) -> UnseenDecision:
+    ) -> UnseenDecisionResponse:
         """Ask whether the reported documents can be removed."""
         client = await self._get_client()
         response = await client.post(
@@ -378,7 +377,7 @@ class SdkClient:
                 f"Failed to decide about unseen documents: "
                 f"{response.status_code} - {response.text}"
             )
-        return UnseenDecisionResponse.model_validate_json(response.content).decision
+        return UnseenDecisionResponse.model_validate_json(response.content)
 
     async def remove_unseen_documents(self, sync_run_id: str) -> DocumentIdsPage:
         """Remove the next page of documents that the decision cleared."""

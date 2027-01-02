@@ -7,6 +7,7 @@ use axum::{
 };
 use omni_connector_sdk::{
     ConnectorEvent, DocumentMetadata, DocumentPermissions, SdkClient, SyncContext, SyncType,
+    UnseenRemoval,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -19,6 +20,7 @@ const PAGE: usize = 1_000;
 struct Manager {
     documents: Vec<String>,
     decision: &'static str,
+    waiting: bool,
     calls: Vec<&'static str>,
     unseen: Vec<String>,
     largest_request: usize,
@@ -64,7 +66,7 @@ async fn decide(State(manager): State<Shared>, Json(body): Json<Value>) -> Json<
     let mut manager = manager.lock().unwrap();
     manager.calls.push("decide");
     manager.decided = Some(body);
-    Json(json!({"decision": manager.decision}))
+    Json(json!({"decision": manager.decision, "waiting": manager.waiting}))
 }
 
 async fn remove(State(manager): State<Shared>) -> Json<Value> {
@@ -157,7 +159,9 @@ async fn removes_only_what_was_neither_seen_nor_deleted() {
     .unwrap();
     ctx.mark_seen(&ids[2..1_500]);
 
-    assert_eq!(ctx.remove_unseen().await.unwrap(), ids[1_500..]);
+    let result = ctx.remove_unseen().await.unwrap();
+    assert_eq!(result.removed, ids[1_500..]);
+    assert!(result.complete);
     let manager = manager.lock().unwrap();
     assert_eq!(manager.calls[0], "events");
     assert_eq!(manager.largest_request, 1_000);
@@ -169,12 +173,10 @@ async fn removes_only_what_was_neither_seen_nor_deleted() {
 
 #[tokio::test]
 async fn removes_nothing_unless_the_manager_says_so() {
-    for decision in ["wait", "nothing_seen"] {
-        let (manager, client) = start(10, decision).await;
-        let ctx = context(client, SyncType::Full, false, &Arc::default()).await;
-        assert!(ctx.remove_unseen().await.unwrap().is_empty());
-        assert_eq!(manager.lock().unwrap().calls, ["list", "unseen", "decide"]);
-    }
+    let (manager, client) = start(10, "wait").await;
+    let ctx = context(client, SyncType::Full, false, &Arc::default()).await;
+    assert_eq!(ctx.remove_unseen().await.unwrap(), UnseenRemoval::default());
+    assert_eq!(manager.lock().unwrap().calls, ["list", "unseen", "decide"]);
 }
 
 #[tokio::test]
@@ -188,7 +190,7 @@ async fn resumed_cancelled_and_realtime_syncs_ask_for_nothing() {
         let cancelled = Arc::new(AtomicBool::new(is_cancelled));
         let ctx = context(client, mode, is_resume, &cancelled).await;
         ctx.mark_seen(["doc/00000&x"]);
-        assert!(ctx.remove_unseen().await.unwrap().is_empty());
+        assert_eq!(ctx.remove_unseen().await.unwrap(), UnseenRemoval::default());
         assert!(manager.lock().unwrap().calls.is_empty());
     }
 }
@@ -200,5 +202,17 @@ async fn cancelling_stops_the_removal_and_returns_what_was_removed() {
     manager.lock().unwrap().cancel_on_remove = Some(cancelled.clone());
     let ctx = context(client, SyncType::Full, false, &cancelled).await;
     ctx.mark_seen(["another"]);
-    assert_eq!(ctx.remove_unseen().await.unwrap(), names(0..1_000));
+    let result = ctx.remove_unseen().await.unwrap();
+    assert_eq!(result.removed, names(0..1_000));
+    assert!(!result.complete);
+}
+
+#[tokio::test]
+async fn is_not_complete_while_documents_wait() {
+    let (manager, client) = start(10, "remove").await;
+    manager.lock().unwrap().waiting = true;
+    let ctx = context(client, SyncType::Full, false, &Arc::default()).await;
+    let result = ctx.remove_unseen().await.unwrap();
+    assert_eq!(result.removed, names(0..10));
+    assert!(!result.complete);
 }

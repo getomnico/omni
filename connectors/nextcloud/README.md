@@ -7,7 +7,7 @@ Enabled with the `nextcloud` Docker Compose profile. Configuration is managed th
 ## Features
 
 - Full and incremental sync with ETag-based change detection
-- Removes documents whose files are gone. If many are gone at once, the next sync confirms it first
+- Removes documents whose files are gone. If many are gone at once, or all of them, a second sync that starts at least 30 minutes later confirms it first
 - Permissions follow Nextcloud sharing (see below)
 - Adaptive listing: tries `Depth: infinity` first, falls back to breadth-first `Depth: 1` traversal
 - Extension allow/deny lists and max file size filtering

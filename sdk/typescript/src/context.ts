@@ -12,6 +12,7 @@ import {
   type PersonDeletedEventPayload,
   type PersonSyncEventPayload,
   type PersonSyncRecord,
+  type UnseenRemoval,
 } from './models.js';
 import { ContentStorage } from './storage.js';
 import { getLogger } from './logger.js';
@@ -187,7 +188,7 @@ export class SyncContext {
       permissions: doc.permissions ?? { public: false, users: [], groups: [] },
       attributes: doc.attributes,
     };
-    this.seen.add(doc.external_id);
+    this.markSeen([doc.external_id]);
     await this.bufferEvent(event);
     this._documentsEmitted++;
   }
@@ -207,7 +208,7 @@ export class SyncContext {
       permissions: doc.permissions,
       attributes: doc.attributes,
     };
-    this.seen.add(doc.external_id);
+    this.markSeen([doc.external_id]);
     await this.bufferEvent(event);
     this._documentsEmitted++;
   }
@@ -219,8 +220,10 @@ export class SyncContext {
       source_id: this._sourceId,
       document_id: externalId,
     };
-    this.seen.delete(externalId);
-    this.deleted.add(externalId);
+    if (this.canRemoveUnseen()) {
+      this.seen.delete(externalId);
+      this.deleted.add(externalId);
+    }
     await this.bufferEvent(event);
   }
 
@@ -230,7 +233,16 @@ export class SyncContext {
    * Emitted documents count by themselves.
    */
   markSeen(externalIds: Iterable<string>): void {
+    if (!this.canRemoveUnseen()) return;
     for (const id of externalIds) this.seen.add(id);
+  }
+
+  /**
+   * Whether this sync can have listed everything on its own. Others don't need to
+   * remember the documents they dealt with, and a realtime sync can run for weeks.
+   */
+  private canRemoveUnseen(): boolean {
+    return !this._isResume && this._syncMode !== SyncMode.REALTIME;
   }
 
   /**
@@ -240,15 +252,14 @@ export class SyncContext {
    * it when any listing failed or was cut short, or when the sync only asked for
    * changes.
    *
-   * Returns the ids of the removed documents, so that the connector can forget them.
-   * Others may stay for now: nothing is removed in a resumed, cancelled or realtime
-   * sync or when the sync saw nothing, and a large drop waits for a later sync to
-   * confirm it.
+   * Nothing is removed in a resumed, cancelled or realtime sync. If very many
+   * documents are gone, or all of them, they wait for a later sync to confirm it. So
+   * forget the version of every item that is gone from the app, also of those whose
+   * documents stay for now.
    */
-  async removeUnseen(): Promise<string[]> {
-    if (this._isResume || this._syncMode === SyncMode.REALTIME || this.isCancelled()) {
-      return [];
-    }
+  async removeUnseen(): Promise<UnseenRemoval> {
+    const result: UnseenRemoval = { removed: [], complete: false };
+    if (!this.canRemoveUnseen() || this.isCancelled()) return result;
     await this.flush();
 
     const unseen: string[] = [];
@@ -268,19 +279,21 @@ export class SyncContext {
       );
     }
 
-    const decision = await this.client.decideUnseenDocuments(
+    const { decision, waiting } = await this.client.decideUnseenDocuments(
       this._syncRunId,
       this.seen.size,
       unseen.length
     );
-    const removed: string[] = [];
-    if (decision !== 'remove') return removed;
+    if (decision !== 'remove') return result;
     while (!this.isCancelled()) {
       const page = await this.client.removeUnseenDocuments(this._syncRunId);
-      for (const id of page.document_ids) removed.push(id);
-      if (page.done) break;
+      for (const id of page.document_ids) result.removed.push(id);
+      if (page.done) {
+        result.complete = !waiting;
+        break;
+      }
     }
-    return removed;
+    return result;
   }
 
   async emitGroupMembership(

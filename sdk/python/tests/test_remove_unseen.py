@@ -5,7 +5,7 @@ import json
 import pytest
 from httpx import Response
 
-from omni_connector import Document, SyncContext, SyncMode
+from omni_connector import Document, SyncContext, SyncMode, UnseenRemoval
 
 PAGE = 1_000
 
@@ -14,6 +14,7 @@ class Manager:
     def __init__(self, respx_mock, documents: int, decision: str):
         self.documents = names(0, documents)
         self.decision = decision
+        self.waiting = False
         self.calls: list[str] = []
         self.unseen: list[str] = []
         self.largest_request = 0
@@ -43,7 +44,7 @@ class Manager:
     def _decide(self, request):
         self.calls.append("decide")
         self.decided = json.loads(request.content)
-        return Response(200, json={"decision": self.decision})
+        return Response(200, json={"decision": self.decision, "waiting": self.waiting})
 
     def _remove(self, request):
         self.calls.append("remove")
@@ -78,17 +79,16 @@ async def test_removes_only_what_was_neither_seen_nor_deleted(
     await ctx.emit_deleted(ids[2])
     ctx.mark_seen(ids[3:1_500])
 
-    assert await ctx.remove_unseen() == ids[1_500:]
+    assert await ctx.remove_unseen() == UnseenRemoval(ids[1_500:], True)
     assert manager.largest_request == 1_000
     assert manager.decided == {"seen": 1_499, "unseen": 2_500}
 
 
-@pytest.mark.parametrize("decision", ["wait", "nothing_seen"])
 async def test_removes_nothing_unless_the_manager_says_so(
-    sdk_client, mock_connector_manager, decision
+    sdk_client, mock_connector_manager
 ):
-    manager = Manager(mock_connector_manager, 10, decision)
-    assert await context(sdk_client).remove_unseen() == []
+    manager = Manager(mock_connector_manager, 10, "wait")
+    assert await context(sdk_client).remove_unseen() == UnseenRemoval()
     assert manager.calls == ["list", "unseen", "decide"]
 
 
@@ -108,7 +108,7 @@ async def test_resumed_cancelled_and_realtime_syncs_ask_for_nothing(
     ctx.mark_seen(names(0, 1))
     if cancelled:
         ctx._set_cancelled()
-    assert await ctx.remove_unseen() == []
+    assert await ctx.remove_unseen() == UnseenRemoval()
     assert manager.calls == []
 
 
@@ -119,4 +119,11 @@ async def test_cancelling_stops_the_removal_and_returns_what_was_removed(
     ctx = context(sdk_client)
     ctx.mark_seen(["another"])
     manager.on_remove = ctx._set_cancelled
-    assert await ctx.remove_unseen() == names(0, 1_000)
+    assert await ctx.remove_unseen() == UnseenRemoval(names(0, 1_000), False)
+
+
+async def test_is_not_complete_while_documents_wait(sdk_client, mock_connector_manager):
+    manager = Manager(mock_connector_manager, 10, "remove")
+    manager.waiting = True
+    removal = await context(sdk_client).remove_unseen()
+    assert removal == UnseenRemoval(names(0, 10), False)

@@ -376,7 +376,7 @@ impl DocumentRepository {
             SELECT external_id
             FROM documents
             WHERE source_id = $1 AND last_indexed_at < $2
-              AND ($3::text IS NULL OR external_id > $3)
+              AND external_id > COALESCE($3, '')
             ORDER BY external_id
             LIMIT $4
             "#,

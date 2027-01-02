@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use common::{Fixture, MAX_EXTRACT_INPUT_BYTES};
 use omni_connector_sdk::SyncType;
@@ -478,6 +478,7 @@ async fn unlistable_root_fails_the_sync() {
     let fixture = Fixture::new().await.unwrap();
     for failure in [
         ListingFailure::Status(503),
+        ListingFailure::Status(401),
         ListingFailure::Status(404),
         ListingFailure::Truncated,
         ListingFailure::NotWebDav,
@@ -618,10 +619,35 @@ async fn file_over_the_size_limit_is_removed() {
 
     assert_eq!(
         summarize(&fixture.events(&run_id).await.unwrap()),
-        vec![("document_deleted".to_string(), doc_id(&source_id, "1"))]
+        vec![
+            ("document_deleted".to_string(), doc_id(&source_id, "1")),
+            ("document_deleted".to_string(), doc_id(&source_id, GONE_KEY)),
+        ]
     );
-    // The sync saw no file that can have a document, so the other one waits.
-    assert_eq!(sorted_known_files(&state), vec![GONE_KEY]);
+    assert!(state.known_files.is_empty());
+}
+
+#[tokio::test]
+async fn documents_stay_when_the_account_shows_no_file() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_sharing(&server).await;
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[collection_entry(&format!("{DAV_ROOT}/"))]),
+    )
+    .await;
+    hold_gone_document(&fixture, &source_id).await;
+
+    let prior = synced_notes(&format!("{DAV_ROOT}/{}", NOTES.name));
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert!(fixture.events(&run_id).await.unwrap().is_empty());
+    assert_eq!(sorted_known_files(&state), vec![NOTES.file_id, GONE_KEY]);
+    assert!(state.etags.is_empty());
 }
 
 fn ocs(data: JsonValue) -> ResponseTemplate {
@@ -1244,4 +1270,47 @@ async fn a_file_whose_document_waited_for_removal_is_sent_again_when_it_is_back(
             doc_id(&source_id, MINUTES.file_id)
         )]
     );
+}
+
+#[tokio::test]
+async fn a_document_that_waited_for_removal_goes_when_its_file_is_back_without_shares() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    Mock::given(method("GET"))
+        .and(path(SHARES))
+        .and(query_param("path", "/team"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    fixture
+        .hold_documents(&source_id, &[doc_id(&source_id, PLAN.file_id)])
+        .await
+        .unwrap();
+    let key = PLAN.file_id.to_string();
+    let prior = NextcloudConnectorState {
+        known_files: vec![key.clone()],
+        access: HashMap::from([(key.clone(), None)]),
+        waiting: HashSet::from([key]),
+        ..Default::default()
+    };
+
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            (
+                "document_created".to_string(),
+                doc_id(&source_id, NOTES.file_id)
+            ),
+            (
+                "document_deleted".to_string(),
+                doc_id(&source_id, PLAN.file_id)
+            ),
+        ]
+    );
+    assert!(state.waiting.is_empty());
 }
