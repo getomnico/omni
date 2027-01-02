@@ -2,6 +2,7 @@
     import { enhance } from '$app/forms'
     import { page } from '$app/state'
     import { connectorOAuthLinkClick } from '$lib/oauth/connect'
+    import OAuthAppPrompt from '$lib/components/oauth-integrations/oauth-app-prompt.svelte'
     import { Button } from '$lib/components/ui/button'
     import { SaveBar, Section, SettingRows, UnsavedChangesGuard } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -57,20 +58,24 @@
         </p>
     </Section>
 
-    <Section
-        title="HubSpot tools"
-        description="Syncing uses the service key. Tools in chat use your own HubSpot sign-in, so they can do what you can do in HubSpot. They appear after the first person signs in.">
-        <p class="text-muted-foreground mb-3 text-sm">
-            {data.authorizedAccount
-                ? `Authorized for ${data.authorizedAccount}`
-                : 'You have not signed in to HubSpot yet. Signing in needs the HubSpot OAuth app under OAuth apps.'}
-        </p>
-        <Button
-            class="cursor-pointer"
-            href={authorizeUrl}
-            onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, authorizeUrl)}>
-            {data.authorizedAccount ? 'Sign in again' : 'Sign in to HubSpot'}
-        </Button>
+    <Section title="HubSpot tools">
+        <OAuthAppPrompt displayName="HubSpot" status={data.oauthApp} isAdmin={data.isAdmin}>
+            <p class="text-muted-foreground mb-3 text-sm">
+                {#if !data.signedIn}
+                    Sign in to use HubSpot tools in chat.
+                {:else if data.authorizedAccount}
+                    You are signed in as {data.authorizedAccount}.
+                {:else}
+                    You are signed in.
+                {/if}
+            </p>
+            <Button
+                class="cursor-pointer"
+                href={authorizeUrl}
+                onclick={(e: MouseEvent) => connectorOAuthLinkClick(e, authorizeUrl)}>
+                {data.signedIn ? 'Sign in again' : 'Sign in to HubSpot'}
+            </Button>
+        </OAuthAppPrompt>
     </Section>
 
     <SaveBar

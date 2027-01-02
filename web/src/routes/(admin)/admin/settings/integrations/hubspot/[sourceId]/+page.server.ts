@@ -7,6 +7,7 @@ import { getConfig } from '$lib/server/config'
 import { SourceType } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
+import { getOAuthAppStatus } from '$lib/server/oauth/appStatus'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
     const { user } = requireAdmin(locals)
@@ -28,6 +29,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
     return {
         source,
+        oauthApp: await getOAuthAppStatus(source),
+        isAdmin: user.role === 'admin',
+        signedIn: actionCredentials !== null,
         authorizedAccount: actionCredentials?.principalEmail ?? null,
     }
 }
