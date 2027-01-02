@@ -196,6 +196,10 @@ pub struct NextcloudConnectorState {
     /// count may have changed it.
     #[serde(default)]
     pub access: HashMap<String, Option<String>>,
+    /// Map of file key → effective etag of the version that was too large for text
+    /// extraction. That version isn't downloaded again until a full sync.
+    #[serde(default)]
+    pub oversized: HashMap<String, Option<String>>,
     /// The sync that wrote this state.
     #[serde(default)]
     pub sync_run_id: Option<String>,

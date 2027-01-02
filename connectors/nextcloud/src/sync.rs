@@ -1,10 +1,11 @@
 use anyhow::{Result, anyhow};
 use omni_connector_sdk::{
-    ConnectorEvent, DocumentMetadata, DocumentPermissions, SyncContext, SyncType,
+    ConnectorEvent, DocumentMetadata, DocumentPermissions, SdkError, SyncContext, SyncType,
 };
+use reqwest::StatusCode;
 use std::collections::{HashMap, HashSet};
 use time::format_description::well_known::{Rfc2822, Rfc3339};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::access::AccessResolver;
 use crate::client::NextcloudClient;
@@ -44,6 +45,7 @@ pub async fn run_sync(
         );
         state.etags.clear();
         state.paths.clear();
+        state.oversized.clear();
     }
 
     // Changes sent by a sync whose checkpoint didn't count are unknown: send them again,
@@ -272,6 +274,7 @@ async fn execute_sync(
         });
 
         state.access.retain(|k, _| current_keys.contains(k));
+        state.oversized.retain(|k, _| current_keys.contains(k));
         state
             .paths
             .retain(|k, _| current_keys.contains(k) || skipped_server_keys.contains(k));
@@ -458,6 +461,15 @@ async fn process_file_batch(
                 continue;
             };
 
+            if state.oversized.get(&key) == Some(&effective) {
+                debug!(
+                    "Skipping '{}': still too large for text extraction",
+                    entry.filename()
+                );
+                withdraw_if_access_changed(ctx, &key, &permissions, state).await?;
+                continue;
+            }
+
             // is_update is true only when we have previously indexed this file
             // (etag stored without a "skipped:" prefix).
             let is_update = state
@@ -471,18 +483,30 @@ async fn process_file_batch(
             let content_text = match download_and_extract(client, &download_url, entry, ctx).await {
                 Ok(text) => text,
                 Err(e) => {
-                    warn!(
-                        "Failed to process file '{}', retrying next sync: {:#}",
-                        entry.filename(),
-                        e
-                    );
+                    // The same version would be refused again, so only a new one is worth
+                    // another download.
+                    if exceeds_extraction_limit(&e) {
+                        warn!(
+                            "Skipping '{}' until it changes or a full sync runs: too large for text extraction",
+                            entry.filename()
+                        );
+                        state.oversized.insert(key.clone(), effective);
+                    } else {
+                        warn!(
+                            "Failed to process file '{}', retrying next sync: {:#}",
+                            entry.filename(),
+                            e
+                        );
+                    }
                     // Download or extraction failure: keep in current_keys so an indexed
                     // document is not deleted, and leave the stored etag untouched so the
-                    // next sync still sees the file as changed and retries it.
+                    // next sync still sees the file as changed.
                     withdraw_if_access_changed(ctx, &key, &permissions, state).await?;
                     continue;
                 }
             };
+
+            state.oversized.remove(&key);
 
             if content_text.is_empty() {
                 // Unsupported format: extraction succeeded but returned no text.
@@ -575,11 +599,17 @@ pub(crate) fn build_download_url(server_url: &str, href: &str) -> String {
     crate::client::build_child_url(server_url.trim_end_matches('/'), href)
 }
 
+/// Whether the connector manager refused a file because of its input size limit.
+fn exceeds_extraction_limit(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SdkError>().and_then(SdkError::status)
+        == Some(StatusCode::PAYLOAD_TOO_LARGE)
+}
+
 /// Download a file and extract its text content via the connector manager.
 ///
 /// An empty `Ok` means the format has no extractable text. A failed extraction (HTTP 413 above
 /// the input limit, 500, 429 after the SDK's retries, an unreachable connector manager) is an
-/// `Err`, so the caller retries the file instead of marking it unsupported.
+/// `Err`, so the caller doesn't mark the file unsupported.
 async fn download_and_extract(
     client: &NextcloudClient,
     url: &str,

@@ -47,6 +47,11 @@ const MINUTES: RemoteFile = RemoteFile {
     etag: "m2",
     content_type: "text/plain",
 };
+/// A later version of the minutes that fits the limit.
+const SHORTER_MINUTES: RemoteFile = RemoteFile {
+    etag: "m3",
+    ..MINUTES
+};
 /// A format the extractor has no text for: extraction succeeds with an empty result.
 const PHOTO: RemoteFile = RemoteFile {
     name: "photo.png",
@@ -89,12 +94,9 @@ fn propfind_entry(file: &RemoteFile) -> String {
     )
 }
 
-async fn mount_listing(server: &MockServer) {
+async fn mount_listing(server: &MockServer, files: &[&RemoteFile]) {
     mount_sharing(server).await;
-    let entries: Vec<String> = [&NOTES, &REPORT, &MINUTES, &PHOTO, &DRAFT]
-        .into_iter()
-        .map(propfind_entry)
-        .collect();
+    let entries: Vec<String> = files.iter().copied().map(propfind_entry).collect();
     let body = format!(
         r#"<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
@@ -272,7 +274,7 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
         ..Default::default()
     };
 
-    mount_listing(&server).await;
+    mount_listing(&server, &[&NOTES, &REPORT, &MINUTES, &PHOTO, &DRAFT]).await;
     mount_download(&server, &NOTES, b"Agenda for Monday".to_vec()).await;
     mount_download(&server, &REPORT, b"this is not a zip archive".to_vec()).await;
     mount_download(&server, &MINUTES, vec![b'x'; MAX_EXTRACT_INPUT_BYTES * 2]).await;
@@ -299,8 +301,8 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
          only the file gone from the server and the one now without text are removed",
     );
 
-    // The previously indexed etags survive a failed extraction, so the next sync retries the
-    // file and updates the existing document instead of creating it anew.
+    // The previously indexed etags survive a failed extraction, so a later sync updates the
+    // existing document instead of creating it anew.
     assert_eq!(etag(&after_first, REPORT.file_id), Some("r1"));
     assert_eq!(etag(&after_first, MINUTES.file_id), Some("m1"));
     assert_eq!(etag(&after_first, NOTES.file_id), Some("n1"));
@@ -313,24 +315,51 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
         "files that failed extraction stay known, so they are not reported as deleted",
     );
 
-    // Second sync: the report still cannot be extracted, the minutes now fit the limit.
+    // Second sync: nothing changed on the server.
     server.reset().await;
-    mount_listing(&server).await;
-    mount_download(&server, &NOTES, b"Agenda for Monday".to_vec()).await;
+    mount_listing(&server, &[&NOTES, &REPORT, &MINUTES, &PHOTO, &DRAFT]).await;
     mount_download(&server, &REPORT, b"this is not a zip archive".to_vec()).await;
-    mount_download(&server, &MINUTES, b"Minutes, second revision".to_vec()).await;
-    mount_download(&server, &PHOTO, b"\x89PNG\r\n\x1a\n".to_vec()).await;
-    mount_download(&server, &DRAFT, b"PK\x03\x04 odt bytes".to_vec()).await;
 
     let (second_run, after_second) = sync_once(&fixture, &server, &source_id, after_first).await;
 
     assert_eq!(
         downloaded_files(&server).await,
-        BTreeSet::from([REPORT.name.to_string(), MINUTES.name.to_string()]),
-        "only failed extractions are retried; unchanged and unsupported files are not downloaded",
+        BTreeSet::from([REPORT.name.to_string()]),
+        "only a failure that may pass is retried; unchanged, unsupported and oversized files \
+         are not downloaded",
+    );
+    assert_eq!(
+        fixture.events(&second_run).await.unwrap(),
+        Vec::<JsonValue>::new()
+    );
+    assert_eq!(
+        sorted_known_files(&after_second),
+        vec![NOTES.file_id, REPORT.file_id, MINUTES.file_id],
     );
 
-    let events = fixture.events(&second_run).await.unwrap();
+    // Third sync: the report still cannot be extracted, the minutes now fit the limit.
+    server.reset().await;
+    mount_listing(
+        &server,
+        &[&NOTES, &REPORT, &SHORTER_MINUTES, &PHOTO, &DRAFT],
+    )
+    .await;
+    mount_download(&server, &REPORT, b"this is not a zip archive".to_vec()).await;
+    mount_download(
+        &server,
+        &SHORTER_MINUTES,
+        b"Minutes, second revision".to_vec(),
+    )
+    .await;
+
+    let (third_run, after_third) = sync_once(&fixture, &server, &source_id, after_second).await;
+
+    assert_eq!(
+        downloaded_files(&server).await,
+        BTreeSet::from([REPORT.name.to_string(), MINUTES.name.to_string()]),
+    );
+
+    let events = fixture.events(&third_run).await.unwrap();
     assert_eq!(
         summarize(&events),
         vec![(
@@ -348,13 +377,82 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
         "unexpected content: {minutes_content}"
     );
 
-    assert_eq!(etag(&after_second, MINUTES.file_id), Some("m2"));
-    assert_eq!(etag(&after_second, REPORT.file_id), Some("r1"));
-    assert_eq!(etag(&after_second, PHOTO.file_id), Some("skipped:p1"));
+    assert_eq!(etag(&after_third, MINUTES.file_id), Some("m3"));
+    assert_eq!(etag(&after_third, REPORT.file_id), Some("r1"));
+    assert_eq!(etag(&after_third, PHOTO.file_id), Some("skipped:p1"));
+    assert!(after_third.oversized.is_empty());
     assert_eq!(
-        sorted_known_files(&after_second),
+        sorted_known_files(&after_third),
         vec![NOTES.file_id, REPORT.file_id, MINUTES.file_id],
     );
+}
+
+fn oversized_minutes() -> HashMap<String, Option<String>> {
+    HashMap::from([(MINUTES.file_id.to_string(), Some(MINUTES.etag.to_string()))])
+}
+
+#[tokio::test]
+async fn full_sync_retries_an_oversized_file() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_listing(&server, &[&MINUTES]).await;
+    // Refused by an earlier sync, before the limit was raised.
+    mount_download(&server, &MINUTES, b"Minutes".to_vec()).await;
+
+    let prior = NextcloudConnectorState {
+        known_files: vec![MINUTES.file_id.to_string()],
+        access: sent_to_alice(&[MINUTES.file_id]),
+        oversized: oversized_minutes(),
+        ..Default::default()
+    };
+    let (run_id, state) = sync_as(&fixture, &server, &source_id, prior, SyncType::Full, 0).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, MINUTES.file_id)
+        )]
+    );
+    assert!(state.oversized.is_empty());
+}
+
+#[tokio::test]
+async fn changed_access_is_not_left_on_an_oversized_file() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_listing(&server, &[&MINUTES]).await;
+
+    let shared_with_bob =
+        r#"{"public":false,"users":["alice@example.com","bob@example.com"],"groups":[]}"#;
+    let prior = NextcloudConnectorState {
+        etags: HashMap::from([(MINUTES.file_id.to_string(), "m1".to_string())]),
+        known_files: vec![MINUTES.file_id.to_string()],
+        access: HashMap::from([(
+            MINUTES.file_id.to_string(),
+            Some(shared_with_bob.to_string()),
+        )]),
+        oversized: oversized_minutes(),
+        ..Default::default()
+    };
+    let (first_run, first) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&first_run).await.unwrap()),
+        vec![(
+            "document_deleted".to_string(),
+            doc_id(&source_id, MINUTES.file_id)
+        )]
+    );
+
+    let (second_run, _) = sync_once(&fixture, &server, &source_id, first).await;
+    assert_eq!(
+        fixture.events(&second_run).await.unwrap(),
+        Vec::<JsonValue>::new()
+    );
+    assert_eq!(downloaded_files(&server).await, BTreeSet::new());
 }
 
 /// How a listing request for one folder goes wrong.
