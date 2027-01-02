@@ -3,22 +3,13 @@
     import { Input } from '$lib/components/ui/input'
     import * as RadioGroup from '$lib/components/ui/radio-group'
     import { Label } from '$lib/components/ui/label'
-    import { Switch } from '$lib/components/ui/switch'
-    import {
-        Field,
-        InlineAlert,
-        SaveBar,
-        Section,
-        SettingRow,
-        SettingRows,
-    } from '$lib/components/app'
+    import { Field, InlineAlert, SaveBar, Section } from '$lib/components/app'
     import type { DarwinboxSourceConfig } from '$lib/types'
     import type { PageProps } from './$types'
 
     let { data, form }: PageProps = $props()
     const config = data.source.config as DarwinboxSourceConfig
     const authorization = config.authorization ?? {}
-    const initialReadOnly = config.read_only !== false
     const initialParticipantMode: 'all' | 'allowlist' =
         authorization.participant_mode === 'allowlist' ||
         (!authorization.participant_mode && (authorization.participant_emails?.length ?? 0) > 0)
@@ -26,14 +17,12 @@
             : 'all'
     const initialParticipantEmails = (authorization.participant_emails ?? []).join(', ')
 
-    let readOnly = $state(initialReadOnly)
     let participantMode = $state<'all' | 'allowlist'>(initialParticipantMode)
     let participantEmails = $state(initialParticipantEmails)
     let isSubmitting = $state(false)
 
     const hasUnsavedChanges = $derived(
-        readOnly !== initialReadOnly ||
-            participantMode !== initialParticipantMode ||
+        participantMode !== initialParticipantMode ||
             participantEmails !== initialParticipantEmails,
     )
 </script>
@@ -56,21 +45,6 @@
             title="Couldn't save the configuration"
             description={form.message} />
     {/if}
-
-    <Section
-        title="Access"
-        description="The dataset key controls which users and fields the Darwinbox API can access. Omni indexes whatever the provider allows and skips denied modules.">
-        <SettingRows>
-            <SettingRow
-                label="Read-only mode"
-                description="Prevents all mutations through Darwinbox actions.">
-                <Switch bind:checked={readOnly} aria-label="Read-only mode" />
-                {#if readOnly}
-                    <input type="hidden" name="read_only" value="on" />
-                {/if}
-            </SettingRow>
-        </SettingRows>
-    </Section>
 
     <Section
         title="Action participants"
@@ -108,7 +82,6 @@
         dirty={hasUnsavedChanges}
         saving={isSubmitting}
         onDiscard={() => {
-            readOnly = initialReadOnly
             participantMode = initialParticipantMode
             participantEmails = initialParticipantEmails
         }} />

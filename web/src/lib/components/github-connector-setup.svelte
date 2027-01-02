@@ -18,7 +18,6 @@
     let apiUrl = $state('')
     let includeDiscussions = $state(true)
     let includeForks = $state(false)
-    let readOnly = $state(false)
     let isSubmitting = $state(false)
 
     let tokenSettingsUrl = $derived.by(() => {
@@ -47,7 +46,6 @@
             const config: GitHubSourceConfig = {
                 include_discussions: includeDiscussions,
                 include_forks: includeForks,
-                read_only: readOnly,
                 ...(trimmedApiUrl ? { api_url: trimmedApiUrl } : {}),
             }
 
@@ -90,7 +88,6 @@
             apiUrl = ''
             includeDiscussions = true
             includeForks = false
-            readOnly = false
 
             if (onSuccess) {
                 onSuccess()
@@ -108,7 +105,6 @@
         apiUrl = ''
         includeDiscussions = true
         includeForks = false
-        readOnly = false
         if (onCancel) {
             onCancel()
         }
@@ -182,15 +178,6 @@
                 <div class="flex flex-col gap-1">
                     <label for="include-forks" class="text-sm font-medium">Include forks</label>
                     <p class="text-muted-foreground text-sm">Also index forked repositories.</p>
-                </div>
-            </div>
-            <div class="flex items-start gap-2">
-                <Checkbox id="read-only" bind:checked={readOnly} class="mt-0.5" />
-                <div class="flex flex-col gap-1">
-                    <label for="read-only" class="text-sm font-medium">Read-only mode</label>
-                    <p class="text-muted-foreground text-sm">
-                        Only allow read operations, such as no creating issues or pull requests.
-                    </p>
                 </div>
             </div>
         </div>

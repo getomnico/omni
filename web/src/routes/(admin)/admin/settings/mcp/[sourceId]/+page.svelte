@@ -31,7 +31,7 @@
     const initialName = $derived(data.source.name)
     const initialEndpointUrl = $derived(String(sourceConfig.endpoint_url ?? ''))
     const initialAuthType = $derived<string>(data.source.authType ?? '')
-    const initialWriteToolsEnabled = $derived(sourceConfig.write_tools_enabled !== false)
+    const initialWriteToolsEnabled = $derived(sourceConfig.read_only === false)
     const initialDestructiveToolsEnabled = $derived(sourceConfig.destructive_tools_enabled === true)
 
     // svelte-ignore state_referenced_locally
@@ -237,9 +237,9 @@
         <Section title="Tools">
             <SettingRows>
                 <SettingRow
-                    label="Write tools"
-                    description="Lets Omni use tools that change data in the server.">
-                    <Switch bind:checked={writeToolsEnabled} aria-label="Write tools" />
+                    label="Allow write tools"
+                    description="Chat still asks each user to approve every write.">
+                    <Switch bind:checked={writeToolsEnabled} aria-label="Allow write tools" />
                 </SettingRow>
                 <SettingRow
                     label="Destructive tools"
