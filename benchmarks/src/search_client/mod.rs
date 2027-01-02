@@ -92,6 +92,7 @@ pub fn create_search_request(query: String, search_mode: SearchMode) -> SearchRe
         user_email: None,
         user_id: None,
         admin_access: true,
+        admin_user_id: None,
         user_configuration: Default::default(),
         is_generated_query: None,
         original_user_query: None,
