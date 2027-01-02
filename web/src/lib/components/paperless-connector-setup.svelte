@@ -143,7 +143,7 @@
         <Field
             label="API key"
             id="paperless-key"
-            help="Generate an API token in paperless-ngx under Settings, API.">
+            help="Generate an API token in paperless-ngx under Settings, API. Its user needs permission to view users, documents, tags, correspondents, document types, storage paths and custom fields.">
             {#snippet children({ describedBy, invalid })}
                 <Input
                     id="paperless-key"

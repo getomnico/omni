@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from omni_connector.models import SyncMode
 from paperless_connector.client import AuthenticationError, PaperlessError
 from paperless_connector.connector import PaperlessConnector
 from paperless_connector.models import PaperlessDocument
-
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -17,14 +17,13 @@ from paperless_connector.models import PaperlessDocument
 def _make_ctx(
     source_id: str = "src-1",
 ) -> MagicMock:
-    """Return a mock SyncContext that records emitted documents and sync outcomes.
-
-    NOTE: We intentionally do NOT set ``sync_mode`` on the mock — the real
-    ``SyncContext`` does not expose that attribute, so the connector must
-    not rely on it.
-    """
+    """Return a mock SyncContext that records emitted documents and sync outcomes."""
     ctx = MagicMock(spec=[])  # spec=[] prevents auto-attribute creation
     ctx.source_id = source_id
+    ctx.sync_mode = SyncMode.INCREMENTAL
+    ctx.sync_run_id = "run-1"
+    ctx.connector_state = {}
+    ctx.save_connector_state = AsyncMock()
     ctx.documents_scanned = 0
     ctx.documents_emitted = 0
     ctx.is_cancelled = MagicMock(return_value=False)
@@ -60,6 +59,8 @@ def _make_ctx(
     ctx.content_storage = MagicMock()
     ctx.content_storage.save = AsyncMock(return_value="content-id-123")
 
+    ctx.emit_group_membership = AsyncMock()
+    ctx.emit_deleted = AsyncMock()
     ctx.emit = AsyncMock(side_effect=_emit)
     ctx.increment_scanned = AsyncMock(side_effect=_increment_scanned)
     ctx.emit_error = AsyncMock(side_effect=_emit_error)
@@ -83,6 +84,8 @@ def _raw_doc(doc_id: int = 1, title: str = "Test Doc") -> dict[str, Any]:
         "document_type": None,
         "tags": [],
         "custom_fields": [],
+        "owner": None,
+        "permissions": {"view": {"users": [], "groups": []}},
     }
 
 
@@ -100,6 +103,20 @@ def _parsed_doc(doc_id: int = 1, title: str = "Test Doc") -> PaperlessDocument:
 
 VALID_CONFIG = {"base_url": "http://paperless.local"}
 VALID_CREDENTIALS = {"api_key": "token-abc"}
+
+
+@pytest.fixture(autouse=True)
+def _no_access_lookups():
+    """These tests cover the document flow. test_access.py covers access."""
+    client = "paperless_connector.connector.PaperlessClient"
+    with (
+        patch(f"{client}.list_users", new_callable=AsyncMock, return_value=[]),
+        patch(f"{client}.load_lookups", new_callable=AsyncMock),
+        patch(
+            f"{client}.list_document_access", new_callable=AsyncMock, return_value={}
+        ),
+    ):
+        yield
 
 
 async def _async_iter(items: list):

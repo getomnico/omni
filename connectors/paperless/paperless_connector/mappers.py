@@ -65,11 +65,16 @@ def generate_document_content(doc: PaperlessDocument) -> str:
     return result
 
 
+def document_external_id(source_id: str, doc_id: int) -> str:
+    return f"paperless:{source_id}:{doc_id}"
+
+
 def map_document_to_omni(
     doc: PaperlessDocument,
     content_id: str,
     source_id: str,
     base_url: str,
+    permissions: DocumentPermissions,
 ) -> Document:
     """Map a PaperlessDocument to an Omni Document."""
     url = f"{base_url.rstrip('/')}/documents/{doc.id}/details/"
@@ -99,7 +104,7 @@ def map_document_to_omni(
         extra["note_count"] = len(doc.notes)
 
     return Document(
-        external_id=f"paperless:{source_id}:{doc.id}",
+        external_id=document_external_id(source_id, doc.id),
         title=doc.title,
         content_id=content_id,
         metadata=DocumentMetadata(
@@ -112,6 +117,6 @@ def map_document_to_omni(
             path=doc.storage_path_name,
             extra=extra if extra else None,
         ),
-        permissions=DocumentPermissions(public=True),
+        permissions=permissions,
         attributes=attributes,
     )

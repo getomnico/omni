@@ -17,6 +17,25 @@ class PaperlessNote:
     user: str | None
 
 
+@dataclass(frozen=True)
+class PaperlessUser:
+    id: int
+    email: str | None
+    is_superuser: bool
+    can_view_documents: bool
+    group_ids: frozenset[int]
+
+
+@dataclass(frozen=True)
+class PaperlessDocumentAccess:
+    """Who a document belongs to and who it is shared with. An unowned document
+    is open to all paperless-ngx users."""
+
+    owner_id: int | None
+    view_user_ids: frozenset[int]
+    view_group_ids: frozenset[int]
+
+
 @dataclass
 class PaperlessDocument:
     id: int

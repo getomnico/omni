@@ -8,11 +8,19 @@ from typing import Any
 
 import httpx
 
-from .config import INITIAL_BACKOFF_SECONDS, MAX_RETRIES, PAGE_SIZE
+from .config import (
+    ACCESS_PAGE_SIZE,
+    ACCESS_TIMEOUT_SECONDS,
+    INITIAL_BACKOFF_SECONDS,
+    MAX_RETRIES,
+    PAGE_SIZE,
+)
 from .models import (
     PaperlessCustomField,
     PaperlessDocument,
+    PaperlessDocumentAccess,
     PaperlessNote,
+    PaperlessUser,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,7 +59,17 @@ class PaperlessClient:
         """Send a request with retry on rate-limit and transient server errors."""
         backoff = INITIAL_BACKOFF_SECONDS
         for attempt in range(MAX_RETRIES + 1):
-            resp = await self._client.request(method, path, **kwargs)
+            try:
+                resp = await self._client.request(method, path, **kwargs)
+            except httpx.TransportError as exc:
+                if attempt == MAX_RETRIES:
+                    raise PaperlessError(
+                        f"Request to {path} failed: {type(exc).__name__} {exc}"
+                    ) from exc
+                logger.warning("%s, retrying in %.1fs", type(exc).__name__, backoff)
+                await asyncio.sleep(backoff)
+                backoff *= 2
+                continue
 
             if resp.status_code == 429:
                 try:
@@ -91,7 +109,10 @@ class PaperlessClient:
         raise PaperlessError("Max retries exceeded")
 
     async def _iter_pages(
-        self, path: str, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield individual items from a paginated endpoint, one page at a time."""
         page = 1
@@ -99,7 +120,7 @@ class PaperlessClient:
         query.setdefault("page_size", PAGE_SIZE)
         while True:
             query["page"] = page
-            data = await self._request("GET", path, params=query)
+            data = await self._request("GET", path, params=query, **kwargs)
             for item in data.get("results", []):
                 yield item
             if not data.get("next"):
@@ -145,6 +166,20 @@ class PaperlessClient:
             self._custom_field_defs = {item["id"]: item["name"] for item in items}
         return self._custom_field_defs
 
+    async def load_lookups(self) -> None:
+        """Load the names that documents refer to by id."""
+        try:
+            await self.get_tags()
+            await self.get_correspondents()
+            await self.get_document_types()
+            await self.get_storage_paths()
+            await self.get_custom_field_definitions()
+        except AuthenticationError as exc:
+            raise PaperlessError(
+                "The API token's user needs the permissions to view tags, "
+                "correspondents, document types, storage paths and custom fields."
+            ) from exc
+
     # ── Document listing ────────────────────────────────────────────
 
     async def list_documents(
@@ -157,11 +192,58 @@ class PaperlessClient:
         Documents are streamed page-by-page so that only one page is held in
         memory at a time — safe for instances with tens of thousands of documents.
         """
-        params: dict[str, Any] = {"ordering": "modified"}
+        params: dict[str, Any] = {"ordering": "modified", "full_perms": "true"}
         if modified_after is not None:
             params["modified__gt"] = modified_after.isoformat()
         async for item in self._iter_pages("/api/documents/", params):
             yield item
+
+    async def get_documents(self, doc_ids: list[int]) -> AsyncIterator[dict[str, Any]]:
+        """Yield the raw documents with these ids, leaving out those that are gone."""
+        for start in range(0, len(doc_ids), PAGE_SIZE):
+            batch = doc_ids[start : start + PAGE_SIZE]
+            params = {"id__in": ",".join(map(str, batch)), "full_perms": "true"}
+            async for item in self._iter_pages("/api/documents/", params):
+                yield item
+
+    # ── Access ──────────────────────────────────────────────────────
+
+    async def list_users(self) -> list[PaperlessUser]:
+        try:
+            return [parse_user(raw) async for raw in self._iter_pages("/api/users/")]
+        except AuthenticationError as exc:
+            raise PaperlessError(
+                "Can't read the paperless-ngx users, who decide who can find a "
+                "document. The API token's user needs the permission to view users."
+            ) from exc
+
+    async def list_document_access(
+        self, doc_ids: list[int] | None = None
+    ) -> dict[int, PaperlessDocumentAccess]:
+        """Return who can open each document, for all documents or the given ones."""
+        params: dict[str, Any] = {
+            "ordering": "id",
+            "full_perms": "true",
+            "fields": "id,owner,permissions",
+            "page_size": ACCESS_PAGE_SIZE,
+        }
+        if doc_ids is None:
+            pages = [params]
+        else:
+            pages = [
+                {
+                    **params,
+                    "id__in": ",".join(map(str, doc_ids[start : start + PAGE_SIZE])),
+                }
+                for start in range(0, len(doc_ids), PAGE_SIZE)
+            ]
+        return {
+            raw["id"]: parse_document_access(raw)
+            for query in pages
+            async for raw in self._iter_pages(
+                "/api/documents/", query, timeout=ACCESS_TIMEOUT_SECONDS
+            )
+        }
 
     # ── Document parsing ────────────────────────────────────────────
 
@@ -250,6 +332,33 @@ class PaperlessClient:
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
+
+
+def parse_user(raw: dict[str, Any]) -> PaperlessUser:
+    # Listed as "view_document" or "documents.view_document".
+    codenames = {
+        permission.rsplit(".", 1)[-1]
+        for permission in [*raw["user_permissions"], *raw["inherited_permissions"]]
+    }
+    return PaperlessUser(
+        id=raw["id"],
+        email=raw["email"] or None,
+        is_superuser=raw["is_superuser"],
+        can_view_documents=raw["is_active"]
+        and (raw["is_superuser"] or "view_document" in codenames),
+        group_ids=frozenset(raw["groups"]),
+    )
+
+
+def parse_document_access(raw: dict[str, Any]) -> PaperlessDocumentAccess:
+    """Fails if the owner or the permissions are missing, as a document without
+    an owner is open to everyone."""
+    view = raw["permissions"]["view"]
+    return PaperlessDocumentAccess(
+        owner_id=raw["owner"],
+        view_user_ids=frozenset(view["users"]),
+        view_group_ids=frozenset(view["groups"]),
+    )
 
 
 def _parse_dt(value: str | None) -> datetime | None:

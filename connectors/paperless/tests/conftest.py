@@ -10,6 +10,7 @@ import logging
 import socket
 import threading
 import time
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -57,10 +58,50 @@ class MockPaperlessAPI:
     def __init__(self) -> None:
         self.documents: list[dict[str, Any]] = []
         self.should_fail_auth: bool = False
+        self.users: list[dict[str, Any]] = []
+        self.can_read_users: bool = True
+        self.can_read_tags: bool = True
+        # Documents that the next listing of permissions leaves out.
+        self.skipped_once: set[int] = set()
 
     def reset(self) -> None:
         self.documents.clear()
         self.should_fail_auth = False
+        self.users = [
+            self.user(1, "ann"),
+            self.user(2, "bob"),
+            self.user(3, "root", is_superuser=True, permissions=[]),
+        ]
+        self.can_read_users = True
+        self.can_read_tags = True
+        self.skipped_once = set()
+
+    @staticmethod
+    def user(
+        user_id: int,
+        name: str,
+        *,
+        is_superuser: bool = False,
+        is_active: bool = True,
+        permissions: list[str] | None = None,
+        inherited: list[str] | None = None,
+        groups: list[int] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "id": user_id,
+            "username": name,
+            "email": f"{name.capitalize()}@example.com",
+            "is_superuser": is_superuser,
+            "is_active": is_active,
+            "user_permissions": (
+                ["view_document"] if permissions is None else permissions
+            ),
+            "inherited_permissions": inherited or [],
+            "groups": groups or [],
+        }
+
+    def document(self, doc_id: int) -> dict[str, Any]:
+        return next(doc for doc in self.documents if doc["id"] == doc_id)
 
     def add_document(
         self,
@@ -72,6 +113,9 @@ class MockPaperlessAPI:
         tags: list[int] | None = None,
         custom_fields: list[dict[str, Any]] | None = None,
         notes: list[dict[str, Any]] | None = None,
+        owner: int | None = 1,
+        view_users: list[int] | None = None,
+        view_groups: list[int] | None = None,
     ) -> None:
         self.documents.append(
             {
@@ -89,6 +133,11 @@ class MockPaperlessAPI:
                 "archive_serial_number": doc_id,
                 "custom_fields": custom_fields or [],
                 "notes": notes or [],
+                "owner": owner,
+                "permissions": {
+                    "view": {"users": view_users or [], "groups": view_groups or []},
+                    "change": {"users": [], "groups": []},
+                },
             }
         )
 
@@ -104,12 +153,15 @@ class MockPaperlessAPI:
             return None
 
         def _paginated(items: list[dict[str, Any]], request: Request) -> JSONResponse:
+            # Small pages, so that every list has several.
+            size = min(int(request.query_params.get("page_size", "25")), 2)
+            start = (int(request.query_params.get("page", "1")) - 1) * size
             return JSONResponse(
                 {
                     "count": len(items),
-                    "next": None,
+                    "next": "next page" if start + size < len(items) else None,
                     "previous": None,
-                    "results": items,
+                    "results": items[start : start + size],
                 }
             )
 
@@ -121,12 +173,42 @@ class MockPaperlessAPI:
             err = _check_auth(request)
             if err:
                 return err
-            return _paginated(mock.documents, request)
+            params = request.query_params
+            docs = mock.documents
+            if "permissions" in params.get("fields", ""):
+                docs = [d for d in docs if d["id"] not in mock.skipped_once]
+                mock.skipped_once = set()
+            if "id__in" in params:
+                wanted = {int(doc_id) for doc_id in params["id__in"].split(",")}
+                docs = [d for d in docs if d["id"] in wanted]
+            if "modified__gt" in params:
+                since = datetime.fromisoformat(params["modified__gt"])
+                docs = [
+                    d for d in docs if datetime.fromisoformat(d["modified"]) > since
+                ]
+            if "full_perms" not in params:
+                docs = [
+                    {k: v for k, v in d.items() if k != "permissions"} for d in docs
+                ]
+            if "fields" in params:
+                fields = params["fields"].split(",")
+                docs = [{k: v for k, v in d.items() if k in fields} for d in docs]
+            return _paginated(docs, request)
+
+        async def list_users(request: Request) -> JSONResponse:
+            err = _check_auth(request)
+            if err:
+                return err
+            if not mock.can_read_users:
+                return JSONResponse({"detail": "No permission."}, status_code=403)
+            return _paginated(mock.users, request)
 
         async def list_tags(request: Request) -> JSONResponse:
             err = _check_auth(request)
             if err:
                 return err
+            if not mock.can_read_tags:
+                return JSONResponse({"detail": "No permission."}, status_code=403)
             return _paginated(MOCK_TAGS, request)
 
         async def list_correspondents(request: Request) -> JSONResponse:
@@ -156,6 +238,7 @@ class MockPaperlessAPI:
         routes = [
             Route("/api/", api_root),
             Route("/api/documents/", list_documents),
+            Route("/api/users/", list_users),
             Route("/api/tags/", list_tags),
             Route("/api/correspondents/", list_correspondents),
             Route("/api/document_types/", list_document_types),
