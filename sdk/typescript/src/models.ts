@@ -601,3 +601,18 @@ export const SdkSourceSyncDataSchema = z.object({
   user_blacklist: z.array(z.string()).nullable().default(null),
 });
 export type SdkSourceSyncData = z.infer<typeof SdkSourceSyncDataSchema>;
+
+export const DocumentIdsPageSchema = z.object({
+  document_ids: z.array(z.string()),
+  done: z.boolean(),
+});
+export type DocumentIdsPage = z.infer<typeof DocumentIdsPageSchema>;
+
+/**
+ * `wait`: too many at once, so a later complete sync decides.
+ * `nothing_seen`: the sync saw nothing at all, which looks like a fault.
+ */
+export const UnseenDecisionSchema = z.enum(['remove', 'wait', 'nothing_seen']);
+export type UnseenDecision = z.infer<typeof UnseenDecisionSchema>;
+
+export const UnseenDecisionResponseSchema = z.object({ decision: UnseenDecisionSchema });

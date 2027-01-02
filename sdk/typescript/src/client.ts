@@ -3,11 +3,15 @@ import { join } from 'node:path';
 
 import { SdkClientError, ConfigurationError } from './errors.js';
 import {
+  DocumentIdsPageSchema,
   SdkSourceSyncDataSchema,
+  UnseenDecisionResponseSchema,
   serializeConnectorEvent,
   type ConnectorEventPayload,
   type ConnectorManifest,
+  type DocumentIdsPage,
   type SdkSourceSyncData,
+  type UnseenDecision,
 } from './models.js';
 
 // Extraction can OCR a scanned file for minutes, and the AI service stops
@@ -239,6 +243,67 @@ export class SdkClient {
         response.status
       );
     }
+  }
+
+  /**
+   * One page of the ids Omni holds for the sync's source, after the id `after`.
+   * Leaves out documents indexed since the sync started.
+   */
+  async listDocuments(syncRunId: string, after: string | null): Promise<DocumentIdsPage> {
+    const query = after === null ? '' : `?${new URLSearchParams({ after })}`;
+    const response = await this.get(`/sdk/sync/${syncRunId}/documents${query}`);
+    if (!response.ok) {
+      const text = await response.text();
+      throw new SdkClientError(
+        `Failed to list documents: ${response.status} - ${text}`,
+        response.status
+      );
+    }
+    return DocumentIdsPageSchema.parse(await response.json());
+  }
+
+  /** Report documents of the source that the sync didn't see. */
+  async addUnseenDocuments(syncRunId: string, documentIds: string[]): Promise<void> {
+    const response = await this.post(`/sdk/sync/${syncRunId}/unseen`, {
+      document_ids: documentIds,
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new SdkClientError(
+        `Failed to report unseen documents: ${response.status} - ${text}`,
+        response.status
+      );
+    }
+  }
+
+  /** Ask whether the reported documents can be removed. */
+  async decideUnseenDocuments(
+    syncRunId: string,
+    seen: number,
+    unseen: number
+  ): Promise<UnseenDecision> {
+    const response = await this.post(`/sdk/sync/${syncRunId}/unseen/decide`, { seen, unseen });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new SdkClientError(
+        `Failed to decide about unseen documents: ${response.status} - ${text}`,
+        response.status
+      );
+    }
+    return UnseenDecisionResponseSchema.parse(await response.json()).decision;
+  }
+
+  /** Remove the next page of documents that the decision cleared. */
+  async removeUnseenDocuments(syncRunId: string): Promise<DocumentIdsPage> {
+    const response = await this.post(`/sdk/sync/${syncRunId}/unseen/remove`);
+    if (!response.ok) {
+      const text = await response.text();
+      throw new SdkClientError(
+        `Failed to remove unseen documents: ${response.status} - ${text}`,
+        response.status
+      );
+    }
+    return DocumentIdsPageSchema.parse(await response.json());
   }
 
   async incrementScanned(syncRunId: string): Promise<void> {

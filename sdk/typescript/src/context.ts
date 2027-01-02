@@ -4,6 +4,7 @@ import {
   SyncMode,
   UserFilterMode,
   type Document,
+  type DocumentIdsPage,
   type DocumentMetadata,
   type DocumentPermissions,
   type ConnectorEventPayload,
@@ -16,6 +17,8 @@ import { ContentStorage } from './storage.js';
 import { getLogger } from './logger.js';
 
 const logger = getLogger('sdk:context');
+
+const UNSEEN_PAGE_SIZE = 1_000;
 
 /** Buffer thresholds (size, timeMs) per sync mode. `null` timeMs = flush-on-emit. */
 function thresholdsFor(syncMode: SyncMode): { size: number; timeMs: number | null } {
@@ -39,6 +42,8 @@ export class SyncContext {
   private readonly bufferTimeThresholdMs: number | null;
   private eventBuffer: ConnectorEventPayload[] = [];
   private oldestEventAt: number | null = null;
+  private readonly seen = new Set<string>();
+  private readonly deleted = new Set<string>();
   private readonly _sourceType: string | null;
   private readonly _userFilterMode: UserFilterMode;
   private readonly _userWhitelist: ReadonlySet<string>;
@@ -182,6 +187,7 @@ export class SyncContext {
       permissions: doc.permissions ?? { public: false, users: [], groups: [] },
       attributes: doc.attributes,
     };
+    this.seen.add(doc.external_id);
     await this.bufferEvent(event);
     this._documentsEmitted++;
   }
@@ -201,6 +207,7 @@ export class SyncContext {
       permissions: doc.permissions,
       attributes: doc.attributes,
     };
+    this.seen.add(doc.external_id);
     await this.bufferEvent(event);
     this._documentsEmitted++;
   }
@@ -212,7 +219,68 @@ export class SyncContext {
       source_id: this._sourceId,
       document_id: externalId,
     };
+    this.seen.delete(externalId);
+    this.deleted.add(externalId);
     await this.bufferEvent(event);
+  }
+
+  /**
+   * Note documents that are in the app but that this sync doesn't emit, such as
+   * unchanged ones and ones it couldn't read. Only needed before `removeUnseen()`.
+   * Emitted documents count by themselves.
+   */
+  markSeen(externalIds: Iterable<string>): void {
+    for (const id of externalIds) this.seen.add(id);
+  }
+
+  /**
+   * Remove the source's documents that this sync neither emitted nor marked as seen.
+   *
+   * Call it once, at the end of a sync that listed everything in the app. Don't call
+   * it when any listing failed or was cut short, or when the sync only asked for
+   * changes.
+   *
+   * Returns the ids of the removed documents, so that the connector can forget them.
+   * Others may stay for now: nothing is removed in a resumed, cancelled or realtime
+   * sync or when the sync saw nothing, and a large drop waits for a later sync to
+   * confirm it.
+   */
+  async removeUnseen(): Promise<string[]> {
+    if (this._isResume || this._syncMode === SyncMode.REALTIME || this.isCancelled()) {
+      return [];
+    }
+    await this.flush();
+
+    const unseen: string[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const page: DocumentIdsPage = await this.client.listDocuments(this._syncRunId, after);
+      for (const id of page.document_ids) {
+        if (!this.seen.has(id) && !this.deleted.has(id)) unseen.push(id);
+      }
+      if (page.done) break;
+      after = page.document_ids[page.document_ids.length - 1];
+    }
+    for (let start = 0; start < unseen.length; start += UNSEEN_PAGE_SIZE) {
+      await this.client.addUnseenDocuments(
+        this._syncRunId,
+        unseen.slice(start, start + UNSEEN_PAGE_SIZE)
+      );
+    }
+
+    const decision = await this.client.decideUnseenDocuments(
+      this._syncRunId,
+      this.seen.size,
+      unseen.length
+    );
+    const removed: string[] = [];
+    if (decision !== 'remove') return removed;
+    while (!this.isCancelled()) {
+      const page = await this.client.removeUnseenDocuments(this._syncRunId);
+      for (const id of page.document_ids) removed.push(id);
+      if (page.done) break;
+    }
+    return removed;
   }
 
   async emitGroupMembership(

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Iterable
 from typing import Any
 
 from .client import SdkClient
@@ -14,11 +15,14 @@ from .models import (
     PersonSyncEvent,
     PersonSyncRecord,
     SyncMode,
+    UnseenDecision,
     UserFilterMode,
 )
 from .storage import ContentStorage
 
 logger = logging.getLogger(__name__)
+
+_UNSEEN_PAGE_SIZE = 1_000
 
 
 def _thresholds_for(sync_mode: SyncMode) -> tuple[int, float | None]:
@@ -79,6 +83,8 @@ class SyncContext:
         )
         self._event_buffer: list[ConnectorEvent] = []
         self._oldest_event_at: float | None = None
+        self._seen: set[str] = set()
+        self._deleted: set[str] = set()
 
     @property
     def sync_run_id(self) -> str:
@@ -185,6 +191,7 @@ class SyncContext:
             permissions=doc.permissions,
             attributes=doc.attributes,
         )
+        self._seen.add(doc.external_id)
         await self._buffer_event(event)
         self._documents_emitted += 1
 
@@ -202,6 +209,7 @@ class SyncContext:
             permissions=doc.permissions,
             attributes=doc.attributes,
         )
+        self._seen.add(doc.external_id)
         await self._buffer_event(event)
         self._documents_emitted += 1
 
@@ -213,7 +221,68 @@ class SyncContext:
             source_id=self._source_id,
             document_id=external_id,
         )
+        self._seen.discard(external_id)
+        self._deleted.add(external_id)
         await self._buffer_event(event)
+
+    def mark_seen(self, external_ids: Iterable[str]) -> None:
+        """Note documents that are in the app but that this sync doesn't emit.
+
+        Such as unchanged ones and ones it couldn't read. Only needed before
+        `remove_unseen()`. Emitted documents count by themselves.
+        """
+        self._seen.update(external_ids)
+
+    async def remove_unseen(self) -> list[str]:
+        """Remove the source's documents that this sync neither emitted nor marked as seen.
+
+        Call it once, at the end of a sync that listed everything in the app. Don't
+        call it when any listing failed or was cut short, or when the sync only asked
+        for changes.
+
+        Returns the ids of the removed documents, so that the connector can forget
+        them. Others may stay for now: nothing is removed in a resumed, cancelled or
+        realtime sync or when the sync saw nothing, and a large drop waits for a later
+        sync to confirm it.
+        """
+        if (
+            self._is_resume
+            or self._sync_mode == SyncMode.REALTIME
+            or self.is_cancelled()
+        ):
+            return []
+        await self.flush()
+
+        run = self._sync_run_id
+        unseen: list[str] = []
+        after: str | None = None
+        while True:
+            page = await self._client.list_documents(run, after)
+            unseen += [
+                id
+                for id in page.document_ids
+                if id not in self._seen and id not in self._deleted
+            ]
+            if page.done:
+                break
+            after = page.document_ids[-1]
+        for start in range(0, len(unseen), _UNSEEN_PAGE_SIZE):
+            await self._client.add_unseen_documents(
+                run, unseen[start : start + _UNSEEN_PAGE_SIZE]
+            )
+
+        decision = await self._client.decide_unseen_documents(
+            run, len(self._seen), len(unseen)
+        )
+        removed: list[str] = []
+        if decision != UnseenDecision.REMOVE:
+            return removed
+        while not self.is_cancelled():
+            page = await self._client.remove_unseen_documents(run)
+            removed += page.document_ids
+            if page.done:
+                break
+        return removed
 
     async def emit_group_membership(
         self,

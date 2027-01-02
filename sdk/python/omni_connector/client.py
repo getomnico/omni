@@ -7,7 +7,13 @@ from pydantic import ValidationError
 
 from .config import SdkConfig, read_connector_secret
 from .exceptions import SdkClientError, ServiceOverloadedError
-from .models import ConnectorEvent, SdkSourceSyncData
+from .models import (
+    ConnectorEvent,
+    DocumentIdsPage,
+    SdkSourceSyncData,
+    UnseenDecision,
+    UnseenDecisionResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -324,6 +330,68 @@ class SdkClient:
             raise SdkClientError(
                 f"Failed to heartbeat: {response.status_code} - {response.text}"
             )
+
+    async def list_documents(
+        self, sync_run_id: str, after: str | None = None
+    ) -> DocumentIdsPage:
+        """One page of the ids Omni holds for the sync's source, after the id `after`.
+
+        Leaves out documents indexed since the sync started.
+        """
+        client = await self._get_client()
+        response = await client.get(
+            f"{self.base_url}/sdk/sync/{sync_run_id}/documents",
+            params={"after": after} if after is not None else None,
+        )
+        if not response.is_success:
+            raise SdkClientError(
+                f"Failed to list documents: {response.status_code} - {response.text}"
+            )
+        return DocumentIdsPage.model_validate_json(response.content)
+
+    async def add_unseen_documents(
+        self, sync_run_id: str, document_ids: list[str]
+    ) -> None:
+        """Report documents of the source that the sync didn't see."""
+        client = await self._get_client()
+        response = await client.post(
+            f"{self.base_url}/sdk/sync/{sync_run_id}/unseen",
+            json={"document_ids": document_ids},
+        )
+        if not response.is_success:
+            raise SdkClientError(
+                f"Failed to report unseen documents: "
+                f"{response.status_code} - {response.text}"
+            )
+
+    async def decide_unseen_documents(
+        self, sync_run_id: str, seen: int, unseen: int
+    ) -> UnseenDecision:
+        """Ask whether the reported documents can be removed."""
+        client = await self._get_client()
+        response = await client.post(
+            f"{self.base_url}/sdk/sync/{sync_run_id}/unseen/decide",
+            json={"seen": seen, "unseen": unseen},
+        )
+        if not response.is_success:
+            raise SdkClientError(
+                f"Failed to decide about unseen documents: "
+                f"{response.status_code} - {response.text}"
+            )
+        return UnseenDecisionResponse.model_validate_json(response.content).decision
+
+    async def remove_unseen_documents(self, sync_run_id: str) -> DocumentIdsPage:
+        """Remove the next page of documents that the decision cleared."""
+        client = await self._get_client()
+        response = await client.post(
+            f"{self.base_url}/sdk/sync/{sync_run_id}/unseen/remove"
+        )
+        if not response.is_success:
+            raise SdkClientError(
+                f"Failed to remove unseen documents: "
+                f"{response.status_code} - {response.text}"
+            )
+        return DocumentIdsPage.model_validate_json(response.content)
 
     async def increment_scanned(self, sync_run_id: str) -> None:
         """Increment scanned count and update heartbeat."""

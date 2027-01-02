@@ -5,7 +5,9 @@ pub mod mcp_adapter;
 pub mod models;
 pub mod server;
 
-pub use client::{SdkClient, SdkError, SdkResult, build_connector_url};
+pub use client::{
+    DocumentIdsPage, SdkClient, SdkError, SdkResult, UnseenDecision, build_connector_url,
+};
 pub use connector::{Connector, SyncRequestValidationError};
 pub use context::SyncContext;
 pub use mcp_adapter::{
