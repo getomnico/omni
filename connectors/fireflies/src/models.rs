@@ -1,7 +1,9 @@
-use omni_connector_sdk::{ConnectorEvent, DocumentMetadata, DocumentPermissions};
+use omni_connector_sdk::{
+    ConnectorEvent, DocumentAttributes, DocumentMetadata, DocumentPermissions,
+};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -140,6 +142,26 @@ impl Transcript {
         content.trim().to_string()
     }
 
+    /// The values of the `organizer:` and `participant:` search operators.
+    fn attributes(&self) -> DocumentAttributes {
+        let mut attributes = HashMap::new();
+        if let Some(organizer) = self.organizer_email.as_deref().and_then(normalize_email) {
+            attributes.insert("organizer".to_string(), json!(organizer));
+        }
+        let participants: BTreeSet<String> = self
+            .participants
+            .iter()
+            .flatten()
+            // Some entries hold several addresses.
+            .flat_map(|entry| entry.split(','))
+            .filter_map(normalize_email)
+            .collect();
+        if !participants.is_empty() {
+            attributes.insert("participants".to_string(), json!(participants));
+        }
+        attributes
+    }
+
     pub fn to_connector_event(
         &self,
         sync_run_id: String,
@@ -218,7 +240,36 @@ impl Transcript {
             content_id,
             metadata,
             permissions,
-            attributes: None,
+            attributes: Some(self.attributes()),
         }
+    }
+}
+
+/// Omni stores addresses in lower case.
+fn normalize_email(email: &str) -> Option<String> {
+    let email = email.trim().to_lowercase();
+    email.contains('@').then_some(email)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn organizer_and_participants_can_be_searched_for() {
+        let transcript: Transcript = serde_json::from_value(json!({
+            "id": "1",
+            "organizer_email": "Organizer@example.com",
+            "participants": ["alice@example.com", "guest@example.org,Alice@example.com"],
+        }))
+        .unwrap();
+
+        let attributes = transcript.attributes();
+
+        assert_eq!(attributes["organizer"], "organizer@example.com");
+        assert_eq!(
+            attributes["participants"],
+            json!(["alice@example.com", "guest@example.org"])
+        );
     }
 }
