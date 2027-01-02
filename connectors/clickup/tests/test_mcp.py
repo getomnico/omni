@@ -107,7 +107,10 @@ async def test_manifest_does_not_discover_without_authenticated_bootstrap() -> N
     manifest = await connector.get_manifest("http://connector")
 
     assert manifest.mcp_enabled is True
-    assert [action.name for action in manifest.actions] == ["search_spaces"]
+    assert [action.name for action in manifest.actions] == [
+        "search_spaces",
+        "validate_credentials",
+    ]
     assert manifest.resources == []
     assert manifest.prompts == []
 
