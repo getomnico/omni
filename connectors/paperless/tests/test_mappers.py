@@ -2,8 +2,15 @@
 
 from datetime import datetime, timezone
 
+from omni_connector import DocumentPermissions
 from paperless_connector.mappers import generate_document_content, map_document_to_omni
-from paperless_connector.models import PaperlessCustomField, PaperlessDocument, PaperlessNote
+from paperless_connector.models import (
+    PaperlessCustomField,
+    PaperlessDocument,
+    PaperlessNote,
+)
+
+PERMISSIONS = DocumentPermissions(users=["ann@example.com"])
 
 
 def _make_doc(**kwargs: object) -> PaperlessDocument:
@@ -199,72 +206,99 @@ class TestGenerateDocumentContent:
 class TestMapDocumentToOmni:
     def test_external_id_format(self) -> None:
         doc = _make_doc(id=42)
-        omni_doc = map_document_to_omni(doc, "cid-1", "src-1", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid-1", "src-1", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.external_id == "paperless:src-1:42"
 
     def test_title_preserved(self) -> None:
         doc = _make_doc(title="My Document")
-        omni_doc = map_document_to_omni(doc, "cid-1", "src-1", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid-1", "src-1", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.title == "My Document"
 
     def test_content_id_set(self) -> None:
         doc = _make_doc()
-        omni_doc = map_document_to_omni(doc, "content-abc", "src-1", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "content-abc", "src-1", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.content_id == "content-abc"
 
     def test_url_includes_document_id(self) -> None:
         doc = _make_doc(id=7)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.example.com")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.example.com", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
-        assert omni_doc.metadata.url == "http://paperless.example.com/documents/7/details/"
+        assert (
+            omni_doc.metadata.url == "http://paperless.example.com/documents/7/details/"
+        )
 
     def test_url_trailing_slash_normalised(self) -> None:
         doc = _make_doc(id=3)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.example.com/")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.example.com/", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
-        assert omni_doc.metadata.url == "http://paperless.example.com/documents/3/details/"
+        assert (
+            omni_doc.metadata.url == "http://paperless.example.com/documents/3/details/"
+        )
 
     def test_author_is_correspondent(self) -> None:
         doc = _make_doc(correspondent_name="Insurance Co")
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.author == "Insurance Co"
 
     def test_created_at_propagated(self) -> None:
         created = datetime(2024, 6, 1, tzinfo=timezone.utc)
         doc = _make_doc(created=created)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.created_at == created
 
-    def test_permissions_public(self) -> None:
+    def test_permissions_are_passed_on(self) -> None:
         doc = _make_doc()
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
-        assert omni_doc.permissions is not None
-        assert omni_doc.permissions.public is True
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
+        assert omni_doc.permissions == PERMISSIONS
 
     def test_attributes_contain_source_type(self) -> None:
         doc = _make_doc()
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert omni_doc.attributes["source_type"] == "paperless_ngx"
 
     def test_attributes_contain_paperless_id(self) -> None:
         doc = _make_doc(id=99)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert omni_doc.attributes["paperless_id"] == "99"
 
     def test_attributes_correspondent_and_type(self) -> None:
         doc = _make_doc(correspondent_name="ACME", document_type_name="Contract")
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert omni_doc.attributes["correspondent"] == "ACME"
         assert omni_doc.attributes["document_type"] == "Contract"
 
     def test_attributes_tags(self) -> None:
         doc = _make_doc(tag_names=["alpha", "beta"])
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert omni_doc.attributes["tags"] == "alpha, beta"
 
@@ -275,7 +309,9 @@ class TestMapDocumentToOmni:
             tag_names=[],
             original_file_name=None,
         )
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert "correspondent" not in omni_doc.attributes
         assert "document_type" not in omni_doc.attributes
@@ -284,19 +320,25 @@ class TestMapDocumentToOmni:
 
     def test_storage_path_in_metadata_path(self) -> None:
         doc = _make_doc(storage_path_name="Archive/Finance")
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.path == "Archive/Finance"
 
     def test_archive_serial_number_in_attributes(self) -> None:
         doc = _make_doc(archive_serial_number=123)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert omni_doc.attributes["archive_serial_number"] == "123"
 
     def test_archive_serial_number_absent_when_none(self) -> None:
         doc = _make_doc(archive_serial_number=None)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.attributes is not None
         assert "archive_serial_number" not in omni_doc.attributes
 
@@ -307,7 +349,9 @@ class TestMapDocumentToOmni:
                 PaperlessCustomField(name="Empty", value=None),
             ]
         )
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.extra is not None
         assert omni_doc.metadata.extra["custom_fields"] == {"Invoice Number": "INV-001"}
@@ -319,14 +363,18 @@ class TestMapDocumentToOmni:
                 PaperlessNote(note="B", created=None, user=None),
             ]
         )
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.extra is not None
         assert omni_doc.metadata.extra["note_count"] == 2
 
     def test_extra_is_none_when_no_extra_data(self) -> None:
         doc = _make_doc(custom_fields=[], notes=[])
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.extra is None
 
@@ -335,12 +383,16 @@ class TestMapDocumentToOmni:
             custom_fields=[PaperlessCustomField(name="Optional", value=None)],
             notes=[],
         )
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.extra is None
 
     def test_no_storage_path_means_no_path(self) -> None:
         doc = _make_doc(storage_path_name=None)
-        omni_doc = map_document_to_omni(doc, "cid", "src", "http://paperless.local")
+        omni_doc = map_document_to_omni(
+            doc, "cid", "src", "http://paperless.local", PERMISSIONS
+        )
         assert omni_doc.metadata is not None
         assert omni_doc.metadata.path is None

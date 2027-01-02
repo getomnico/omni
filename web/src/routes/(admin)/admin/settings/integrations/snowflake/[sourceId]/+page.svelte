@@ -27,8 +27,6 @@
     let syncEnabled = $state(untrack(() => data.config.syncEnabled))
     let mcpEnabled = $state(untrack(() => data.config.mcpEnabled))
     let includeTags = $state(untrack(() => data.config.includeTags))
-    let writeToolsEnabled = $state(untrack(() => data.config.writeToolsEnabled))
-    let readOnly = $state(untrack(() => data.config.readOnly))
     let submitting = $state(false)
     let skipUnsavedCheck = $state(false)
     let accountUrl = $state(untrack(() => data.config.accountUrl))
@@ -44,8 +42,6 @@
             syncEnabled !== data.config.syncEnabled ||
             mcpEnabled !== data.config.mcpEnabled ||
             includeTags !== data.config.includeTags ||
-            writeToolsEnabled !== data.config.writeToolsEnabled ||
-            readOnly !== data.config.readOnly ||
             accountUrl !== data.config.accountUrl ||
             warehouse !== data.config.warehouse ||
             role !== data.config.role ||
@@ -300,24 +296,8 @@
                                 aria-invalid={invalid} />
                         {/snippet}
                     </Field>
-                    <SettingRows>
-                        <SettingRow label="Permit write-capable tools" for="writeToolsEnabled">
-                            <Switch
-                                id="writeToolsEnabled"
-                                name="writeToolsEnabled"
-                                bind:checked={writeToolsEnabled} />
-                        </SettingRow>
-                        <SettingRow label="Keep source read-only" for="readOnly">
-                            <Switch id="readOnly" name="readOnly" bind:checked={readOnly} />
-                        </SettingRow>
-                    </SettingRows>
                 {:else}
                     <input type="hidden" name="mcpEndpointUrl" value={mcpEndpointUrl} />
-                    <input
-                        type="hidden"
-                        name="writeToolsEnabled"
-                        value={writeToolsEnabled ? 'true' : 'false'} />
-                    <input type="hidden" name="readOnly" value={readOnly ? 'true' : 'false'} />
                 {/if}
             </div>
         </Section>
@@ -330,8 +310,6 @@
                 syncEnabled = data.config.syncEnabled
                 mcpEnabled = data.config.mcpEnabled
                 includeTags = data.config.includeTags
-                writeToolsEnabled = data.config.writeToolsEnabled
-                readOnly = data.config.readOnly
                 accountUrl = data.config.accountUrl
                 warehouse = data.config.warehouse
                 role = data.config.role

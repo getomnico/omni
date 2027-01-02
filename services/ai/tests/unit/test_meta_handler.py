@@ -38,6 +38,8 @@ CONNECTOR_MANAGER_URL = "http://connector-manager.test"
 
 async def _make_handler(
     actions: list[ConnectorAction],
+    *,
+    allow_writes: bool = True,
 ) -> ConnectorToolHandler:
     """Build a handler by serving the actions through connector-manager's
     ``/connectors`` endpoint, the same path production uses."""
@@ -50,6 +52,7 @@ async def _make_handler(
             source_type=action.source_type,
             is_active=True,
             is_deleted=False,
+            config={"read_only": not allow_writes},
         )
         manifest = manifests.setdefault(
             action.source_type,
@@ -494,3 +497,52 @@ async def test_duplicate_source_type_actions_are_not_dropped():
 
     assert work_names == {"gmail__send_email"}
     assert personal_names == {"gmail__send_email__source_src_gmail_personal"}
+
+
+def _gmail_read_and_write() -> list[ConnectorAction]:
+    return [
+        _make_action("src-gmail-1", "gmail", "send_email", "Send an email via Gmail."),
+        _make_action(
+            "src-gmail-1", "gmail", "list_threads", "List email threads.", mode="read"
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_load_tool_cannot_load_a_write_tool_with_writes_off():
+    handler = await _make_handler(_gmail_read_and_write(), allow_writes=False)
+    loaded: set[str] = set()
+    meta = MetaToolHandler(handler, loaded, lambda _: None)
+
+    result = await meta.execute("load_tool", {"tool_name": "gmail__send_email"}, _ctx())
+
+    assert result.is_error
+    assert "Unknown tool" in result.content[0]["text"]
+    assert loaded == set()
+
+
+@pytest.mark.asyncio
+async def test_load_tool_set_loads_only_reads_with_writes_off():
+    handler = await _make_handler(_gmail_read_and_write(), allow_writes=False)
+    loaded: set[str] = set()
+
+    async def on_load(_newly: set[str]) -> None:
+        return None
+
+    meta = MetaToolHandler(handler, loaded, on_load)
+    result = await meta.execute("load_tool_set", {"source_type": "gmail"}, _ctx())
+
+    assert not result.is_error
+    assert loaded == {"gmail__list_threads"}
+
+
+@pytest.mark.asyncio
+async def test_tool_search_never_returns_a_write_tool_with_writes_off():
+    handler = await _make_handler(_gmail_read_and_write(), allow_writes=False)
+    # The searcher's index may still hold the tool from before the switch went off.
+    searcher = _FakeSearcherClient(tool_names=["gmail__send_email"])
+    meta = MetaToolHandler(handler, set(), lambda _: None, searcher_client=searcher)
+
+    await meta.execute("tool_search", {"query": "send email"}, _ctx())
+
+    assert "tool:gmail__send_email" not in searcher.searches[0].allowed_ids

@@ -27,8 +27,6 @@
     let mcpClientId = $state('')
     let mcpClientSecret = $state('')
     let mcpEnabled = $state(false)
-    let writeToolsEnabled = $state(false)
-    let readOnly = $state(true)
     let syncEnabled = $state(true)
     let submitting = $state(false)
 
@@ -94,8 +92,6 @@
                         mcp_enabled: mcpEnabled,
                         mcp_endpoint_url: mcpEnabled ? mcpEndpoint.trim() : null,
                         oauth_issuer_url: mcpEnabled ? normalizedAccount : null,
-                        write_tools_enabled: mcpEnabled && writeToolsEnabled,
-                        read_only: !mcpEnabled || readOnly,
                     },
                 }),
             })
@@ -302,18 +298,6 @@
                             aria-invalid={invalid} />
                     {/snippet}
                 </Field>
-                <div class="flex items-center gap-2 text-sm">
-                    <Checkbox id="snowflake-write-tools" bind:checked={writeToolsEnabled} />
-                    <Label for="snowflake-write-tools" class="font-normal"
-                        >Enable write-capable MCP tools</Label>
-                </div>
-                {#if writeToolsEnabled}
-                    <div class="flex items-center gap-2 text-sm">
-                        <Checkbox id="snowflake-read-only" bind:checked={readOnly} />
-                        <Label for="snowflake-read-only" class="font-normal"
-                            >Keep source read-only</Label>
-                    </div>
-                {/if}
                 <InlineAlert
                     tone="info"
                     title="Snowflake MCP tools have not been discovered"

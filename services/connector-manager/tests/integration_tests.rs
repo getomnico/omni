@@ -92,6 +92,14 @@ async fn seed_source(pool: &sqlx::PgPool, source_type: &str, is_active: bool) ->
     id
 }
 
+async fn allow_write_tools(pool: &sqlx::PgPool, source_id: &str) {
+    sqlx::query("UPDATE sources SET config = config || '{\"read_only\": false}' WHERE id = $1")
+        .bind(source_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 async fn create_running_sync(pool: &sqlx::PgPool, source_id: &str) -> String {
     let repo = SyncRunRepository::new(pool);
     let sync_run = repo
@@ -1956,6 +1964,7 @@ async fn test_action_org_only_connector_uses_org_credential_with_user_id() {
     )
     .await;
     let source_id = seed_source(pool, "darwinbox", true).await;
+    allow_write_tools(pool, &source_id).await;
     seed_org_credential(pool, &source_id).await;
 
     let resp = server
@@ -2205,6 +2214,7 @@ async fn test_action_org_scope_never_uses_user_credential() {
     )
     .await;
     let source_id = seed_source(pool, "darwinbox", true).await;
+    allow_write_tools(pool, &source_id).await;
     seed_org_credential(pool, &source_id).await;
     seed_user_credential(pool, &source_id).await;
 
@@ -2247,6 +2257,7 @@ async fn test_action_admin_only_requires_admin_and_uses_org_credential() {
     )
     .await;
     let source_id = seed_source(pool, "darwinbox", true).await;
+    allow_write_tools(pool, &source_id).await;
     seed_org_credential(pool, &source_id).await;
     seed_user_credential(pool, &source_id).await;
 
@@ -2389,6 +2400,7 @@ async fn test_action_org_credential_write_requires_admin_role() {
     )
     .await;
     let source_id = seed_source(pool, "darwinbox", true).await;
+    allow_write_tools(pool, &source_id).await;
     seed_org_credential(pool, &source_id).await;
 
     // Regular user: write must be refused before any connector call.
@@ -2457,6 +2469,7 @@ async fn test_action_actor_scoped_write_allowed_for_regular_users() {
     )
     .await;
     let source_id = seed_source(pool, "darwinbox", true).await;
+    allow_write_tools(pool, &source_id).await;
     seed_org_credential(pool, &source_id).await;
 
     server
@@ -3054,6 +3067,95 @@ async fn pushed_source_is_never_synced_and_its_person_events_land_in_people() {
     assert!(!person_has_source_entry(pool, "grace@example.com", &source_id).await);
 
     processor_handle.abort();
+}
+
+/// Write actions stay off until an admin turns on "Allow write tools", for
+/// native actions as well as MCP tools.
+#[tokio::test]
+async fn test_native_write_refused_until_write_tools_allowed() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_action_manifest(
+        &fixture,
+        "darwinbox",
+        "darwinbox",
+        None,
+        ActionCredentialScope::User,
+        false,
+        ActionMode::Write,
+        true,
+    )
+    .await;
+    let source_id = seed_source(pool, "darwinbox", true).await;
+    seed_org_credential(pool, &source_id).await;
+    let request = json!({
+        "source_id": source_id,
+        "user_id": "01JGF7V3E0Y2R1X8P5Q7W9T4N6",
+        "action": "test_action",
+        "params": {},
+    });
+
+    let refused = server.post("/action").json(&request).await;
+    refused.assert_status(StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = refused.json();
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("read-only"),
+        "refusal must say the source is read-only: {body}"
+    );
+    assert!(fixture.mock_connector.get_action_requests().is_empty());
+
+    allow_write_tools(pool, &source_id).await;
+    server
+        .post("/action")
+        .json(&request)
+        .await
+        .assert_status(StatusCode::OK);
+    assert_eq!(fixture.mock_connector.get_action_requests().len(), 1);
+}
+
+/// The admin page shows "Allow write tools" only for connectors with writes.
+#[tokio::test]
+async fn test_source_detail_reports_write_tools() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server(&fixture);
+    let pool = fixture.state.db_pool.pool();
+
+    register_action_manifest(
+        &fixture,
+        "darwinbox",
+        "darwinbox",
+        None,
+        ActionCredentialScope::User,
+        false,
+        ActionMode::Write,
+        false,
+    )
+    .await;
+    register_action_manifest(
+        &fixture,
+        "zendesk",
+        "zendesk",
+        None,
+        ActionCredentialScope::User,
+        false,
+        ActionMode::Read,
+        false,
+    )
+    .await;
+    let writable = seed_source(pool, "darwinbox", true).await;
+    let read_only = seed_source(pool, "zendesk", true).await;
+
+    let body: serde_json::Value = server.get(&format!("/sources/{writable}")).await.json();
+    assert_eq!(body["has_write_tools"], true);
+    assert_eq!(body["source"]["id"], writable.as_str());
+
+    let body: serde_json::Value = server.get(&format!("/sources/{read_only}")).await.json();
+    assert_eq!(body["has_write_tools"], false);
 }
 
 #[tokio::test]

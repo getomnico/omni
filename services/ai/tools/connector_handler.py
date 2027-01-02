@@ -50,6 +50,14 @@ def connector_catalog_from_payload(payload: object) -> ConnectorCatalog:
     return catalog
 
 
+def source_allows_writes(source: Source) -> bool:
+    """Mirrors connector-manager: write tools stay off until an admin turns on
+    "Allow write tools", which stores `read_only: false`. Connector-manager
+    refuses the call anyway, but hiding the tools keeps the model from
+    offering a write it can't do."""
+    return source.config.get("read_only") is False
+
+
 def action_is_available_for_source(source: Source, action_origin: str) -> bool:
     allowed_origins = parse_allowed_action_origins(source.config)
     return allowed_origins is None or action_origin in allowed_origins
@@ -299,6 +307,12 @@ class ConnectorToolHandler:
                         raise TypeError("connector action name must be a string")
                     if not action_is_available_for_source(source, action_origin):
                         continue
+                    action_mode = action_def.get("mode", "write")
+                    if action_mode == "write" and (
+                        manifest.get("read_only") is True
+                        or not source_allows_writes(source)
+                    ):
+                        continue
                     actions.append(
                         ConnectorAction(
                             source_id=source.id,
@@ -309,7 +323,7 @@ class ConnectorToolHandler:
                             input_schema=action_def.get(
                                 "input_schema", {"type": "object", "properties": {}}
                             ),
-                            mode=action_def.get("mode", "write"),
+                            mode=action_mode,
                             required_scopes=action_def.get("required_scopes"),
                             admin_only=action_def.get("admin_only", False),
                             hidden=action_def.get("hidden", False),

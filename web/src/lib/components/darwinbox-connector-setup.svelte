@@ -1,6 +1,5 @@
 <script lang="ts">
     import { ConnectorSheet, Field, Section } from '$lib/components/app'
-    import { Checkbox } from '$lib/components/ui/checkbox'
     import darwinboxLogo from '$lib/images/icons/darwinbox.jpg'
     import { Input } from '$lib/components/ui/input'
     import * as Select from '$lib/components/ui/select'
@@ -30,7 +29,6 @@
     let authorizationCode = $state('')
     let refreshToken = $state('')
     let datasetKey = $state('')
-    let readOnly = $state(true)
     let participantEmails = $state('')
     let isSubmitting = $state(false)
 
@@ -67,7 +65,6 @@
                 .filter(Boolean)
             const config = buildDarwinboxConfig({
                 baseUrl,
-                readOnly,
                 participantMode: participants.length > 0 ? 'allowlist' : 'all',
                 participantEmails: participants,
             })
@@ -159,7 +156,6 @@
         authorizationCode = ''
         refreshToken = ''
         datasetKey = ''
-        readOnly = true
         participantEmails = ''
         isSubmitting = false
     }
@@ -348,12 +344,6 @@
     </Section>
     <Section title="3. Set access controls">
         <div class="space-y-4">
-            <div class="flex items-center gap-2">
-                <Checkbox id="darwinbox-read-only" bind:checked={readOnly} />
-                <label for="darwinbox-read-only" class="text-sm">
-                    Read-only mode (prevents all mutations)
-                </label>
-            </div>
             <Field
                 label="Approved action participant emails"
                 id="darwinbox-participants"
