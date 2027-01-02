@@ -161,6 +161,31 @@ describe('remote MCP probe network behavior', () => {
         expect(result.error).toBeUndefined()
     })
 
+    it('tells whether users can sign in to a server with OAuth', async () => {
+        const { remoteMcpOffersOAuth } = await import('./client')
+        const url = 'https://mcp.example.com/mcp'
+        const webPage = { status: 200, body: '<html></html>', headers: {} }
+        const notFound = { status: 404, body: '', headers: {} }
+
+        responseQueue.push({
+            status: 401,
+            body: '',
+            headers: { 'www-authenticate': 'Bearer resource_metadata="https://meta.example.com/"' },
+        })
+        enqueueJsonResponse({ authorization_servers: ['https://auth.example.com'] })
+        enqueueJsonResponse({
+            authorization_endpoint: 'https://auth.example.com/authorize',
+            token_endpoint: 'https://auth.example.com/token',
+        })
+        expect(await remoteMcpOffersOAuth(url)).toBe(true)
+
+        responseQueue.push(notFound, webPage, notFound)
+        expect(await remoteMcpOffersOAuth(url)).toBe(false)
+
+        lookupMock.mockRejectedValue(new Error('no address'))
+        expect(await remoteMcpOffersOAuth(url)).toBeNull()
+    })
+
     it('fails closed when DNS rebinding changes the resolved address before an MCP request', async () => {
         const { probeRemoteMcpServer } = await import('./client')
         lookupMock

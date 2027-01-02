@@ -6,7 +6,10 @@ vi.mock('$lib/server/authHelpers', () => ({
     requireAdmin: vi.fn(() => ({ user: { id: 'admin-1' } })),
 }))
 
-vi.mock('$lib/server/db/sources', () => ({ getSourceById: vi.fn(async () => null) }))
+vi.mock('$lib/server/db/sources', () => ({
+    getSourceById: vi.fn(async () => null),
+    getMcpOAuthCheck: vi.fn(async () => null),
+}))
 vi.mock('$lib/server/sources/tools', () => ({
     fetchToolConnectors: vi.fn(async () => []),
     getSourceTools: vi.fn(),

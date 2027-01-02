@@ -13,7 +13,7 @@ vi.mock('./index', () => ({
     },
 }))
 
-const { setSourceWritesAllowed, updateSourceById } = await import('./sources')
+const { getMcpOAuthCheck, setSourceWritesAllowed, updateSourceById } = await import('./sources')
 
 let db: PostgresJsDatabase<typeof schema>
 let userId: string
@@ -97,6 +97,19 @@ describe('Allow write tools', () => {
         await updateSourceById(id, { config: { base_url: 'https://acme.atlassian.net' } })
 
         expect(await configOf(id)).toEqual({ base_url: 'https://acme.atlassian.net' })
+    })
+})
+
+describe('getMcpOAuthCheck', () => {
+    it("reads Connector Manager's last check of the server", async () => {
+        const id = await addSource('acme', {}, 'remote_mcp')
+        expect(await getMcpOAuthCheck(id)).toBeNull()
+
+        const check = { endpoint_url: 'https://mcp.example.com/mcp', offered: true }
+        await db.execute(
+            sql`UPDATE sources SET connector_state = ${JSON.stringify({ oauth_check: check })}::jsonb WHERE id = ${id}`,
+        )
+        expect(await getMcpOAuthCheck(id)).toEqual(check)
     })
 })
 

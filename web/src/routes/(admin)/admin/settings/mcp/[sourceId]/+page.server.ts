@@ -9,7 +9,7 @@ import {
 } from '$lib/server/oauth/connectorOAuth'
 import { IntegrationType } from '$lib/types'
 import { fetchToolConnectors, getSourceTools } from '$lib/server/sources/tools'
-import { getSourceById } from '$lib/server/db/sources'
+import { getMcpOAuthCheck, getSourceById } from '$lib/server/db/sources'
 import type { SourceTools } from '$lib/types/source-tools'
 import type { PageServerLoad } from './$types'
 
@@ -86,6 +86,7 @@ export const load: PageServerLoad = async ({ locals, fetch, params }) => {
     return {
         source,
         tools,
+        oauthCheck: await getMcpOAuthCheck(source.id),
         manifest: { available: manifestAvailable, toolCount, resourceCount },
         oauth: {
             provider: oauthProvider,
