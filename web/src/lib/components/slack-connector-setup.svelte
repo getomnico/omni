@@ -97,6 +97,7 @@
     {open}
     title="Add Slack"
     logo={slackLogo}
+    guide="slack"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -129,7 +130,7 @@
                 label="App-level token"
                 id="app-token"
                 optional
-                help="Turns on realtime updates through Socket Mode. Create it under Basic Information, with the connections:write scope.">
+                help="Turns on realtime updates.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="app-token"

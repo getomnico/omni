@@ -57,9 +57,6 @@
             placeholder="https://docs.example.com"
             {disabled}
             required />
-        <p class="text-muted-foreground text-sm">
-            The starting URL to crawl from. Must be a valid HTTP or HTTPS URL.
-        </p>
     </div>
 
     <!-- Max Depth and Max Pages -->
@@ -87,7 +84,6 @@
                 bind:value={maxPages}
                 {disabled}
                 placeholder="10000" />
-            <p class="text-muted-foreground text-sm">Maximum pages to crawl</p>
         </div>
     </div>
 
@@ -111,7 +107,7 @@
                 bind:checked={includeSubdomains}
                 {disabled} />
             <Label for="includeSubdomains" class="cursor-pointer font-normal">
-                Include subdomains (e.g., crawl both docs.example.com and blog.example.com)
+                Include subdomains
             </Label>
         </div>
 
@@ -127,8 +123,7 @@
                     This site is on a private network
                 </Label>
                 <p class="text-muted-foreground text-sm">
-                    Turn this on for an internal site, such as a company wiki. Otherwise Omni only
-                    crawls public addresses.
+                    Turn this on for an internal site, such as a company wiki.
                 </p>
             </div>
         </div>
@@ -143,15 +138,12 @@
             bind:value={userAgent}
             placeholder="MyBot/1.0 (contact@example.com)"
             {disabled} />
-        <p class="text-muted-foreground text-sm">Custom user agent string for crawler requests</p>
     </div>
 
     <!-- Blacklist Patterns -->
     <div class="space-y-3">
         <Label>URL Blacklist Patterns</Label>
-        <p class="text-muted-foreground text-sm">
-            URL patterns to exclude (comma or newline separated)
-        </p>
+        <p class="text-muted-foreground text-sm">Pages to skip.</p>
 
         <div class="flex gap-2">
             <Input

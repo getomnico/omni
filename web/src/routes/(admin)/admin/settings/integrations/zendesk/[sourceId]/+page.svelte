@@ -8,6 +8,7 @@
         Section,
         SettingRow,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -103,16 +104,10 @@
     <Section title="Sync">
         <SettingRows>
             <SourcePauseRow bind:enabled />
-            <SettingRow
-                label="Sync tickets"
-                description="Index Zendesk Support tickets."
-                for="syncTickets">
+            <SettingRow label="Sync tickets" for="syncTickets">
                 <Switch id="syncTickets" name="syncTickets" bind:checked={syncTickets} />
             </SettingRow>
-            <SettingRow
-                label="Sync Help Center articles"
-                description="Index Help Center articles."
-                for="syncHelpCenter">
+            <SettingRow label="Sync Help Center articles" for="syncHelpCenter">
                 <Switch id="syncHelpCenter" name="syncHelpCenter" bind:checked={syncHelpCenter} />
             </SettingRow>
         </SettingRows>
@@ -122,7 +117,7 @@
         <Field
             label="Zendesk subdomain"
             id="subdomain"
-            help="https://{cfg.subdomain}.zendesk.com. To use a different Zendesk account, create a new source.">
+            help="To use a different Zendesk account, create a new source.">
             {#snippet children({ describedBy })}
                 <Input
                     id="subdomain"
@@ -135,6 +130,9 @@
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="zendesk" />
+        {/snippet}
         <div class="space-y-4">
             <Field label="Credential type" id="credentialType">
                 {#snippet children()}
@@ -169,10 +167,7 @@
                     {/snippet}
                 </Field>
 
-                <Field
-                    label="API token"
-                    id="apiToken"
-                    help="Created in Admin Center under Apps and integrations, then APIs, then Zendesk API, by an admin user.">
+                <Field label="API token" id="apiToken" help="An admin must create it.">
                     {#snippet children({ describedBy, invalid })}
                         <MaskedCredentialInput
                             id="apiToken"
@@ -187,7 +182,7 @@
                 <Field
                     label="Access token"
                     id="accessToken"
-                    help="An OAuth access token for this account with read access, belonging to an admin. Omni can't refresh it: when it expires, syncs fail until you save a new token.">
+                    help="Must belong to an admin. When it expires, syncs fail until you save a new one.">
                     {#snippet children({ describedBy, invalid })}
                         <MaskedCredentialInput
                             id="accessToken"

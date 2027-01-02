@@ -40,14 +40,8 @@
                     </code>
                 </div>
             {/if}
-            <p class="text-sm">
-                Windshift will show the exact read permissions Omni needs. The OAuth client is
-                registered automatically and uses PKCE; there is no client secret to configure.
-            </p>
-            <p class="text-muted-foreground text-xs">
-                Indexed content is private to your Omni account. Write actions request expanded
-                authorization when they are first used.
-            </p>
+
+            <p class="text-muted-foreground text-sm">Only you can find this content in Omni.</p>
         </div>
 
         <Dialog.Footer>

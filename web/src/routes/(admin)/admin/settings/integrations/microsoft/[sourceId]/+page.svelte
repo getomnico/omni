@@ -212,45 +212,22 @@
         </SettingRows>
     </Section>
 
-    <Section
-        title="User access"
-        description="Control which Microsoft 365 users get their data indexed.">
+    <Section title="User access" description="Choose whose data Omni indexes.">
         <div class="space-y-4">
             <RadioGroup.Root bind:value={userFilterMode} name="userFilterMode" disabled={!enabled}>
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="all" id="all" />
-                    <Label for="all">
-                        <div>
-                            <div class="text-sm font-medium">All users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Index data for all Microsoft 365 users
-                            </div>
-                        </div>
-                    </Label>
+                    <Label for="all">All users</Label>
                 </div>
 
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="whitelist" id="whitelist" />
-                    <Label for="whitelist">
-                        <div>
-                            <div class="text-sm font-medium">Specific users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Only index data from selected users
-                            </div>
-                        </div>
-                    </Label>
+                    <Label for="whitelist">Specific users</Label>
                 </div>
 
                 <div class="flex items-start space-x-3">
                     <RadioGroup.Item value="blacklist" id="blacklist" />
-                    <Label for="blacklist">
-                        <div>
-                            <div class="text-sm font-medium">Exclude users</div>
-                            <div class="text-muted-foreground text-sm">
-                                Index all users except selected ones
-                            </div>
-                        </div>
-                    </Label>
+                    <Label for="blacklist">Exclude users</Label>
                 </div>
             </RadioGroup.Root>
 

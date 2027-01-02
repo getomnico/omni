@@ -146,56 +146,26 @@
     {open}
     title="Add Microsoft 365"
     logo={microsoftLogo}
-    description="Connects OneDrive, Outlook, Outlook Calendar, SharePoint and Teams through one Azure AD app registration."
+    guide="microsoft365"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
     onCancel={handleCancel}>
     <Section title="1. Register the app">
-        <div class="text-muted-foreground space-y-3 text-sm">
-            <p>
-                Grant <span class="text-foreground font-medium">both</span> application permissions (used
-                for org-wide sync) and delegated permissions (used when individual users connect their
-                account for tools) on Microsoft Graph. Omni reuses the same client credentials for both
-                flows.
+        <div class="space-y-4">
+            <p class="text-muted-foreground text-sm">
+                Register an app in Microsoft Entra, then grant admin consent for its permissions.
             </p>
-            <div>
-                <p class="text-foreground font-medium">Application permissions</p>
-                <p>
-                    Files.Read.All, Sites.Read.All, Mail.Read, Calendars.Read, User.Read.All,
-                    Chat.Read.All, ChatMessage.Read.All
-                </p>
-            </div>
-            <div>
-                <p class="text-foreground font-medium">Delegated permissions</p>
-                <p>User.Read, Calendars.Read, Calendars.ReadWrite</p>
-            </div>
             {#if oauthRedirectUri}
-                <div class="space-y-1.5">
-                    <p class="text-foreground font-medium">Redirect URI</p>
-                    <p>
-                        Add it under <span class="text-foreground font-medium">Authentication</span>
-                        as a <span class="text-foreground font-medium">Web</span> platform redirect
-                        URI. Without it, users who click "Connect account" get
-                        <span class="font-mono">AADSTS500113</span>.
-                    </p>
-                    <CopyField value={oauthRedirectUri} label="redirect URI" />
-                </div>
+                <Field label="Redirect URI" id="ms-redirect-uri">
+                    <CopyField id="ms-redirect-uri" value={oauthRedirectUri} label="redirect URI" />
+                </Field>
             {/if}
-            <p>
-                Then select <span class="text-foreground font-medium">Grant admin consent</span> for
-                the tenant in Azure (App registrations, API permissions). Without consent, sources
-                authenticate but every sync fails with
-                <span class="font-mono">Insufficient privileges</span>.
-            </p>
         </div>
     </Section>
     <Section title="2. Paste credentials">
         <div class="space-y-4">
-            <Field
-                label="Tenant ID"
-                id="ms-tenant-id"
-                help="Find it in the Azure portal under Azure Active Directory, Overview.">
+            <Field label="Tenant ID" id="ms-tenant-id">
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="ms-tenant-id"
@@ -206,10 +176,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field
-                label="Application (client) ID"
-                id="ms-client-id"
-                help="The application (client) ID from your app registration.">
+            <Field label="Application (client) ID" id="ms-client-id">
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="ms-client-id"
@@ -220,10 +187,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field
-                label="Client secret"
-                id="ms-client-secret"
-                help="Create one under Certificates & secrets in your app registration.">
+            <Field label="Client secret" id="ms-client-secret">
                 {#snippet children({ describedBy, invalid })}
                     <Input
                         id="ms-client-secret"

@@ -930,9 +930,9 @@ Charts, tables and model-generated widgets rendered inside an assistant message.
 
 ### 4c.4 Sources: OAuth apps tab
 
-- **Layout**: PageHeader "Sources" (unchanged), this tab selected; the PageHeader primary button becomes "Add OAuth app". One Section, "OAuth apps", description "Client credentials that let people connect their own accounts."
+- **Layout**: PageHeader "Sources" (unchanged), this tab selected; the PageHeader primary button becomes "Add OAuth app". One Section, "OAuth apps", description "Client credentials that let users connect their own accounts."
 - **Components**: DataTable. Columns: App (logo `size-5` plus name), Client ID (`font-mono text-xs text-muted-foreground`, truncated), Connections (count, right-aligned), Added (date), row menu (Edit, Delete). Row click opens a Sheet titled with the app name: redirect URI as a CopyField, Client ID, Client secret as a secret input with "Replace", scopes as a DescriptionList; footer "Cancel", "Save changes". "Add OAuth app" opens the same Sheet with numbered Sections ("1. Register the app", "2. Paste credentials") and the footer "Cancel", "Add OAuth app".
-- **States**: loading TableSkeleton; empty is EmptyState `inline` in the table body ("No OAuth apps", "Add one so people can connect their own accounts."); load error is an InlineAlert above the table. Delete opens a ConfirmDialog: "Delete OAuth app "Google"?", "12 people lose their Google connection. This cannot be undone.", confirm "Delete OAuth app".
+- **States**: loading TableSkeleton; empty is EmptyState `inline` in the table body ("No OAuth apps", "Add one so users can connect their own accounts."); load error is an InlineAlert above the table. Delete opens a ConfirmDialog: "Delete OAuth app "Google"?", "12 people lose their Google connection. This cannot be undone.", confirm "Delete OAuth app".
 
 ### 4c.5 Sources: MCP servers tab
 
@@ -1090,7 +1090,7 @@ Error copy formula: **what happened** + **why, if known** + **what to do**. "Cou
 - **Submit button** is enabled by default and validates on click. It is disabled only while submitting.
 - **Test before save** for credentials: a "Test connection" `outline` button, at the left end of a Sheet footer or beside "Save changes" in the save bar, result shown as an InlineAlert (`info` on success with the detail found, `danger` on failure).
 - **Navigation with unsaved changes** asks "Discard changes?" via ConfirmDialog.
-- **Multi-step setup** (connector setup): numbered steps as Sections inside a Sheet or page ("1. Register the app", "2. Paste credentials"), reference values in CopyFields, sticky footer with the primary action.
+- **Multi-step setup** (connector setup): numbered steps as Sections inside a Sheet or page ("1. Register the app", "2. Paste credentials"), reference values in CopyFields, sticky footer with the primary action. The form holds only what the admin needs to fill it in: labels, placeholders, and one short line of help where a field is unclear. Longer explanations go in the docs, linked as "Setup guide" at the top (ConnectorSheet `guide`).
 
 ### 5.6 Permissions
 

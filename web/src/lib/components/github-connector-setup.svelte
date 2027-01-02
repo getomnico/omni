@@ -115,7 +115,7 @@
     {open}
     title="Add GitHub"
     logo={githubLogo}
-    description="Indexes repositories, issues, pull requests and discussions."
+    guide="github"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -129,7 +129,7 @@
                 target="_blank"
                 rel="noreferrer"
                 class="text-link hover:underline">GitHub token settings</a
-            >. It needs the <code>repo</code> and <code>read:org</code> scopes.
+            >.
         </p>
     </Section>
     <Section title="2. Paste credentials">
@@ -150,7 +150,7 @@
                 label="API URL"
                 id="github-api-url"
                 optional
-                help="Leave blank for github.com. For GitHub Enterprise Server use https://<host>/api/v3.">
+                help="Only for GitHub Enterprise Server: https://<host>/api/v3">
                 {#snippet children({ describedBy })}
                     <Input
                         id="github-api-url"
@@ -159,26 +159,15 @@
                         aria-describedby={describedBy} />
                 {/snippet}
             </Field>
-            <div class="flex items-start gap-2">
-                <Checkbox
-                    id="include-discussions"
-                    bind:checked={includeDiscussions}
-                    class="mt-0.5" />
-                <div class="flex flex-col gap-1">
-                    <label for="include-discussions" class="text-sm font-medium">
-                        Include discussions
-                    </label>
-                    <p class="text-muted-foreground text-sm">
-                        Index discussions in addition to issues and pull requests.
-                    </p>
-                </div>
+            <div class="flex items-center gap-2">
+                <Checkbox id="include-discussions" bind:checked={includeDiscussions} />
+                <label for="include-discussions" class="text-sm font-medium">
+                    Include discussions
+                </label>
             </div>
-            <div class="flex items-start gap-2">
-                <Checkbox id="include-forks" bind:checked={includeForks} class="mt-0.5" />
-                <div class="flex flex-col gap-1">
-                    <label for="include-forks" class="text-sm font-medium">Include forks</label>
-                    <p class="text-muted-foreground text-sm">Also index forked repositories.</p>
-                </div>
+            <div class="flex items-center gap-2">
+                <Checkbox id="include-forks" bind:checked={includeForks} />
+                <label for="include-forks" class="text-sm font-medium">Include forks</label>
             </div>
         </div>
     </Section>

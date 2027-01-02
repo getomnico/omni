@@ -112,7 +112,7 @@
     {open}
     title="Add filesystem"
     logo={filesLogo}
-    description="Indexes the files in a local directory and makes them searchable."
+    guide="filesystem"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
