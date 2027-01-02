@@ -32,13 +32,22 @@
 
     const entryUrl = (id: string) => `/api/memories/${encodeURIComponent(id)}`
 
+    async function readEntry(id: string): Promise<typeof entryState> {
+        const response = await fetch(entryUrl(id))
+        if (response.status === 404) return 'gone'
+        if (!response.ok) throw new Error(response.statusText)
+        const entry: MemoryInApproval = await response.json()
+        return holdsSavedText(message, entry) ? 'unchanged' : 'changed'
+    }
+
     async function checkEntry() {
         if (!saved?.created) return
-        const response = await fetch(entryUrl(saved.id))
-        if (response.status === 404) entryState = 'gone'
-        if (!response.ok) return
-        const entry: MemoryInApproval = await response.json()
-        entryState = holdsSavedText(message, entry) ? 'unchanged' : 'changed'
+        try {
+            entryState = await readEntry(saved.id)
+        } catch (error) {
+            // Without knowing what the entry holds now, Undo isn't offered.
+            console.error('Failed to read a saved memory:', error)
+        }
     }
 
     // The line appears while the call still runs, so this waits for its result.
@@ -53,9 +62,16 @@
         if (!saved) return
         undoing = true
         try {
-            const response = await fetch(entryUrl(saved.id), { method: 'DELETE' })
-            if (!response.ok && response.status !== 404) throw new Error(response.statusText)
-            entryState = 'gone'
+            // It may have been edited since the line was shown.
+            const current = await readEntry(saved.id)
+            if (current === 'unchanged') {
+                const response = await fetch(entryUrl(saved.id), { method: 'DELETE' })
+                if (!response.ok && response.status !== 404) throw new Error(response.statusText)
+                entryState = 'gone'
+            } else {
+                entryState = current
+                if (current === 'changed') toast.error('This memory changed, so it was kept.')
+            }
         } catch (error) {
             console.error('Failed to undo a memory save:', error)
             toast.error("Couldn't undo. Try again.")

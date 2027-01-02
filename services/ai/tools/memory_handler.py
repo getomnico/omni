@@ -467,6 +467,10 @@ class MemoryToolHandler:
             return _text(problem, is_error=True)
         expires_at, clear_expiry = _expiry(params, context)
 
+        unseen = (
+            context.approval is not None
+            and context.approval.approval_source is ApprovalSource.MODEL_CHECK
+        )
         result = await self._provider.save(
             SaveMemoryRequest(
                 user_id=user_id,
@@ -483,12 +487,10 @@ class MemoryToolHandler:
                 memory_id=params.id,
                 expires_at=expires_at,
                 clear_expiry=clear_expiry,
-                # A save nobody looked at must not replace an entry, including one
-                # written since it was checked.
-                create_only=(
-                    context.approval is not None
-                    and context.approval.approval_source is ApprovalSource.MODEL_CHECK
-                ),
+                # A save nobody looked at must not replace or push out an entry,
+                # including one written since it was checked.
+                create_only=unseen,
+                may_evict=not unseen,
             )
         )
         return _text(_format_saved(result))

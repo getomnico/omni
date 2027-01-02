@@ -138,3 +138,26 @@ class TestMemoryAutoApprove:
         assert len(of_type(events, "approval_required")) == 1
         assert llm.prompts == []
         assert await contents(db_pool, user_id) == ["Likes long answers."]
+
+    async def test_saves_made_at_once_never_push_a_note_out(
+        self, seeded_chat, redis_client, db_pool, monkeypatch
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        await set_mode(db_pool, chat_id, "auto")
+        for module in ("db.memories", "tools.memory_handler"):
+            monkeypatch.setattr(f"{module}.notes_limit", lambda _location: 1)
+        calls = [
+            {
+                "name": "save_memory",
+                "input": {"subject": name, "content": name, "kind": "note"},
+                "id": f"toolu_{name}",
+            }
+            for name in ("first", "second")
+        ]
+        llm = CheckingLLM(
+            [("tool_calls", calls), ("text", "Done.")], model_id, [ASKED, ASKED]
+        )
+
+        await run(llm, redis_client, model_id, chat_id)
+
+        assert await contents(db_pool, user_id) == ["first"]
