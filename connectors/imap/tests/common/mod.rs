@@ -380,6 +380,13 @@ pub async fn expunge(session: &mut MailSession) -> Result<()> {
     Ok(())
 }
 
+pub fn reply_with_references(id: &str, parent: &str) -> String {
+    format!(
+        "From: sender@imaptest.local\r\nTo: {OWNER}\r\nSubject: {id}\r\n\
+         Message-ID: <{id}>\r\nReferences: <{parent}>\r\n\r\nbody of {id}\r\n"
+    )
+}
+
 pub fn reply_without_references(id: &str, parent: &str) -> String {
     format!(
         "From: sender@imaptest.local\r\nTo: {OWNER}\r\nSubject: {id}\r\n\

@@ -223,6 +223,29 @@ fn indexed_document_id(
     (!members.is_empty()).then(|| thread_document_id(&members))
 }
 
+/// Store a thread's content and emit its document.
+async fn emit_thread(
+    source: &SourceSync<'_>,
+    messages: &[ParsedEmail],
+    existed: bool,
+) -> Result<()> {
+    let ctx = source.ctx;
+    let content_id = ctx
+        .store_content(&generate_thread_content(messages))
+        .await?;
+    ctx.emit_event(build_thread_connector_event(
+        messages,
+        ctx.sync_run_id().to_string(),
+        ctx.source_id().to_string(),
+        content_id,
+        source.display_name,
+        source.config.webmail_url_template.as_deref(),
+        source.owner_email,
+        existed,
+    ))
+    .await
+}
+
 async fn remove_folder_documents(ctx: &SyncContext, folder_state: &FolderSyncState) -> Result<()> {
     for messages in threads(folder_state).into_values() {
         emit_deleted(ctx, thread_document_id(&messages)).await?;
@@ -272,23 +295,10 @@ async fn remove_deleted_messages(
                 .iter()
                 .filter_map(|uid| folder_state.messages.get(uid).cloned())
                 .collect();
-            let content_id = ctx
-                .store_content(&generate_thread_content(&remaining))
-                .await?;
             if previous_id != thread_document_id(&remaining) {
                 emit_deleted(ctx, previous_id).await?;
             }
-            ctx.emit_event(build_thread_connector_event(
-                &remaining,
-                ctx.sync_run_id().to_string(),
-                ctx.source_id().to_string(),
-                content_id,
-                source.display_name,
-                source.config.webmail_url_template.as_deref(),
-                source.owner_email,
-                true,
-            ))
-            .await?;
+            emit_thread(source, &remaining, true).await?;
             rebuilt += 1;
         }
 
@@ -711,6 +721,10 @@ impl SyncManager {
                 // correctly under the thread's original root message.
                 let thread_root =
                     resolve_new_email_thread_root(&email, &folder_state.messages, &by_message_id);
+                // Looked up before any message changes thread, so it names the document
+                // that is in the index now.
+                let previous_id =
+                    indexed_document_id(&folder_state.messages, &thread_root_map, &thread_root);
                 // A message without References is threaded under a parent that had not
                 // been indexed yet. Now that the parent is here, it joins the parent's thread.
                 let mut replaced_ids = Vec::new();
@@ -724,18 +738,41 @@ impl SyncManager {
                         .map(|m| m.imap_uid)
                         .collect();
                     if !orphans.is_empty() {
-                        replaced_ids.extend(indexed_document_id(
-                            &folder_state.messages,
-                            &thread_root_map,
-                            id,
-                        ));
+                        let old_id =
+                            indexed_document_id(&folder_state.messages, &thread_root_map, id);
                         for uid in orphans {
                             thread_root_map.insert(uid, thread_root.clone());
                         }
+                        // Replies that name the old thread in References stay in it.
+                        let left: Vec<u32> = folder_state
+                            .messages
+                            .values()
+                            .filter(|m| thread_root_map.get(&m.imap_uid) == Some(id))
+                            .map(|m| m.imap_uid)
+                            .collect();
+                        if left.is_empty() {
+                            replaced_ids.extend(old_id);
+                        } else {
+                            ensure_bodies_loaded(
+                                session,
+                                ctx,
+                                folder,
+                                &mut folder_state.messages,
+                                &mut bodies_loaded,
+                                &left,
+                            )
+                            .await?;
+                            let left: Vec<ParsedEmail> = left
+                                .iter()
+                                .filter_map(|uid| folder_state.messages.get(uid).cloned())
+                                .collect();
+                            let left_id = thread_document_id(&left);
+                            replaced_ids.extend(old_id.filter(|old| *old != left_id));
+                            emit_thread(source, &left, true).await?;
+                        }
                     }
                 }
-                let previous_id =
-                    indexed_document_id(&folder_state.messages, &thread_root_map, &thread_root);
+
                 let thread_existed = previous_id.is_some();
                 replaced_ids.extend(previous_id);
 

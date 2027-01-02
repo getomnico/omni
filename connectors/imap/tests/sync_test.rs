@@ -4,7 +4,9 @@
 mod common;
 
 use anyhow::Result;
-use common::{Fixture, OWNER, append, expunge, mark_deleted, reply_without_references};
+use common::{
+    Fixture, OWNER, append, expunge, mark_deleted, reply_with_references, reply_without_references,
+};
 use omni_connector_sdk::SyncType;
 use std::collections::BTreeMap;
 
@@ -144,6 +146,35 @@ async fn index_follows_the_mailbox() -> Result<()> {
     assert!(documents(&index).contains(&"Late/<missing>x2".to_string()));
     assert!(!documents(&index).contains(&"Late/<a>x1".to_string()));
     mail.delete("Late").await?;
+
+    // A reply that names the missing parent in References keeps its own document.
+    mail.create("Split").await?;
+    mail.append("Split", None, None, reply_without_references("b", "a"))
+        .await?;
+    mail.append("Split", None, None, reply_with_references("c", "a"))
+        .await?;
+    apply(
+        &mut index,
+        &fixture.sync(OWNER, &deny, SyncType::Full).await?,
+    );
+    mail.append(
+        "Split",
+        None,
+        None,
+        reply_without_references("a", "missing"),
+    )
+    .await?;
+    apply(
+        &mut index,
+        &fixture.sync(OWNER, &deny, SyncType::Incremental).await?,
+    );
+    assert!(documents(&index).contains(&"Split/<missing>x2".to_string()));
+    assert!(
+        documents(&index).contains(&"Split/<a>x1".to_string()),
+        "{:?}",
+        documents(&index)
+    );
+    mail.delete("Split").await?;
 
     // The source is pointed at another mailbox, whose UIDs overlap with the first.
     let other = "other@imaptest.local";

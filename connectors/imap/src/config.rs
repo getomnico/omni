@@ -91,8 +91,7 @@ impl ImapAccountConfig {
                 ancestors.push(path);
                 ancestors.extend(
                     path.match_indices(delimiter.as_str())
-                        .map(|(end, _)| &path[..end])
-                        .filter(|ancestor| *ancestor != "inbox"),
+                        .map(|(end, _)| &path[..end]),
                 );
             }
         }
