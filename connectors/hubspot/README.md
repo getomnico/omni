@@ -43,6 +43,13 @@ The connector requires a HubSpot access token (OAuth or Private App):
 - `crm.objects.companies.read`
 - `crm.objects.deals.read`
 - `tickets`
+- `crm.objects.owners.read` and `crm.objects.users.read` (permissions)
+
+## Permissions
+
+A record can be found in Omni by its owner and by the account's super admins. Records without an owner can be found by super admins only.
+
+HubSpot can also let people view all records, or those of their team, but its API doesn't return these settings.
 
 ## Usage
 

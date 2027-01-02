@@ -99,7 +99,9 @@
                 target="_blank"
                 rel="noreferrer"
                 class="text-link hover:underline">HubSpot private apps settings</a
-            >.
+            >. Besides read access to the records you want to sync, it needs the scopes
+            <code>crm.objects.owners.read</code> and <code>crm.objects.users.read</code>, to find
+            out who can see them.
         </p>
     </Section>
     <Section title="2. Paste credentials">

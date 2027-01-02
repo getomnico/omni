@@ -12,6 +12,7 @@ def map_hubspot_object_to_document(
     object_type: str,
     obj: dict[str, Any],
     content_id: str,
+    permissions: DocumentPermissions,
     portal_id: str | None = None,
 ) -> Document:
     """
@@ -22,13 +23,14 @@ def map_hubspot_object_to_document(
     - title: Derived from object type (e.g., contact name, deal name)
     - content_id: Pre-stored content reference
     - metadata: Timestamps, URL, author, mime_type
-    - permissions: Set to public (CRM data is org-wide)
+    - permissions: The record's owner and super admins, see access.py
     - attributes: Object type, hubspot properties for filtering
 
     Args:
         object_type: Type of HubSpot object
         obj: HubSpot object data as dict
         content_id: ID from content storage
+        permissions: Who can find the document
         portal_id: Optional HubSpot portal ID for URL generation
 
     Returns:
@@ -68,7 +70,7 @@ def map_hubspot_object_to_document(
             mime_type="text/plain",
             extra=None,
         ),
-        permissions=DocumentPermissions(public=True),
+        permissions=permissions,
         attributes={
             "source_type": "hubspot",
             "object_type": object_type,

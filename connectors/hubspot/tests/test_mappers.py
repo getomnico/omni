@@ -1,11 +1,14 @@
 """Tests for HubSpot object-to-document mapping."""
 
+from omni_connector import DocumentPermissions
 from hubspot_connector.mappers import (
     _contact_title,
     _parse_timestamp,
     generate_content,
     map_hubspot_object_to_document,
 )
+
+PERMISSIONS = DocumentPermissions(users=["ann@example.com"])
 
 
 class TestMapHubSpotObjectToDocument:
@@ -17,6 +20,7 @@ class TestMapHubSpotObjectToDocument:
             "contacts",
             mock_hubspot_contact,
             "content-id-123",
+            PERMISSIONS,
             portal_id="12345",
         )
 
@@ -26,7 +30,7 @@ class TestMapHubSpotObjectToDocument:
         assert doc.attributes["object_type"] == "contacts"
         assert doc.attributes["source_type"] == "hubspot"
         assert doc.attributes["hubspot_id"] == "123"
-        assert doc.permissions.public is True
+        assert doc.permissions == PERMISSIONS
         assert doc.metadata.author == "owner-456"
         assert doc.metadata.mime_type == "text/plain"
 
@@ -36,6 +40,7 @@ class TestMapHubSpotObjectToDocument:
             "contacts",
             mock_hubspot_contact,
             "content-id-123",
+            PERMISSIONS,
             portal_id=None,
         )
 

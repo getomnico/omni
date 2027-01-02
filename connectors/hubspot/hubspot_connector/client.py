@@ -130,6 +130,7 @@ class HubSpotClient:
         - crm.objects.companies.read
         - crm.objects.deals.read
         - tickets
+        - crm.objects.owners.read and crm.objects.users.read (permissions)
         """
         self._client = HubSpot(access_token=access_token)
         self._access_token = access_token
@@ -163,6 +164,38 @@ class HubSpotClient:
             properties=properties,
             after=after,
         )
+
+    @with_retry(max_retries=3)
+    async def _get_directory_page(self, api: Any, after: str | None) -> Any:
+        if self._base_url:
+            api.api_client.configuration.host = self._base_url
+        return await asyncio.to_thread(api.get_page, limit=BATCH_SIZE, after=after)
+
+    async def _list_directory(self, api: Any) -> list[Any]:
+        items: list[Any] = []
+        after: str | None = None
+        while True:
+            page = await self._get_directory_page(api, after)
+            items.extend(page.results)
+            if not (page.paging and page.paging.next and page.paging.next.after):
+                return items
+            after = page.paging.next.after
+
+    async def get_owner_emails(self) -> dict[str, str]:
+        """Return the addresses of active owners by owner id.
+
+        An owner can also be a queue, which has no address.
+        """
+        owners = await self._list_directory(self._client.crm.owners.owners_api)
+        return {
+            owner.id: owner.email.lower()
+            for owner in owners
+            if owner.email and not owner.archived
+        }
+
+    async def get_super_admin_emails(self) -> list[str]:
+        users = await self._list_directory(self._client.settings.users.users_api)
+        return sorted({user.email.lower() for user in users if user.super_admin})
 
     def _get_api_for_type(self, object_type: str) -> Any:
         """Get the appropriate API client for the object type."""

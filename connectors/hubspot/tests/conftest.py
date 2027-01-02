@@ -10,6 +10,7 @@ import logging
 import socket
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -230,11 +231,36 @@ class MockHubSpotAPI:
         self.objects: dict[str, list[dict[str, Any]]] = {}
         self.should_fail_auth: bool = False
         self.forbidden_types: set[str] = set()
+        self.owners: list[dict[str, Any]] = []
+        self.users: list[dict[str, Any]] = []
+        self.reset()
 
     def reset(self) -> None:
         self.objects.clear()
         self.should_fail_auth = False
         self.forbidden_types.clear()
+        self.owners = [
+            self.owner("owner-1", "Ann@example.com"),
+            self.owner("owner-2", "bob@example.com"),
+            self.owner("owner-3", "carl@example.com"),
+        ]
+        self.users = [
+            {"id": "1", "email": "Root@example.com", "superAdmin": True},
+            {"id": "2", "email": "ann@example.com", "superAdmin": False},
+        ]
+
+    @staticmethod
+    def owner(
+        owner_id: str, email: str | None, archived: bool = False
+    ) -> dict[str, Any]:
+        return {
+            "id": owner_id,
+            "email": email,
+            "type": "PERSON" if email else "QUEUE",
+            "archived": archived,
+            "createdAt": "2024-01-01T00:00:00.000Z",
+            "updatedAt": "2024-01-01T00:00:00.000Z",
+        }
 
     def add_contact(self, obj_id: str = "101", **kwargs: Any) -> None:
         self.objects.setdefault("contacts", []).append(
@@ -322,7 +348,23 @@ class MockHubSpotAPI:
 
             return JSONResponse(body)
 
+        def directory(name: str, get_items: Callable[[], list[dict[str, Any]]]):
+            async def list_items(request: Request) -> JSONResponse:
+                if name in mock.forbidden_types:
+                    return JSONResponse({"message": "Missing scope"}, status_code=403)
+                # One item per page.
+                start = int(request.query_params.get("after", "0"))
+                items = get_items()
+                body: dict[str, Any] = {"results": items[start : start + 1]}
+                if start + 1 < len(items):
+                    body["paging"] = {"next": {"after": str(start + 1)}}
+                return JSONResponse(body)
+
+            return list_items
+
         routes = [
+            Route("/crm/v3/owners/", directory("owners", lambda: mock.owners)),
+            Route("/settings/v3/users/", directory("users", lambda: mock.users)),
             Route("/crm/v3/objects/{object_type}", list_objects),
         ]
         return Starlette(routes=routes)
